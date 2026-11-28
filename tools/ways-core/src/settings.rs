@@ -1047,16 +1047,27 @@ fn check_zone(v: &Value) -> Result<(), String> {
     let tzdir = std::env::var_os("TZDIR").map(PathBuf::from);
     let dirs: Vec<PathBuf> = tzdir.into_iter().chain(ZONEINFO_DIRS.iter().map(PathBuf::from)).filter(|d| d.is_dir()).collect();
     let Some(first) = dirs.first() else { return Ok(()) };
-    let is_zone = |d: &PathBuf| {
-        use std::io::Read;
-        let mut magic = [0u8; 4];
-        std::fs::File::open(d.join(name)).and_then(|mut f| f.read_exact(&mut magic)).is_ok_and(|_| &magic == b"TZif")
-    };
-    if dirs.iter().any(is_zone) {
+    if dirs.iter().any(|d| zone_held(d, name)) {
         Ok(())
     } else {
         Err(format!("`{name}` is not a zone in the system zone database ({})", first.display()))
     }
+}
+
+/// Whether the zone database at `dir` holds `name` as a TZif file. Each
+/// part of the name is matched in any case, as jiff, which attend reads the
+/// zone with, matches it.
+fn zone_held(dir: &Path, name: &str) -> bool {
+    use std::io::Read;
+    let found = name.split('/').try_fold(dir.to_path_buf(), |at, part| {
+        let exact = at.join(part);
+        if exact.exists() {
+            return Some(exact);
+        }
+        std::fs::read_dir(&at).ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.eq_ignore_ascii_case(part)))
+    });
+    let mut magic = [0u8; 4];
+    found.is_some_and(|p| std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut magic)).is_ok_and(|_| &magic == b"TZif"))
 }
 
 /// `mods.attend.continuity.operator_horizon`: `<h>h`, `<m>m` or `<h>h<m>m`,
@@ -1393,6 +1404,24 @@ mod tests {
             assert!(check_horizon(&Value::String(ok.into())).is_ok(), "{ok}");
         }
         assert!(check_zone(&Value::String(String::new())).is_ok());
+    }
+
+    /// A zone name is matched in any case, as attend's zone lookup matches
+    /// it, so `america/denver` is the zone `America/Denver` names. A file
+    /// that is no TZif file is no zone.
+    #[test]
+    fn a_zone_name_is_held_in_any_case() {
+        let db = std::env::temp_dir().join(format!("ways-core-zoneinfo-{}", std::process::id()));
+        std::fs::create_dir_all(db.join("America")).unwrap();
+        std::fs::write(db.join("America").join("Denver"), b"TZif2 and the rest").unwrap();
+        std::fs::write(db.join("zone.tab"), b"# not a zone").unwrap();
+        for name in ["America/Denver", "america/denver", "AMERICA/DENVER"] {
+            assert!(zone_held(&db, name), "{name}");
+        }
+        for name in ["America/Boise", "America", "zone.tab", "Denver"] {
+            assert!(!zone_held(&db, name), "{name}");
+        }
+        std::fs::remove_dir_all(&db).unwrap();
     }
 
     /// A hard line not above the drain point loads, and the lint names it
