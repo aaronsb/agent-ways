@@ -720,7 +720,15 @@ pub enum KeepwarmCmd {
     /// exit's state (armed or finished, or the move's name for a move that
     /// arms nothing), wrap id, verdict, move, pings, rent and purchase, and
     /// `boundary` is the last boundary's wrap, verdict, handoff, own, move
-    /// and reason; each is null with none
+    /// and reason; each is null with none. With --full as well, which reads
+    /// the transcript and the settings, the object adds `cache`, the card's
+    /// state (warm, cold or unknown), last_request_at, lapses_at and
+    /// next_tick_at; `relays`, its count, max, relay and stopped (the stop
+    /// reason, such as decision or "10 of 10"); `operator_prompt_at`, the
+    /// operator's last prompt; `hold`, the operator hold's decision (hold,
+    /// lapse or ended), until, pings and reason; and `timezone`, the zone
+    /// the hold reads and its source (override or host). Times are epoch
+    /// seconds, and a value that cannot be read is null
     Status(KeepwarmStatusArgs),
     /// Run the keepwarm judgment once: print the `keepwarm:` wake line when
     /// one is due, else nothing (exit 0 either way). The attend mod polls
@@ -870,9 +878,11 @@ pub enum KeepwarmCmd {
     /// as one JSON object: the fill and the price of a ping, the minutes
     /// since the operator's prompt and the relay count, the messages
     /// awaiting a reply, git status, the commits and merges since the
-    /// handoff's head, the branch's open PRs with their checks, and the
-    /// agents, shells and watchers the last Stop hook listed in flight. The
-    /// mod passes what only it sees as a JSON object on stdin:
+    /// handoff's head, the branch's open PRs with their checks, the agents,
+    /// shells and watchers the last Stop hook listed in flight, and
+    /// waiting_on_operator: a wait the ledger holds since the operator's
+    /// last prompt and each one-way decision the handoff lists. The mod
+    /// passes what only it sees as a JSON object on stdin:
     /// agents_in_flight, shells_in_flight, watchers_in_flight, tasks_open,
     /// tasks_in_progress and tasks_closed_since_wrap as lists of lines,
     /// window in tokens, and operator_prompt_at, the operator's last prompt
@@ -888,6 +898,10 @@ pub struct KeepwarmStatusArgs {
     /// Print the ledger's boundary as one JSON object
     #[arg(long)]
     pub json: bool,
+    /// With --json, add the cache, the relays, the operator's last prompt,
+    /// the hold and the zone, which read the transcript and the settings
+    #[arg(long, requires = "json")]
+    pub full: bool,
     /// The session to read, from any shell; unset, the session this shell
     /// runs in. Exit 3 when no session record names it
     #[arg(long, value_name = "ID")]

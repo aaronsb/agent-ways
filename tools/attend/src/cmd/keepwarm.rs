@@ -36,8 +36,8 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
     if let KeepwarmCmd::Brief(args) = &sub {
         return super::brief::cmd_brief(&ident, args);
     }
-    if let KeepwarmCmd::Status(KeepwarmStatusArgs { json, session: Some(id) }) = &sub {
-        return status(&named(id, *json), *json);
+    if let KeepwarmCmd::Status(KeepwarmStatusArgs { json, full, session: Some(id) }) = &sub {
+        return status(&named(id, *json), *json, *full);
     }
     if !ident.session_resolved {
         eprintln!("keepwarm: no Claude session owns this process, nothing to warm");
@@ -273,8 +273,12 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             }
         }
         KeepwarmCmd::Stopped { reason, detail } => {
+            // A stop on a decision waits on the operator, under the horizon,
+            // morning and zone the settings give.
+            let settings = policy_settings(&dir, sid, &ident.origin_path, now, SETTINGS_TIMEOUT);
+            let cfg = Config::from_settings(settings.as_deref());
             let mut took = false;
-            if !update_policy(&dir, sid, |p| took = policy::stopped_by_agent(p, &reason, &detail)) {
+            if !update_policy(&dir, sid, |p| took = policy::stopped_by_agent(p, &reason, &detail, &cfg, now)) {
                 std::process::exit(1);
             }
             if !took {
@@ -295,25 +299,38 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             Some(id) => println!("{id}"),
             None => std::process::exit(1),
         },
-        KeepwarmCmd::Status(args) => status(&ident, args.json),
+        KeepwarmCmd::Status(args) => status(&ident, args.json, args.full),
     }
 }
 
-/// `attend keepwarm status` for the session `ident` names. With `json`, the
-/// ledger's boundary alone, for the attend mod: a process that resumes a
-/// session learns of an exit an earlier one recorded, and resets it at the
-/// operator's prompt.
+/// `attend keepwarm status` for the session `ident` names. With `json`, one
+/// object: the ledger's exit and boundary, for the attend mod, so a process
+/// that resumes a session learns of an exit an earlier one recorded and
+/// resets it at the operator's prompt. The mod awaits it at session start,
+/// so it reads the ledger alone. With `full` as well, the card's cache
+/// verdict, the relay count, the operator's last prompt, the hold and the
+/// zone follow, for a supervisor; they read the transcript and the
+/// settings.
 ///
 /// References:
 /// - ADR-418 item 9: an operator prompt disarms the exit.
 /// - ADR-418 item 14, item 4: the ledger records each boundary's calls.
-fn status(ident: &attend_presence::session::SessionIdentity, json: bool) {
+/// - ADR-419 item 2: the cache with its next tick, the relay count, and the
+///   operator's last prompt.
+fn status(ident: &attend_presence::session::SessionIdentity, json: bool, full: bool) {
     let sid = ident.session_id.as_str();
     let dir = keepwarm_dir();
     let now = sensor_trait::epoch_secs();
     if json {
-        let state = State::resume(read_ledger(&dir, sid));
-        println!("{}", serde_json::json!({ "exit": armed::view(&state), "boundary": armed::boundary(&state.policy) }));
+        let ledger = read_ledger(&dir, sid);
+        let state = State::resume(ledger.clone());
+        let mut doc = serde_json::json!({ "exit": armed::view(&state), "boundary": armed::boundary(&state.policy) });
+        if full {
+            if let (Some(doc), serde_json::Value::Object(more)) = (doc.as_object_mut(), status_fields(ident, ledger.as_ref(), &dir, now)) {
+                doc.extend(more);
+            }
+        }
+        println!("{doc}");
         return;
     }
     let Some(reading) = read_context(sid, &ident.origin_path) else {
@@ -342,6 +359,65 @@ fn status(ident: &attend_presence::session::SessionIdentity, json: bool) {
             println!("{line}");
         }
     }
+}
+
+/// The `cache`, `relays`, `operator_prompt_at`, `hold` and `timezone` keys
+/// of `status --json --full`, from what the card reads: the transcript through
+/// `ways context`, the arm file, the ledger, and the session's project
+/// settings. A value that cannot be read is null: the cache's without a
+/// transcript reading, the count, stop, prompt and hold without a ledger,
+/// and the cap, relay mode and zone without the settings.
+///
+/// References:
+/// - ADR-418 item 6: the operator hold and the zone it reads the night in.
+fn status_fields(ident: &attend_presence::session::SessionIdentity, ledger: Option<&sensor_keepwarm::Ledger>, dir: &Path, now: u64) -> serde_json::Value {
+    let sid = ident.session_id.as_str();
+    let arm = read_arm(dir, sid);
+    let settings = policy_settings(dir, sid, &ident.origin_path, now, SETTINGS_TIMEOUT);
+    let cfg = Config::from_settings(settings.as_deref());
+    let cache = read_context(sid, &ident.origin_path).map(|reading| {
+        let s = card_state(&reading, arm.as_ref(), ledger);
+        let mut site = site(ident);
+        site.handoff = s.policy.exit.as_ref().filter(|e| e.armed()).and_then(|e| read_handoff_at(e.path.clone()));
+        serde_json::json!({
+            "state": sensor_keepwarm::cache_state(&s, now),
+            "last_request_at": (s.last_seen_at > 0).then_some(s.last_seen_at),
+            "lapses_at": sensor_keepwarm::lapses_at(&s),
+            "next_tick_at": policy::next_tick_at(&s, &reading, arm.as_ref(), &cfg, &site, now),
+        })
+    });
+    let p = ledger.map(|l| &l.policy);
+    serde_json::json!({
+        "cache": cache.unwrap_or_else(|| serde_json::json!({ "state": "unknown", "last_request_at": null, "lapses_at": null, "next_tick_at": null })),
+        "relays": {
+            "count": p.map(|p| p.relays),
+            "max": cfg.settings_ok.then_some(cfg.max_relays),
+            "relay": cfg.settings_ok.then_some(cfg.relay),
+            "stopped": p.and_then(policy::relay_stopped),
+        },
+        "operator_prompt_at": p.and_then(|p| p.operator_at),
+        "hold": policy::hold::view(p.unwrap_or(&Policy::default())),
+        "timezone": zone_view(&cfg),
+    })
+}
+
+/// The zone keepwarm reads the night in under `cfg`: `{"zone": null,
+/// "source": null}` when it is unknown or the settings could not be read.
+fn zone_view(cfg: &Config) -> sensor_keepwarm::windows::ZoneView {
+    match cfg.settings_ok {
+        true => cfg.windows.zone().into(),
+        false => sensor_keepwarm::windows::ZoneView { zone: None, source: None },
+    }
+}
+
+/// Session `sid`'s effective zone, from the settings read its policy check
+/// keeps beside its ledger, for `attend peer list --json`. `None` where no
+/// check has kept one. The read runs no `ways`.
+pub(crate) fn kept_zone(sid: &str) -> Option<sensor_keepwarm::windows::ZoneView> {
+    let path = keepwarm_dir().join(format!("{sid}.settings.json"));
+    let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let cfg = Config::from_settings(Some(kept.get("doc")?.as_str()?));
+    cfg.settings_ok.then(|| zone_view(&cfg))
 }
 
 /// The session `id` names, for `status --session` from any shell, resolved
@@ -748,7 +824,19 @@ fn check(ident: &attend_presence::session::SessionIdentity, args: &KeepwarmCheck
 
 #[cfg(test)]
 mod tests {
-    use super::mod_setting_line;
+    use super::{mod_setting_line, zone_view};
+    use sensor_keepwarm::policy::{hold, Config, Policy};
+
+    /// `status --json`'s `hold` and `timezone` with no wait and with an
+    /// override, and with the settings unread.
+    #[test]
+    fn the_hold_and_the_zone_print_as_status_shows_them() {
+        let none = serde_json::to_string(&hold::view(&Policy::default())).unwrap();
+        assert_eq!(none, r#"{"decision":null,"until":null,"pings":null,"reason":null}"#);
+        let cfg = Config::from_settings(Some(r#"{"keys":{"mods.attend.continuity.timezone":{"value":"America/Denver"}}}"#));
+        assert_eq!(serde_json::to_string(&zone_view(&cfg)).unwrap(), r#"{"zone":"America/Denver","source":"override"}"#);
+        assert_eq!(serde_json::to_string(&zone_view(&Config::from_settings(None))).unwrap(), r#"{"zone":null,"source":null}"#);
+    }
 
     fn settings(value: &str, layer: &str, file: Option<&str>) -> String {
         let file = file.map_or("null".to_string(), |f| format!("\"{f}\""));

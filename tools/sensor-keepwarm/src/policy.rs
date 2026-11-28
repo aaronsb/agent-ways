@@ -37,6 +37,7 @@
 //!   at `hard_at_pct`; a `stop` at a boundary arms the exit ([`armed`]).
 
 pub mod armed;
+pub mod hold;
 
 use crate::windows::Windows;
 use crate::{
@@ -250,6 +251,13 @@ pub struct Policy {
     /// - ADR-418 item 9: the `armed` and `finished` states.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit: Option<armed::Exit>,
+    /// A stop that waits on the operator, and when the operator is likely
+    /// back. An operator prompt clears it.
+    ///
+    /// References:
+    /// - ADR-418 item 6: waiting on the operator is pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<hold::Wait>,
 }
 
 /// What the last check found of `wrap_skill` in the session's listing.
@@ -449,14 +457,22 @@ pub fn resume_failed(p: &mut Policy, why: &str) {
 
 /// `attend keepwarm stopped`: a resumed generation ended a turn with a
 /// `relay: stop <reason>` line. Only a session that has relayed since the
-/// operator's prompt has one; false where nothing was recorded.
-pub fn stopped_by_agent(p: &mut Policy, reason: &str, detail: &str) -> bool {
+/// operator's prompt has one; false where nothing was recorded. A stop on
+/// `decision` or `doubt` waits on the operator, from `now`, under `cfg`'s
+/// horizon.
+///
+/// References:
+/// - ADR-418 item 6: waiting on the operator is pending.
+pub fn stopped_by_agent(p: &mut Policy, reason: &str, detail: &str, cfg: &Config, now: u64) -> bool {
     if p.relays == 0 || !STOP_REASONS.contains(&reason) {
         return false;
     }
     let detail = detail.split_whitespace().collect::<Vec<_>>().join(" ");
     let why = if detail.is_empty() { format!("the agent stopped the relay: {reason}") } else { format!("the agent stopped the relay: {reason}, {}", echo(&detail)) };
     stop_relay(p, reason, why);
+    if let Some(cause) = hold::Cause::of_relay_stop(reason) {
+        p.wait = Some(hold::begin(cause, cfg, now));
+    }
     true
 }
 
@@ -737,6 +753,11 @@ pub struct Config {
     /// and the agents, shells and watchers the host reported. Not a
     /// setting: the caller fills it.
     pub pending: armed::Pending,
+    /// `operator_horizon`: how long after a stop the operator is likely
+    /// back, in seconds.
+    pub horizon_secs: u64,
+    /// `morning`: where the local night ends, in minutes after midnight.
+    pub morning_min: u16,
 }
 
 /// The context fill at a main-loop turn's end (`--fill`, `--window`,
@@ -819,6 +840,8 @@ impl Default for Config {
             session_skills: SessionSkills::NotChecked,
             fill: None,
             pending: armed::Pending::default(),
+            horizon_secs: hold::DEFAULT_HORIZON_SECS,
+            morning_min: hold::DEFAULT_MORNING_MIN,
         }
     }
 }
@@ -878,6 +901,11 @@ impl Config {
             session_skills: SessionSkills::NotChecked,
             fill: None,
             pending: armed::Pending::default(),
+            horizon_secs: text("continuity.operator_horizon")
+                .and_then(|t| crate::parse_duration(&t))
+                .filter(|s| (hold::HORIZON_RANGE.0..=hold::HORIZON_RANGE.1).contains(s))
+                .unwrap_or(d.horizon_secs),
+            morning_min: text("continuity.morning").and_then(|t| crate::windows::parse_time(t.trim(), false).ok()).unwrap_or(d.morning_min),
         }
     }
 
@@ -1403,8 +1431,77 @@ fn due_point(state: &State, reading: &Reading, cfg: &Config) -> Result<(u64, u64
     if state.ctx < BIG_TOKENS {
         return Err(Idle::SmallContext);
     }
-    let ttl = last.ttl_secs();
-    Ok((last.at_epoch + ttl.saturating_sub(cfg.margin_secs), ttl, last.at_epoch))
+    Ok((tick_of(last, cfg), last.ttl_secs(), last.at_epoch))
+}
+
+/// The idle tick after the request `last`: its cache's lifetime less
+/// `margin_minutes`, counted from that request.
+fn tick_of(last: &crate::UsageEntry, cfg: &Config) -> u64 {
+    last.at_epoch + last.ttl_secs().saturating_sub(cfg.margin_secs)
+}
+
+/// When the next keepwarm check that can wake the session, or let its
+/// cache lapse, falls, in the order [`step`] judges them: an armed
+/// window's wake, an armed exit's tick, then the keepalive count's next due
+/// point. While a wake waits for its turn, the time it went out. `None`
+/// where no check is armed: a relay stopped until the operator's next
+/// prompt, a finished exit, a keepalive count that stopped or wrapped, or a
+/// policy that does not run here and no window or exit in force. `site`
+/// carries the handoff an armed exit names.
+///
+/// References:
+/// - ADR-419 item 2: the supervisor reads when the next tick falls.
+pub fn next_tick_at(state: &State, reading: &Reading, arm: Option<&ArmFile>, cfg: &Config, site: &Site, now: u64) -> Option<u64> {
+    let p = &state.policy;
+    let cfg = &cfg.with_seen(p);
+    if !cfg.keepwarm_on {
+        return None;
+    }
+    let runs = p.gate.as_deref().is_some_and(|g| cfg.why_off(Gate::parse(g)).is_none());
+    // A relay stop on a decision or doubt holds the cache until the
+    // operator is likely back.
+    if runs && p.stopped.is_some() {
+        if let Some(t) = hold::tick_at(state, reading, cfg) {
+            return Some(state.pinged_at.filter(|p| state.last_seen_at < *p).unwrap_or(t));
+        }
+    }
+    if runs && relay_held(p) {
+        return None;
+    }
+    // A wake whose turn has not come yet; one the transcript answered is
+    // over, as the next check's step finds it.
+    if let Some(t) = state.pinged_at.filter(|t| state.last_seen_at < *t) {
+        return Some(t);
+    }
+    // The policy reads the sensor's own arm after a cold write as no window.
+    let window = arm.is_some_and(|a| !(runs && a.auto)) && state.deadline > now;
+    let state = &State { pinged_at: None, ..state.clone() };
+    if window {
+        return crate::window_wake_at(state, now);
+    }
+    if cfg.settings_ok && armed::in_force(state, site) {
+        return armed::tick_at(state, reading, cfg);
+    }
+    if !runs || p.stopped.is_some() || after_wrap_ends(cfg, p).is_some() || !cfg.enabled {
+        return None;
+    }
+    due_point(state, reading, cfg).ok().map(|(due, _, _)| due)
+}
+
+/// A relay wrap's stop holds every check until the operator's next prompt:
+/// no keepalive, no exit tick, no further compaction.
+///
+/// References:
+/// - ADR-417 item 5: the stops that end the relay.
+fn relay_held(p: &Policy) -> bool {
+    p.relay && p.wrapped_at.is_some() && p.stopped.is_some()
+}
+
+/// The relay's stop reason in a few words (`decision`, `doubt`, `empty`,
+/// `10 of 10`), or `None` while it has not stopped since the operator's
+/// last prompt.
+pub fn relay_stopped(p: &Policy) -> Option<&str> {
+    p.relay_stop.as_deref().filter(|_| p.stopped.is_some())
 }
 
 /// When the wrap goes out if nothing else happens: the first due point,
@@ -1721,7 +1818,7 @@ pub fn drained(p: &mut Policy, now: u64) {
 /// References:
 /// - ADR-417 items 4 and 5: the compaction and resume, and the stops that
 ///   end the relay.
-fn judge_relay(state: &mut State, cfg: &Config, site: &Site, now: u64) -> Option<Decision> {
+fn judge_relay(state: &mut State, reading: &Reading, cfg: &Config, site: &Site, now: u64) -> Option<Decision> {
     // A stop a report recorded (a resumed turn's stop line, a compaction or
     // a resume that failed, an unfinished wrap) hands the reply over once.
     if state.policy.relay_stop.is_some() && !state.policy.handed {
@@ -1731,7 +1828,7 @@ fn judge_relay(state: &mut State, cfg: &Config, site: &Site, now: u64) -> Option
     if !p.relay || p.wrapped_at.is_none() {
         return None;
     }
-    if p.stopped.is_some() {
+    if relay_held(p) {
         let mut d = Decision::new(cfg, p, true, "stopped", format!("stopped: {}; nothing more until the operator's next prompt", p.stopped.as_deref().unwrap_or_default()));
         d.wrap = Some(route(cfg, site, now));
         // A stop's compaction the mod has not run yet (a turn came first)
@@ -1741,8 +1838,11 @@ fn judge_relay(state: &mut State, cfg: &Config, site: &Site, now: u64) -> Option
             d.reason = format!("{}; the mod compacts with the handoff", d.reason);
             d.action = Action::Compact;
             d.text = Some(h.instructions.clone());
+            return Some(d);
         }
-        return Some(d);
+        // A stop on a decision or doubt waits on the operator: once its compaction
+        // ran, the hold keeps the cache until the operator is likely back.
+        return hold::relay_tick(state, reading, cfg, now).or(Some(d));
     }
     // Compacted, and the resume never reported: the mod that compacted is
     // gone, since a live one reports the resume before it lets another
@@ -1823,6 +1923,9 @@ fn judge_relay(state: &mut State, cfg: &Config, site: &Site, now: u64) -> Option
     // a turn that starts first defers it, and the next check asks again.
     if let Some((short, why)) = ended {
         state.policy.compact_due = true;
+        if let Some(cause) = m.stop.filter(|_| !goal_ended).and_then(hold::Cause::of_relay_stop) {
+            state.policy.wait = Some(hold::begin(cause, cfg, now));
+        }
         let mut d = stop(state, cfg, site, &short, why, true, now);
         d.action = Action::Compact;
         d.text = Some(handoff.instructions);
@@ -1893,6 +1996,11 @@ fn watch(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, now: u64) 
     let had_ping = state.pinged_at.is_some();
     let ping_before = state.last_ping.clone();
     let resumed = state.baselined;
+    // The first request after a relay stop's compaction reads the compacted
+    // context, far under the size before it, which the step would read as a
+    // cold cache. The stop's text stays.
+    let compacted_since = state.policy.relay_stop.is_some() && state.policy.compacted_at.is_some_and(|c| c > state.last_seen_at);
+    let stopped_before = state.stopped.clone();
     let out = state.step_with(reading, arm, now, false);
     // A wake's verdict came in, or the margin ran out without its turn. A
     // first step only baselines: a wake it finds answered has no verdict.
@@ -1905,7 +2013,9 @@ fn watch(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, now: u64) 
             state.policy.spent_usd += state.last_ping.as_ref().and_then(|p| p.usd).unwrap_or(0.0);
         }
         state.policy.pending = false;
-        if !warm {
+        if !warm && landed && compacted_since {
+            state.stopped = stopped_before;
+        } else if !warm {
             state.policy.stopped = Some(state.stopped.clone().unwrap_or_else(|| "the wake's turn read a cold cache".into()));
         }
     }
@@ -1945,7 +2055,7 @@ fn step_mode(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, cfg: &
         state.policy.resumed_at = None;
     }
     // A relay wrap waiting to be judged, compacted, or stopped.
-    if let Some(d) = judge_relay(state, cfg, site, now) {
+    if let Some(d) = judge_relay(state, reading, cfg, site, now) {
         return (out, d);
     }
     // Relay's fill path: one drain and one wrap per generation. A fill
@@ -2010,6 +2120,10 @@ fn step_mode(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, cfg: &
     // Wrapped, with keepalives or the compaction after it still to come.
     let after = if p.wrapped_at.is_some() { "wrapped" } else { "running" };
     if let Some(why) = &p.stopped {
+        // A resumed turn's stop on a decision or doubt waits on the operator.
+        if let Some(d) = hold::relay_tick(state, reading, cfg, now) {
+            return (out, d);
+        }
         return (out, Decision::new(cfg, &p, true, "stopped", format!("stopped: {why}; nothing more until the operator's next prompt")));
     }
     if !cfg.enabled {
@@ -2211,7 +2325,7 @@ fn relay_line(p: &Policy, cfg: &Config) -> String {
     if !cfg.relay {
         return "relay       off: a wrap ends with a /compact line for the operator (handoff mode)".into();
     }
-    if let (Some(_), Some(why)) = (&p.relay_stop, &p.stopped) {
+    if let (Some(_), Some(why)) = (relay_stopped(p), &p.stopped) {
         return format!("relay       stopped: {why}; your next prompt starts it again");
     }
     let mut line = format!("relay       on · {} of {}{} · ", p.relays, cfg.max_relays, since_text(p, cfg));
