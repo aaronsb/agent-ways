@@ -448,7 +448,7 @@ mod tests {
     fn the_brief_names_what_waits_on_the_operator() {
         use sensor_keepwarm::policy::hold::{Cause, Wait};
         let text = "2026-11-27 e6bbfbdd wrap=20261127T000000Z-abcdef12\nDECISIONS\n1. Cut 1.58.0 now? — blocks: #3 — lean: yes — reversible: no\n2. Rename it? — blocks: none — lean: no — reversible: yes\n\nDO NEXT — start #1.";
-        let wait = Wait { cause: Cause::Decision, at: 0, until: 3600, until_hm: "09:00".into(), zone: None, decided: None, pings: 0, ended_at: None };
+        let wait = Wait { cause: Cause::Decision, at: 0, until: 3600, until_hm: "09:00".into(), zone: None, decided: None, pings: 0, ended_at: None, ended_why: None };
         assert_eq!(
             waiting_on_operator(text, Some(&wait)),
             [

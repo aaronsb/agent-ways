@@ -7,11 +7,12 @@
 //! handoff lists a decision with a one-way lean (`reversible: no`). When
 //! such a stop is recorded, keepwarm works out when the operator is likely
 //! back ([`expected_return`]) and keeps it as a [`Wait`]. At the first tick
-//! it decides once whether to hold the cache that long: it holds when
-//! `ceil(wait / tick)` pings fit within the rent-or-buy bound, and
-//! otherwise lets the cache lapse at that tick, with no partial pinging. A
-//! hold ends at the expected return or at the operator's prompt, which
-//! clears the wait ([`super::reset`]).
+//! it decides once whether to hold the cache that long: it holds when the
+//! pings the wait needs ([`needed`]) fit within the rent-or-buy bound and
+//! each of their ticks falls inside the keepalive hours, and otherwise lets
+//! the cache lapse at that tick, with no partial pinging. A hold ends at
+//! the expected return or at the operator's prompt, which clears the wait
+//! ([`super::reset`]), or sooner when a tick cannot ping.
 //!
 //! The expected return is the stop plus `operator_horizon` (10h by
 //! default). Where the zone is known ([`crate::windows::Zone`]), the local
@@ -28,7 +29,7 @@
 
 use super::armed::{bound, Sufficiency};
 use super::{Config, Decision, Policy, VERDICT_SECS};
-use crate::{cache_lapsed, price_of, wake_line, Reading, State, TTL_SECS};
+use crate::{cache_lapsed, price_of, wake_line, Reading, State, FRESH_START_TOKENS, TTL_SECS};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -78,7 +79,7 @@ impl Cause {
 
     /// Whether the wait is a relay stop's, which holds by itself; a
     /// boundary's rides the armed exit.
-    fn is_relay(self) -> bool {
+    pub(super) fn is_relay(self) -> bool {
         matches!(self, Cause::Decision | Cause::RelayDoubt)
     }
 }
@@ -103,19 +104,27 @@ pub struct Wait {
     /// Pings sent for a relay stop's hold. An armed exit counts its own.
     #[serde(default)]
     pub pings: u32,
-    /// When the hold of a relay stop ended.
+    /// When the wait's hold ended: a relay stop's, or the armed exit's
+    /// when it finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<u64>,
+    /// Why the hold ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_why: Option<String>,
 }
 
 /// Hold or lapse, decided once at the first tick.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decided {
     pub hold: bool,
-    /// `ceil(wait / tick)`: the pings that keep the cache warm to `until`.
+    /// The pings that keep the cache warm to `until` ([`needed`]).
     pub needed: u32,
     /// The bound at the first tick's context.
     pub worth: u32,
+    /// The first tick the hold needs that falls outside the keepalive
+    /// hours, and the hours, which let the cache lapse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside: Option<String>,
 }
 
 /// The operator's expected return for a stop at `at`, `horizon` seconds
@@ -130,8 +139,10 @@ pub fn expected_return(at: u64, horizon: u64, morning: u16, tz: Option<&TimeZone
         if minute >= morning {
             return None;
         }
-        let m = z.date().at((morning / 60) as i8, (morning % 60) as i8, 0, 0).to_zoned(tz.clone()).ok()?;
-        Some(m.timestamp().as_second().max(0) as u64)
+        // Built from `z`, so a morning in an hour the clock repeats keeps
+        // `z`'s offset and falls after it; the clamp covers any other case.
+        let m = z.with().hour((morning / 60) as i8).minute((morning % 60) as i8).second(0).subsec_nanosecond(0).build().ok()?;
+        Some((m.timestamp().as_second().max(0) as u64).max(epoch))
     };
     // A stop in the night waits until that morning; a horizon ending in
     // the night runs on to the morning.
@@ -143,13 +154,14 @@ pub fn expected_return(at: u64, horizon: u64, morning: u16, tz: Option<&TimeZone
 pub fn begin(cause: Cause, cfg: &Config, now: u64) -> Wait {
     let zone = cfg.windows.zone();
     let until = expected_return(now, cfg.horizon_secs, cfg.morning_min, zone.known());
-    Wait { cause, at: now, until, until_hm: cfg.windows.hm(until), zone: zone.name.clone(), decided: None, pings: 0, ended_at: None }
+    Wait { cause, at: now, until, until_hm: cfg.windows.hm(until), zone: zone.name.clone(), decided: None, pings: 0, ended_at: None, ended_why: None }
 }
 
-/// `ceil(wait / tick)`: the pings that keep the cache warm through a wait
-/// of `wait` seconds at one ping per `tick` seconds.
-pub fn needed(wait: u64, tick: u64) -> u32 {
-    wait.div_ceil(tick.max(1)) as u32
+/// `ceil(max(0, wait - ttl) / tick)`: the pings that keep the cache warm
+/// through a wait of `wait` seconds at one ping per `tick` seconds. The
+/// cache is warm for the first `ttl` after the stop without one.
+pub fn needed(wait: u64, ttl: u64, tick: u64) -> u32 {
+    wait.saturating_sub(ttl).div_ceil(tick.max(1)) as u32
 }
 
 /// The one-way decisions a handoff lists: each numbered line of its
@@ -180,11 +192,15 @@ pub fn one_way_decisions(handoff: &str) -> Vec<String> {
 
 /// Whether the wait keeps the session warm at this tick, deciding hold or
 /// lapse the first time it is asked. `ctx` and `model` price the bound for
-/// `handoff`; `tick` is the spacing of the pings. `None` with no wait, a
-/// lapse, a hold whose time has come, or an ended one; the reason to stay
+/// `handoff`; `ttl` is the cache tier of the last request, and the pings
+/// fall `ttl` less `cfg`'s margin apart. `None` with no wait, a lapse, a
+/// hold whose time has come, or an ended one; the reason to stay
 /// otherwise. A model with no price leaves the decision for a tick that
 /// can make it, and keeps the session as a reason to stay.
-pub fn stay(p: &mut Policy, handoff: Sufficiency, ctx: u64, model: &str, tick: u64, now: u64) -> Option<String> {
+///
+/// The keepalive hours win over the hold: where a tick the hold needs falls
+/// outside them, the hold would stop pinging part-way, so it lapses now.
+pub fn stay(p: &mut Policy, handoff: Sufficiency, ctx: u64, model: &str, ttl: u64, cfg: &Config, now: u64) -> Option<String> {
     let w = p.wait.as_mut()?;
     if w.ended_at.is_some() {
         return None;
@@ -194,18 +210,47 @@ pub fn stay(p: &mut Policy, handoff: Sufficiency, ctx: u64, model: &str, tick: u
         let Some(price) = price else {
             return Some(format!("{}, until about {}", w.cause.describe(), w.until_hm));
         };
+        let tick = ttl.saturating_sub(cfg.margin_secs).max(1);
         let worth = bound(handoff, ctx, price).worth;
-        let needed = needed(w.until.saturating_sub(w.at), tick);
-        w.decided = Some(Decided { hold: needed <= worth, needed, worth });
+        let needed = needed(w.until.saturating_sub(w.at), ttl, tick);
+        let outside = (0..u64::from(needed))
+            .map(|k| now + k * tick)
+            .find(|t| !cfg.windows.contains(*t))
+            .map(|t| format!("the tick at {} falls outside the keepalive hours ({})", cfg.windows.hm(t), cfg.windows.describe()));
+        w.decided = Some(Decided { hold: needed <= worth && outside.is_none(), needed, worth, outside });
     }
-    let d = w.decided?;
+    let d = w.decided.as_ref()?;
     (d.hold && now < w.until).then(|| format!("{}, holding to {} ({} pings within the bound of {})", w.cause.describe(), w.until_hm, d.needed, d.worth))
 }
 
 /// Whether the wait's hold is the reason a tick pings now: decided hold,
 /// before the expected return, and not ended.
 pub fn holding(p: &Policy, now: u64) -> bool {
-    p.wait.as_ref().is_some_and(|w| w.ended_at.is_none() && now < w.until && w.decided.is_some_and(|d| d.hold))
+    p.wait.as_ref().is_some_and(|w| w.ended_at.is_none() && now < w.until && w.decided.as_ref().is_some_and(|d| d.hold))
+}
+
+/// Why the first tick let the cache lapse, or `None` where the wait holds
+/// or is undecided.
+pub fn lapse_reason(w: &Wait) -> Option<String> {
+    let d = w.decided.as_ref().filter(|d| !d.hold)?;
+    Some(match &d.outside {
+        Some(o) => o.clone(),
+        None => format!("{} pings to {} pass the bound of {}", d.needed, w.until_hm, d.worth),
+    })
+}
+
+/// The wait's hold ends at `now` for `why`, unless it already has.
+pub(super) fn end_hold(p: &mut Policy, why: &str, now: u64) {
+    if let Some(w) = p.wait.as_mut().filter(|w| w.ended_at.is_none()) {
+        w.ended_at = Some(now);
+        w.ended_why = Some(why.to_string());
+    }
+}
+
+/// When the hold ended before the operator's expected return, or `None`:
+/// no end, an end at or past `until`, or a wait whose first tick lapsed.
+fn ended_early(w: &Wait) -> Option<u64> {
+    w.ended_at.filter(|t| *t < w.until && w.decided.as_ref().is_none_or(|d| d.hold))
 }
 
 /// The relay stop's hold for one check, or `None` where none applies: the
@@ -250,13 +295,16 @@ pub(super) fn relay_tick(state: &mut State, reading: &Reading, cfg: &Config, now
     if !cfg.windows.contains(now) {
         return end(state, cfg, "the keepalive hours have ended", now);
     }
-    let spacing = last.ttl_secs().saturating_sub(cfg.margin_secs);
+    // A compaction writes no request to the transcript, so until the first
+    // request after it the reading still gives the size before it. The
+    // context after a compaction is about a fresh start.
+    let ctx = match state.policy.compacted_at {
+        Some(c) if c > last.at_epoch => state.ctx.min(FRESH_START_TOKENS),
+        _ => state.ctx,
+    };
     let model = state.model.clone();
-    let Some(why) = stay(&mut state.policy, Sufficiency::Sufficient, state.ctx, &model, spacing, now) else {
-        let why = match state.policy.wait.as_ref().and_then(|w| w.decided) {
-            Some(d) if !d.hold => format!("{} pings to {} pass the bound of {}", d.needed, w.until_hm, d.worth),
-            _ => format!("the operator's expected return at {} has come", w.until_hm),
-        };
+    let Some(why) = stay(&mut state.policy, Sufficiency::Sufficient, ctx, &model, last.ttl_secs(), cfg, now) else {
+        let why = state.policy.wait.as_ref().and_then(lapse_reason).unwrap_or_else(|| format!("the operator's expected return at {} has come", w.until_hm));
         return end(state, cfg, &why, now);
     };
     // With no price the hold is undecided, and the relay stop runs no
@@ -271,16 +319,14 @@ pub(super) fn relay_tick(state: &mut State, reading: &Reading, cfg: &Config, now
     state.pinged_at = Some(now);
     let mut d = held(state, format!("stopped: {why}; ping {n}"));
     d.action = super::Action::Keepalive;
-    d.text = Some(wake_line(now.saturating_sub(last.at_epoch), last.ttl_secs(), state.ctx));
+    d.text = Some(wake_line(now.saturating_sub(last.at_epoch), last.ttl_secs(), ctx));
     d.next_at = Some(now + VERDICT_SECS + 1);
     Some(d)
 }
 
 /// The relay stop's hold ends: no ping, and the cache lapses.
 fn end(state: &mut State, cfg: &Config, why: &str, now: u64) -> Option<Decision> {
-    if let Some(w) = state.policy.wait.as_mut() {
-        w.ended_at = Some(now);
-    }
+    end_hold(&mut state.policy, why, now);
     let stopped = state.policy.stopped.clone().unwrap_or_default();
     Some(Decision::new(cfg, &state.policy, true, "stopped", format!("stopped: {stopped}; the hold ended: {why}; the cache lapses; nothing more until the operator's next prompt")))
 }
@@ -294,10 +340,11 @@ pub(super) fn tick_at(state: &State, reading: &Reading, cfg: &Config) -> Option<
     reading.usage_tail.last().filter(|l| l.at_epoch > 0).map(|l| super::tick_of(l, cfg))
 }
 
-/// `"hold"` in `attend keepwarm status --json`: hold or lapse, the end of a
-/// hold, the pings the wait needs, and why. Every field is null with no
-/// wait; `decision`, `until` and `pings` are null until the first tick
-/// decides, and `until` is null for a lapse.
+/// `"hold"` in `attend keepwarm status --json`: hold, lapse or ended, the
+/// end of a hold, the pings the wait needs, and why. Every field is null
+/// with no wait; `decision`, `until` and `pings` are null until the first
+/// tick decides, `until` is null for a lapse, and for a hold that ended
+/// before the expected return it is the time it ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HoldView {
     pub decision: Option<&'static str>,
@@ -312,10 +359,18 @@ pub fn view(p: &Policy) -> HoldView {
         return HoldView { decision: None, until: None, pings: None, reason: None };
     };
     let zone = if w.zone.is_some() { "" } else { ", the zone unknown, so the plain horizon" };
-    let (decision, until, pings, reason) = match w.decided {
-        None => (None, None, None, format!("{}: the operator is likely back about {}{zone}; the first tick decides hold or lapse", w.cause.describe(), w.until_hm)),
-        Some(d) if d.hold => (Some("hold"), Some(w.until), Some(d.needed), format!("{}: holding to {}{zone}, {} pings within the bound of {}", w.cause.describe(), w.until_hm, d.needed, d.worth)),
-        Some(d) => (Some("lapse"), None, Some(d.needed), format!("{}: lapsing, {} pings to {}{zone} pass the bound of {}", w.cause.describe(), d.needed, w.until_hm, d.worth)),
+    let cause = w.cause.describe();
+    let pings = w.decided.as_ref().map(|d| d.needed);
+    let (decision, until, reason) = if let Some(why) = lapse_reason(w) {
+        (Some("lapse"), None, format!("{cause}: lapsing, {why}{zone}"))
+    } else if let Some(t) = ended_early(w) {
+        let why = w.ended_why.as_deref().map(|y| format!(": {y}")).unwrap_or_default();
+        (Some("ended"), Some(t), format!("{cause}: the hold ended before {}{why}; the cache lapses until the operator's next prompt{zone}", w.until_hm))
+    } else {
+        match &w.decided {
+            None => (None, None, format!("{cause}: the operator is likely back about {}{zone}; the first tick decides hold or lapse", w.until_hm)),
+            Some(d) => (Some("hold"), Some(w.until), format!("{cause}: holding to {}{zone}, {} pings within the bound of {}", w.until_hm, d.needed, d.worth)),
+        }
     };
     HoldView { decision, until, pings, reason: Some(reason) }
 }
@@ -323,10 +378,14 @@ pub fn view(p: &Policy) -> HoldView {
 /// The status card's hold line, or `None` with no wait.
 pub fn card_line(p: &Policy) -> Option<String> {
     let w = p.wait.as_ref()?;
-    let line = match w.decided {
-        None => format!("waiting on the operator to about {}; the first tick decides hold or lapse", w.until_hm),
-        Some(d) if d.hold => format!("holding to {} ({} pings)", w.until_hm, d.needed),
-        Some(_) => format!("lapsing: the bound ends before {}", w.until_hm),
+    let line = match (&w.decided, ended_early(w)) {
+        (Some(d), _) if !d.hold => match &d.outside {
+            Some(o) => format!("lapsing: {o}"),
+            None => format!("lapsing: the bound ends before {}", w.until_hm),
+        },
+        (_, Some(_)) => format!("ended before {}{}", w.until_hm, w.ended_why.as_deref().map(|y| format!(": {y}")).unwrap_or_default()),
+        (None, None) => format!("waiting on the operator to about {}; the first tick decides hold or lapse", w.until_hm),
+        (Some(d), None) => format!("holding to {} ({} pings)", w.until_hm, d.needed),
     };
     let zone = if w.zone.is_some() { "" } else { " · the zone is unknown, so the plain horizon" };
     Some(format!("hold        {line} · {}{zone}", w.cause.describe()))

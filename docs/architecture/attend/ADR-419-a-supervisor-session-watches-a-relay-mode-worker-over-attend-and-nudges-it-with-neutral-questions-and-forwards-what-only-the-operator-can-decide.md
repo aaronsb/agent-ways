@@ -187,6 +187,8 @@ The supervisor is a skill, `skills/supervise/SKILL.md`, with the cases, the guid
 ### Neutral
 
 - Implementation adds the `supervise` skill, and three fields to `attend keepwarm status --json`: the cache state with the next tick, the relay count, and the operator's last prompt.
+
+  > Settled 2026-11-28 in the build: the three fields, with the operator hold and the zone, sit under `attend keepwarm status --json --full`. The plain `--json`, which the attend mod awaits at session start, reads the ledger alone.
 - The worker's setup is two settings: relay on, and `wrap_to` naming the supervisor's session id. The supervisor's is relay off in its own directory.
 - The setup works with the boundary tool and without it. Without it the worker reaches the supervisor only through relay stops and idle stretches.
 
