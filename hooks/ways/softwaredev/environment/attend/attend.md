@@ -93,6 +93,7 @@ attend channel leave deploy  # leave
 attend channel scene private  # leave all channels
 attend channel  # all channels and their members, joined ones marked
 attend peer status  # sensor hosts, signals, channel state
+attend peer resolve <target> --json  # the live sessions a session id, agent name or path names, and the operator's member id
 ```
 
 Direct messages handle most cases, and a named channel suits chatter that several sessions in a project follow. `#open` is for a question any session, in any project, might answer. The chat idiom stops at the verbs: no read receipts, no typing indicators, no edits. Message lifetime is bound to project liveness (ADR-136).

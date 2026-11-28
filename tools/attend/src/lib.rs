@@ -120,6 +120,7 @@ pub fn cli_main() {
             }
             Some(PeerCmd::Whoami(a)) => cmd::whoami::cmd_whoami(a.machine, a.display),
             Some(PeerCmd::Status(a)) => cmd::status::cmd_status(a.json),
+            Some(PeerCmd::Resolve(a)) => cmd::peers::cmd_resolve(&a.target, a.json),
         },
         #[cfg(feature = "sensor-keepwarm")]
         Commands::Keepwarm { sub } => cmd::keepwarm::cmd_keepwarm(sub.unwrap_or(KeepwarmCmd::Status(cli::KeepwarmStatusArgs::default()))),
@@ -167,14 +168,14 @@ fn refuse_a_sensor_command() {
 /// messages, store or enrollment, or records the operator's word, as a
 /// probe's confirmation does. A process a sensor command started is
 /// refused these. The rest need no session and run for it as for any
-/// outside caller: help and version, `message cleanup`, `peer list`,
+/// outside caller: help and version, `message cleanup`, `peer list`, `peer resolve`,
 /// `channel list`, `sensor list`, `sensor permissions` and `config`.
 fn acts_as_session(command: &Commands) -> bool {
     !matches!(
         command,
         Commands::Run { .. }
             | Commands::Message { sub: Some(MessageCmd::Cleanup(_)), .. }
-            | Commands::Peer { sub: None | Some(PeerCmd::List(_)), .. }
+            | Commands::Peer { sub: None | Some(PeerCmd::List(_) | PeerCmd::Resolve(_)), .. }
             | Commands::Channel(ChannelGroup { sub: None | Some(ChannelCmd::List(_)), .. })
             | Commands::Sensor { sub: None | Some(SensorCmd::List(_) | SensorCmd::Permissions) }
             | Commands::Config { .. }

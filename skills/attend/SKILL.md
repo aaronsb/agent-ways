@@ -117,6 +117,7 @@ attend channel scenes                        # list available scenes
 ```bash
 attend peer list                             # list active sessions, their channels, and who is in each
 attend peer status                           # sensor hosts, signals, and channel state
+attend peer resolve <target> --json          # the live sessions a session id, agent name or path names, and the operator's member id
 ```
 
 ### Keepwarm
