@@ -37,6 +37,7 @@ This document contains the help content for the `attend` command-line program.
 * [`attend peer list`↴](#attend-peer-list)
 * [`attend peer whoami`↴](#attend-peer-whoami)
 * [`attend peer status`↴](#attend-peer-status)
+* [`attend peer resolve`↴](#attend-peer-resolve)
 * [`attend keepwarm`↴](#attend-keepwarm)
 * [`attend keepwarm on`↴](#attend-keepwarm-on)
 * [`attend keepwarm off`↴](#attend-keepwarm-off)
@@ -546,6 +547,7 @@ List sessions, show this session's identity and the running loops (default: list
 * `list` — List active Claude Code sessions and their channels
 * `whoami` — Print this session's canonical bus identity (issue #378)
 * `status` — Show every running sensor host with the session it serves, signals, and channel state
+* `resolve` — Find the live sessions a session id, an agent name or a path names, and the operator's member id
 
 ###### **Options:**
 
@@ -583,6 +585,24 @@ Print this session's canonical bus identity (issue #378)
 Show every running sensor host with the session it serves, signals, and channel state
 
 **Usage:** `attend peer status [OPTIONS]`
+
+###### **Options:**
+
+* `--json` — Print the result as one JSON document
+
+
+
+## `attend peer resolve`
+
+Find the live sessions a session id, an agent name or a path names, and the operator's member id
+
+The target is tried as a full session id, then as an agent name, full (`Chaucer-alpha`) or a bare nickname, the way `message send --to` reads it, then as a directory. A directory inside a git repository stands for the repository root, and every session working at that root or under it matches, except a session in another repository nested there, such as a linked worktree or a submodule; outside a repository, the directory itself does. `.` and `~` work. Only live sessions are returned: one whose Claude Code process has exited is not listed, and this session is never one of the matches. Exits 0 with a match, 3 with none, and 2 for an empty target.
+
+**Usage:** `attend peer resolve [OPTIONS] <TARGET>`
+
+###### **Arguments:**
+
+* `<TARGET>` — A session id, an agent name (full or a bare nickname), or a path
 
 ###### **Options:**
 

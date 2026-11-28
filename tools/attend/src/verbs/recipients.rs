@@ -22,7 +22,7 @@ pub(crate) fn caller_ids() -> Vec<String> {
 /// The ids the person at the terminal reads as: their member id, with no
 /// walk up the process tree to a Claude Code session (`--as-person`).
 pub(crate) fn person_ids() -> Vec<String> {
-    vec![agent_identity::sanitize_id_component(&agent_identity::signal::user_name())]
+    vec![agent_identity::signal::human_member_id()]
 }
 
 pub(crate) use attend_groups::readers::{identity_of, live_sessions, reading_ids_of};

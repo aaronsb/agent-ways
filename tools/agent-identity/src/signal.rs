@@ -630,6 +630,17 @@ pub fn user_name() -> String {
     }
 }
 
+/// The member id of the person at this machine: [`user_name`] as an id
+/// component, with no terminal suffix, so a person has one id whatever
+/// terminal they type in. attend writes to the operator's person tray
+/// under it, and attend-chat joins channels and heartbeats under it.
+///
+/// References:
+/// - ADR-170: a person is a channel member by their username alone.
+pub fn human_member_id() -> String {
+    crate::sanitize_id_component(&user_name())
+}
+
 /// The terminal a person is typing in, from the environment: a specific
 /// emulator or multiplexer first, then `TERM_PROGRAM` (lowercased), an SSH
 /// session, and `TERMINAL`'s basename. Empty when nothing names one.

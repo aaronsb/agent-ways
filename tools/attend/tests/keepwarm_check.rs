@@ -1255,6 +1255,31 @@ fn judged_json_gives_the_doubt_handoff_s_route() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("keepwarm judged refused: no handoff"), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
+/// The operator a doubt's handoff goes to is the operator
+/// `attend peer resolve` names, under a `USER` the member id rewrites.
+///
+/// References:
+/// - ADR-419: a supervisor forwards a worker's decisions to its operator.
+#[test]
+fn the_doubt_route_and_peer_resolve_name_one_operator() {
+    let w = Warm::new("kw-operator-shared");
+    handoff_for(&w, Some(WRAP));
+    let mut path = OsString::from(&w.bin);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let user = std::ffi::OsStr::new("Ada.Lovelace x");
+    let env = [("PATH", path.as_os_str()), ("USER", user)];
+    let args = ["keepwarm", "judged", "--wrap", WRAP, "--verdict", "doubt", "--handoff", "sufficient", "--own", "continue", "--reason", "the release landed", "--json"];
+    let out = w.f.attend_with(&args, &env);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let judged: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let out = w.f.attend_with(&["peer", "resolve", "nobody-at-all", "--json"], &env);
+    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    let resolved: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(judged["wrap"]["to"], "Ada-Lovelace_x", "{judged}");
+    assert_eq!(resolved["operator"], judged["wrap"]["to"], "{resolved}");
+}
+
 /// The settings with keepalive and relay on.
 const RELAY_ON: &str = r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.relay":{"value":"on"}}"#;
 

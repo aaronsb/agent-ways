@@ -338,11 +338,11 @@ fn check_channel(me: &Session, name: &str) -> Result<(), SendError> {
 }
 
 /// A live session other than this one, as `to` can name it.
-struct LiveSession {
-    id: String,
-    cwd: String,
-    nickname: String,
-    name: String,
+pub(crate) struct LiveSession {
+    pub(crate) id: String,
+    pub(crate) cwd: String,
+    pub(crate) nickname: String,
+    pub(crate) name: String,
 }
 
 /// The live sessions other than this one, each named as `attend peer list`
@@ -387,7 +387,7 @@ fn names_match(name: &str, to: &str) -> bool {
 /// machine, anyone with a person tray, and every person in a channel.
 fn known_people() -> Vec<String> {
     let base = signals_base();
-    let mut people = vec![agent_identity::sanitize_id_component(&agent_identity::signal::user_name())];
+    let mut people = vec![agent_identity::signal::human_member_id()];
     let trays = std::fs::read_dir(base.join(attend_groups::PEOPLE_DIR)).into_iter().flatten().flatten();
     people.extend(trays.filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()));
     for entry in attend_groups::load_groups(&base).into_values() {
@@ -460,23 +460,11 @@ fn resolve_named(me: &Session, to: &str) -> Result<Dest, SendError> {
         return Err(SendError::ToSelf { name });
     }
     let sessions = live_sessions();
-    // A session id is canonical: it names that session, whatever else
-    // answers to the same text.
-    if let Some(s) = sessions.iter().find(|s| s.id == to) {
-        return Ok(Dest::Sessions { cwd: s.cwd.clone(), ids: vec![s.id.clone()] });
-    }
-    // A session's full name before its nickname: `Urban` is the session
-    // that holds the bare name, not every `Urban-*` beside it, and a
-    // session with no row answers to `Urban·3fa2`. With no session named
-    // so, the nickname answers for every session that carries it.
-    //
-    // References:
-    // - ADR-129, amendment of 2026-11-24: addressing.
-    let by_name: Vec<&LiveSession> = sessions.iter().filter(|s| names_match(&s.name, to)).collect();
-    let matched = if by_name.is_empty() {
-        sessions.iter().filter(|s| s.nickname.eq_ignore_ascii_case(to)).collect()
-    } else {
-        by_name
+    let matched = match sessions_named(&sessions, to) {
+        // A session id names that session, whatever else answers to it.
+        Some((Named::Id, by_id)) => return Ok(Dest::Sessions { cwd: by_id[0].cwd.clone(), ids: vec![by_id[0].id.clone()] }),
+        Some((Named::Name, matched)) => matched,
+        None => Vec::new(),
     };
     let person = known_people().into_iter().find(|p| p.eq_ignore_ascii_case(to));
     match (matched.as_slice(), person) {
@@ -489,6 +477,38 @@ fn resolve_named(me: &Session, to: &str) -> Result<Dest, SendError> {
             Err(SendError::AmbiguousRecipient { name: to.to_string(), candidates })
         }
     }
+}
+
+/// How [`sessions_named`] matched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Named {
+    /// By session id.
+    Id,
+    /// By full name, or by nickname.
+    Name,
+}
+
+/// The sessions among `sessions` that `to` names, and how; `None` when it
+/// names none. A session id is canonical: it names that session, whatever
+/// else answers to the same text. A session's full name comes before its
+/// nickname: `Urban` is the session that holds the bare name, not every
+/// `Urban-*` beside it, and a session with no row answers to `Urban·3fa2`.
+/// With no session named so, the nickname answers for every session that
+/// carries it.
+///
+/// References:
+/// - ADR-129, amendment of 2026-11-24: addressing.
+pub(crate) fn sessions_named<'a>(sessions: &'a [LiveSession], to: &str) -> Option<(Named, Vec<&'a LiveSession>)> {
+    if let Some(s) = sessions.iter().find(|s| s.id == to) {
+        return Some((Named::Id, vec![s]));
+    }
+    let by_name: Vec<&LiveSession> = sessions.iter().filter(|s| names_match(&s.name, to)).collect();
+    let matched: Vec<&LiveSession> = if by_name.is_empty() {
+        sessions.iter().filter(|s| s.nickname.eq_ignore_ascii_case(to)).collect()
+    } else {
+        by_name
+    };
+    (!matched.is_empty()).then_some((Named::Name, matched))
 }
 
 /// A project path: every live session working there that has not
@@ -530,7 +550,7 @@ fn resolve_project(me: &Session, path: &str) -> Result<Dest, SendError> {
 pub(crate) fn actor(me: &Session) -> attend_membership::Actor {
     let self_id = me.session_resolved.then(|| me.session_id.clone());
     let (sender_id, source_kind) = agent_identity::signal::identify_sender(self_id.clone());
-    let member_id = self_id.unwrap_or_else(|| agent_identity::sanitize_id_component(&agent_identity::signal::user_name()));
+    let member_id = self_id.unwrap_or_else(agent_identity::signal::human_member_id);
     attend_membership::Actor {
         name: crate::util::you_are(me).unwrap_or_else(|| member_id.clone()),
         member_id,

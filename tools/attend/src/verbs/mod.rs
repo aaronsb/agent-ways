@@ -30,6 +30,7 @@ pub mod inbox;
 pub mod listen;
 pub mod recipients;
 pub mod peers;
+pub mod resolve;
 pub mod send;
 pub mod status;
 pub mod tombstone;

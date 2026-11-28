@@ -3,9 +3,11 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! `attend peer list` — list active Claude Code sessions and their channels.
-//! The listing is `verbs::peers`; this renders it.
+//! The listing is `verbs::peers`; this renders it. `attend peer resolve`
+//! renders `verbs::resolve`.
 
 use crate::verbs::peers::{self, Agent};
+use crate::verbs::resolve::{self, MatchedBy};
 use agent_identity::{ansi, Identity};
 use agent_theme::Painter;
 
@@ -84,6 +86,46 @@ pub(crate) fn cmd_peers(json: bool) {
         p.channels.len()
     );
     agent_fmt::print_block(&out);
+}
+
+/// `attend peer resolve <target>`: the live sessions `target` names, one
+/// line each (name, short id, status, liveness, cwd), then the operator's
+/// member id. Which rule matched goes to stderr. Exits 3 when nothing
+/// matched and 2 for an empty target.
+pub(crate) fn cmd_resolve(target: &str, json: bool) {
+    if target.trim().is_empty() {
+        crate::cmd::refuse_usage("attend peer resolve: the target is empty; give a session id, an agent name or a path", "empty target", json);
+    }
+    let r = resolve::resolve(target);
+    if json {
+        crate::cmd::print_json(&r);
+    } else {
+        let name_w = r.sessions.iter().map(|s| s.name.chars().count()).max().unwrap_or(0);
+        let status_w = r.sessions.iter().map(|s| s.status.chars().count()).max().unwrap_or(0);
+        // resolve returns only live sessions, so each line says `live`.
+        for s in &r.sessions {
+            let short: String = s.session_id.chars().take(8).collect();
+            println!("{:<name_w$}  {short:<8}  {:<status_w$}  live  {}", s.name, s.status, s.cwd);
+        }
+        println!("operator: {}", r.operator);
+        eprintln!("{}", match_note(&r));
+    }
+    if r.sessions.is_empty() {
+        std::process::exit(3);
+    }
+}
+
+/// How `peer resolve` matched, or why nothing matched, in one line.
+fn match_note(r: &resolve::Resolved) -> String {
+    let root = r.root.as_deref().unwrap_or_default();
+    let under = if r.repo { format!("at or under the repository root {root}") } else { format!("at or under {root}") };
+    match (r.matched_by, &r.root) {
+        (Some(MatchedBy::Id), _) => "matched by session id".to_string(),
+        (Some(MatchedBy::Name), _) => "matched by agent name".to_string(),
+        (Some(MatchedBy::Path), _) => format!("matched by path: the sessions working {under}"),
+        (None, Some(_)) => format!("no live session works {under}"),
+        (None, None) => format!("no live session has the id or name {:?}, and it is no directory", r.target),
+    }
 }
 
 /// The "Context" cell: the fill as a whole percent, or blank when the

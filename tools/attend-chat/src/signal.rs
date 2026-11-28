@@ -337,15 +337,15 @@ pub fn actor() -> attend_membership::Actor {
     attend_membership::Actor { member_id: member.clone(), kind: "human", name: member, sender_id, from, project, cwd }
 }
 
-/// Focus-group membership identity for the human at the keyboard
-/// (ADR-170): the sanitized username alone, no terminal suffix. One
-/// entry per human regardless of terminal or cwd — the same dedupe
-/// rule the chip registry applies to external senders. This is the
-/// member id written into `_groups.yaml` by `/join` and the heartbeat
-/// key the TUI touches while running.
-pub fn human_member_id() -> String {
-    agent_identity::sanitize_id_component(&agent_identity::signal::user_name())
-}
+/// Focus-group membership identity for the human at the keyboard: one
+/// entry per human regardless of terminal or cwd, the same dedupe rule the
+/// chip registry applies to external senders. This is the member id written
+/// into `_groups.yaml` by `/join` and the heartbeat key the TUI touches
+/// while running, and the id attend sends the operator's messages to.
+///
+/// References:
+/// - ADR-170: a person is a channel member by their username alone.
+pub use agent_identity::signal::human_member_id;
 
 #[cfg(test)]
 mod tests {

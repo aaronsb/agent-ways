@@ -578,7 +578,7 @@ fn site(ident: &attend_presence::session::SessionIdentity) -> Site {
         session_id: ident.session_id.clone(),
         project: ident.origin_path.clone(),
         name: crate::util::display_name(ident),
-        operator: agent_identity::sanitize_id_component(&agent_identity::signal::user_name()),
+        operator: agent_identity::signal::human_member_id(),
         state_root: ways_core::paths::state_root(),
         home: claude_sessions::home_dir(),
         handoff: None,
