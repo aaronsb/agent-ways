@@ -1397,6 +1397,12 @@ mod tests {
             ("timezone", "Not/AZone"),
             ("timezone", "../etc/passwd"),
         ] {
+            // A well-shaped name is refused only against a zone database;
+            // a host with none (Windows) accepts it, as check_zone says.
+            let has_db = std::env::var_os("TZDIR").map(PathBuf::from).into_iter().chain(ZONEINFO_DIRS.iter().map(PathBuf::from)).any(|d| d.is_dir());
+            if bad == "Not/AZone" && !has_db {
+                continue;
+            }
             let l = layer("user", LayerScope::User, &format!("mods:\n  attend:\n    continuity:\n      {key}: {bad}\n"));
             assert!(l.findings.iter().any(|f| f.fallback), "{key}: {bad} should fail: {:?}", l.findings);
         }
