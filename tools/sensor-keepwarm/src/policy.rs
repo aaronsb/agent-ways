@@ -1996,6 +1996,11 @@ fn watch(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, now: u64) 
     let had_ping = state.pinged_at.is_some();
     let ping_before = state.last_ping.clone();
     let resumed = state.baselined;
+    // The first request after a relay stop's compaction reads the compacted
+    // context, far under the size before it, which the step would read as a
+    // cold cache. The stop's text stays.
+    let compacted_since = state.policy.relay_stop.is_some() && state.policy.compacted_at.is_some_and(|c| c > state.last_seen_at);
+    let stopped_before = state.stopped.clone();
     let out = state.step_with(reading, arm, now, false);
     // A wake's verdict came in, or the margin ran out without its turn. A
     // first step only baselines: a wake it finds answered has no verdict.
@@ -2008,7 +2013,9 @@ fn watch(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, now: u64) 
             state.policy.spent_usd += state.last_ping.as_ref().and_then(|p| p.usd).unwrap_or(0.0);
         }
         state.policy.pending = false;
-        if !warm {
+        if !warm && landed && compacted_since {
+            state.stopped = stopped_before;
+        } else if !warm {
             state.policy.stopped = Some(state.stopped.clone().unwrap_or_else(|| "the wake's turn read a cold cache".into()));
         }
     }

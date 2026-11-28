@@ -213,7 +213,9 @@ pub fn record(p: &mut Policy, mut j: Judgement, handoff: Option<&Handoff>, cfg: 
         p.handed = true;
     }
     // A doubt, and a stop whose handoff lists a one-way decision, wait on
-    // the operator. The last boundary's record replaces an earlier wait.
+    // the operator. The last boundary's record replaces an earlier
+    // boundary's wait; a relay stop's wait stands until the operator's
+    // prompt.
     //
     // References:
     // - ADR-418 item 6: waiting on the operator is pending.
@@ -222,7 +224,7 @@ pub fn record(p: &mut Policy, mut j: Judgement, handoff: Option<&Handoff>, cfg: 
     p.wait = match moved {
         Verdict::Doubt => Some(hold::begin(hold::Cause::Doubt, cfg, now)),
         Verdict::Stop if one_way() => Some(hold::begin(hold::Cause::Decisions, cfg, now)),
-        _ => None,
+        _ => p.wait.take().filter(|w| w.cause.is_relay()),
     };
     Ok(Recorded { moved, compact_refused })
 }
@@ -567,7 +569,7 @@ pub(super) fn judge(state: &mut State, reading: &Reading, cfg: &Config, site: &S
     // Waiting on the operator is pending while its hold lasts; the first
     // tick decides hold or lapse, once.
     let model = state.model.clone();
-    let waiting = hold::stay(&mut state.policy, e.handoff, state.ctx, &model, ttl.saturating_sub(cfg.margin_secs), now);
+    let waiting = hold::stay(&mut state.policy, e.handoff, state.ctx, &model, ttl, cfg, now);
     let pending = cfg.pending;
     let stay = match (waiting, pending.any(), e.handoff) {
         (Some(w), true, _) => Some(format!("{w}; {}", pending.describe())),
@@ -577,7 +579,11 @@ pub(super) fn judge(state: &mut State, reading: &Reading, cfg: &Config, site: &S
         (None, false, Sufficiency::Sufficient) => None,
     };
     let Some(stay) = stay else {
-        return Some(finish(state, cfg, "nothing is pending and the handoff is sufficient", now));
+        let why = match state.policy.wait.as_ref().and_then(hold::lapse_reason) {
+            Some(l) => format!("the hold lapses, {l}, and nothing else is pending"),
+            None => "nothing is pending and the handoff is sufficient".into(),
+        };
+        return Some(finish(state, cfg, &why, now));
     };
     // The 50k floor prices a cold re-write against no reason to stay. With
     // one, the bound decides. A relay stop does not end the wait, since the
@@ -630,11 +636,13 @@ fn pings(n: u32) -> String {
     format!("{n} {}", if n == 1 { "ping" } else { "pings" })
 }
 
-/// The tick lets the cache lapse: no ping, and the session is finished.
+/// The tick lets the cache lapse: no ping, and the session is finished. A
+/// hold the exit carried ends with it.
 fn finish(state: &mut State, cfg: &Config, why: &str, now: u64) -> Decision {
     if let Some(x) = state.policy.exit.as_mut() {
         x.finished_at = Some(now);
     }
+    hold::end_hold(&mut state.policy, why, now);
     let mut d = Decision::new(cfg, &state.policy, true, "finished", format!("finished: {why}; the cache lapses and attend marks the session finished"));
     d.action = Action::Finish;
     d
