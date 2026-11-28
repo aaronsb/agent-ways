@@ -36,8 +36,8 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
     if let KeepwarmCmd::Brief(args) = &sub {
         return super::brief::cmd_brief(&ident, args);
     }
-    if let KeepwarmCmd::Status(KeepwarmStatusArgs { json, session: Some(id) }) = &sub {
-        return status(&named(id, *json), *json);
+    if let KeepwarmCmd::Status(KeepwarmStatusArgs { json, full, session: Some(id) }) = &sub {
+        return status(&named(id, *json), *json, *full);
     }
     if !ident.session_resolved {
         eprintln!("keepwarm: no Claude session owns this process, nothing to warm");
@@ -299,22 +299,25 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             Some(id) => println!("{id}"),
             None => std::process::exit(1),
         },
-        KeepwarmCmd::Status(args) => status(&ident, args.json),
+        KeepwarmCmd::Status(args) => status(&ident, args.json, args.full),
     }
 }
 
 /// `attend keepwarm status` for the session `ident` names. With `json`, one
 /// object: the ledger's exit and boundary, for the attend mod, so a process
 /// that resumes a session learns of an exit an earlier one recorded and
-/// resets it at the operator's prompt; and the card's cache verdict, relay
-/// count and the operator's last prompt, for a supervisor.
+/// resets it at the operator's prompt. The mod awaits it at session start,
+/// so it reads the ledger alone. With `full` as well, the card's cache
+/// verdict, the relay count, the operator's last prompt, the hold and the
+/// zone follow, for a supervisor; they read the transcript and the
+/// settings.
 ///
 /// References:
 /// - ADR-418 item 9: an operator prompt disarms the exit.
 /// - ADR-418 item 14, item 4: the ledger records each boundary's calls.
 /// - ADR-419 item 2: the cache with its next tick, the relay count, and the
 ///   operator's last prompt.
-fn status(ident: &attend_presence::session::SessionIdentity, json: bool) {
+fn status(ident: &attend_presence::session::SessionIdentity, json: bool, full: bool) {
     let sid = ident.session_id.as_str();
     let dir = keepwarm_dir();
     let now = sensor_trait::epoch_secs();
@@ -322,8 +325,10 @@ fn status(ident: &attend_presence::session::SessionIdentity, json: bool) {
         let ledger = read_ledger(&dir, sid);
         let state = State::resume(ledger.clone());
         let mut doc = serde_json::json!({ "exit": armed::view(&state), "boundary": armed::boundary(&state.policy) });
-        if let (Some(doc), serde_json::Value::Object(more)) = (doc.as_object_mut(), status_fields(ident, ledger.as_ref(), &dir, now)) {
-            doc.extend(more);
+        if full {
+            if let (Some(doc), serde_json::Value::Object(more)) = (doc.as_object_mut(), status_fields(ident, ledger.as_ref(), &dir, now)) {
+                doc.extend(more);
+            }
         }
         println!("{doc}");
         return;
@@ -357,7 +362,7 @@ fn status(ident: &attend_presence::session::SessionIdentity, json: bool) {
 }
 
 /// The `cache`, `relays`, `operator_prompt_at`, `hold` and `timezone` keys
-/// of `status --json`, from what the card reads: the transcript through
+/// of `status --json --full`, from what the card reads: the transcript through
 /// `ways context`, the arm file, the ledger, and the session's project
 /// settings. A value that cannot be read is null: the cache's without a
 /// transcript reading, the count, stop, prompt and hold without a ledger,

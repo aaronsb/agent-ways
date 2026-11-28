@@ -1439,7 +1439,36 @@ fn status_session_reads_another_session_from_any_shell() {
     });
 }
 
-/// The three keys a supervisor reads from `status --json`.
+/// Plain `status --json` prints the exit and the last boundary alone, from
+/// the ledger, as the mod reads it at session start: no transcript read and
+/// no settings read. `--full` adds the cache, the relays, the operator's
+/// prompt, the hold and the zone, which read both.
+#[test]
+fn status_json_without_full_reads_the_ledger_alone() {
+    let w = Warm::new("kw-status-plain");
+    handoff_for(&w, Some(WRAP));
+    judged_move(&w, "stop", None, &[]);
+    w.reading(&[(5 * MIN, 200_000, 500)]);
+    let calls = w.f.home.join("ways-calls.log");
+    std::fs::remove_file(&calls).ok();
+    let keys = |s: &serde_json::Value| {
+        let mut k: Vec<String> = s.as_object().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    let s = status_json(&w, &[]);
+    assert_eq!(keys(&s), ["boundary", "exit"], "{s}");
+    assert_eq!((s["exit"]["state"].as_str(), s["boundary"].clone()), (Some("armed"), boundary("stop", "stop")), "{s}");
+    assert_eq!(std::fs::read_to_string(&calls).unwrap_or_default(), "", "plain --json runs no ways");
+    let full = status_json(&w, &["--full"]);
+    assert_eq!(keys(&full), ["boundary", "cache", "exit", "hold", "operator_prompt_at", "relays", "timezone"], "{full}");
+    assert_eq!((full["exit"].clone(), full["boundary"].clone()), (s["exit"].clone(), s["boundary"].clone()));
+    let ran = std::fs::read_to_string(&calls).unwrap_or_default();
+    assert!(ran.lines().any(|l| l == "context"), "--full reads the transcript: {ran}");
+    assert!(!w.run(&["keepwarm", "status", "--full"]).status.success(), "--full needs --json");
+}
+
+/// The three keys a supervisor reads from `status --json --full`.
 fn supervised(s: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "cache": s["cache"], "relays": s["relays"], "operator_prompt_at": s["operator_prompt_at"] })
 }
@@ -1474,7 +1503,7 @@ fn status_json_gives_a_warm_cache_and_the_armed_exit_s_tick() {
     handoff_for(&w, Some(WRAP));
     judged_move(&w, "stop", None, &[]);
     w.reading(&[(5 * MIN, 200_000, 500)]);
-    let s = status_json(&w, &[]);
+    let s = status_json(&w, &["--full"]);
     let last = last_request(&s, 5 * MIN);
     assert_eq!(s["exit"]["state"], "armed", "{s}");
     assert_eq!(
@@ -1488,7 +1517,7 @@ fn status_json_gives_a_warm_cache_and_the_armed_exit_s_tick() {
     );
     let d = policy(&w, "off");
     assert_eq!((d["state"].as_str(), d["next_at"].as_u64()), (Some("armed"), Some(last + 50 * MIN)), "{d}");
-    assert_eq!(status_json(&w, &[])["cache"], s["cache"], "the check's own tick");
+    assert_eq!(status_json(&w, &["--full"])["cache"], s["cache"], "the check's own tick");
 }
 
 /// Two idle hours: the card says cold, the cache lapsed an hour after the
@@ -1498,7 +1527,7 @@ fn status_json_gives_a_cold_cache_and_no_tick() {
     let w = Warm::new("kw-status-cold");
     w.reading(&[(120 * MIN, 200_000, 500)]);
     policy(&w, "off");
-    let s = status_json(&w, &[]);
+    let s = status_json(&w, &["--full"]);
     let last = last_request(&s, 120 * MIN);
     assert_eq!(s["cache"], serde_json::json!({ "state": "cold", "last_request_at": last, "lapses_at": last + 60 * MIN, "next_tick_at": null }), "{s}");
 }
@@ -1521,7 +1550,7 @@ fn status_json_gives_a_relay_stopped_on_decision() {
     assert!(w.run(&["keepwarm", "stopped", "decision", "--detail", "which database"]).status.success());
     w.reading(&[(5 * MIN, 200_000, 500)]);
     policy(&w, "off");
-    let s = status_json(&w, &[]);
+    let s = status_json(&w, &["--full"]);
     assert_eq!(s["relays"], serde_json::json!({ "count": 1, "max": 5, "relay": true, "stopped": "decision" }), "{s}");
     let last = last_request(&s, 5 * MIN);
     assert_eq!((s["cache"]["state"].as_str(), s["cache"]["next_tick_at"].as_u64()), (Some("warm"), Some(last + 50 * MIN)), "{s}");
@@ -1541,11 +1570,11 @@ fn status_json_gives_the_relays_at_n_of_max_and_the_stop_at_the_cap() {
     let _ = relay_wrap_judged(&w, "continue");
     w.settings(r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.relay":{"value":"on"},"mods.attend.continuity.max_relays":{"value":1}}"#);
     forget_settings(&w);
-    let s = status_json(&w, &[]);
+    let s = status_json(&w, &["--full"]);
     assert_eq!(s["relays"], serde_json::json!({ "count": 1, "max": 1, "relay": true, "stopped": null }), "{s}");
     let d = policy(&w, "off");
     assert_eq!((d["action"].as_str(), d["relay_stop"].as_str()), (Some("compact"), Some("1 of 1")), "{d}");
-    let s = status_json(&w, &[]);
+    let s = status_json(&w, &["--full"]);
     assert_eq!(s["relays"], serde_json::json!({ "count": 1, "max": 1, "relay": true, "stopped": "1 of 1" }), "{s}");
     assert_eq!(s["cache"]["next_tick_at"], serde_json::Value::Null, "{s}");
 }
@@ -1556,7 +1585,7 @@ fn status_json_gives_the_relays_at_n_of_max_and_the_stop_at_the_cap() {
 fn status_json_with_nothing_on_record_is_all_null() {
     let w = Warm::new("kw-status-none");
     std::fs::write(w.f.home.join("settings.json"), "not json").unwrap();
-    let s = status_json(&w, &[]);
+    let s = status_json(&w, &["--full"]);
     assert_eq!(
         s,
         serde_json::json!({
@@ -1572,7 +1601,7 @@ fn status_json_with_nothing_on_record_is_all_null() {
     assert!(!w.ledger().exists(), "status writes no ledger");
 }
 
-/// `status --json --session <id>` from a shell no Claude Code process owns
+/// `status --json --full --session <id>` from a shell no Claude Code process owns
 /// gives the same cache, relays and operator's prompt as the session's own
 /// process: each comes from a file or a `ways` read any shell can make.
 #[test]
@@ -1585,7 +1614,7 @@ fn status_json_session_gives_the_same_fields_from_any_shell() {
     judged_move(&w, "stop", None, &[]);
     w.reading(&[(5 * MIN, 200_000, 500)]);
     policy(&w, "off");
-    let own = supervised(&status_json(&w, &[]));
+    let own = supervised(&status_json(&w, &["--full"]));
     let last = own["cache"]["last_request_at"].as_u64().unwrap();
     assert_eq!(own["cache"]["next_tick_at"].as_u64(), Some(last + 50 * MIN), "{own}");
     assert_eq!((own["relays"]["relay"].as_bool(), own["operator_prompt_at"].as_u64()), (Some(true), Some(prompt)), "{own}");
@@ -1593,7 +1622,7 @@ fn status_json_session_gives_the_same_fields_from_any_shell() {
     let record = w.f.home.join(".claude").join("sessions").join("3999998.json");
     w.f.without_session(|| {
         std::fs::write(&record, w.f.record("3999998", &sid, None)).unwrap();
-        assert_eq!(supervised(&status_json(&w, &["--session", &sid])), own);
+        assert_eq!(supervised(&status_json(&w, &["--full", "--session", &sid])), own);
         std::fs::remove_file(&record).unwrap();
     });
 }
