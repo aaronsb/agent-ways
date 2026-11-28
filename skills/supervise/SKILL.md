@@ -122,7 +122,13 @@ Read the idle case with these fallbacks:
 **4. Act.**
 
 - **Nudge:** call `attend_send` with `to` set to the worker's session id and the message "Do you need any assistance?".
-- **Forward:** call `attend_send` with `to` set to the operator's member id, their login name (`id -un`). Write a summary of what landed since the last report, drawn from the log and the handoff's LANDED and TASKS, then quote the handoff's DECISIONS lines exactly as written. With `hold == "hold"`, say until when the worker stays warm, in the worker's zone where `tz` names one (`TZ=<tz> date -d @<hold_until> +%H:%M`).
+- **Forward:** call `attend_send` with `to` set to the operator's member id. No attend command prints it, so derive it the way attend does: from `USER`, or `LOGNAME` when `USER` is unset, keeping ASCII letters, digits, `_` and `-`, turning each `.` into `-` and each run of other characters into one `_` (a run right after a `_` adds none), and giving `unknown` when nothing but `_` is left. This line prints it:
+
+  ```bash
+  jq -rn --arg u "${USER-$LOGNAME}" '$u | gsub("_?[^A-Za-z0-9._-]+"; "_") | gsub("\\."; "-") | if test("^_*$") then "unknown" else . end'
+  ```
+
+  Write a summary of what landed since the last report, drawn from the log and the handoff's LANDED and TASKS, then quote the handoff's DECISIONS lines exactly as written. With `hold == "hold"`, say until when the worker stays warm, in the worker's zone where `tz` names one (`TZ=<tz> date -d @<hold_until> +%H:%M`).
 - **Report:** the same `attend_send` to the operator: how the worker ended (finished, cold, exited, or the operator returned), the relay count, and the open TASKS left.
 
 **5. Log the check** with one line: the snapshot, the case, and what you did.
