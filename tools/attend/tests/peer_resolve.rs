@@ -196,6 +196,95 @@ mod live {
         assert_eq!(v["operator"], "fixture-human", "{v}");
     }
 
+    /// A directory outside any repository is its own root: the sessions
+    /// working there or under it match, and `repo` is false.
+    #[test]
+    fn a_directory_outside_any_repo_is_its_own_root() {
+        let f = Fixture::new("resolve-plain");
+        let dir = f.home.join("plain");
+        std::fs::create_dir_all(dir.join("inner")).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap().to_string_lossy().into_owned();
+        let _in = Peer::start_at(&f, "peer-inner", &format!("{dir}/inner"));
+        let _away = Peer::start(&f, "peer-away", "elsewhere");
+        let (code, v) = resolve_json(&f, &dir);
+        assert_eq!(code, Some(0), "{v}");
+        assert_eq!((v["root"].as_str(), v["repo"].as_bool()), (Some(dir.as_str()), Some(false)), "{v}");
+        assert_eq!(ids(&v), ["peer-inner"]);
+    }
+
+    /// A file is no directory: nothing matches, and there is no root.
+    #[test]
+    fn a_file_target_exits_3_with_no_root() {
+        let f = Fixture::new("resolve-file");
+        let root = repo(&f, "work");
+        let _peer = Peer::start_at(&f, "peer-root", &root);
+        let file = Path::new(&root).join("README.md");
+        std::fs::write(&file, "hello\n").unwrap();
+        let (code, v) = resolve_json(&f, &file.to_string_lossy());
+        assert_eq!(code, Some(3), "{v}");
+        assert_eq!((v["root"].clone(), v["matched_by"].clone()), (serde_json::Value::Null, serde_json::Value::Null), "{v}");
+        assert_eq!(v["sessions"], serde_json::json!([]), "{v}");
+    }
+
+    /// A symlink to a repository resolves to the repository's canonical
+    /// root, which matches the session recorded there.
+    #[test]
+    fn a_symlinked_target_is_canonicalized() {
+        let f = Fixture::new("resolve-link");
+        let root = repo(&f, "work");
+        let _peer = Peer::start_at(&f, "peer-root", &root);
+        let link = f.home.join("link-to-work");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let (code, v) = resolve_json(&f, &link.to_string_lossy());
+        assert_eq!(code, Some(0), "{v}");
+        assert_eq!(v["root"].as_str(), Some(root.as_str()), "{v}");
+        assert_eq!(ids(&v), ["peer-root"]);
+    }
+
+    /// A linked worktree nested in the checkout, whose `.git` is a file, is
+    /// a repository of its own. A resolve of the main checkout leaves out
+    /// the session in it, and a resolve of a path in it names only the
+    /// sessions working there. A Claude Code worktree under
+    /// `.claude/worktrees/` is the exception: attend records a session
+    /// there at the checkout's root, as the peer list and `message send`
+    /// see it, so it resolves with the checkout.
+    ///
+    /// References:
+    /// - ADR-171: a session's identity is anchored at its root, with the
+    ///   managed-worktree suffix stripped.
+    #[test]
+    fn a_linked_worktree_is_its_own_repository() {
+        let f = Fixture::new("resolve-worktree");
+        let root = repo(&f, "work");
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"])
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(ok.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ok.stderr));
+        };
+        git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+        git(&["worktree", "add", "-q", "-b", "side", "trees/x"]);
+        git(&["worktree", "add", "-q", "-b", "managed", ".claude/worktrees/y"]);
+        let wt = format!("{root}/trees/x");
+        assert!(Path::new(&wt).join(".git").is_file(), "a linked worktree's .git is a file");
+        std::fs::create_dir_all(format!("{wt}/src")).unwrap();
+        let _main = Peer::start_at(&f, "peer-main", &root);
+        let _side = Peer::start_at(&f, "peer-side", &wt);
+        let _managed = Peer::start_at(&f, "peer-managed", &format!("{root}/.claude/worktrees/y"));
+        let (code, v) = resolve_json(&f, &root);
+        assert_eq!(code, Some(0), "{v}");
+        let mut got = ids(&v);
+        got.sort();
+        assert_eq!(got, ["peer-main", "peer-managed"], "the nested worktree's session is left out: {v}");
+        let (code, v) = resolve_json(&f, &format!("{wt}/src"));
+        assert_eq!(code, Some(0), "{v}");
+        assert_eq!((v["root"].as_str(), v["repo"].as_bool()), (Some(wt.as_str()), Some(true)), "{v}");
+        assert_eq!(ids(&v), ["peer-side"]);
+    }
+
     /// Two sessions in one repository, one at its root and one in a
     /// subdirectory: `.` and `~/<repo>` each name both, and a sibling
     /// directory that shares the root's name as a prefix names neither.

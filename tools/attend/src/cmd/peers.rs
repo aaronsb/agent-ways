@@ -102,10 +102,10 @@ pub(crate) fn cmd_resolve(target: &str, json: bool) {
     } else {
         let name_w = r.sessions.iter().map(|s| s.name.chars().count()).max().unwrap_or(0);
         let status_w = r.sessions.iter().map(|s| s.status.chars().count()).max().unwrap_or(0);
+        // resolve returns only live sessions, so each line says `live`.
         for s in &r.sessions {
             let short: String = s.session_id.chars().take(8).collect();
-            let live = if s.live { "live" } else { "exited" };
-            println!("{:<name_w$}  {short:<8}  {:<status_w$}  {live}  {}", s.name, s.status, s.cwd);
+            println!("{:<name_w$}  {short:<8}  {:<status_w$}  live  {}", s.name, s.status, s.cwd);
         }
         println!("operator: {}", r.operator);
         eprintln!("{}", match_note(&r));

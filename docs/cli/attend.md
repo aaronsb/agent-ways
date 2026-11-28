@@ -596,7 +596,7 @@ Show every running sensor host with the session it serves, signals, and channel 
 
 Find the live sessions a session id, an agent name or a path names, and the operator's member id
 
-The target is tried as a full session id, then as an agent name, full (`Chaucer-alpha`) or a bare nickname, the way `message send --to` reads it, then as a directory. A directory inside a git repository stands for the repository root, and every session working at that root or under it matches; outside a repository, the directory itself does. `.` and `~` work. Sessions whose Claude Code process has exited are not listed, and this session is never one of the matches. Exits 0 with a match, 3 with none, and 2 for an empty target.
+The target is tried as a full session id, then as an agent name, full (`Chaucer-alpha`) or a bare nickname, the way `message send --to` reads it, then as a directory. A directory inside a git repository stands for the repository root, and every session working at that root or under it matches, except a session in another repository nested there, such as a linked worktree or a submodule; outside a repository, the directory itself does. `.` and `~` work. Only live sessions are returned: one whose Claude Code process has exited is not listed, and this session is never one of the matches. Exits 0 with a match, 3 with none, and 2 for an empty target.
 
 **Usage:** `attend peer resolve [OPTIONS] <TARGET>`
 

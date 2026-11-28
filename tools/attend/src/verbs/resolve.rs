@@ -36,9 +36,10 @@ pub struct ResolvedSession {
     /// When it was marked finished, in seconds since the epoch; `None` when
     /// it has not finished.
     pub finished: Option<u64>,
-    /// Whether its Claude Code process runs. The peer list holds only
-    /// sessions whose process runs, so a listed session is live; a session
-    /// whose process exited is not listed and is not returned.
+    /// Whether its Claude Code process runs, which is the operator's
+    /// question. `resolve` returns only live sessions, so it is always
+    /// true: the peer list holds a session only while its process runs,
+    /// and Claude Code removes the session record when it exits.
     pub live: bool,
 }
 
@@ -68,8 +69,10 @@ pub struct Resolved {
 /// directory: `~` is the home directory, and a relative path is read from
 /// the current directory. A path inside a repository stands for the
 /// repository root, and every session whose working directory is that
-/// root or under it matches. A name that several sessions carry matches
-/// them all, for the caller to choose from.
+/// root or under it matches, except a session in another repository
+/// nested there ([`works_under`]). A name that several sessions carry
+/// matches them all, for the caller to choose from. Only live sessions
+/// are returned.
 pub fn resolve(target: &str) -> Resolved {
     let listed = peers::peers().peers;
     let sessions: Vec<LiveSession> = listed
@@ -99,7 +102,7 @@ pub fn resolve(target: &str) -> Resolved {
             let Some((root, repo)) = path_root(to) else { return out };
             let ids: Vec<String> = listed
                 .iter()
-                .filter(|a| Path::new(&attend_presence::session::canonical_dir(&a.cwd)).starts_with(&root))
+                .filter(|a| works_under(Path::new(&attend_presence::session::canonical_dir(&a.cwd)), &root, repo))
                 .filter_map(|a| a.session_id.clone())
                 .collect();
             out.matched_by = (!ids.is_empty()).then_some(MatchedBy::Path);
@@ -115,12 +118,36 @@ pub fn resolve(target: &str) -> Resolved {
 /// The directory a path target stands for, canonical, and whether it is a
 /// repository root: the root of the repository the path is in, else the
 /// directory itself. `None` when the target names no directory.
+///
+/// git names the root. When git gives none, because the path is outside
+/// any repository or because git ran past its time limit, the nearest
+/// ancestor holding a `.git` entry is the root, so a slow git does not
+/// turn a path inside a repository into a bare directory.
 fn path_root(target: &str) -> Option<(PathBuf, bool)> {
     let dir = std::fs::canonicalize(expand_home(target)).ok().filter(|p| p.is_dir())?;
-    match ways_core::handoff::repo_root(&dir) {
+    let root = ways_core::handoff::repo_root(&dir).or_else(|| dir.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf));
+    match root {
         Some(root) => Some((std::fs::canonicalize(&root).unwrap_or(root), true)),
         None => Some((dir, false)),
     }
+}
+
+/// Whether a session working at `cwd` works under `root`: `cwd` is `root`
+/// or a directory under it. Under a repository root, a session in another
+/// repository nested there does not count: a `.git` entry, a directory or
+/// a linked worktree's file, on `cwd` or an ancestor below `root` marks
+/// one. That covers linked worktrees, submodules and nested clones, and
+/// keeps a home directory that is itself a repository from matching every
+/// session under it. Both paths are canonical. A session in a Claude Code
+/// worktree under `.claude/worktrees/` reaches this already recorded at
+/// the checkout's root, as the peer list shows it, so it counts as
+/// working at the root.
+///
+/// References:
+/// - ADR-171: a session's identity is anchored at its root, with the
+///   managed-worktree suffix stripped.
+fn works_under(cwd: &Path, root: &Path, repo: bool) -> bool {
+    cwd.starts_with(root) && !(repo && cwd.ancestors().take_while(|a| *a != root).any(|a| a.join(".git").exists()))
 }
 
 /// `target` with a leading `~` or `~/` as the home directory.
@@ -155,5 +182,27 @@ mod tests {
         assert_eq!(expand_home("~/work/app"), home.join("work/app"));
         assert_eq!(expand_home("~other/app"), PathBuf::from("~other/app"));
         assert_eq!(expand_home("./app"), PathBuf::from("./app"));
+    }
+
+    #[test]
+    fn a_session_in_a_repository_nested_under_the_root_does_not_work_under_it() {
+        let base = attend_presence::session::fixture_temp_dir().join(format!("attend-resolve-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, nested, plain) = (base.join("repo"), base.join("repo/vendor/lib"), base.join("repo/src/deep"));
+        for d in [&root, &nested, &plain] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::create_dir(root.join(".git")).unwrap();
+        std::fs::write(base.join("repo/vendor/lib/.git"), "gitdir: elsewhere\n").unwrap();
+        let checks = [
+            works_under(&root, &root, true),
+            works_under(&plain, &root, true),
+            works_under(&nested, &root, true),
+            works_under(&nested.join("src"), &root, true),
+            works_under(&nested, &root, false),
+            works_under(&base.join("repo-other"), &root, true),
+        ];
+        std::fs::remove_dir_all(&base).ok();
+        assert_eq!(checks, [true, true, false, false, true, false]);
     }
 }
