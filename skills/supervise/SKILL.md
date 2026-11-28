@@ -10,7 +10,7 @@ This session watches one worker session that runs in relay mode while the operat
 
 ## Arguments
 
-- `/supervise <worker>` runs the setup below, where `<worker>` is the worker's session name or session id, then starts the loop.
+- `/supervise <worker>` runs the setup below, where `<worker>` is the worker's agent name, its session id, or a path in its repository, then starts the loop.
 - `/supervise check <worker id> <log path>` runs one check, where `<log path>` is the absolute path of the log that setup opens. It is the loop's prompt, and it also runs when the worker's `handoff:` message arrives.
 
 ## Guidance
@@ -27,13 +27,13 @@ The operator's words: "It's guidance not a hard rule. Supervisors supervise not 
 ## Setup
 
 1. **Listen.** Call `attend_listen`. Where the tool is not listed, the attend mod is not loaded, so no handoff can wake this session and no check can reach the worker. Say so, give the operator `ways manage mod check attend`, and stop.
-2. **Resolve the worker** by name or session id, and keep its session id. A name can move to another session as sessions start and exit, and an id cannot.
+2. **Resolve the worker** and keep its session id. A name can move to another session as sessions start and exit, and an id cannot. attend tries the target as a session id, then as an agent name (a full name such as `Chaucer-alpha`, or a bare nickname), then as a path, which stands for its repository root and matches every live session working at or under that root.
 
    ```bash
-   attend peer list --json | jq --arg w "<worker>" '[.peers[] | select(.session_id == $w or .name == $w or .nickname == $w) | {session_id, name, cwd, status, context_pct}]'
+   attend peer resolve "<worker>" --json
    ```
 
-   One match is the worker. With none or several, ask the operator which session they mean.
+   One session in `sessions` is the worker. With several, list each one's name, session id, status and cwd, and ask the operator which one they mean; setup runs while the operator is present, so ask now. With none, attend exits 3: say that no live session matches, and ask the operator for another name, id or path. The `operator` field is the operator's member id, which a forward goes to.
 3. **Read the settings** the arrangement needs. This session's id is the `session` field of `ways context --json`. This session's directory is `pwd -P`, read before this session runs any `cd`. The worker's repository root is `git -C <worker cwd> rev-parse --show-toplevel`.
 
    ```bash
@@ -122,10 +122,10 @@ Read the idle case with these fallbacks:
 **4. Act.**
 
 - **Nudge:** call `attend_send` with `to` set to the worker's session id and the message "Do you need any assistance?".
-- **Forward:** call `attend_send` with `to` set to the operator's member id. No attend command prints it, so derive it the way attend does: from `USER`, or `LOGNAME` when `USER` is unset, keeping ASCII letters, digits, `_` and `-`, turning each `.` into `-` and each run of other characters into one `_` (a run right after a `_` adds none), and giving `unknown` when nothing but `_` is left. This line prints it:
+- **Forward:** call `attend_send` with `to` set to the operator's member id, the `operator` field of `attend peer resolve`. It prints the field whether or not the worker is still live:
 
   ```bash
-  jq -rn --arg u "${USER-$LOGNAME}" '$u | gsub("_?[^A-Za-z0-9._-]+"; "_") | gsub("\\."; "-") | if test("^_*$") then "unknown" else . end'
+  attend peer resolve "<worker id>" --json | jq -r .operator
   ```
 
   Write a summary of what landed since the last report, drawn from the log and the handoff's LANDED and TASKS, then quote the handoff's DECISIONS lines exactly as written. With `hold == "hold"`, say until when the worker stays warm, in the worker's zone where `tz` names one (`TZ=<tz> date -d @<hold_until> +%H:%M`).
