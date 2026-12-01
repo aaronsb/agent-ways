@@ -1,0 +1,345 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! The sample, and each request rebuilt.
+//!
+//! ## Selection rule
+//!
+//! 1. Scans in the decision log stamped in `[FROM, TO)`, the days after the
+//!    v1.59.0 release whose prompt builder this crate links, with
+//!    `judge.status` `judged` on the lanes and hook events in [`QUOTA`]. The
+//!    prompt lane's PostToolUse scans (queued prompts) are left out.
+//! 2. Each scan's judged candidates are its outcomes that carry a `p_yes`,
+//!    in rank order. A scan whose `judge_call` event cannot be found (same
+//!    session, agent and lane, same candidate count, within 3 s) is left out:
+//!    that event's input tokens are the check on the rebuild.
+//! 3. Strata: lane × outcome, `pass` when any candidate's recorded p_yes is
+//!    at or over 0.3, else `blocked`. Each lane's quota is split in half.
+//! 4. Within a stratum, scans in ascending FNV-1a-64 of `scan_id`; the
+//!    first that rebuild are taken. A stratum short of its half passes the
+//!    rest to the other half of its lane. Every scan tried and not taken is
+//!    listed in `skipped.tsv` with the reason.
+//! 5. A rebuild counts as one only when its claude-code text, counted for
+//!    Haiku 4.5, has exactly the input tokens the live call reported
+//!    ([`crate::arms::Counter`]).
+
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ways_agent_core::judge::{self, Turn};
+
+use crate::rebuild::{self, Line};
+use crate::{corpus, time};
+
+pub const FROM: &str = "2026-11-28T00:00:00Z";
+pub const TO: &str = "2026-12-01T00:00:00Z";
+pub const THRESHOLD: f64 = 0.3;
+
+/// Requests per lane, with the hook event the lane's scans carry.
+pub const QUOTA: &[(&str, &str, usize)] = &[
+    ("command", "PreToolUse", 36),
+    ("file", "PreToolUse", 18),
+    ("prompt", "UserPromptSubmit", 16),
+    ("state", "UserPromptSubmit", 14),
+    ("post_tool", "PostToolUse", 12),
+    ("tool", "PreToolUse", 12),
+    ("task", "PreToolUse", 12),
+];
+
+/// One rebuilt request: what every arm sends, and what the live gate
+/// recorded for it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Request {
+    pub id: String,
+    pub lane: String,
+    pub stratum: String,
+    pub ts: String,
+    pub session: String,
+    pub agent: String,
+    pub ways: Vec<String>,
+    pub n: usize,
+    /// The lane's deadline: the profile's `timeout_ms` on the prompt and
+    /// state lanes, `tool_timeout_ms` on the others.
+    pub deadline_ms: u64,
+    pub recorded_p_yes: Vec<f64>,
+    pub recorded_judge_ms: u64,
+    pub recorded_input_tokens: u64,
+    pub recorded_output_tokens: u64,
+    pub system: String,
+    /// The key engine's user message ([`judge::render_prompt`]).
+    pub prompt: String,
+    /// The claude-code engine's ([`judge::render_json_prompt`]).
+    pub json_prompt: String,
+    pub max_tokens: usize,
+}
+
+/// A judged scan from the decision log.
+struct Scan {
+    id: String,
+    ts: String,
+    secs: i64,
+    session: String,
+    agent: String,
+    project: String,
+    lane: String,
+    ways: Vec<String>,
+    p_yes: Vec<f64>,
+    command: Option<String>,
+    judge_ms: u64,
+}
+
+impl Scan {
+    fn of(v: &Value) -> Option<Scan> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let mut judged: Vec<(u64, String, f64)> = v
+            .get("outcomes")?
+            .as_array()?
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| {
+                let p = o.get("p_yes")?.as_f64()?;
+                let rank = o.get("rank").and_then(Value::as_u64).unwrap_or(1000 + i as u64);
+                Some((rank, o.get("way")?.as_str()?.to_string(), p))
+            })
+            .collect();
+        judged.sort_by_key(|(rank, _, _)| *rank);
+        let ts = s("ts")?;
+        Some(Scan {
+            id: s("scan_id")?,
+            secs: time::secs(&ts)?,
+            ts,
+            session: s("session")?,
+            agent: s("agent").unwrap_or_else(|| "main".into()),
+            project: s("project")?,
+            lane: s("surface")?,
+            ways: judged.iter().map(|(_, w, _)| w.clone()).collect(),
+            p_yes: judged.iter().map(|(_, _, p)| *p).collect(),
+            command: v.pointer("/outcomes/0/command").and_then(Value::as_str).map(str::to_string),
+            judge_ms: v.pointer("/judge/judge_ms").and_then(Value::as_u64).unwrap_or(0),
+        })
+    }
+
+    fn stratum(&self) -> &'static str {
+        if self.p_yes.iter().any(|p| *p >= THRESHOLD) {
+            "pass"
+        } else {
+            "blocked"
+        }
+    }
+}
+
+/// A `judge_call` event: when, how many candidates, the tokens it reported.
+struct Call {
+    secs: i64,
+    n: usize,
+    input: u64,
+    output: u64,
+}
+
+fn fnv1a(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+fn jsonl(path: &Path, mut each: impl FnMut(Value)) -> Result<()> {
+    let f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    for line in std::io::BufReader::new(f).lines() {
+        if let Ok(v) = serde_json::from_str::<Value>(&line?) {
+            each(v);
+        }
+    }
+    Ok(())
+}
+
+pub fn run(out: &Path) -> Result<()> {
+    std::fs::create_dir_all(out)?;
+    let (from, to) = (time::secs(FROM).unwrap(), time::secs(TO).unwrap());
+    let in_window = |v: &Value| v.get("ts").and_then(Value::as_str).and_then(time::secs).is_some_and(|s| (from..to).contains(&s));
+
+    // The judge_call events, by session, agent and lane.
+    let mut calls: HashMap<(String, String, String), Vec<Call>> = HashMap::new();
+    jsonl(&ways_core::paths::events_log(), |v| {
+        if v.get("event").and_then(Value::as_str) != Some("judge_call") || v.get("outcome").and_then(Value::as_str) != Some("judged") || !in_window(&v) {
+            return;
+        }
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let num = |k: &str| s(k).parse::<u64>().ok();
+        let (Some(secs), Some(n), Some(input), Some(output)) = (time::secs(&s("ts")), num("candidates"), num("input_tokens"), num("output_tokens")) else {
+            return;
+        };
+        let agent = Some(s("agent_id")).filter(|a| !a.is_empty()).unwrap_or_else(|| "main".into());
+        calls.entry((s("session"), agent, s("lane"))).or_default().push(Call { secs, n: n as usize, input, output });
+    })?;
+
+    // The judged scans, by stratum.
+    let mut strata: HashMap<(String, &'static str), Vec<Scan>> = HashMap::new();
+    jsonl(&ways_core::paths::decisions_log(), |v| {
+        if v.get("kind").and_then(Value::as_str) != Some("scan") || v.pointer("/judge/status").and_then(Value::as_str) != Some("judged") || !in_window(&v) {
+            return;
+        }
+        let (Some(lane), Some(event)) = (v.get("surface").and_then(Value::as_str), v.get("hook_event").and_then(Value::as_str)) else { return };
+        if !QUOTA.iter().any(|(l, e, _)| *l == lane && *e == event) {
+            return;
+        }
+        if let Some(scan) = Scan::of(&v).filter(|s| !s.ways.is_empty()) {
+            strata.entry((scan.lane.clone(), scan.stratum())).or_default().push(scan);
+        }
+    })?;
+    for list in strata.values_mut() {
+        list.sort_by_key(|s| fnv1a(&s.id));
+    }
+
+    let profiles = ways_agent_core::continuance::layer_profiles(&ways_agent_core::profile::user_layer_path()).map_err(anyhow::Error::msg)?;
+    let profile = profiles.get("claude-code").context("no claude-code profile")?;
+
+    let mut requests = Vec::new();
+    let mut skipped = String::from("scan_id\tlane\tstratum\treason\n");
+    let mut transcripts: HashMap<std::path::PathBuf, Vec<Line>> = HashMap::new();
+    let counter = crate::arms::Counter::new()?;
+    for (lane, _, quota) in QUOTA {
+        let mut want = quota / 2;
+        for stratum in ["pass", "blocked"] {
+            let mut taken = 0;
+            let pool = strata.remove(&(lane.to_string(), stratum)).unwrap_or_default();
+            for scan in pool {
+                if taken == want {
+                    break;
+                }
+                let checked = build(&scan, &calls, profile, &mut transcripts).and_then(|r| match counter.count(&r) {
+                    Some(c) if c == r.recorded_input_tokens => Ok(r),
+                    Some(c) => Err(format!("token mismatch: rebuilt {c}, recorded {}", r.recorded_input_tokens)),
+                    None => Err("count_tokens failed".into()),
+                });
+                match checked {
+                    Ok(r) => {
+                        requests.push(r);
+                        taken += 1;
+                    }
+                    Err(why) => skipped.push_str(&format!("{}\t{lane}\t{stratum}\t{why}\n", scan.id)),
+                }
+            }
+            // A short first half passes its remainder to the second.
+            want = quota - taken;
+        }
+        transcripts.clear();
+    }
+
+    let mut f = std::fs::File::create(out.join("requests.jsonl"))?;
+    let mut sel = String::from("scan_id\tlane\tstratum\tn\tts\tfnv1a\n");
+    for r in &requests {
+        writeln!(f, "{}", serde_json::to_string(r)?)?;
+        sel.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{:016x}\n", r.id, r.lane, r.stratum, r.n, r.ts, fnv1a(&r.id)));
+    }
+    std::fs::write(out.join("selection.tsv"), sel)?;
+    std::fs::write(out.join("skipped.tsv"), skipped)?;
+    eprintln!("{} requests in {}", requests.len(), out.display());
+    Ok(())
+}
+
+/// The request `scan` sent, rebuilt, or why it cannot be.
+fn build(
+    scan: &Scan,
+    calls: &HashMap<(String, String, String), Vec<Call>>,
+    profile: &ways_agent_core::profile::Profile,
+    transcripts: &mut HashMap<std::path::PathBuf, Vec<Line>>,
+) -> Result<Request, String> {
+    let n = scan.ways.len();
+    let call = calls
+        .get(&(scan.session.clone(), scan.agent.clone(), scan.lane.clone()))
+        .and_then(|list| list.iter().filter(|c| c.n == n && (c.secs - scan.secs).abs() <= 3).min_by_key(|c| (c.secs - scan.secs).abs()))
+        .ok_or("no judge_call event")?;
+    let path = rebuild::transcript_path(&scan.session, &scan.agent).ok_or("no transcript")?;
+    if !transcripts.contains_key(&path) {
+        let lines = rebuild::load(&path).map_err(|e| format!("transcript: {e}"))?;
+        transcripts.insert(path.clone(), lines);
+    }
+    let lines = &transcripts[&path];
+    let turns = turns(scan, lines)?;
+    let candidates = corpus::candidates(&scan.project, &scan.ways)?;
+    // A tool lane's request and call are both its input; the prompt lane
+    // reads the profile's window (gate::judge_batch, ADR-712 §4).
+    let min_turns = (scan.lane != "prompt").then_some(turns.len());
+    let rendered = judge::render_turns(&turns, judge::window(profile.turns, min_turns), profile.max_turn_chars);
+    let prompt = judge::render_prompt(&rendered, &candidates);
+    let tool_lane = !matches!(scan.lane.as_str(), "prompt" | "state");
+    Ok(Request {
+        id: scan.id.clone(),
+        lane: scan.lane.clone(),
+        stratum: scan.stratum().to_string(),
+        ts: scan.ts.clone(),
+        session: scan.session.clone(),
+        agent: scan.agent.clone(),
+        ways: scan.ways.clone(),
+        n,
+        deadline_ms: if tool_lane { profile.tool_timeout_ms } else { profile.timeout_ms },
+        recorded_p_yes: scan.p_yes.clone(),
+        recorded_judge_ms: scan.judge_ms,
+        recorded_input_tokens: call.input,
+        recorded_output_tokens: call.output,
+        system: judge::SYSTEM.to_string(),
+        json_prompt: judge::render_json_prompt(&prompt),
+        prompt,
+        max_tokens: judge::max_tokens(n),
+    })
+}
+
+/// The tools each lane's settings.json matcher sends it.
+const FILE_TOOLS: &[&str] = &["Edit", "Write"];
+const TOOL_TOOLS: &[&str] = &["EnterPlanMode", "ExitPlanMode", "Workflow", "WebFetch"];
+const POST_TOOLS: &[&str] = &["Edit", "Write", "Bash", "Agent", "Task"];
+const TASK_TOOLS: &[&str] = &["Agent", "Task"];
+
+/// The turns `scan`'s lane sent, from the transcript cut at its second.
+fn turns(scan: &Scan, lines: &[Line]) -> Result<Vec<Turn>, String> {
+    use rebuild::{assistant, user};
+    let end = rebuild::cut(lines, scan.secs);
+    // `tool_turns`: the request, if any, then the call.
+    let with_call = |call: String| {
+        let mut t: Vec<Turn> = rebuild::request(lines, end).map(user).into_iter().collect();
+        t.push(assistant(call));
+        t
+    };
+    let input_str = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    match scan.lane.as_str() {
+        "command" => {
+            let recorded = scan.command.as_deref().ok_or("no recorded command")?;
+            let head = recorded.split('…').next().unwrap_or(recorded);
+            let (_, input) = rebuild::tool_use(lines, end, |name, input| {
+                name == "Bash" && input.get("command").and_then(Value::as_str).is_some_and(|c| c.starts_with(head))
+            })
+            .ok_or("no matching Bash call")?;
+            let command = input_str(&input, "command").unwrap_or_default();
+            let description = input_str(&input, "description").map(|d| d.to_lowercase());
+            Ok(with_call(rebuild::bash_call(&command, description.as_deref())))
+        }
+        "file" => {
+            let (_, input) = rebuild::tool_use(lines, end, |name, input| FILE_TOOLS.contains(&name) && input.get("file_path").is_some()).ok_or("no Edit or Write call")?;
+            Ok(with_call(format!("About to edit: {}", input_str(&input, "file_path").unwrap_or_default())))
+        }
+        "tool" => {
+            let patterns: Vec<regex::Regex> =
+                scan.ways.iter().filter_map(|w| corpus::field(&scan.project, w, "tool_name")).filter_map(|p| regex::Regex::new(&format!("^(?:{p})$")).ok()).collect();
+            let (name, _) = rebuild::tool_use(lines, end, |name, _| TOOL_TOOLS.contains(&name) && (patterns.is_empty() || patterns.iter().any(|r| r.is_match(name))))
+                .ok_or("no tool-lane call")?;
+            Ok(with_call(format!("About to use the {name} tool.")))
+        }
+        "post_tool" => {
+            let name = rebuild::last_result(lines, end, |name| POST_TOOLS.contains(&name)).ok_or("no post-tool call")?;
+            Ok(with_call(format!("Used the {name} tool.")))
+        }
+        "task" => {
+            let (_, input) = rebuild::tool_use(lines, end, |name, input| TASK_TOOLS.contains(&name) && input.get("prompt").is_some()).ok_or("no Agent call")?;
+            Ok(vec![user(input_str(&input, "prompt").unwrap_or_default().to_lowercase())])
+        }
+        "state" => match rebuild::prompt_at(lines, scan.secs, false).filter(|p| !rebuild::is_system_envelope(p)) {
+            Some(p) => Ok(vec![user(p)]),
+            None => Ok(rebuild::request(lines, end).map(user).into_iter().collect()),
+        },
+        "prompt" => Ok(vec![user(rebuild::prompt_at(lines, scan.secs, true).ok_or("no prompt near the scan")?.to_lowercase())]),
+        other => Err(format!("lane {other} not rebuilt")),
+    }
+}

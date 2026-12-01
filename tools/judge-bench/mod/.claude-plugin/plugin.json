@@ -1,0 +1,5 @@
+{
+  "name": "judge-bench",
+  "version": "0.1.0",
+  "description": "Measurement mod for #1420: sends the judge-bench job's rebuilt judge requests through $.model.complete, one arm after another, and writes one JSONL line per call."
+}

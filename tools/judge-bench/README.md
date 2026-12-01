@@ -1,0 +1,23 @@
+# judge-bench
+
+judge-bench measures the relevance judge's latency, parse rate, tokens and cost on requests the live gate actually sent (#1420). The gate keeps no copy of the text it sent, so `select` rebuilds each sampled request from its decision record and the agent's transcript, with the gate's own prompt builder (`ways_agent_core::judge`), and keeps a rebuild only when its token count equals the live call's. `run` sends every request through every arm, and `report` summarizes the results. The arms and the selection rule are documented at the top of `src/arms.rs` and `src/select.rs`.
+
+The claude-code arms run in the mod under `mod/`, which `run` starts with `claude -p --plugin-dir mod "/judge-bench <job>"`. The key arms read the Anthropic key from the agent-ways key store and never print it.
+
+The run directory holds transcript text. Keep it under `~/.cache/judge-bench/` and out of the repository.
+
+## Commands
+
+```bash
+export CARGO_TARGET_DIR=$HOME/.cache/judge-bench-target
+cargo build --manifest-path tools/Cargo.toml -p judge-bench
+B=$CARGO_TARGET_DIR/debug/judge-bench
+RUN=$HOME/.cache/judge-bench/<run-id>
+
+$B ping                      # one call per key-engine model
+$B select --out $RUN         # requests.jsonl, selection.tsv, skipped.tsv
+$B run --dir $RUN --mod tools/judge-bench/mod --chunk 20 --gap-ms 300
+$B report --dir $RUN         # prints the tables and writes report.md
+```
+
+`run` skips a chunk whose results already exist, so a stopped run resumes where it stopped. `--arms A,C` runs only those arms.

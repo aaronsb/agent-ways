@@ -1,0 +1,80 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! judge-bench: replays recorded relevance-judge requests through several
+//! arms (engine × model × request shape) and reports latency, parse rate,
+//! tokens and cost per arm (#1420, latency phase).
+//!
+//! The live gate keeps no copy of the text it sent. `select` rebuilds each
+//! sampled request from its decision record and the session transcript,
+//! with the gate's own builder (`ways_agent_core::judge`). `run` sends every
+//! request through every arm: the key-engine arms from here, the
+//! claude-code arms through the bench mod under `claude -p`. `report`
+//! reads the per-arm results back.
+//!
+//! Raw results hold transcript text and stay under `~/.cache/judge-bench`.
+
+mod arms;
+mod corpus;
+mod rebuild;
+mod report;
+mod select;
+mod time;
+
+use std::path::PathBuf;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "judge-bench", about = "Measure relevance-judge arms on recorded requests (#1420)")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// One cheap call per key-engine model, to check the key and the model ids
+    Ping,
+    /// Sample recorded judge requests and rebuild their text into DIR/requests.jsonl
+    Select {
+        /// The run directory
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Send every request in DIR through every arm
+    Run {
+        /// The run directory, holding requests.jsonl
+        #[arg(long)]
+        dir: PathBuf,
+        /// The bench mod's folder
+        #[arg(long)]
+        r#mod: PathBuf,
+        /// Requests per chunk; the engines alternate by chunk
+        #[arg(long, default_value_t = 20)]
+        chunk: usize,
+        /// Pause between calls, in milliseconds
+        #[arg(long, default_value_t = 300)]
+        gap_ms: u64,
+        /// Only these arms (comma-separated); default all
+        #[arg(long)]
+        arms: Option<String>,
+    },
+    /// Summarize DIR's per-arm results
+    Report {
+        /// The run directory
+        #[arg(long)]
+        dir: PathBuf,
+    },
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().command {
+        Command::Ping => arms::ping(),
+        Command::Select { out } => select::run(&out),
+        Command::Run { dir, r#mod, chunk, gap_ms, arms } => arms::run(&dir, &r#mod, chunk, gap_ms, arms.as_deref()),
+        Command::Report { dir } => report::run(&dir),
+    }
+}
