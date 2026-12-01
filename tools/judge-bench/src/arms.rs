@@ -15,6 +15,7 @@
 //! | E | key | claude-sonnet-5-5 | as D |
 //! | D2 | key | claude-haiku-5-5 | as D, with [`STRUCTURED_SYSTEM`] and the key engine's text |
 //! | E2 | key | claude-sonnet-5-5 | as D2 |
+//! | D-free | key | claude-haiku-5-5 | effort low, no tools, no format: the JSON asked for in the prompt (`json_prompt`), as B-low sends it |
 //!
 //! The claude-code arms run in the bench mod (`tools/judge-bench/mod`)
 //! under `claude -p`, the key arms here. Requests go in chunks; per chunk
@@ -47,7 +48,7 @@ const ANTHROPIC: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 pub const CC_ARMS: &[&str] = &["A", "B-low", "B-med"];
-pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2"];
+pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2", "D-free"];
 
 /// `judge::SYSTEM` for an engine whose reply format the schema enforces:
 /// the sentence that names the tool becomes one about the answer's entries.
@@ -121,6 +122,13 @@ pub fn key_body(arm: &str, r: &Request) -> Value {
         "E" => structured("claude-sonnet-5-5", &r.system, &r.json_prompt),
         "D2" => structured("claude-haiku-5-5", STRUCTURED_SYSTEM, &r.prompt),
         "E2" => structured("claude-sonnet-5-5", STRUCTURED_SYSTEM, &r.prompt),
+        "D-free" => json!({
+            "model": "claude-haiku-5-5",
+            "max_tokens": THINKING_MAX_TOKENS,
+            "system": r.system,
+            "messages": [{"role": "user", "content": r.json_prompt}],
+            "output_config": {"effort": "low"},
+        }),
         other => unreachable!("no key arm {other}"),
     }
 }
@@ -377,6 +385,9 @@ mod tests {
             assert_eq!(b["messages"][0]["content"], "tool prompt");
             assert_eq!(b["output_config"]["format"]["schema"], fixed_schema());
         }
+        let free = key_body("D-free", &request(2));
+        assert!(free.get("tools").is_none() && free["output_config"].get("format").is_none());
+        assert_eq!(free["messages"][0]["content"], "json prompt");
         assert!(!STRUCTURED_SYSTEM.contains(judge::TOOL_NAME) && !STRUCTURED_SYSTEM.contains("tool"));
         // Only the sentence naming the tool differs from the judge's system.
         let tool_sentence = "Call the record_judgements tool exactly once, with one entry per piece of guidance.";
