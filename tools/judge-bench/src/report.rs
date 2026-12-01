@@ -22,21 +22,21 @@ use ways_agent_core::judge;
 
 use crate::select::{Request, THRESHOLD};
 
-const ORDER: &[&str] = &["A", "A-key", "B-low", "B-med", "C", "D", "E"];
+pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-med", "C", "D", "E", "D2", "E2"];
 
 /// Dollars per million input and output tokens.
 fn price(arm: &str) -> (f64, f64) {
     match arm {
         "A" | "A-key" => (1.0, 5.0),
-        "E" => (2.0, 10.0),
+        "E" | "E2" => (2.0, 10.0),
         _ => (0.10, 0.50),
     }
 }
 
 /// One call's result, parsed.
-struct Call {
-    arm: String,
-    id: String,
+pub struct Call {
+    pub arm: String,
+    pub id: String,
     lane: String,
     chunk: u64,
     seq: u64,
@@ -45,7 +45,7 @@ struct Call {
     output: u64,
     stop: Option<String>,
     error: Option<String>,
-    parsed: Result<Vec<f64>, String>,
+    pub parsed: Result<Vec<f64>, String>,
 }
 
 fn num(v: &Value, k: &str) -> u64 {
@@ -66,7 +66,7 @@ fn parse(v: &Value, n: usize) -> Result<Vec<f64>, String> {
     }
 }
 
-fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>> {
+pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>> {
     let mut calls = Vec::new();
     let mut files: Vec<_> = std::fs::read_dir(dir)?.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains(".chunk")).collect();
     files.sort();
@@ -92,6 +92,27 @@ fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>> {
         }
     }
     Ok(calls)
+}
+
+/// The requests in `dir`, by scan id.
+pub fn requests(dir: &Path) -> Result<HashMap<String, Request>> {
+    Ok(std::fs::read_to_string(dir.join("requests.jsonl"))?
+        .lines()
+        .map(|l| serde_json::from_str::<Request>(l).map(|r| (r.id.clone(), r)))
+        .collect::<Result<_, _>>()?)
+}
+
+/// Adds each candidate's pair of verdicts at [`THRESHOLD`] to `cells`:
+/// both pass, `x` only, `y` only, both block.
+fn tally(cells: &mut [usize; 4], x: &[f64], y: &[f64]) {
+    for (a, b) in x.iter().zip(y) {
+        cells[match (*a >= THRESHOLD, *b >= THRESHOLD) {
+            (true, true) => 0,
+            (true, false) => 1,
+            (false, true) => 2,
+            (false, false) => 3,
+        }] += 1;
+    }
 }
 
 fn pct(sorted: &[u64], p: f64) -> u64 {
@@ -120,10 +141,7 @@ fn latency_row(calls: &[&Call], requests: &HashMap<String, Request>) -> String {
 }
 
 pub fn run(dir: &Path) -> Result<()> {
-    let requests: HashMap<String, Request> = std::fs::read_to_string(dir.join("requests.jsonl"))?
-        .lines()
-        .map(|l| serde_json::from_str::<Request>(l).map(|r| (r.id.clone(), r)))
-        .collect::<Result<_, _>>()?;
+    let requests = requests(dir)?;
     let calls = load(dir, &requests)?;
     let by_arm = |arm: &str| calls.iter().filter(|c| c.arm == arm).collect::<Vec<_>>();
     let first = |arm: &str| by_arm(arm).into_iter().min_by_key(|c| (c.chunk, c.seq));
@@ -147,14 +165,7 @@ pub fn run(dir: &Path) -> Result<()> {
         let mut cells = [0usize; 4];
         for c in &all {
             let (Ok(p), Some(Ok(pa))) = (&c.parsed, a_of.get(c.id.as_str()).map(|a| &a.parsed)) else { continue };
-            for (x, y) in pa.iter().zip(p) {
-                cells[match (*x >= THRESHOLD, *y >= THRESHOLD) {
-                    (true, true) => 0,
-                    (true, false) => 1,
-                    (false, true) => 2,
-                    (false, false) => 3,
-                }] += 1;
-            }
+            tally(&mut cells, pa, p);
         }
         writeln!(
             out,
@@ -243,6 +254,23 @@ pub fn run(dir: &Path) -> Result<()> {
     });
     writeln!(out, "\nStop reasons (key arms report one): {}", stops.iter().map(|((a, s), k)| format!("{a} {s} {k}")).collect::<Vec<_>>().join(", "))?;
 
+    writeln!(out, "\n## Pairwise agreement at {THRESHOLD}\n")?;
+    writeln!(out, "| X | Y | both pass | X only | Y only | both block | agree |")?;
+    writeln!(out, "|---|---|---|---|---|---|---|")?;
+    let parsed: HashMap<(&str, &str), &Vec<f64>> = calls.iter().filter_map(|c| Some(((c.arm.as_str(), c.id.as_str()), c.parsed.as_ref().ok()?))).collect();
+    for (x, y) in [("A", "D2"), ("A", "E2"), ("D", "D2"), ("E", "E2"), ("D2", "E2"), ("C", "D2")] {
+        let mut cells = [0usize; 4];
+        for id in requests.keys() {
+            if let (Some(a), Some(b)) = (parsed.get(&(x, id.as_str())), parsed.get(&(y, id.as_str()))) {
+                tally(&mut cells, a, b);
+            }
+        }
+        let total: usize = cells.iter().sum();
+        if total > 0 {
+            writeln!(out, "| {x} | {y} | {} | {} | {} | {} | {} |", cells[0], cells[1], cells[2], cells[3], share(cells[0] + cells[3], total))?;
+        }
+    }
+
     writeln!(out, "\n## Rebuild check: arm A's input tokens against the recorded call's\n")?;
     let mut lanes: BTreeMap<&str, (usize, usize, Vec<i64>)> = BTreeMap::new();
     for (id, a) in &a_of {
@@ -267,14 +295,7 @@ pub fn run(dir: &Path) -> Result<()> {
     let mut cells = [0usize; 4];
     for (id, a) in &a_of {
         let Ok(p) = &a.parsed else { continue };
-        for (x, y) in requests[*id].recorded_p_yes.iter().zip(p) {
-            cells[match (*x >= THRESHOLD, *y >= THRESHOLD) {
-                (true, true) => 0,
-                (true, false) => 1,
-                (false, true) => 2,
-                (false, false) => 3,
-            }] += 1;
-        }
+        tally(&mut cells, &requests[*id].recorded_p_yes, p);
     }
     writeln!(out, "both pass {} / recorded only {} / A only {} / both block {}", cells[0], cells[1], cells[2], cells[3])?;
     let recorded: Vec<u64> = {

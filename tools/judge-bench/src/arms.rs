@@ -13,6 +13,8 @@
 //! | C | key | claude-haiku-5-5 | forced strict tool, [`fixed_schema`] |
 //! | D | key | claude-haiku-5-5 | `output_config.format` [`fixed_schema`], effort low, no tools |
 //! | E | key | claude-sonnet-5-5 | as D |
+//! | D2 | key | claude-haiku-5-5 | as D, with [`STRUCTURED_SYSTEM`] and the key engine's text |
+//! | E2 | key | claude-sonnet-5-5 | as D2 |
 //!
 //! The claude-code arms run in the bench mod (`tools/judge-bench/mod`)
 //! under `claude -p`, the key arms here. Requests go in chunks; per chunk
@@ -23,8 +25,11 @@
 //!
 //! Where thinking can run (B, D, E) the reply cap is [`THINKING_MAX_TOKENS`],
 //! since thinking counts toward it; elsewhere it is `judge::max_tokens(n)`.
-//! D and E send the claude-code engine's text (`json_prompt`), since they
-//! take no tool; A-key and C send the key engine's (`prompt`).
+//! D and E send the claude-code engine's text (`json_prompt`) under the
+//! judge's own system text, both of which speak of the `record_judgements`
+//! tool. D2 and E2 send the key engine's text (`prompt`, which names no
+//! tool) under [`STRUCTURED_SYSTEM`]: the request a structured-output
+//! engine would send. A-key and C send `prompt` under the judge's system.
 
 use std::io::Write;
 use std::path::Path;
@@ -42,7 +47,15 @@ const ANTHROPIC: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 pub const CC_ARMS: &[&str] = &["A", "B-low", "B-med"];
-pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E"];
+pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2"];
+
+/// `judge::SYSTEM` for an engine whose reply format the schema enforces:
+/// the sentence that names the tool becomes one about the answer's entries.
+/// Everything else is the judge's wording.
+pub const STRUCTURED_SYSTEM: &str = "You are a relevance gate for a coding assistant's guidance system. You are given \
+several pieces of guidance and the most recent turns of a conversation. Judge each piece of guidance on its own. \
+Give exactly one judgement per piece of guidance, under its id. `relevant` is your yes/no \
+answer; `confidence` is your probability, from 0 to 1, that this answer is correct.";
 
 /// The judge's tool input schema with the ids as plain strings, so one
 /// schema serves every candidate count and its grammar compiles once.
@@ -89,12 +102,12 @@ fn forced_tool(model: &str, schema: Value, r: &Request) -> Value {
     body
 }
 
-fn structured(model: &str, r: &Request) -> Value {
+fn structured(model: &str, system: &str, prompt: &str) -> Value {
     json!({
         "model": model,
         "max_tokens": THINKING_MAX_TOKENS,
-        "system": r.system,
-        "messages": [{"role": "user", "content": r.json_prompt}],
+        "system": system,
+        "messages": [{"role": "user", "content": prompt}],
         "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": fixed_schema()}},
     })
 }
@@ -104,8 +117,10 @@ pub fn key_body(arm: &str, r: &Request) -> Value {
     match arm {
         "A-key" => forced_tool("claude-haiku-4-5", judge::tool_schema(r.n), r),
         "C" => forced_tool("claude-haiku-5-5", fixed_schema(), r),
-        "D" => structured("claude-haiku-5-5", r),
-        "E" => structured("claude-sonnet-5-5", r),
+        "D" => structured("claude-haiku-5-5", &r.system, &r.json_prompt),
+        "E" => structured("claude-sonnet-5-5", &r.system, &r.json_prompt),
+        "D2" => structured("claude-haiku-5-5", STRUCTURED_SYSTEM, &r.prompt),
+        "E2" => structured("claude-sonnet-5-5", STRUCTURED_SYSTEM, &r.prompt),
         other => unreachable!("no key arm {other}"),
     }
 }
@@ -240,7 +255,7 @@ pub fn run(dir: &Path, mod_dir: &Path, chunk: usize, gap_ms: u64, only: Option<&
     let mut seq = std::collections::HashMap::<&str, usize>::new();
     for (k, part) in requests.chunks(chunk.max(1)).enumerate() {
         if !cc.is_empty() {
-            let out = dir.join(format!("cc.chunk{k:02}.jsonl"));
+            let out = dir.join(format!("cc-{}.chunk{k:02}.jsonl", cc.join("-")));
             if out.exists() {
                 eprintln!("chunk {k}: claude-code arms already run");
             } else {
@@ -250,7 +265,7 @@ pub fn run(dir: &Path, mod_dir: &Path, chunk: usize, gap_ms: u64, only: Option<&
         if keyed.is_empty() {
             continue;
         }
-        let out = dir.join(format!("key.chunk{k:02}.jsonl"));
+        let out = dir.join(format!("key-{}.chunk{k:02}.jsonl", keyed.join("-")));
         if out.exists() {
             eprintln!("chunk {k}: key arms already run");
             continue;
@@ -356,5 +371,17 @@ mod tests {
             assert_eq!(b["output_config"]["format"]["schema"], fixed_schema());
             assert_eq!(b["messages"][0]["content"], "json prompt");
         }
+        for arm in ["D2", "E2"] {
+            let b = key_body(arm, &request(2));
+            assert_eq!(b["system"], STRUCTURED_SYSTEM);
+            assert_eq!(b["messages"][0]["content"], "tool prompt");
+            assert_eq!(b["output_config"]["format"]["schema"], fixed_schema());
+        }
+        assert!(!STRUCTURED_SYSTEM.contains(judge::TOOL_NAME) && !STRUCTURED_SYSTEM.contains("tool"));
+        // Only the sentence naming the tool differs from the judge's system.
+        let tool_sentence = "Call the record_judgements tool exactly once, with one entry per piece of guidance.";
+        let judge_rest = judge::SYSTEM.replace(tool_sentence, "");
+        let ours_rest = STRUCTURED_SYSTEM.replace("Give exactly one judgement per piece of guidance, under its id.", "");
+        assert_eq!(judge_rest, ours_rest);
     }
 }

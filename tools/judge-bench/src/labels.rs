@@ -1,0 +1,190 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! The operator's labelling set and its scorer (#1420, correctness phase).
+//!
+//! The unit is one candidate of one request. Each is put in a stratum by
+//! the verdicts of the [`PANEL`] arms at [`THRESHOLD`]: `disagree` when
+//! they differ, else `agree-pass` or `agree-block`. Every `disagree` pair
+//! is labelled, and [`AGREE_SAMPLE`] agreeing pairs, half from each agree
+//! stratum, taken in ascending FNV-1a-64 of `<scan_id>#<candidate>` (a
+//! short stratum gives its remainder to the other). Items are numbered in
+//! the order of FNV-1a-64 of `order:<scan_id>#<candidate>`, which hides
+//! the strata. The scorer weights each labelled item by its stratum's size
+//! over the number labelled in it, so its rates estimate the whole set.
+//!
+//! Files, in the run directory: `labels.md` (the items, as the judge saw
+//! them), `labels.answers.txt` (one `<item> ` line each, to fill with `y`,
+//! `n` or `?`), `labels.key.jsonl` and `labels.strata.json`.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::report::{self, ORDER};
+use crate::select::{fnv1a, Request, THRESHOLD};
+
+pub const PANEL: &[&str] = &["A", "C", "D2", "E2"];
+pub const AGREE_SAMPLE: usize = 40;
+
+#[derive(Serialize, Deserialize)]
+struct Key {
+    item: usize,
+    scan_id: String,
+    /// The candidate's place in the request, 1-based: the judge's `g<n>`.
+    candidate: usize,
+    way: String,
+    lane: String,
+    stratum: String,
+}
+
+/// P(yes) per candidate, by arm and scan id, for the replies that parsed.
+fn verdicts(dir: &Path, requests: &HashMap<String, Request>) -> Result<HashMap<(String, String), Vec<f64>>> {
+    Ok(report::load(dir, requests)?.into_iter().filter_map(|c| Some(((c.arm, c.id), c.parsed.ok()?))).collect())
+}
+
+/// The text between `open` and `close` in `text`.
+fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let start = text.find(open)? + open.len();
+    Some(&text[start..start + text[start..].find(close)?])
+}
+
+pub fn build(dir: &Path) -> Result<()> {
+    let requests = report::requests(dir)?;
+    let verdicts = verdicts(dir, &requests)?;
+    let mut ids: Vec<&String> = requests.keys().collect();
+    ids.sort();
+    let mut strata: BTreeMap<&str, Vec<(String, usize)>> = BTreeMap::new();
+    for id in ids {
+        for i in 0..requests[id].n {
+            let votes = PANEL
+                .iter()
+                .map(|arm| verdicts.get(&(arm.to_string(), id.clone())).map(|p| p[i] >= THRESHOLD).with_context(|| format!("arm {arm} has no parsed reply for {id}")))
+                .collect::<Result<Vec<bool>>>()?;
+            let stratum = match (votes.iter().all(|v| *v), votes.iter().any(|v| *v)) {
+                (true, _) => "agree-pass",
+                (false, false) => "agree-block",
+                _ => "disagree",
+            };
+            strata.entry(stratum).or_default().push((id.clone(), i));
+        }
+    }
+    let sizes: BTreeMap<&str, usize> = strata.iter().map(|(s, v)| (*s, v.len())).collect();
+    let pair_key = |(id, i): &(String, usize)| fnv1a(&format!("{id}#{}", i + 1));
+    let mut chosen: Vec<((String, usize), &str)> = strata.get("disagree").into_iter().flatten().map(|p| (p.clone(), "disagree")).collect();
+    let mut want = AGREE_SAMPLE / 2;
+    for s in ["agree-pass", "agree-block"] {
+        let mut pool = strata.get(s).cloned().unwrap_or_default();
+        pool.sort_by_key(pair_key);
+        let take = pool.len().min(want);
+        chosen.extend(pool.into_iter().take(take).map(|p| (p, s)));
+        want = AGREE_SAMPLE - take;
+    }
+    chosen.sort_by_key(|((id, i), _)| fnv1a(&format!("order:{id}#{}", i + 1)));
+
+    let mut md = String::from("# Relevance labels (#1420)\n\n");
+    // The judge's instruction is the prompt's first paragraph.
+    let instruction = requests.values().next().and_then(|r| r.prompt.split("\n\n").next()).unwrap_or_default();
+    writeln!(md, "For each item, decide the judge's question: {instruction}")?;
+    writeln!(md, "Answer in `labels.answers.txt`, one line per item: `<item> y`, `<item> n`, or `<item> ?` when you cannot tell.\n")?;
+    let mut key = String::new();
+    let mut answers = String::new();
+    for (n, ((id, i), stratum)) in chosen.iter().enumerate() {
+        let item = n + 1;
+        let r = &requests[id];
+        let guidance = between(&r.prompt, &format!("<guidance id=\"g{}\">\n", i + 1), "\n</guidance>").context("guidance block")?;
+        let conversation = between(&r.prompt, "<conversation>\n", "\n</conversation>").context("conversation block")?;
+        writeln!(md, "## {item}\n\nlane `{}` · way `{}`\n\nGuidance:\n~~~~text\n{guidance}\n~~~~\nConversation:\n~~~~text\n{conversation}\n~~~~\n", r.lane, r.ways[*i])?;
+        let k = Key { item, scan_id: id.clone(), candidate: i + 1, way: r.ways[*i].clone(), lane: r.lane.clone(), stratum: stratum.to_string() };
+        writeln!(key, "{}", serde_json::to_string(&k)?)?;
+        writeln!(answers, "{item} ")?;
+    }
+    std::fs::write(dir.join("labels.md"), md)?;
+    std::fs::write(dir.join("labels.key.jsonl"), key)?;
+    std::fs::write(dir.join("labels.strata.json"), serde_json::to_string_pretty(&sizes)?)?;
+    let answers_path = dir.join("labels.answers.txt");
+    if answers_path.exists() {
+        eprintln!("{} exists; left as it is", answers_path.display());
+    } else {
+        std::fs::write(answers_path, answers)?;
+    }
+    let mut by: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, s) in &chosen {
+        *by.entry(s).or_default() += 1;
+    }
+    println!("{} items: {by:?}; strata in all {} pairs: {sizes:?}", chosen.len(), sizes.values().sum::<usize>());
+    Ok(())
+}
+
+/// Weighted TPR, TNR and accuracy per arm from the operator's labels.
+pub fn score(dir: &Path, labels: &Path) -> Result<()> {
+    let requests = report::requests(dir)?;
+    let verdicts = verdicts(dir, &requests)?;
+    let keys: HashMap<usize, Key> = std::fs::read_to_string(dir.join("labels.key.jsonl"))?
+        .lines()
+        .map(|l| serde_json::from_str::<Key>(l).map(|k| (k.item, k)))
+        .collect::<Result<_, _>>()?;
+    let sizes: BTreeMap<String, usize> = serde_json::from_str(&std::fs::read_to_string(dir.join("labels.strata.json"))?)?;
+    let mut label: BTreeMap<usize, bool> = BTreeMap::new();
+    let (mut unsure, mut blank) = (0, 0);
+    for (no, line) in std::fs::read_to_string(labels)?.lines().enumerate() {
+        let mut parts = line.split_whitespace();
+        let Some(item) = parts.next() else { continue };
+        if item.starts_with('#') {
+            continue;
+        }
+        let item: usize = item.parse().with_context(|| format!("line {}: not an item number", no + 1))?;
+        if !keys.contains_key(&item) {
+            bail!("line {}: no item {item}", no + 1);
+        }
+        match parts.next().map(str::to_ascii_lowercase).as_deref() {
+            Some("y") => drop(label.insert(item, true)),
+            Some("n") => drop(label.insert(item, false)),
+            Some("?") => unsure += 1,
+            None => blank += 1,
+            Some(other) => bail!("line {}: {other} is not y, n or ?", no + 1),
+        }
+    }
+    // Each stratum's labelled items stand for the whole stratum.
+    let mut labelled: BTreeMap<&str, usize> = BTreeMap::new();
+    for item in label.keys() {
+        *labelled.entry(keys[item].stratum.as_str()).or_default() += 1;
+    }
+    let weight = |s: &str| labelled.get(s).map_or(0.0, |l| sizes.get(s).copied().unwrap_or(0) as f64 / *l as f64);
+    println!("labelled y/n: {} ({:?}); `?`: {unsure}; blank: {blank}; stratum sizes: {sizes:?}", label.len(), labelled);
+    for s in sizes.keys().filter(|s| !labelled.contains_key(s.as_str())) {
+        println!("warning: no labelled item in stratum {s}; it is left out of the rates");
+    }
+    let yes: f64 = label.iter().filter(|(_, y)| **y).map(|(i, _)| weight(&keys[i].stratum)).sum();
+    let no: f64 = label.iter().filter(|(_, y)| !**y).map(|(i, _)| weight(&keys[i].stratum)).sum();
+    println!("weighted relevant share: {:.1}%\n", 100.0 * yes / (yes + no).max(f64::MIN_POSITIVE));
+    println!("| Arm | TPR | TNR | accuracy | items scored |");
+    println!("|---|---|---|---|---|");
+    for arm in ORDER {
+        let (mut tp, mut pos, mut tn, mut neg, mut scored) = (0.0, 0.0, 0.0, 0.0, 0);
+        for (item, truth) in &label {
+            let k = &keys[item];
+            let Some(p) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
+            let pass = p[k.candidate - 1] >= THRESHOLD;
+            let w = weight(&k.stratum);
+            scored += 1;
+            if *truth {
+                pos += w;
+                tp += if pass { w } else { 0.0 };
+            } else {
+                neg += w;
+                tn += if pass { 0.0 } else { w };
+            }
+        }
+        if scored == 0 {
+            continue;
+        }
+        let rate = |a: f64, b: f64| if b > 0.0 { format!("{:.1}%", 100.0 * a / b) } else { "–".into() };
+        println!("| {arm} | {} | {} | {} | {scored} |", rate(tp, pos), rate(tn, neg), rate(tp + tn, pos + neg));
+    }
+    Ok(())
+}

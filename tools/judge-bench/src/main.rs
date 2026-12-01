@@ -17,6 +17,7 @@
 
 mod arms;
 mod corpus;
+mod labels;
 mod rebuild;
 mod report;
 mod select;
@@ -62,6 +63,21 @@ enum Command {
         #[arg(long)]
         arms: Option<String>,
     },
+    /// Write DIR's labelling set: labels.md, labels.answers.txt, the key and the strata
+    Labels {
+        /// The run directory
+        #[arg(long)]
+        dir: PathBuf,
+    },
+    /// Score the arms against the operator's labels (`<item> y|n|?` per line)
+    Score {
+        /// The run directory
+        #[arg(long)]
+        dir: PathBuf,
+        /// The labels file
+        #[arg(long)]
+        labels: PathBuf,
+    },
     /// Summarize DIR's per-arm results
     Report {
         /// The run directory
@@ -76,5 +92,7 @@ fn main() -> Result<()> {
         Command::Select { out } => select::run(&out),
         Command::Run { dir, r#mod, chunk, gap_ms, arms } => arms::run(&dir, &r#mod, chunk, gap_ms, arms.as_deref()),
         Command::Report { dir } => report::run(&dir),
+        Command::Labels { dir } => labels::build(&dir),
+        Command::Score { dir, labels: file } => labels::score(&dir, &file),
     }
 }
