@@ -22,7 +22,7 @@ use ways_agent_core::judge;
 
 use crate::select::{Request, THRESHOLD};
 
-pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-med", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3"];
+pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-med", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3", "I4"];
 
 /// Dollars per million input and output tokens.
 fn price(arm: &str) -> (f64, f64) {
@@ -259,7 +259,7 @@ pub fn run(dir: &Path) -> Result<()> {
     writeln!(out, "| X | Y | both pass | X only | Y only | both block | agree |")?;
     writeln!(out, "|---|---|---|---|---|---|---|")?;
     let parsed: HashMap<(&str, &str), &Vec<f64>> = calls.iter().filter_map(|c| Some(((c.arm.as_str(), c.id.as_str()), c.parsed.as_ref().ok()?))).collect();
-    for (x, y) in [("A", "D2"), ("A", "E2"), ("D", "D2"), ("E", "E2"), ("D2", "E2"), ("C", "D2"), ("A", "D-free"), ("D2", "D-free"), ("D", "D-free"), ("B-low", "D-free"), ("D2", "I1"), ("D2", "I2"), ("D2", "I3"), ("A", "I1"), ("A", "I2"), ("A", "I3"), ("I1", "I2"), ("I2", "I3")] {
+    for (x, y) in [("A", "D2"), ("A", "E2"), ("D", "D2"), ("E", "E2"), ("D2", "E2"), ("C", "D2"), ("A", "D-free"), ("D2", "D-free"), ("D", "D-free"), ("B-low", "D-free"), ("D2", "I1"), ("D2", "I2"), ("D2", "I3"), ("A", "I1"), ("A", "I2"), ("A", "I3"), ("I1", "I2"), ("I2", "I3"), ("D2", "I4"), ("I3", "I4"), ("A", "I4")] {
         let mut cells = [0usize; 4];
         for id in requests.keys() {
             if let (Some(a), Some(b)) = (parsed.get(&(x, id.as_str())), parsed.get(&(y, id.as_str()))) {

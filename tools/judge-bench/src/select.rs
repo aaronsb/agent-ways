@@ -96,6 +96,10 @@ pub struct Parts {
     pub effect: Option<String>,
     /// The prompt and state lanes: the assistant's reply before the prompt.
     pub reply: Option<String>,
+    /// Variant I4's digest of each candidate's way, in candidate order
+    /// ([`corpus::digest`]).
+    #[serde(default)]
+    pub digests: Vec<String>,
 }
 
 /// A judged scan from the decision log.
@@ -304,7 +308,8 @@ fn build(
         transcripts.insert(path.clone(), lines);
     }
     let lines = &transcripts[&path];
-    let (turns, parts) = turns(scan, lines)?;
+    let (turns, mut parts) = turns(scan, lines)?;
+    parts.digests = scan.ways.iter().map(|w| corpus::digest(&scan.project, w).unwrap_or_default()).collect();
     let candidates = corpus::candidates(&scan.project, &scan.ways)?;
     // A tool lane's request and call are both its input; the prompt lane
     // reads the profile's window (gate::judge_batch, ADR-712 §4).
@@ -350,7 +355,7 @@ fn turns(scan: &Scan, lines: &[Line]) -> Result<(Vec<Turn>, Parts), String> {
     let with_call = |call: String, effect: String| {
         let mut t: Vec<Turn> = requests.first().cloned().map(user).into_iter().collect();
         t.push(assistant(call.clone()));
-        (t, Parts { requests: requests.clone(), call: Some(call), effect: Some(effect), reply: None })
+        (t, Parts { requests: requests.clone(), call: Some(call), effect: Some(effect), ..Parts::default() })
     };
     let input_str = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     match scan.lane.as_str() {
@@ -390,7 +395,7 @@ fn turns(scan: &Scan, lines: &[Line]) -> Result<(Vec<Turn>, Parts), String> {
             // with its brief, in <action>.
             let (name, input) = rebuild::tool_use(lines, end, |name, input| TASK_TOOLS.contains(&name) && input.get("prompt").is_some()).ok_or("no Agent call")?;
             let brief = input_str(&input, "prompt").unwrap_or_default().to_lowercase();
-            let parts = Parts { requests, call: Some(format!("About to start a subagent with this brief: {brief}")), effect: Some(effect::tool(&name)), reply: None };
+            let parts = Parts { requests, call: Some(format!("About to start a subagent with this brief: {brief}")), effect: Some(effect::tool(&name)), ..Parts::default() };
             Ok((vec![user(brief)], parts))
         }
         "state" | "prompt" => {
@@ -403,7 +408,7 @@ fn turns(scan: &Scan, lines: &[Line]) -> Result<(Vec<Turn>, Parts), String> {
             };
             let mut asked: Vec<String> = turn.clone().into_iter().collect();
             asked.extend(rebuild::requests(lines, before, 1).into_iter().filter(|e| Some(e) != turn.as_ref()));
-            let parts = Parts { requests: asked, call: None, effect: None, reply: rebuild::reply_before(lines, before) };
+            let parts = Parts { requests: asked, reply: rebuild::reply_before(lines, before), ..Parts::default() };
             Ok((turn.map(user).into_iter().collect(), parts))
         }
         other => Err(format!("lane {other} not rebuilt")),

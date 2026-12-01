@@ -10,6 +10,7 @@
 //! | I1 | the request in `<request>`, the call in `<action>`, an instruction about helping with the action | D2 unchanged |
 //! | I2 | I1, with an effect line at the top of `<action>` ([`crate::effect`]) | D2 unchanged |
 //! | I3 | I2, with two human turns, each cut to its start and its end | D2's wording over the turn before, the assistant's reply and the prompt |
+//! | I4 | I3, with each way's digest in its guidance block ([`crate::corpus::digest`]) | as I3, with the digests |
 //!
 //! Turns are rendered as the gate renders them: whitespace collapsed, `<`
 //! made `‹`, `User: ` before a human turn. I1 and I2 keep each turn's last
@@ -25,6 +26,18 @@ pub const ACTION_SYSTEM: &str = "You are a relevance gate for a coding assistant
 several pieces of guidance, the request the assistant is working on, and the action it is taking. Judge each piece \
 of guidance on its own. Give exactly one judgement per piece of guidance, under its id. `relevant` is your yes/no \
 answer; `confidence` is your probability, from 0 to 1, that this answer is correct.";
+
+/// [`ACTION_SYSTEM`] for I4, whose guidance shows what it says.
+pub const ACTION_DIGEST_SYSTEM: &str = "You are a relevance gate for a coding assistant's guidance system. You are given \
+several pieces of guidance, each showing when it applies and what it says, the request the assistant is working on, \
+and the action it is taking. Judge each piece of guidance on its own. Give exactly one judgement per piece of guidance, \
+under its id. `relevant` is your yes/no answer; `confidence` is your probability, from 0 to 1, that this answer is correct.";
+
+/// `STRUCTURED_SYSTEM` for I4's prompt and state lanes.
+pub const DIGEST_SYSTEM: &str = "You are a relevance gate for a coding assistant's guidance system. You are given \
+several pieces of guidance, each showing when it applies and what it says, and the most recent turns of a conversation. \
+Judge each piece of guidance on its own. Give exactly one judgement per piece of guidance, under its id. `relevant` is \
+your yes/no answer; `confidence` is your probability, from 0 to 1, that this answer is correct.";
 
 const ACTION_INSTRUCTION: &str =
     "Decide whether each piece of guidance would help the assistant carry out the action below, given the request it is working on.";
@@ -59,16 +72,32 @@ fn ends(text: &str, head: usize, tail: usize) -> String {
     }
 }
 
-/// The guidance blocks of the live prompt, as the judge saw them.
-fn guidance(r: &Request) -> &str {
+/// The guidance blocks of the live prompt, as the judge saw them; for I4,
+/// each with its way's digest after the description.
+fn guidance(r: &Request, digests: bool) -> String {
     let after = r.prompt.split_once("\n\n").map_or("", |(_, rest)| rest);
-    after.rsplit_once("\n\n<conversation>\n").map_or(after, |(g, _)| g)
+    let blocks = after.rsplit_once("\n\n<conversation>\n").map_or(after, |(g, _)| g);
+    if !digests {
+        return blocks.to_string();
+    }
+    let mut out = String::new();
+    for (i, block) in blocks.split("\n</guidance>").enumerate() {
+        out.push_str(block);
+        if let Some(d) = r.parts.digests.get(i).filter(|d| !d.is_empty()) {
+            out.push_str(&format!("\nWhat it says: {}", clean(d).into_iter().collect::<String>()));
+        }
+        if i < r.n {
+            out.push_str("\n</guidance>");
+        }
+    }
+    out
 }
 
 /// The system text and user message of variant `v` for `r`.
 pub fn question(v: &str, r: &Request) -> (&'static str, String) {
     let p = &r.parts;
-    let wide = v == "I3";
+    let digests = v == "I4";
+    let wide = v == "I3" || digests;
     let Some(call) = &p.call else {
         // Prompt and state lanes.
         if !wide {
@@ -85,7 +114,8 @@ pub fn question(v: &str, r: &Request) -> (&'static str, String) {
             turns.push(format!("User: {}", ends(prompt, HEAD_CHARS, TAIL_CHARS)));
         }
         let instruction = r.prompt.split_once("\n\n").map_or("", |(i, _)| i);
-        return (STRUCTURED_SYSTEM, format!("{instruction}\n\n{}\n\n<conversation>\n{}\n</conversation>", guidance(r), turns.join("\n")));
+        let system = if digests { DIGEST_SYSTEM } else { STRUCTURED_SYSTEM };
+        return (system, format!("{instruction}\n\n{}\n\n<conversation>\n{}\n</conversation>", guidance(r, digests), turns.join("\n")));
     };
     let asked: Vec<String> = if wide {
         p.requests.iter().rev().map(|t| format!("User: {}", ends(t, HEAD_CHARS, TAIL_CHARS))).collect()
@@ -94,10 +124,11 @@ pub fn question(v: &str, r: &Request) -> (&'static str, String) {
     };
     let request = if asked.is_empty() { String::new() } else { format!("<request>\n{}\n</request>\n\n", asked.join("\n")) };
     let effect = match (v, &p.effect) {
-        ("I2" | "I3", Some(e)) => format!("{}\n", tail(e, TURN_CHARS)),
+        ("I2" | "I3" | "I4", Some(e)) => format!("{}\n", tail(e, TURN_CHARS)),
         _ => String::new(),
     };
-    (ACTION_SYSTEM, format!("{ACTION_INSTRUCTION}\n\n{}\n\n{request}<action>\n{effect}{}\n</action>", guidance(r), tail(call, TURN_CHARS)))
+    let system = if digests { ACTION_DIGEST_SYSTEM } else { ACTION_SYSTEM };
+    (system, format!("{ACTION_INSTRUCTION}\n\n{}\n\n{request}<action>\n{effect}{}\n</action>", guidance(r, digests), tail(call, TURN_CHARS)))
 }
 
 #[cfg(test)]
@@ -131,18 +162,21 @@ mod tests {
 
     #[test]
     fn a_call_lane_gets_request_and_action_blocks() {
-        let r = request(Parts { requests: vec!["new".into(), "old".into()], call: Some("About to run: x\n$ ls".into()), effect: Some("Effect: reads only".into()), reply: None });
+        let r = request(Parts { requests: vec!["new".into(), "old".into()], call: Some("About to run: x\n$ ls".into()), effect: Some("Effect: reads only".into()), reply: None, digests: vec!["It says <this>.".into()] });
         let (system, i1) = question("I1", &r);
         assert_eq!(system, ACTION_SYSTEM);
         assert!(i1.contains("<guidance id=\"g1\">\na › b\nx\n</guidance>\n\n<request>\nUser: new\n</request>\n\n<action>\nAbout to run: x $ ls\n</action>"), "{i1}");
         assert!(question("I2", &r).1.contains("<action>\nEffect: reads only\nAbout to run"));
         assert!(question("I3", &r).1.contains("<request>\nUser: old\nUser: new\n</request>"));
         assert!(!ACTION_SYSTEM.contains("tool"));
+        let (system, i4) = question("I4", &r);
+        assert_eq!(system, ACTION_DIGEST_SYSTEM);
+        assert!(i4.contains("<guidance id=\"g1\">\na › b\nx\nWhat it says: It says ‹this>.\n</guidance>\n\n<request>\nUser: old\nUser: new"), "{i4}");
     }
 
     #[test]
     fn a_prompt_lane_keeps_d2_until_i3() {
-        let r = request(Parts { requests: vec!["yes do that".into(), "earlier".into()], call: None, effect: None, reply: Some("Shall I fix it?".into()) });
+        let r = request(Parts { requests: vec!["yes do that".into(), "earlier".into()], call: None, effect: None, reply: Some("Shall I fix it?".into()), digests: vec![] });
         assert_eq!(question("I2", &r).1, r.prompt);
         let (_, i3) = question("I3", &r);
         assert!(i3.ends_with("<conversation>\nUser: earlier\nAssistant: Shall I fix it?\nUser: yes do that\n</conversation>"), "{i3}");

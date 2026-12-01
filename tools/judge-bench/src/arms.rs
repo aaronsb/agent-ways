@@ -15,7 +15,7 @@
 //! | E | key | claude-sonnet-5-5 | as D |
 //! | D2 | key | claude-haiku-5-5 | as D, with [`STRUCTURED_SYSTEM`] and the key engine's text |
 //! | E2 | key | claude-sonnet-5-5 | as D2 |
-//! | I1, I2, I3 | key | claude-haiku-5-5 | as D2, with the input rearranged ([`crate::variants`]) |
+//! | I1–I4 | key | claude-haiku-5-5 | as D2, with the input rearranged ([`crate::variants`]) |
 //! | D-free | key | claude-haiku-5-5 | effort low, no tools, no format: the JSON asked for in the prompt (`json_prompt`), as B-low sends it |
 //!
 //! The claude-code arms run in the bench mod (`tools/judge-bench/mod`)
@@ -49,7 +49,7 @@ const ANTHROPIC: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 pub const CC_ARMS: &[&str] = &["A", "B-low", "B-med"];
-pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3"];
+pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3", "I4"];
 
 /// `judge::SYSTEM` for an engine whose reply format the schema enforces:
 /// the sentence that names the tool becomes one about the answer's entries.
@@ -123,7 +123,7 @@ pub fn key_body(arm: &str, r: &Request) -> Value {
         "E" => structured("claude-sonnet-5-5", &r.system, &r.json_prompt),
         "D2" => structured("claude-haiku-5-5", STRUCTURED_SYSTEM, &r.prompt),
         "E2" => structured("claude-sonnet-5-5", STRUCTURED_SYSTEM, &r.prompt),
-        "I1" | "I2" | "I3" => {
+        "I1" | "I2" | "I3" | "I4" => {
             let (system, prompt) = crate::variants::question(arm, r);
             structured("claude-haiku-5-5", system, &prompt)
         }
