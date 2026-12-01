@@ -120,12 +120,15 @@ pub fn tool_use(lines: &[Line], end: usize, pick: impl Fn(&str, &Value) -> bool)
     })
 }
 
-/// The tool whose result is the newest before `end`, when `pick` accepts
-/// its name: the call a PostToolUse hook follows.
-pub fn last_result(lines: &[Line], end: usize, pick: impl Fn(&str) -> bool) -> Option<(String, Value)> {
-    let id = lines[..end].iter().rev().filter(|l| l.raw.contains("\"tool_result\"")).find_map(|l| {
+/// The call a PostToolUse hook follows: the tool whose result is the
+/// newest before `end`, when `pick` accepts its name. Returns the name,
+/// the call's input, and the result's `toolUseResult.type` when it has one
+/// (a Write's `create` or `update`).
+pub fn last_result(lines: &[Line], end: usize, pick: impl Fn(&str) -> bool) -> Option<(String, Value, Option<String>)> {
+    let (id, kind) = lines[..end].iter().rev().filter(|l| l.raw.contains("\"tool_result\"")).find_map(|l| {
         let v = l.json()?;
-        v.pointer("/message/content")?.as_array()?.iter().find_map(|b| b.get("tool_use_id")?.as_str().map(str::to_string))
+        let id = v.pointer("/message/content")?.as_array()?.iter().find_map(|b| b.get("tool_use_id")?.as_str().map(str::to_string))?;
+        Some((id, v.pointer("/toolUseResult/type").and_then(Value::as_str).map(str::to_string)))
     })?;
     let call = lines[..end].iter().rev().filter(|l| l.raw.contains(&id) && l.raw.contains("\"tool_use\"")).find_map(|l| {
         let v = l.json()?;
@@ -133,7 +136,7 @@ pub fn last_result(lines: &[Line], end: usize, pick: impl Fn(&str) -> bool) -> O
             (b.get("id")?.as_str()? == id).then(|| Some((b.get("name")?.as_str()?.to_string(), b.get("input").cloned().unwrap_or(Value::Null)))).flatten()
         })
     })?;
-    pick(&call.0).then_some(call)
+    pick(&call.0).then_some((call.0, call.1, kind))
 }
 
 /// The prompt a UserPromptSubmit scan at `at` read: the prompt record

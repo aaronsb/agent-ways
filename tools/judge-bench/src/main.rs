@@ -86,6 +86,9 @@ enum Command {
         /// Score the dev half, the test half, or all items
         #[arg(long, default_value = "dev")]
         split: String,
+        /// Also list this arm's misses and misfires by way and lane
+        #[arg(long)]
+        misses: Option<String>,
     },
     /// Print each candidate's P(yes) under the given arms, beside the live one
     Verdicts {
@@ -138,7 +141,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Labels { dir } => labels::build(&dir),
-        Command::Score { dir, labels: file, split } => labels::score(&dir, &file, &split),
+        Command::Score { dir, labels: file, split, misses } => labels::score(&dir, &file, &split, misses.as_deref()),
         Command::Verdicts { dir, arms } => report::verdicts(&dir, &arms),
     }
 }

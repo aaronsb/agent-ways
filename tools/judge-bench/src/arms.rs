@@ -49,7 +49,7 @@ pub const ANTHROPIC: &str = "https://api.anthropic.com/v1/messages";
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 pub const CC_ARMS: &[&str] = &["A", "B-low", "B-med"];
-pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3", "I4", "I5"];
+pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3", "I4", "I5", "I6"];
 
 /// `judge::SYSTEM` for an engine whose reply format the schema enforces:
 /// the sentence that names the tool becomes one about the answer's entries.
@@ -123,7 +123,7 @@ pub fn key_body(arm: &str, r: &Request) -> Value {
         "E" => structured("claude-sonnet-5-5", &r.system, &r.json_prompt),
         "D2" => structured("claude-haiku-5-5", STRUCTURED_SYSTEM, &r.prompt),
         "E2" => structured("claude-sonnet-5-5", STRUCTURED_SYSTEM, &r.prompt),
-        "I1" | "I2" | "I3" | "I4" | "I5" => {
+        "I1" | "I2" | "I3" | "I4" | "I5" | "I6" => {
             let (system, prompt) = crate::variants::question(arm, r);
             structured("claude-haiku-5-5", system, &prompt)
         }

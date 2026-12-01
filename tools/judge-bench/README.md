@@ -19,7 +19,8 @@ $B select --out $RUN         # requests.jsonl, selection.tsv, skipped.tsv
 $B run --dir $RUN --mod tools/judge-bench/mod --chunk 20 --gap-ms 300
 $B report --dir $RUN         # prints the tables and writes report.md
 $B labels --dir $RUN         # labels.md, labels.answers.txt, labels.key.jsonl, labels.strata.json
-$B score --dir $RUN --labels $RUN/labels.answers.txt --split dev   # dev, test or all
+$B score --dir $RUN --labels $RUN/labels.answers.txt --split dev --misses I6   # dev, test or all
+$B summarize --dirs $RUN,$CONTROL                                  # I5's way summaries (Opus 5.5)
 $B show --dir $RUN --arm I3 --id <scan_id>                         # the request a key arm sends
 $B select --out $CONTROL --ids $CONTROL/ids.txt                    # rebuild listed scans, any date
 $B verdicts --dir $CONTROL --arms A,D2,I1,I2,I3                    # P(yes) per candidate beside the live one

@@ -103,6 +103,11 @@ pub struct Parts {
     /// ([`corpus::digest`]).
     #[serde(default)]
     pub digests: Vec<String>,
+    /// Variant I6: what a post-tool call did, from its input: the path and
+    /// whether it was created or edited, the start of what was written, or
+    /// the call's main argument.
+    #[serde(default)]
+    pub detail: Option<String>,
     /// Variant I5's model-written summary of each candidate's way, in
     /// candidate order, filled by `summarize` ([`crate::summarize`]).
     #[serde(default)]
@@ -353,6 +358,29 @@ const TOOL_TOOLS: &[&str] = &["EnterPlanMode", "ExitPlanMode", "Workflow", "WebF
 const POST_TOOLS: &[&str] = &["Edit", "Write", "Bash", "Agent", "Task"];
 const TASK_TOOLS: &[&str] = &["Agent", "Task"];
 
+/// The first `max` characters of `text`, `…` after when cut.
+fn head(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
+    }
+}
+
+/// Variant I6's account of what a post-tool call did, from its input.
+fn post_detail(name: &str, input: &Value, kind: Option<&str>) -> Option<String> {
+    let s = |k: &str| input.get(k).and_then(Value::as_str);
+    match name {
+        "Write" => {
+            let how = if kind == Some("update") { "Overwrote" } else { "Created" };
+            Some(format!("{how} {}. Content begins: {}", s("file_path")?, head(s("content").unwrap_or(""), 400)))
+        }
+        "Edit" => Some(format!("Edited {}. New text begins: {}", s("file_path")?, head(s("new_string").unwrap_or(""), 400))),
+        "Bash" => Some(format!("Ran: {}", head(s("command")?, 300))),
+        "Agent" | "Task" => Some(format!("Started a subagent: {}", head(s("description").or(s("prompt"))?, 300))),
+        _ => None,
+    }
+}
+
 /// The turns `scan`'s lane sent, from the transcript cut at its second,
 /// and the parts the input variants read.
 fn turns(scan: &Scan, lines: &[Line]) -> Result<(Vec<Turn>, Parts), String> {
@@ -390,12 +418,14 @@ fn turns(scan: &Scan, lines: &[Line]) -> Result<(Vec<Turn>, Parts), String> {
             Ok(with_call(format!("About to use the {name} tool."), effect::tool(&name)))
         }
         "post_tool" => {
-            let (name, input) = rebuild::last_result(lines, end, |name| POST_TOOLS.contains(&name)).ok_or("no post-tool call")?;
+            let (name, input, kind) = rebuild::last_result(lines, end, |name| POST_TOOLS.contains(&name)).ok_or("no post-tool call")?;
             let effect = match input_str(&input, "command") {
                 Some(command) if name == "Bash" => effect::bash(&command),
                 _ => effect::tool(&name),
             };
-            Ok(with_call(format!("Used the {name} tool."), effect))
+            let (turns, mut parts) = with_call(format!("Used the {name} tool."), effect);
+            parts.detail = post_detail(&name, &input, kind.as_deref());
+            Ok((turns, parts))
         }
         "task" => {
             // The live lane sends the brief alone. The variants put the

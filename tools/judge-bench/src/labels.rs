@@ -154,7 +154,7 @@ fn split(dir: &Path, keys: &HashMap<usize, Key>) -> Result<HashMap<usize, String
         .collect()
 }
 
-pub fn score(dir: &Path, labels: &Path, half: &str) -> Result<()> {
+pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>) -> Result<()> {
     anyhow::ensure!(matches!(half, "dev" | "test" | "all"), "--split is dev, test or all");
     let requests = report::requests(dir)?;
     let verdicts = verdicts(dir, &requests)?;
@@ -198,29 +198,63 @@ pub fn score(dir: &Path, labels: &Path, half: &str) -> Result<()> {
     let yes: f64 = label.iter().filter(|(_, y)| **y).map(|(i, _)| weight(&keys[i].stratum)).sum();
     let no: f64 = label.iter().filter(|(_, y)| !**y).map(|(i, _)| weight(&keys[i].stratum)).sum();
     println!("weighted relevant share: {:.1}%\n", 100.0 * yes / (yes + no).max(f64::MIN_POSITIVE));
-    println!("| Arm | TPR | TNR | accuracy | items scored |");
-    println!("|---|---|---|---|---|");
+    // Precision first (#1420): a misfire costs every reader
+    // context; a random miss gets another chance on a later turn, a
+    // systematic one does not, so recall is a floor check.
+    println!("Precision: the share of an arm's passes labelled y. Misfires: the arm's passes labelled n, per 100 candidates. TNR: the share of n items it blocks. Recall: the share of y items it passes, a floor check.\n");
+    println!("| Arm | precision | misfires per 100 | TNR | recall (floor) | items scored |");
+    println!("|---|---|---|---|---|---|");
     for arm in ORDER {
-        let (mut tp, mut pos, mut tn, mut neg, mut scored) = (0.0, 0.0, 0.0, 0.0, 0);
+        let (mut tp, mut fp, mut pos, mut neg, mut scored) = (0.0, 0.0, 0.0, 0.0, 0);
         for (item, truth) in &label {
             let k = &keys[item];
             let Some(p) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
             let pass = p[k.candidate - 1] >= THRESHOLD;
             let w = weight(&k.stratum);
             scored += 1;
-            if *truth {
-                pos += w;
-                tp += if pass { w } else { 0.0 };
-            } else {
-                neg += w;
-                tn += if pass { 0.0 } else { w };
+            match (*truth, pass) {
+                (true, true) => {
+                    tp += w;
+                    pos += w;
+                }
+                (true, false) => pos += w,
+                (false, true) => {
+                    fp += w;
+                    neg += w;
+                }
+                (false, false) => neg += w,
             }
         }
         if scored == 0 {
             continue;
         }
         let rate = |a: f64, b: f64| if b > 0.0 { format!("{:.1}%", 100.0 * a / b) } else { "–".into() };
-        println!("| {arm} | {} | {} | {} | {scored} |", rate(tp, pos), rate(tn, neg), rate(tp + tn, pos + neg));
+        let per100 = if pos + neg > 0.0 { format!("{:.1}", 100.0 * fp / (pos + neg)) } else { "–".into() };
+        println!("| {arm} | {} | {per100} | {} | {} | {scored} |", rate(tp, tp + fp), rate(neg - fp, neg), rate(tp, pos));
+    }
+    if let Some(arm) = misses {
+        println!("\n## {arm}: misses and misfires, by way and lane (split {half}, unweighted item counts)\n");
+        let mut groups: BTreeMap<(&str, &str, &str), Vec<usize>> = BTreeMap::new();
+        for (item, truth) in &label {
+            let k = &keys[item];
+            let Some(p) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
+            let pass = p[k.candidate - 1] >= THRESHOLD;
+            let kind = match (*truth, pass) {
+                (true, false) => "miss",
+                (false, true) => "misfire",
+                _ => continue,
+            };
+            groups.entry((kind, k.way.as_str(), k.lane.as_str())).or_default().push(*item);
+        }
+        println!("| kind | way | lane | count | items | |");
+        println!("|---|---|---|---|---|---|");
+        let mut rows: Vec<_> = groups.into_iter().collect();
+        rows.sort_by(|a, b| a.0 .0.cmp(b.0 .0).then(b.1.len().cmp(&a.1.len())).then(a.0.cmp(&b.0)));
+        for ((kind, way, lane), items) in rows {
+            let mark = if items.len() >= 2 { "possibly systematic" } else { "" };
+            let list = items.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
+            println!("| {kind} | {way} | {lane} | {} | {list} | {mark} |", items.len());
+        }
     }
     Ok(())
 }

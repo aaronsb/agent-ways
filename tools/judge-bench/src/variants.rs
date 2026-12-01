@@ -12,6 +12,7 @@
 //! | I3 | I2, with two human turns, each cut to its start and its end | D2's wording over the turn before, the assistant's reply and the prompt |
 //! | I4 | I3, with each way's digest in its guidance block ([`crate::corpus::digest`]) | as I3, with the digests |
 //! | I5 | I3, with each way's model-written summary in its guidance block ([`crate::summarize`]) | as I3, with the summaries |
+//! | I6 | I5; a post-tool call's `<action>` also says what the call did ([`crate::select::Parts::detail`]) | as I5 |
 //!
 //! Turns are rendered as the gate renders them: whitespace collapsed, `<`
 //! made `‹`, `User: ` before a human turn. I1 and I2 keep each turn's last
@@ -100,7 +101,7 @@ pub fn question(v: &str, r: &Request) -> (&'static str, String) {
     let p = &r.parts;
     let says: Option<&[String]> = match v {
         "I4" => Some(&p.digests),
-        "I5" => Some(&p.summaries),
+        "I5" | "I6" => Some(&p.summaries),
         _ => None,
     };
     let digests = says.is_some();
@@ -131,11 +132,15 @@ pub fn question(v: &str, r: &Request) -> (&'static str, String) {
     };
     let request = if asked.is_empty() { String::new() } else { format!("<request>\n{}\n</request>\n\n", asked.join("\n")) };
     let effect = match (v, &p.effect) {
-        ("I2" | "I3" | "I4" | "I5", Some(e)) => format!("{}\n", tail(e, TURN_CHARS)),
+        ("I2" | "I3" | "I4" | "I5" | "I6", Some(e)) => format!("{}\n", tail(e, TURN_CHARS)),
         _ => String::new(),
     };
+    let call = match (&p.detail, v) {
+        (Some(d), "I6") => format!("{call}\n{d}"),
+        _ => call.clone(),
+    };
     let system = if digests { ACTION_DIGEST_SYSTEM } else { ACTION_SYSTEM };
-    (system, format!("{ACTION_INSTRUCTION}\n\n{}\n\n{request}<action>\n{effect}{}\n</action>", guidance(r, says), tail(call, TURN_CHARS)))
+    (system, format!("{ACTION_INSTRUCTION}\n\n{}\n\n{request}<action>\n{effect}{}\n</action>", guidance(r, says), tail(&call, TURN_CHARS)))
 }
 
 #[cfg(test)]
@@ -170,7 +175,7 @@ mod tests {
 
     #[test]
     fn a_call_lane_gets_request_and_action_blocks() {
-        let r = request(Parts { requests: vec!["new".into(), "old".into()], call: Some("About to run: x\n$ ls".into()), effect: Some("Effect: reads only".into()), reply: None, digests: vec!["It says <this>.".into()], summaries: vec!["Tells the agent to x.".into()] });
+        let r = request(Parts { requests: vec!["new".into(), "old".into()], call: Some("About to run: x\n$ ls".into()), effect: Some("Effect: reads only".into()), reply: None, digests: vec!["It says <this>.".into()], summaries: vec!["Tells the agent to x.".into()], detail: Some("Ran: ls".into()) });
         let (system, i1) = question("I1", &r);
         assert_eq!(system, ACTION_SYSTEM);
         assert!(i1.contains("<guidance id=\"g1\">\na › b\nx\n</guidance>\n\n<request>\nUser: new\n</request>\n\n<action>\nAbout to run: x $ ls\n</action>"), "{i1}");
@@ -179,6 +184,8 @@ mod tests {
         assert!(!ACTION_SYSTEM.contains("tool"));
         let (system, i4) = question("I4", &r);
         assert_eq!(system, ACTION_DIGEST_SYSTEM);
+        assert!(question("I6", &r).1.contains("About to run: x $ ls Ran: ls\n</action>"));
+        assert!(!question("I5", &r).1.contains("Ran: ls"));
         let (_, i5) = question("I5", &r);
         assert!(i5.contains("x\nWhat it says: Tells the agent to x.\n</guidance>") && !i5.contains("It says"), "{i5}");
         assert!(i4.contains("<guidance id=\"g1\">\na › b\nx\nWhat it says: It says ‹this>.\n</guidance>\n\n<request>\nUser: old\nUser: new"), "{i4}");
@@ -186,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_prompt_lane_keeps_d2_until_i3() {
-        let r = request(Parts { requests: vec!["yes do that".into(), "earlier".into()], call: None, effect: None, reply: Some("Shall I fix it?".into()), digests: vec![], summaries: vec![] });
+        let r = request(Parts { requests: vec!["yes do that".into(), "earlier".into()], call: None, effect: None, reply: Some("Shall I fix it?".into()), digests: vec![], summaries: vec![], detail: None });
         assert_eq!(question("I2", &r).1, r.prompt);
         let (_, i3) = question("I3", &r);
         assert!(i3.ends_with("<conversation>\nUser: earlier\nAssistant: Shall I fix it?\nUser: yes do that\n</conversation>"), "{i3}");
