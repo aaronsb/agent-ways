@@ -22,6 +22,7 @@ mod labels;
 mod rebuild;
 mod report;
 mod select;
+mod summarize;
 mod time;
 mod variants;
 
@@ -107,6 +108,12 @@ enum Command {
         #[arg(long)]
         id: String,
     },
+    /// Write variant I5's way summaries and fill them into each directory's requests
+    Summarize {
+        /// Run directories; summaries.jsonl goes in the first
+        #[arg(long, value_delimiter = ',', required = true)]
+        dirs: Vec<PathBuf>,
+    },
     /// Summarize DIR's per-arm results
     Report {
         /// The run directory
@@ -121,6 +128,7 @@ fn main() -> Result<()> {
         Command::Select { out, ids } => select::run(&out, ids.as_deref()),
         Command::Run { dir, r#mod, chunk, gap_ms, arms } => arms::run(&dir, &r#mod, chunk, gap_ms, arms.as_deref()),
         Command::Report { dir } => report::run(&dir),
+        Command::Summarize { dirs } => summarize::run(&dirs),
         Command::Show { dir, arm, id } => {
             let requests = report::requests(&dir)?;
             let r = requests.get(&id).ok_or_else(|| anyhow::anyhow!("no request {id}"))?;

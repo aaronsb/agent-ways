@@ -61,6 +61,9 @@ pub struct Request {
     pub ts: String,
     pub session: String,
     pub agent: String,
+    /// The project the scan ran in, whose `.claude/ways/` comes first.
+    #[serde(default)]
+    pub project: String,
     pub ways: Vec<String>,
     pub n: usize,
     /// The lane's deadline: the profile's `timeout_ms` on the prompt and
@@ -100,6 +103,10 @@ pub struct Parts {
     /// ([`corpus::digest`]).
     #[serde(default)]
     pub digests: Vec<String>,
+    /// Variant I5's model-written summary of each candidate's way, in
+    /// candidate order, filled by `summarize` ([`crate::summarize`]).
+    #[serde(default)]
+    pub summaries: Vec<String>,
 }
 
 /// A judged scan from the decision log.
@@ -323,6 +330,7 @@ fn build(
         stratum: scan.stratum().to_string(),
         ts: scan.ts.clone(),
         session: scan.session.clone(),
+        project: scan.project.clone(),
         agent: scan.agent.clone(),
         ways: scan.ways.clone(),
         n,

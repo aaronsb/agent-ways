@@ -11,6 +11,7 @@
 //! | I2 | I1, with an effect line at the top of `<action>` ([`crate::effect`]) | D2 unchanged |
 //! | I3 | I2, with two human turns, each cut to its start and its end | D2's wording over the turn before, the assistant's reply and the prompt |
 //! | I4 | I3, with each way's digest in its guidance block ([`crate::corpus::digest`]) | as I3, with the digests |
+//! | I5 | I3, with each way's model-written summary in its guidance block ([`crate::summarize`]) | as I3, with the summaries |
 //!
 //! Turns are rendered as the gate renders them: whitespace collapsed, `<`
 //! made `‹`, `User: ` before a human turn. I1 and I2 keep each turn's last
@@ -72,18 +73,19 @@ fn ends(text: &str, head: usize, tail: usize) -> String {
     }
 }
 
-/// The guidance blocks of the live prompt, as the judge saw them; for I4,
-/// each with its way's digest after the description.
-fn guidance(r: &Request, digests: bool) -> String {
+/// The guidance blocks of the live prompt, as the judge saw them; with
+/// `says`, each with what its way says after the description (I4's digest,
+/// I5's summary).
+fn guidance(r: &Request, says: Option<&[String]>) -> String {
     let after = r.prompt.split_once("\n\n").map_or("", |(_, rest)| rest);
     let blocks = after.rsplit_once("\n\n<conversation>\n").map_or(after, |(g, _)| g);
-    if !digests {
+    let Some(says) = says else {
         return blocks.to_string();
-    }
+    };
     let mut out = String::new();
     for (i, block) in blocks.split("\n</guidance>").enumerate() {
         out.push_str(block);
-        if let Some(d) = r.parts.digests.get(i).filter(|d| !d.is_empty()) {
+        if let Some(d) = says.get(i).filter(|d| !d.is_empty()) {
             out.push_str(&format!("\nWhat it says: {}", clean(d).into_iter().collect::<String>()));
         }
         if i < r.n {
@@ -96,7 +98,12 @@ fn guidance(r: &Request, digests: bool) -> String {
 /// The system text and user message of variant `v` for `r`.
 pub fn question(v: &str, r: &Request) -> (&'static str, String) {
     let p = &r.parts;
-    let digests = v == "I4";
+    let says: Option<&[String]> = match v {
+        "I4" => Some(&p.digests),
+        "I5" => Some(&p.summaries),
+        _ => None,
+    };
+    let digests = says.is_some();
     let wide = v == "I3" || digests;
     let Some(call) = &p.call else {
         // Prompt and state lanes.
@@ -115,7 +122,7 @@ pub fn question(v: &str, r: &Request) -> (&'static str, String) {
         }
         let instruction = r.prompt.split_once("\n\n").map_or("", |(i, _)| i);
         let system = if digests { DIGEST_SYSTEM } else { STRUCTURED_SYSTEM };
-        return (system, format!("{instruction}\n\n{}\n\n<conversation>\n{}\n</conversation>", guidance(r, digests), turns.join("\n")));
+        return (system, format!("{instruction}\n\n{}\n\n<conversation>\n{}\n</conversation>", guidance(r, says), turns.join("\n")));
     };
     let asked: Vec<String> = if wide {
         p.requests.iter().rev().map(|t| format!("User: {}", ends(t, HEAD_CHARS, TAIL_CHARS))).collect()
@@ -124,11 +131,11 @@ pub fn question(v: &str, r: &Request) -> (&'static str, String) {
     };
     let request = if asked.is_empty() { String::new() } else { format!("<request>\n{}\n</request>\n\n", asked.join("\n")) };
     let effect = match (v, &p.effect) {
-        ("I2" | "I3" | "I4", Some(e)) => format!("{}\n", tail(e, TURN_CHARS)),
+        ("I2" | "I3" | "I4" | "I5", Some(e)) => format!("{}\n", tail(e, TURN_CHARS)),
         _ => String::new(),
     };
     let system = if digests { ACTION_DIGEST_SYSTEM } else { ACTION_SYSTEM };
-    (system, format!("{ACTION_INSTRUCTION}\n\n{}\n\n{request}<action>\n{effect}{}\n</action>", guidance(r, digests), tail(call, TURN_CHARS)))
+    (system, format!("{ACTION_INSTRUCTION}\n\n{}\n\n{request}<action>\n{effect}{}\n</action>", guidance(r, says), tail(call, TURN_CHARS)))
 }
 
 #[cfg(test)]
@@ -145,6 +152,7 @@ mod tests {
             ts: String::new(),
             session: String::new(),
             agent: "main".into(),
+            project: String::new(),
             ways: vec!["a/b".into()],
             n: 1,
             deadline_ms: 3000,
@@ -162,7 +170,7 @@ mod tests {
 
     #[test]
     fn a_call_lane_gets_request_and_action_blocks() {
-        let r = request(Parts { requests: vec!["new".into(), "old".into()], call: Some("About to run: x\n$ ls".into()), effect: Some("Effect: reads only".into()), reply: None, digests: vec!["It says <this>.".into()] });
+        let r = request(Parts { requests: vec!["new".into(), "old".into()], call: Some("About to run: x\n$ ls".into()), effect: Some("Effect: reads only".into()), reply: None, digests: vec!["It says <this>.".into()], summaries: vec!["Tells the agent to x.".into()] });
         let (system, i1) = question("I1", &r);
         assert_eq!(system, ACTION_SYSTEM);
         assert!(i1.contains("<guidance id=\"g1\">\na › b\nx\n</guidance>\n\n<request>\nUser: new\n</request>\n\n<action>\nAbout to run: x $ ls\n</action>"), "{i1}");
@@ -171,12 +179,14 @@ mod tests {
         assert!(!ACTION_SYSTEM.contains("tool"));
         let (system, i4) = question("I4", &r);
         assert_eq!(system, ACTION_DIGEST_SYSTEM);
+        let (_, i5) = question("I5", &r);
+        assert!(i5.contains("x\nWhat it says: Tells the agent to x.\n</guidance>") && !i5.contains("It says"), "{i5}");
         assert!(i4.contains("<guidance id=\"g1\">\na › b\nx\nWhat it says: It says ‹this>.\n</guidance>\n\n<request>\nUser: old\nUser: new"), "{i4}");
     }
 
     #[test]
     fn a_prompt_lane_keeps_d2_until_i3() {
-        let r = request(Parts { requests: vec!["yes do that".into(), "earlier".into()], call: None, effect: None, reply: Some("Shall I fix it?".into()), digests: vec![] });
+        let r = request(Parts { requests: vec!["yes do that".into(), "earlier".into()], call: None, effect: None, reply: Some("Shall I fix it?".into()), digests: vec![], summaries: vec![] });
         assert_eq!(question("I2", &r).1, r.prompt);
         let (_, i3) = question("I3", &r);
         assert!(i3.ends_with("<conversation>\nUser: earlier\nAssistant: Shall I fix it?\nUser: yes do that\n</conversation>"), "{i3}");

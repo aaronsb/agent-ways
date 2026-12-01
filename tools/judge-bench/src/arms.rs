@@ -45,11 +45,11 @@ use crate::select::Request;
 
 pub const CALL_TIMEOUT_MS: u64 = 15_000;
 pub const THINKING_MAX_TOKENS: usize = 2048;
-const ANTHROPIC: &str = "https://api.anthropic.com/v1/messages";
-const ANTHROPIC_VERSION: &str = "2023-06-01";
+pub const ANTHROPIC: &str = "https://api.anthropic.com/v1/messages";
+pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 pub const CC_ARMS: &[&str] = &["A", "B-low", "B-med"];
-pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3", "I4"];
+pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3", "I4", "I5"];
 
 /// `judge::SYSTEM` for an engine whose reply format the schema enforces:
 /// the sentence that names the tool becomes one about the answer's entries.
@@ -123,7 +123,7 @@ pub fn key_body(arm: &str, r: &Request) -> Value {
         "E" => structured("claude-sonnet-5-5", &r.system, &r.json_prompt),
         "D2" => structured("claude-haiku-5-5", STRUCTURED_SYSTEM, &r.prompt),
         "E2" => structured("claude-sonnet-5-5", STRUCTURED_SYSTEM, &r.prompt),
-        "I1" | "I2" | "I3" | "I4" => {
+        "I1" | "I2" | "I3" | "I4" | "I5" => {
             let (system, prompt) = crate::variants::question(arm, r);
             structured("claude-haiku-5-5", system, &prompt)
         }
@@ -138,7 +138,7 @@ pub fn key_body(arm: &str, r: &Request) -> Value {
     }
 }
 
-fn key() -> Result<String> {
+pub fn key() -> Result<String> {
     let (key, _) = ways_agent_core::keys::read(ways_agent_core::profile::Provider::Anthropic)?.context("no anthropic key file")?;
     Ok(key)
 }
@@ -345,6 +345,7 @@ mod tests {
             ts: String::new(),
             session: String::new(),
             agent: "main".into(),
+            project: String::new(),
             ways: vec![],
             n,
             deadline_ms: 3000,

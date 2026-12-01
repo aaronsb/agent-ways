@@ -38,6 +38,11 @@ pub fn description(project: &str, id: &str) -> Option<String> {
     })
 }
 
+/// The way file the scan in `project` reads for `id`, or `None`.
+pub fn file(project: &str, id: &str) -> Option<PathBuf> {
+    ways_core::paths::ways_roots(Some(Path::new(project))).iter().map(|root| file_in(root, id)).find(|p| p.is_file())
+}
+
 /// The longest digest I4 sends, in characters.
 pub const DIGEST_CHARS: usize = 400;
 
