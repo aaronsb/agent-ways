@@ -22,7 +22,7 @@ use ways_agent_core::judge;
 
 use crate::select::{Request, THRESHOLD};
 
-pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-med", "C", "D", "E", "D2", "E2", "D-free"];
+pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-med", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3"];
 
 /// Dollars per million input and output tokens.
 fn price(arm: &str) -> (f64, f64) {
@@ -149,8 +149,8 @@ pub fn run(dir: &Path) -> Result<()> {
     let mut out = String::new();
 
     writeln!(out, "## Per arm ({} requests)\n", requests.len())?;
-    writeln!(out, "| Arm | n | parse ok | p50 ms | p95 ms | max ms | past deadline | first-call ms | mean in | mean out | $/1000 calls | vs A: both pass / A only / arm only / both block |")?;
-    writeln!(out, "|---|---|---|---|---|---|---|---|---|---|---|---|")?;
+    writeln!(out, "| Arm | n | parse ok | p50 ms | p95 ms | max ms | past deadline | first-call ms | mean in | mean out | $/1000 calls | passes | vs A: both pass / A only / arm only / both block |")?;
+    writeln!(out, "|---|---|---|---|---|---|---|---|---|---|---|---|---|")?;
     for arm in ORDER {
         let all = by_arm(arm);
         if all.is_empty() {
@@ -169,11 +169,12 @@ pub fn run(dir: &Path) -> Result<()> {
         }
         writeln!(
             out,
-            "| {arm} | {} | {} | {:.0} | {:.0} | ${cost:.3} | {} / {} / {} / {} |",
+            "| {arm} | {} | {} | {:.0} | {:.0} | ${cost:.3} | {} | {} / {} / {} / {} |",
             latency_row(&warm, &requests),
             f.map_or("–".into(), |f| f.ms.to_string()),
             mean_in,
             mean_out,
+            all.iter().filter_map(|c| c.parsed.as_ref().ok()).flatten().filter(|p| **p >= THRESHOLD).count(),
             cells[0],
             cells[1],
             cells[2],
@@ -258,7 +259,7 @@ pub fn run(dir: &Path) -> Result<()> {
     writeln!(out, "| X | Y | both pass | X only | Y only | both block | agree |")?;
     writeln!(out, "|---|---|---|---|---|---|---|")?;
     let parsed: HashMap<(&str, &str), &Vec<f64>> = calls.iter().filter_map(|c| Some(((c.arm.as_str(), c.id.as_str()), c.parsed.as_ref().ok()?))).collect();
-    for (x, y) in [("A", "D2"), ("A", "E2"), ("D", "D2"), ("E", "E2"), ("D2", "E2"), ("C", "D2"), ("A", "D-free"), ("D2", "D-free"), ("D", "D-free"), ("B-low", "D-free")] {
+    for (x, y) in [("A", "D2"), ("A", "E2"), ("D", "D2"), ("E", "E2"), ("D2", "E2"), ("C", "D2"), ("A", "D-free"), ("D2", "D-free"), ("D", "D-free"), ("B-low", "D-free"), ("D2", "I1"), ("D2", "I2"), ("D2", "I3"), ("A", "I1"), ("A", "I2"), ("A", "I3"), ("I1", "I2"), ("I2", "I3")] {
         let mut cells = [0usize; 4];
         for id in requests.keys() {
             if let (Some(a), Some(b)) = (parsed.get(&(x, id.as_str())), parsed.get(&(y, id.as_str()))) {
@@ -307,5 +308,32 @@ pub fn run(dir: &Path) -> Result<()> {
 
     print!("{out}");
     std::fs::write(dir.join("report.md"), out)?;
+    Ok(())
+}
+
+/// Each candidate's P(yes) under `arms`, beside the live verdict.
+pub fn verdicts(dir: &Path, arms: &str) -> Result<()> {
+    let requests = requests(dir)?;
+    let calls = load(dir, &requests)?;
+    let arms: Vec<&str> = arms.split(',').collect();
+    let got: HashMap<(&str, &str), &Result<Vec<f64>, String>> = calls.iter().map(|c| ((c.arm.as_str(), c.id.as_str()), &c.parsed)).collect();
+    let mut ids: Vec<&Request> = requests.values().collect();
+    ids.sort_by(|a, b| a.ts.cmp(&b.ts));
+    println!("| scan | way | live | {} |", arms.join(" | "));
+    println!("|---|---|---|{}", "---|".repeat(arms.len()));
+    for r in ids {
+        for (i, way) in r.ways.iter().enumerate() {
+            let cell = |p: f64| format!("{p:.2} {}", if p >= THRESHOLD { "pass" } else { "block" });
+            let cols: Vec<String> = arms
+                .iter()
+                .map(|a| match got.get(&(*a, r.id.as_str())) {
+                    Some(Ok(p)) => cell(p[i]),
+                    Some(Err(e)) => format!("error: {}", e.chars().take(40).collect::<String>()),
+                    None => "–".into(),
+                })
+                .collect();
+            println!("| {} | {way} | {} | {} |", r.id, cell(r.recorded_p_yes[i]), cols.join(" | "));
+        }
+    }
     Ok(())
 }

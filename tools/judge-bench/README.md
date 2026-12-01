@@ -19,8 +19,13 @@ $B select --out $RUN         # requests.jsonl, selection.tsv, skipped.tsv
 $B run --dir $RUN --mod tools/judge-bench/mod --chunk 20 --gap-ms 300
 $B report --dir $RUN         # prints the tables and writes report.md
 $B labels --dir $RUN         # labels.md, labels.answers.txt, labels.key.jsonl, labels.strata.json
-$B score --dir $RUN --labels $RUN/labels.answers.txt
+$B score --dir $RUN --labels $RUN/labels.answers.txt --split dev   # dev, test or all
+$B show --dir $RUN --arm I3 --id <scan_id>                         # the request a key arm sends
+$B select --out $CONTROL --ids $CONTROL/ids.txt                    # rebuild listed scans, any date
+$B verdicts --dir $CONTROL --arms A,D2,I1,I2,I3                    # P(yes) per candidate beside the live one
 ```
+
+The input variants I1–I3 (`src/variants.rs`) send D2's request with the question rearranged around the call, an effect line from the command describer (`src/effect.rs`), and wider context. `select` records the parts they read beside each rebuilt request.
 
 `labels` builds the operator's labelling set: every candidate on which arms A, C, D2 and E2 disagree at threshold 0.3, plus 40 on which they agree. `score` reads one `<item> y|n|?` line per item and prints each arm's true-positive rate, true-negative rate and accuracy, weighted by stratum size (`src/labels.rs`).
 

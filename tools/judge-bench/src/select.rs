@@ -34,7 +34,7 @@ use serde_json::Value;
 use ways_agent_core::judge::{self, Turn};
 
 use crate::rebuild::{self, Line};
-use crate::{corpus, time};
+use crate::{corpus, effect, time};
 
 pub const FROM: &str = "2026-11-28T00:00:00Z";
 pub const TO: &str = "2026-12-01T00:00:00Z";
@@ -76,6 +76,26 @@ pub struct Request {
     /// The claude-code engine's ([`judge::render_json_prompt`]).
     pub json_prompt: String,
     pub max_tokens: usize,
+    /// What the input variants (I1–I3) read beyond the live turns.
+    #[serde(default)]
+    pub parts: Parts,
+}
+
+/// The pieces of a request the input variants rearrange, from the same
+/// transcript cut as the live turns. None of it was in the live request
+/// beyond what the turns already hold.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Parts {
+    /// Human turns, newest first, up to two: on a tool lane the agent's
+    /// requests (a subagent's brief when it had none), on the prompt and
+    /// state lanes the prompt as the lane read it, then the turn before.
+    pub requests: Vec<String>,
+    /// A tool lane's call as the live turns carry it.
+    pub call: Option<String>,
+    /// Variant I2's effect line for the call.
+    pub effect: Option<String>,
+    /// The prompt and state lanes: the assistant's reply before the prompt.
+    pub reply: Option<String>,
 }
 
 /// A judged scan from the decision log.
@@ -155,10 +175,16 @@ fn jsonl(path: &Path, mut each: impl FnMut(Value)) -> Result<()> {
     Ok(())
 }
 
-pub fn run(out: &Path) -> Result<()> {
+/// The sample by the rule above, or with `ids` the scans a file lists, one
+/// id per line, from any time, rebuilt and checked the same way.
+pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
     std::fs::create_dir_all(out)?;
+    let wanted: Option<Vec<String>> = match ids {
+        Some(p) => Some(std::fs::read_to_string(p)?.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect()),
+        None => None,
+    };
     let (from, to) = (time::secs(FROM).unwrap(), time::secs(TO).unwrap());
-    let in_window = |v: &Value| v.get("ts").and_then(Value::as_str).and_then(time::secs).is_some_and(|s| (from..to).contains(&s));
+    let in_window = |v: &Value| wanted.is_some() || v.get("ts").and_then(Value::as_str).and_then(time::secs).is_some_and(|s| (from..to).contains(&s));
 
     // The judge_call events, by session, agent and lane.
     let mut calls: HashMap<(String, String, String), Vec<Call>> = HashMap::new();
@@ -185,6 +211,9 @@ pub fn run(out: &Path) -> Result<()> {
         if !QUOTA.iter().any(|(l, e, _)| *l == lane && *e == event) {
             return;
         }
+        if wanted.as_ref().is_some_and(|w| !w.iter().any(|id| Some(id.as_str()) == v.get("scan_id").and_then(Value::as_str))) {
+            return;
+        }
         if let Some(scan) = Scan::of(&v).filter(|s| !s.ways.is_empty()) {
             strata.entry((scan.lane.clone(), scan.stratum())).or_default().push(scan);
         }
@@ -200,6 +229,25 @@ pub fn run(out: &Path) -> Result<()> {
     let mut skipped = String::from("scan_id\tlane\tstratum\treason\n");
     let mut transcripts: HashMap<std::path::PathBuf, Vec<Line>> = HashMap::new();
     let counter = crate::arms::Counter::new()?;
+    let check = |r: Request| match counter.count(&r) {
+        Some(c) if c == r.recorded_input_tokens => Ok(r),
+        Some(c) => Err(format!("token mismatch: rebuilt {c}, recorded {}", r.recorded_input_tokens)),
+        None => Err("count_tokens failed".into()),
+    };
+    if let Some(wanted) = &wanted {
+        let mut scans: Vec<Scan> = strata.into_values().flatten().collect();
+        scans.sort_by_key(|s| wanted.iter().position(|id| *id == s.id));
+        for id in wanted.iter().filter(|id| !scans.iter().any(|s| s.id == **id)) {
+            skipped.push_str(&format!("{id}\t-\t-\tnot a judged scan in the decision log\n"));
+        }
+        for scan in scans {
+            match build(&scan, &calls, profile, &mut transcripts).and_then(check) {
+                Ok(r) => requests.push(r),
+                Err(why) => skipped.push_str(&format!("{}\t{}\t{}\t{why}\n", scan.id, scan.lane, scan.stratum())),
+            }
+        }
+        return write(out, &requests, &skipped);
+    }
     for (lane, _, quota) in QUOTA {
         let mut want = quota / 2;
         for stratum in ["pass", "blocked"] {
@@ -209,12 +257,7 @@ pub fn run(out: &Path) -> Result<()> {
                 if taken == want {
                     break;
                 }
-                let checked = build(&scan, &calls, profile, &mut transcripts).and_then(|r| match counter.count(&r) {
-                    Some(c) if c == r.recorded_input_tokens => Ok(r),
-                    Some(c) => Err(format!("token mismatch: rebuilt {c}, recorded {}", r.recorded_input_tokens)),
-                    None => Err("count_tokens failed".into()),
-                });
-                match checked {
+                match build(&scan, &calls, profile, &mut transcripts).and_then(check) {
                     Ok(r) => {
                         requests.push(r);
                         taken += 1;
@@ -227,10 +270,13 @@ pub fn run(out: &Path) -> Result<()> {
         }
         transcripts.clear();
     }
+    write(out, &requests, &skipped)
+}
 
+fn write(out: &Path, requests: &[Request], skipped: &str) -> Result<()> {
     let mut f = std::fs::File::create(out.join("requests.jsonl"))?;
     let mut sel = String::from("scan_id\tlane\tstratum\tn\tts\tfnv1a\n");
-    for r in &requests {
+    for r in requests {
         writeln!(f, "{}", serde_json::to_string(r)?)?;
         sel.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{:016x}\n", r.id, r.lane, r.stratum, r.n, r.ts, fnv1a(&r.id)));
     }
@@ -258,7 +304,7 @@ fn build(
         transcripts.insert(path.clone(), lines);
     }
     let lines = &transcripts[&path];
-    let turns = turns(scan, lines)?;
+    let (turns, parts) = turns(scan, lines)?;
     let candidates = corpus::candidates(&scan.project, &scan.ways)?;
     // A tool lane's request and call are both its input; the prompt lane
     // reads the profile's window (gate::judge_batch, ADR-712 §4).
@@ -284,6 +330,7 @@ fn build(
         json_prompt: judge::render_json_prompt(&prompt),
         prompt,
         max_tokens: judge::max_tokens(n),
+        parts,
     })
 }
 
@@ -293,15 +340,17 @@ const TOOL_TOOLS: &[&str] = &["EnterPlanMode", "ExitPlanMode", "Workflow", "WebF
 const POST_TOOLS: &[&str] = &["Edit", "Write", "Bash", "Agent", "Task"];
 const TASK_TOOLS: &[&str] = &["Agent", "Task"];
 
-/// The turns `scan`'s lane sent, from the transcript cut at its second.
-fn turns(scan: &Scan, lines: &[Line]) -> Result<Vec<Turn>, String> {
+/// The turns `scan`'s lane sent, from the transcript cut at its second,
+/// and the parts the input variants read.
+fn turns(scan: &Scan, lines: &[Line]) -> Result<(Vec<Turn>, Parts), String> {
     use rebuild::{assistant, user};
     let end = rebuild::cut(lines, scan.secs);
+    let requests = rebuild::requests(lines, end, 2);
     // `tool_turns`: the request, if any, then the call.
-    let with_call = |call: String| {
-        let mut t: Vec<Turn> = rebuild::request(lines, end).map(user).into_iter().collect();
-        t.push(assistant(call));
-        t
+    let with_call = |call: String, effect: String| {
+        let mut t: Vec<Turn> = requests.first().cloned().map(user).into_iter().collect();
+        t.push(assistant(call.clone()));
+        (t, Parts { requests: requests.clone(), call: Some(call), effect: Some(effect), reply: None })
     };
     let input_str = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     match scan.lane.as_str() {
@@ -314,32 +363,49 @@ fn turns(scan: &Scan, lines: &[Line]) -> Result<Vec<Turn>, String> {
             .ok_or("no matching Bash call")?;
             let command = input_str(&input, "command").unwrap_or_default();
             let description = input_str(&input, "description").map(|d| d.to_lowercase());
-            Ok(with_call(rebuild::bash_call(&command, description.as_deref())))
+            Ok(with_call(rebuild::bash_call(&command, description.as_deref()), effect::bash(&command)))
         }
         "file" => {
-            let (_, input) = rebuild::tool_use(lines, end, |name, input| FILE_TOOLS.contains(&name) && input.get("file_path").is_some()).ok_or("no Edit or Write call")?;
-            Ok(with_call(format!("About to edit: {}", input_str(&input, "file_path").unwrap_or_default())))
+            let (name, input) = rebuild::tool_use(lines, end, |name, input| FILE_TOOLS.contains(&name) && input.get("file_path").is_some()).ok_or("no Edit or Write call")?;
+            Ok(with_call(format!("About to edit: {}", input_str(&input, "file_path").unwrap_or_default()), effect::tool(&name)))
         }
         "tool" => {
             let patterns: Vec<regex::Regex> =
                 scan.ways.iter().filter_map(|w| corpus::field(&scan.project, w, "tool_name")).filter_map(|p| regex::Regex::new(&format!("^(?:{p})$")).ok()).collect();
             let (name, _) = rebuild::tool_use(lines, end, |name, _| TOOL_TOOLS.contains(&name) && (patterns.is_empty() || patterns.iter().any(|r| r.is_match(name))))
                 .ok_or("no tool-lane call")?;
-            Ok(with_call(format!("About to use the {name} tool.")))
+            Ok(with_call(format!("About to use the {name} tool."), effect::tool(&name)))
         }
         "post_tool" => {
-            let name = rebuild::last_result(lines, end, |name| POST_TOOLS.contains(&name)).ok_or("no post-tool call")?;
-            Ok(with_call(format!("Used the {name} tool.")))
+            let (name, input) = rebuild::last_result(lines, end, |name| POST_TOOLS.contains(&name)).ok_or("no post-tool call")?;
+            let effect = match input_str(&input, "command") {
+                Some(command) if name == "Bash" => effect::bash(&command),
+                _ => effect::tool(&name),
+            };
+            Ok(with_call(format!("Used the {name} tool."), effect))
         }
         "task" => {
-            let (_, input) = rebuild::tool_use(lines, end, |name, input| TASK_TOOLS.contains(&name) && input.get("prompt").is_some()).ok_or("no Agent call")?;
-            Ok(vec![user(input_str(&input, "prompt").unwrap_or_default().to_lowercase())])
+            // The live lane sends the brief alone. The variants put the
+            // dispatching agent's requests in <request> and the dispatch,
+            // with its brief, in <action>.
+            let (name, input) = rebuild::tool_use(lines, end, |name, input| TASK_TOOLS.contains(&name) && input.get("prompt").is_some()).ok_or("no Agent call")?;
+            let brief = input_str(&input, "prompt").unwrap_or_default().to_lowercase();
+            let parts = Parts { requests, call: Some(format!("About to start a subagent with this brief: {brief}")), effect: Some(effect::tool(&name)), reply: None };
+            Ok((vec![user(brief)], parts))
         }
-        "state" => match rebuild::prompt_at(lines, scan.secs, false).filter(|p| !rebuild::is_system_envelope(p)) {
-            Some(p) => Ok(vec![user(p)]),
-            None => Ok(rebuild::request(lines, end).map(user).into_iter().collect()),
-        },
-        "prompt" => Ok(vec![user(rebuild::prompt_at(lines, scan.secs, true).ok_or("no prompt near the scan")?.to_lowercase())]),
+        "state" | "prompt" => {
+            let at = rebuild::prompt_at(lines, scan.secs, scan.lane == "prompt");
+            let (turn, before) = match (scan.lane.as_str(), at) {
+                ("prompt", None) => return Err("no prompt near the scan".into()),
+                ("prompt", Some((i, p))) => (Some(p.to_lowercase()), i),
+                (_, Some((i, p))) if !rebuild::is_system_envelope(&p) => (Some(p), i),
+                (_, at) => (requests.first().cloned(), at.map_or(end, |(i, _)| i)),
+            };
+            let mut asked: Vec<String> = turn.clone().into_iter().collect();
+            asked.extend(rebuild::requests(lines, before, 1).into_iter().filter(|e| Some(e) != turn.as_ref()));
+            let parts = Parts { requests: asked, call: None, effect: None, reply: rebuild::reply_before(lines, before) };
+            Ok((turn.map(user).into_iter().collect(), parts))
+        }
         other => Err(format!("lane {other} not rebuilt")),
     }
 }

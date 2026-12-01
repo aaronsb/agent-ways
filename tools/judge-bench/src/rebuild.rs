@@ -19,7 +19,7 @@
 //! | state | the prompt, or the request when the prompt is an envelope |
 //! | prompt | the prompt, lowercased (the profile's one turn drops the reply before it) |
 //!
-//! "The request" is the agent's last human turn ([`request_text`]), read
+//! "The request" is the agent's last human turn ([`requests`]), read
 //! back from the scan's time. The transcript is cut at the scan's second,
 //! so a record written in that second after the hook is read as before it.
 
@@ -74,17 +74,35 @@ pub fn cut(lines: &[Line], at: i64) -> usize {
     lines.iter().position(|l| l.secs.is_some_and(|s| s > at)).unwrap_or(lines.len())
 }
 
-/// The request the tool lanes read: the newest human turn before `end`,
-/// else the first line's (a subagent's brief).
+/// The newest `k` human turns before `end`, newest first ([`request_text`]);
+/// with none, the first line's (a subagent's brief). The first is the
+/// request the tool lanes read.
 ///
 /// Port of `ways-cli` `lookbehind::recent_turns_in`, without its 32 MB cap.
-pub fn request(lines: &[Line], end: usize) -> Option<String> {
-    lines[..end]
+pub fn requests(lines: &[Line], end: usize, k: usize) -> Vec<String> {
+    let found: Vec<String> = lines[..end]
         .iter()
         .rev()
         .filter(|l| l.raw.contains("\"user\"") || l.raw.contains("\"queued_command\""))
-        .find_map(|l| request_text(&l.json()?))
-        .or_else(|| request_text(&lines.first()?.json()?))
+        .filter_map(|l| request_text(&l.json()?))
+        .take(k)
+        .collect();
+    if !found.is_empty() {
+        return found;
+    }
+    lines.first().and_then(|l| request_text(&l.json()?)).into_iter().collect()
+}
+
+/// The text of the newest assistant record before `end` that has any:
+/// the reply a prompt answers.
+pub fn reply_before(lines: &[Line], end: usize) -> Option<String> {
+    lines[..end].iter().rev().filter(|l| l.raw.contains("\"assistant\"")).find_map(|l| {
+        let v = l.json()?;
+        if turn_role(&v) != Some("assistant") {
+            return None;
+        }
+        joined_text(v.pointer("/message/content"))
+    })
 }
 
 /// The newest `tool_use` block before `end` that `pick` accepts, with its name.
@@ -104,16 +122,18 @@ pub fn tool_use(lines: &[Line], end: usize, pick: impl Fn(&str, &Value) -> bool)
 
 /// The tool whose result is the newest before `end`, when `pick` accepts
 /// its name: the call a PostToolUse hook follows.
-pub fn last_result(lines: &[Line], end: usize, pick: impl Fn(&str) -> bool) -> Option<String> {
+pub fn last_result(lines: &[Line], end: usize, pick: impl Fn(&str) -> bool) -> Option<(String, Value)> {
     let id = lines[..end].iter().rev().filter(|l| l.raw.contains("\"tool_result\"")).find_map(|l| {
         let v = l.json()?;
         v.pointer("/message/content")?.as_array()?.iter().find_map(|b| b.get("tool_use_id")?.as_str().map(str::to_string))
     })?;
     let call = lines[..end].iter().rev().filter(|l| l.raw.contains(&id) && l.raw.contains("\"tool_use\"")).find_map(|l| {
         let v = l.json()?;
-        v.pointer("/message/content")?.as_array()?.iter().find_map(|b| (b.get("id")?.as_str()? == id).then(|| b.get("name")?.as_str().map(str::to_string)).flatten())
+        v.pointer("/message/content")?.as_array()?.iter().find_map(|b| {
+            (b.get("id")?.as_str()? == id).then(|| Some((b.get("name")?.as_str()?.to_string(), b.get("input").cloned().unwrap_or(Value::Null)))).flatten()
+        })
     })?;
-    pick(&call).then_some(call)
+    pick(&call.0).then_some(call)
 }
 
 /// The prompt a UserPromptSubmit scan at `at` read: the prompt record
@@ -122,15 +142,16 @@ pub fn last_result(lines: &[Line], end: usize, pick: impl Fn(&str) -> bool) -> O
 /// into a running turn (a peer's, a subagent's hand-back) is written when
 /// it is queued, some seconds before its hook runs. `skip_envelopes` leaves
 /// out the harness envelopes the prompt lane drops before it judges.
-pub fn prompt_at(lines: &[Line], at: i64, skip_envelopes: bool) -> Option<String> {
+pub fn prompt_at(lines: &[Line], at: i64, skip_envelopes: bool) -> Option<(usize, String)> {
     lines
         .iter()
-        .filter(|l| l.secs.is_some_and(|s| (at - 15..=at + 5).contains(&s)))
-        .filter(|l| l.raw.contains("\"user\"") || l.raw.contains("\"queued_command\""))
-        .filter_map(|l| Some(((l.secs? - at).abs(), l.secs?, prompt_text(&l.json()?)?)))
-        .filter(|(_, _, t)| !(skip_envelopes && is_system_envelope(t)))
-        .min_by_key(|(d, s, _)| (*d, -*s))
-        .map(|(_, _, t)| t)
+        .enumerate()
+        .filter(|(_, l)| l.secs.is_some_and(|s| (at - 15..=at + 5).contains(&s)))
+        .filter(|(_, l)| l.raw.contains("\"user\"") || l.raw.contains("\"queued_command\""))
+        .filter_map(|(i, l)| Some(((l.secs? - at).abs(), l.secs?, i, prompt_text(&l.json()?)?)))
+        .filter(|(_, _, _, t)| !(skip_envelopes && is_system_envelope(t)))
+        .min_by_key(|(d, s, _, _)| (*d, -*s))
+        .map(|(_, _, i, t)| (i, t))
 }
 
 /// The text of any record a UserPromptSubmit hook can carry: a user turn

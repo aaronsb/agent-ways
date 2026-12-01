@@ -17,11 +17,13 @@
 
 mod arms;
 mod corpus;
+mod effect;
 mod labels;
 mod rebuild;
 mod report;
 mod select;
 mod time;
+mod variants;
 
 use std::path::PathBuf;
 
@@ -44,6 +46,9 @@ enum Command {
         /// The run directory
         #[arg(long)]
         out: PathBuf,
+        /// Rebuild these scans instead of sampling: a file of scan ids, one per line
+        #[arg(long)]
+        ids: Option<PathBuf>,
     },
     /// Send every request in DIR through every arm
     Run {
@@ -77,6 +82,30 @@ enum Command {
         /// The labels file
         #[arg(long)]
         labels: PathBuf,
+        /// Score the dev half, the test half, or all items
+        #[arg(long, default_value = "dev")]
+        split: String,
+    },
+    /// Print each candidate's P(yes) under the given arms, beside the live one
+    Verdicts {
+        /// The run directory
+        #[arg(long)]
+        dir: PathBuf,
+        /// Comma-separated arms
+        #[arg(long)]
+        arms: String,
+    },
+    /// Print the request body a key arm sends for one request
+    Show {
+        /// The run directory
+        #[arg(long)]
+        dir: PathBuf,
+        /// The key arm
+        #[arg(long)]
+        arm: String,
+        /// The scan id
+        #[arg(long)]
+        id: String,
     },
     /// Summarize DIR's per-arm results
     Report {
@@ -89,10 +118,19 @@ enum Command {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Ping => arms::ping(),
-        Command::Select { out } => select::run(&out),
+        Command::Select { out, ids } => select::run(&out, ids.as_deref()),
         Command::Run { dir, r#mod, chunk, gap_ms, arms } => arms::run(&dir, &r#mod, chunk, gap_ms, arms.as_deref()),
         Command::Report { dir } => report::run(&dir),
+        Command::Show { dir, arm, id } => {
+            let requests = report::requests(&dir)?;
+            let r = requests.get(&id).ok_or_else(|| anyhow::anyhow!("no request {id}"))?;
+            anyhow::ensure!(arms::KEY_ARMS.contains(&arm.as_str()), "{arm} is not a key arm");
+            let body = arms::key_body(&arm, r);
+            println!("{}\n---\n{}", body["system"].as_str().unwrap_or(""), body["messages"][0]["content"].as_str().unwrap_or(""));
+            Ok(())
+        }
         Command::Labels { dir } => labels::build(&dir),
-        Command::Score { dir, labels: file } => labels::score(&dir, &file),
+        Command::Score { dir, labels: file, split } => labels::score(&dir, &file, &split),
+        Command::Verdicts { dir, arms } => report::verdicts(&dir, &arms),
     }
 }

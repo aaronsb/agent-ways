@@ -16,7 +16,12 @@
 //!
 //! Files, in the run directory: `labels.md` (the items, as the judge saw
 //! them), `labels.answers.txt` (one `<item> ` line each, to fill with `y`,
-//! `n` or `?`), `labels.key.jsonl` and `labels.strata.json`.
+//! `n` or `?`), `labels.key.jsonl`, `labels.strata.json` and
+//! `labels.split.tsv`.
+//!
+//! The split puts each item in `dev` or `test`: within each stratum, items
+//! in ascending FNV-1a-64 of `split:<scan_id>#<candidate>` alternate dev,
+//! test, dev, … so each stratum is halved. Tune on dev; score test once.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -121,7 +126,36 @@ pub fn build(dir: &Path) -> Result<()> {
 }
 
 /// Weighted TPR, TNR and accuracy per arm from the operator's labels.
-pub fn score(dir: &Path, labels: &Path) -> Result<()> {
+/// Each item's half, `dev` or `test`, from `labels.split.tsv`, written
+/// first when it is missing.
+fn split(dir: &Path, keys: &HashMap<usize, Key>) -> Result<HashMap<usize, String>> {
+    let path = dir.join("labels.split.tsv");
+    if !path.exists() {
+        let mut by: BTreeMap<&str, Vec<&Key>> = BTreeMap::new();
+        for k in keys.values() {
+            by.entry(k.stratum.as_str()).or_default().push(k);
+        }
+        let mut rows: Vec<(usize, &str, &str)> = Vec::new();
+        for (stratum, mut list) in by {
+            list.sort_by_key(|k| fnv1a(&format!("split:{}#{}", k.scan_id, k.candidate)));
+            rows.extend(list.iter().enumerate().map(|(i, k)| (k.item, stratum, if i % 2 == 0 { "dev" } else { "test" })));
+        }
+        rows.sort();
+        let text: String = std::iter::once("item\tstratum\tsplit\n".to_string()).chain(rows.iter().map(|(i, s, h)| format!("{i}\t{s}\t{h}\n"))).collect();
+        std::fs::write(&path, text)?;
+    }
+    std::fs::read_to_string(&path)?
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            Ok((f[0].parse()?, f.get(2).context("a split row without its split")?.to_string()))
+        })
+        .collect()
+}
+
+pub fn score(dir: &Path, labels: &Path, half: &str) -> Result<()> {
+    anyhow::ensure!(matches!(half, "dev" | "test" | "all"), "--split is dev, test or all");
     let requests = report::requests(dir)?;
     let verdicts = verdicts(dir, &requests)?;
     let keys: HashMap<usize, Key> = std::fs::read_to_string(dir.join("labels.key.jsonl"))?
@@ -149,13 +183,15 @@ pub fn score(dir: &Path, labels: &Path) -> Result<()> {
             Some(other) => bail!("line {}: {other} is not y, n or ?", no + 1),
         }
     }
+    let halves = split(dir, &keys)?;
+    label.retain(|item, _| half == "all" || halves.get(item).map(String::as_str) == Some(half));
     // Each stratum's labelled items stand for the whole stratum.
     let mut labelled: BTreeMap<&str, usize> = BTreeMap::new();
     for item in label.keys() {
         *labelled.entry(keys[item].stratum.as_str()).or_default() += 1;
     }
     let weight = |s: &str| labelled.get(s).map_or(0.0, |l| sizes.get(s).copied().unwrap_or(0) as f64 / *l as f64);
-    println!("labelled y/n: {} ({:?}); `?`: {unsure}; blank: {blank}; stratum sizes: {sizes:?}", label.len(), labelled);
+    println!("split {half}: labelled y/n: {} ({:?}); `?`: {unsure}; blank: {blank}; stratum sizes: {sizes:?}", label.len(), labelled);
     for s in sizes.keys().filter(|s| !labelled.contains_key(s.as_str())) {
         println!("warning: no labelled item in stratum {s}; it is left out of the rates");
     }
