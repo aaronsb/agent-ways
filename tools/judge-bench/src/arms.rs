@@ -254,7 +254,10 @@ fn read_requests(dir: &Path) -> Result<Vec<Request>> {
 
 /// Every request through every selected arm, chunk by chunk. A chunk whose
 /// result file exists is skipped, so a stopped run picks up where it was.
-pub fn run(dir: &Path, mod_dir: &Path, chunk: usize, gap_ms: u64, only: Option<&str>) -> Result<()> {
+/// Trial 1 writes `cc-…`/`key-…` files; a later trial writes them with a
+/// `t<n>-` prefix, which [`crate::report::load`] reads as its trial.
+pub fn run(dir: &Path, mod_dir: &Path, chunk: usize, gap_ms: u64, only: Option<&str>, trial: u32) -> Result<()> {
+    let prefix = if trial > 1 { format!("t{trial}-") } else { String::new() };
     let requests = read_requests(dir)?;
     let chosen = |arm: &str| only.is_none_or(|o| o.split(',').any(|a| a == arm));
     let cc: Vec<&str> = CC_ARMS.iter().copied().filter(|a| chosen(a)).collect();
@@ -268,17 +271,17 @@ pub fn run(dir: &Path, mod_dir: &Path, chunk: usize, gap_ms: u64, only: Option<&
     let mut seq = std::collections::HashMap::<&str, usize>::new();
     for (k, part) in requests.chunks(chunk.max(1)).enumerate() {
         if !cc.is_empty() {
-            let out = dir.join(format!("cc-{}.chunk{k:02}.jsonl", cc.join("-")));
+            let out = dir.join(format!("{prefix}cc-{}.chunk{k:02}.jsonl", cc.join("-")));
             if out.exists() {
                 eprintln!("chunk {k}: claude-code arms already run");
             } else {
-                run_mod(&dir, &mod_dir, k, part, &cc, gap_ms, &out)?;
+                run_mod(&dir, &mod_dir, &format!("{prefix}chunk{k:02}"), k, part, &cc, gap_ms, &out)?;
             }
         }
         if keyed.is_empty() {
             continue;
         }
-        let out = dir.join(format!("key-{}.chunk{k:02}.jsonl", keyed.join("-")));
+        let out = dir.join(format!("{prefix}key-{}.chunk{k:02}.jsonl", keyed.join("-")));
         if out.exists() {
             eprintln!("chunk {k}: key arms already run");
             continue;
@@ -304,7 +307,8 @@ pub fn run(dir: &Path, mod_dir: &Path, chunk: usize, gap_ms: u64, only: Option<&
 
 /// The claude-code arms of one chunk: a job file, then `claude -p` with the
 /// bench mod, whose `/judge-bench <job>` writes `out`.
-fn run_mod(dir: &Path, mod_dir: &Path, k: usize, part: &[Request], arms: &[&str], gap_ms: u64, out: &Path) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn run_mod(dir: &Path, mod_dir: &Path, name: &str, k: usize, part: &[Request], arms: &[&str], gap_ms: u64, out: &Path) -> Result<()> {
     let job = json!({
         "out": out,
         "chunk": k,
@@ -314,7 +318,7 @@ fn run_mod(dir: &Path, mod_dir: &Path, k: usize, part: &[Request], arms: &[&str]
         "arms": arms,
         "requests": part.iter().map(|r| json!({"id": r.id, "lane": r.lane, "n": r.n, "system": r.system, "prompt": r.json_prompt, "max_tokens": r.max_tokens})).collect::<Vec<_>>(),
     });
-    let job_path = dir.join("jobs").join(format!("chunk{k:02}.json"));
+    let job_path = dir.join("jobs").join(format!("{name}.json"));
     std::fs::write(&job_path, serde_json::to_string(&job)?)?;
     let begun = Instant::now();
     let output = std::process::Command::new("claude")
@@ -325,9 +329,9 @@ fn run_mod(dir: &Path, mod_dir: &Path, k: usize, part: &[Request], arms: &[&str]
         .current_dir(dir)
         .output()
         .context("running claude -p")?;
-    std::fs::write(dir.join("jobs").join(format!("chunk{k:02}.log")), [&output.stdout[..], b"\n--- stderr\n", &output.stderr[..]].concat())?;
+    std::fs::write(dir.join("jobs").join(format!("{name}.log")), [&output.stdout[..], b"\n--- stderr\n", &output.stderr[..]].concat())?;
     if !out.exists() {
-        bail!("chunk {k}: the mod wrote no results (exit {:?}); see jobs/chunk{k:02}.log", output.status.code());
+        bail!("chunk {k}: the mod wrote no results (exit {:?}); see jobs/{name}.log", output.status.code());
     }
     eprintln!("chunk {k}: claude-code arms done in {} s", begun.elapsed().as_secs());
     Ok(())

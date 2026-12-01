@@ -37,6 +37,8 @@ fn price(arm: &str) -> (f64, f64) {
 pub struct Call {
     pub arm: String,
     pub id: String,
+    /// 1 for the first run; a `t<n>-` file prefix marks trial n.
+    pub trial: u32,
     lane: String,
     chunk: u64,
     seq: u64,
@@ -71,6 +73,8 @@ pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>
     let mut files: Vec<_> = std::fs::read_dir(dir)?.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains(".chunk")).collect();
     files.sort();
     for path in files {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let trial = name.strip_prefix('t').and_then(|r| r.split_once('-')).and_then(|(n, _)| n.parse().ok()).unwrap_or(1);
         for line in std::fs::read_to_string(&path)?.lines().filter(|l| !l.trim().is_empty()) {
             let v: Value = serde_json::from_str(line)?;
             let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
@@ -78,6 +82,7 @@ pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>
             let Some(r) = requests.get(&id) else { continue };
             calls.push(Call {
                 arm: s("arm").unwrap_or_default(),
+                trial,
                 lane: r.lane.clone(),
                 chunk: num(&v, "chunk"),
                 seq: num(&v, "seq"),
@@ -92,6 +97,110 @@ pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>
         }
     }
     Ok(calls)
+}
+
+/// P(yes) per candidate by arm and scan id, one list per trial in trial
+/// order, for the replies that parsed.
+pub type Trials = HashMap<(String, String), Vec<(u32, Vec<f64>)>>;
+
+pub fn trials<'a>(calls: impl IntoIterator<Item = &'a Call>) -> Trials {
+    let mut t: Trials = HashMap::new();
+    for c in calls {
+        if let Ok(p) = &c.parsed {
+            t.entry((c.arm.clone(), c.id.clone())).or_default().push((c.trial, p.clone()));
+        }
+    }
+    for list in t.values_mut() {
+        list.sort_by_key(|(trial, _)| *trial);
+    }
+    t
+}
+
+/// How many of a candidate's trials pass, and how many trials there are.
+pub fn passes(list: &[(u32, Vec<f64>)], i: usize) -> (usize, usize) {
+    (list.iter().filter(|(_, p)| p[i] >= THRESHOLD).count(), list.len())
+}
+
+/// The majority verdict over the trials: pass when more than half pass.
+pub fn majority(list: &[(u32, Vec<f64>)], i: usize) -> bool {
+    let (k, n) = passes(list, i);
+    2 * k > n
+}
+
+/// The arms the repeat trials ran (#1420).
+pub const TRIAL_ARMS: &[&str] = &["A", "D2", "I3", "I5", "I6", "I7"];
+
+/// The trials section: per arm, the flip rate, mean and majority passes,
+/// and how many candidates pass in 0..n trials (all, and the live passes);
+/// then each pair of arms compared on majority verdicts.
+fn trials_section(out: &mut String, requests: &HashMap<String, Request>, t: &Trials) -> Result<()> {
+    let mut ids: Vec<&String> = requests.keys().collect();
+    ids.sort();
+    let mut flip: HashMap<&str, f64> = HashMap::new();
+    writeln!(out, "\n## Repeat trials (verdicts at {THRESHOLD})\n")?;
+    writeln!(out, "| Arm | trials | candidates | flip rate | mean passes | majority passes | passing in 0 / 1 / 2 / 3 trials | live passes: passing in 0 / 1 / 2 / 3 trials |")?;
+    writeln!(out, "|---|---|---|---|---|---|---|---|")?;
+    for arm in TRIAL_ARMS {
+        let (mut cands, mut flips, mut maj) = (0usize, 0usize, 0usize);
+        let mut sum_pass = 0usize;
+        let mut ntrials = 0usize;
+        let (mut hist, mut live) = ([0usize; 4], [0usize; 4]);
+        for id in &ids {
+            let Some(list) = t.get(&(arm.to_string(), (*id).clone())) else { continue };
+            ntrials = ntrials.max(list.len());
+            for (i, live_p) in requests[*id].recorded_p_yes.iter().enumerate() {
+                let (k, n) = passes(list, i);
+                cands += 1;
+                sum_pass += k;
+                flips += usize::from(k != 0 && k != n);
+                maj += usize::from(majority(list, i));
+                hist[k.min(3)] += 1;
+                if *live_p >= THRESHOLD {
+                    live[k.min(3)] += 1;
+                }
+            }
+        }
+        if cands == 0 {
+            continue;
+        }
+        let rate = flips as f64 / cands as f64;
+        flip.insert(arm, rate);
+        let h = |a: [usize; 4]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" / ");
+        writeln!(
+            out,
+            "| {arm} | {ntrials} | {cands} | {:.1}% | {:.1} | {maj} | {} | {} |",
+            100.0 * rate,
+            sum_pass as f64 / ntrials.max(1) as f64,
+            h(hist),
+            h(live)
+        )?;
+    }
+    writeln!(out, "\nFlip rate: the share of candidates whose verdict is not the same in every trial. A pair's majority verdicts differ beyond noise when their disagreement exceeds the two arms' flip rates added together.\n")?;
+    writeln!(out, "| X | Y | majority disagree | X only / Y only | flip X + flip Y | beyond noise |")?;
+    writeln!(out, "|---|---|---|---|---|---|")?;
+    for (a, x) in TRIAL_ARMS.iter().enumerate() {
+        for y in &TRIAL_ARMS[a + 1..] {
+            let (mut n, mut xo, mut yo) = (0usize, 0usize, 0usize);
+            for id in &ids {
+                let (Some(lx), Some(ly)) = (t.get(&(x.to_string(), (*id).clone())), t.get(&(y.to_string(), (*id).clone()))) else { continue };
+                for i in 0..requests[*id].n {
+                    n += 1;
+                    match (majority(lx, i), majority(ly, i)) {
+                        (true, false) => xo += 1,
+                        (false, true) => yo += 1,
+                        _ => {}
+                    }
+                }
+            }
+            if n == 0 {
+                continue;
+            }
+            let d = (xo + yo) as f64 / n as f64;
+            let noise = flip.get(x).copied().unwrap_or(0.0) + flip.get(y).copied().unwrap_or(0.0);
+            writeln!(out, "| {x} | {y} | {:.1}% | {xo} / {yo} | {:.1}% | {} |", 100.0 * d, 100.0 * noise, if d > noise { "yes" } else { "no" })?;
+        }
+    }
+    Ok(())
 }
 
 /// The requests in `dir`, by scan id.
@@ -142,7 +251,8 @@ fn latency_row(calls: &[&Call], requests: &HashMap<String, Request>) -> String {
 
 pub fn run(dir: &Path) -> Result<()> {
     let requests = requests(dir)?;
-    let calls = load(dir, &requests)?;
+    // Every section but the trials reads trial 1 alone.
+    let (calls, later): (Vec<Call>, Vec<Call>) = load(dir, &requests)?.into_iter().partition(|c| c.trial == 1);
     let by_arm = |arm: &str| calls.iter().filter(|c| c.arm == arm).collect::<Vec<_>>();
     let first = |arm: &str| by_arm(arm).into_iter().min_by_key(|c| (c.chunk, c.seq));
     let a_of: HashMap<&str, &Call> = calls.iter().filter(|c| c.arm == "A").map(|c| (c.id.as_str(), c)).collect();
@@ -272,6 +382,8 @@ pub fn run(dir: &Path) -> Result<()> {
         }
     }
 
+    trials_section(&mut out, &requests, &trials(calls.iter().chain(&later)))?;
+
     writeln!(out, "\n## Rebuild check: arm A's input tokens against the recorded call's\n")?;
     let mut lanes: BTreeMap<&str, (usize, usize, Vec<i64>)> = BTreeMap::new();
     for (id, a) in &a_of {
@@ -311,28 +423,33 @@ pub fn run(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Each candidate's P(yes) under `arms`, beside the live verdict.
+/// Each candidate's verdict under `arms`, beside the live one: with one
+/// trial its P(yes), with several the majority and how many trials passed.
 pub fn verdicts(dir: &Path, arms: &str) -> Result<()> {
     let requests = requests(dir)?;
-    let calls = load(dir, &requests)?;
+    let all = load(dir, &requests)?;
+    let t = trials(&all);
     let arms: Vec<&str> = arms.split(',').collect();
-    let got: HashMap<(&str, &str), &Result<Vec<f64>, String>> = calls.iter().map(|c| ((c.arm.as_str(), c.id.as_str()), &c.parsed)).collect();
     let mut ids: Vec<&Request> = requests.values().collect();
     ids.sort_by(|a, b| a.ts.cmp(&b.ts));
     println!("| scan | way | live | {} |", arms.join(" | "));
     println!("|---|---|---|{}", "---|".repeat(arms.len()));
     for r in ids {
         for (i, way) in r.ways.iter().enumerate() {
-            let cell = |p: f64| format!("{p:.2} {}", if p >= THRESHOLD { "pass" } else { "block" });
+            let verdict = |pass: bool| if pass { "pass" } else { "block" };
             let cols: Vec<String> = arms
                 .iter()
-                .map(|a| match got.get(&(*a, r.id.as_str())) {
-                    Some(Ok(p)) => cell(p[i]),
-                    Some(Err(e)) => format!("error: {}", e.chars().take(40).collect::<String>()),
+                .map(|a| match t.get(&(a.to_string(), r.id.clone())) {
+                    Some(list) if list.len() == 1 => format!("{:.2} {}", list[0].1[i], verdict(list[0].1[i] >= THRESHOLD)),
+                    Some(list) => {
+                        let (k, n) = passes(list, i);
+                        format!("{} {k}/{n}", verdict(majority(list, i)))
+                    }
                     None => "–".into(),
                 })
                 .collect();
-            println!("| {} | {way} | {} | {} |", r.id, cell(r.recorded_p_yes[i]), cols.join(" | "));
+            let live = r.recorded_p_yes[i];
+            println!("| {} | {way} | {live:.2} {} | {} |", r.id, verdict(live >= THRESHOLD), cols.join(" | "));
         }
     }
     Ok(())

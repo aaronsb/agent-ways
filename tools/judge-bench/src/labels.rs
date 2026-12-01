@@ -47,9 +47,9 @@ struct Key {
     stratum: String,
 }
 
-/// P(yes) per candidate, by arm and scan id, for the replies that parsed.
-fn verdicts(dir: &Path, requests: &HashMap<String, Request>) -> Result<HashMap<(String, String), Vec<f64>>> {
-    Ok(report::load(dir, requests)?.into_iter().filter_map(|c| Some(((c.arm, c.id), c.parsed.ok()?))).collect())
+/// P(yes) per candidate, by arm and scan id, one list per trial.
+fn verdicts(dir: &Path, requests: &HashMap<String, Request>) -> Result<report::Trials> {
+    Ok(report::trials(&report::load(dir, requests)?))
 }
 
 /// The text between `open` and `close` in `text`.
@@ -68,7 +68,14 @@ pub fn build(dir: &Path) -> Result<()> {
         for i in 0..requests[id].n {
             let votes = PANEL
                 .iter()
-                .map(|arm| verdicts.get(&(arm.to_string(), id.clone())).map(|p| p[i] >= THRESHOLD).with_context(|| format!("arm {arm} has no parsed reply for {id}")))
+                // The set was drawn from trial 1; later trials leave it as it is.
+                .map(|arm| {
+                    verdicts
+                        .get(&(arm.to_string(), id.clone()))
+                        .and_then(|l| l.first().filter(|(t, _)| *t == 1))
+                        .map(|(_, p)| p[i] >= THRESHOLD)
+                        .with_context(|| format!("arm {arm} has no parsed trial-1 reply for {id}"))
+                })
                 .collect::<Result<Vec<bool>>>()?;
             let stratum = match (votes.iter().all(|v| *v), votes.iter().any(|v| *v)) {
                 (true, _) => "agree-pass",
@@ -160,7 +167,7 @@ fn split(dir: &Path, keys: &HashMap<usize, Key>) -> Result<HashMap<usize, String
 
 /// Each arm's precision, misfires, TNR and recall from the operator's
 /// labels, weighted by stratum, and with `misses` one arm's errors by way.
-pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>) -> Result<()> {
+pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_trial: bool) -> Result<()> {
     anyhow::ensure!(matches!(half, "dev" | "test" | "all"), "--split is dev, test or all");
     let requests = report::requests(dir)?;
     let verdicts = verdicts(dir, &requests)?;
@@ -208,14 +215,26 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>) -> Res
     // context; a random miss gets another chance on a later turn, a
     // systematic one does not, so recall is a floor check.
     println!("Precision: the share of an arm's passes labelled y. Misfires: the arm's passes labelled n, per 100 candidates. TNR: the share of n items it blocks. Recall: the share of y items it passes, a floor check.\n");
-    println!("| Arm | precision | misfires per 100 | TNR | recall (floor) | items scored |");
-    println!("|---|---|---|---|---|---|");
-    for arm in ORDER {
-        let (mut tp, mut fp, mut pos, mut neg, mut scored) = (0.0, 0.0, 0.0, 0.0, 0);
+    println!("Split: labelled items whose trials did not all agree (2–1 over three), the near-threshold ones.\n");
+    println!("| Arm | precision | misfires per 100 | TNR | recall (floor) | items scored | split |");
+    println!("|---|---|---|---|---|---|---|");
+    // An arm's verdict is the majority over its trials; `which` picks one
+    // trial instead.
+    let rates = |arm: &str, which: Option<u32>| {
+        let (mut tp, mut fp, mut pos, mut neg, mut scored, mut split) = (0.0, 0.0, 0.0, 0.0, 0, 0);
         for (item, truth) in &label {
             let k = &keys[item];
-            let Some(p) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
-            let pass = p[k.candidate - 1] >= THRESHOLD;
+            let Some(list) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
+            let i = k.candidate - 1;
+            let pass = match which {
+                Some(t) => match list.iter().find(|(n, _)| *n == t) {
+                    Some((_, p)) => p[i] >= THRESHOLD,
+                    None => continue,
+                },
+                None => report::majority(list, i),
+            };
+            let (passed, n) = report::passes(list, i);
+            split += usize::from(n > 1 && passed != 0 && passed != n);
             let w = weight(&k.stratum);
             scored += 1;
             match (*truth, pass) {
@@ -231,20 +250,33 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>) -> Res
                 (false, false) => neg += w,
             }
         }
-        if scored == 0 {
-            continue;
-        }
+        (tp, fp, pos, neg, scored, split)
+    };
+    let row = |name: String, (tp, fp, pos, neg, scored, split): (f64, f64, f64, f64, usize, usize)| {
         let rate = |a: f64, b: f64| if b > 0.0 { format!("{:.1}%", 100.0 * a / b) } else { "–".into() };
         let per100 = if pos + neg > 0.0 { format!("{:.1}", 100.0 * fp / (pos + neg)) } else { "–".into() };
-        println!("| {arm} | {} | {per100} | {} | {} | {scored} |", rate(tp, tp + fp), rate(neg - fp, neg), rate(tp, pos));
+        println!("| {name} | {} | {per100} | {} | {} | {scored} | {split} |", rate(tp, tp + fp), rate(neg - fp, neg), rate(tp, pos));
+    };
+    for arm in ORDER {
+        let r = rates(arm, None);
+        if r.4 == 0 {
+            continue;
+        }
+        let ntrials = label.keys().filter_map(|i| verdicts.get(&(arm.to_string(), keys[i].scan_id.clone()))).map(Vec::len).max().unwrap_or(0);
+        row(if ntrials > 1 { format!("{arm} (majority of {ntrials})") } else { arm.to_string() }, r);
+        if per_trial && ntrials > 1 {
+            for t in 1..=ntrials as u32 {
+                row(format!("{arm} trial {t}"), rates(arm, Some(t)));
+            }
+        }
     }
     if let Some(arm) = misses {
         println!("\n## {arm}: misses and misfires, by way and lane (split {half}, unweighted item counts)\n");
         let mut groups: BTreeMap<(&str, &str, &str), Vec<usize>> = BTreeMap::new();
         for (item, truth) in &label {
             let k = &keys[item];
-            let Some(p) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
-            let pass = p[k.candidate - 1] >= THRESHOLD;
+            let Some(list) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
+            let pass = report::majority(list, k.candidate - 1);
             let kind = match (*truth, pass) {
                 (true, false) => "miss",
                 (false, true) => "misfire",

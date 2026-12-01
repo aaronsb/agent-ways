@@ -69,6 +69,9 @@ enum Command {
         /// Only these arms (comma-separated); default all
         #[arg(long)]
         arms: Option<String>,
+        /// The trial these calls are; trial 1 is the first run
+        #[arg(long, default_value_t = 1)]
+        trial: u32,
     },
     /// Write DIR's labelling set: labels.md, labels.answers.txt, the key and the strata
     Labels {
@@ -87,6 +90,9 @@ enum Command {
         /// Score the dev half, the test half, or all items
         #[arg(long, default_value = "dev")]
         split: String,
+        /// Also show each trial's precision and recall
+        #[arg(long)]
+        trials: bool,
         /// Also list this arm's misses and misfires by way and lane
         #[arg(long)]
         misses: Option<String>,
@@ -130,7 +136,7 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Ping => arms::ping(),
         Command::Select { out, ids } => select::run(&out, ids.as_deref()),
-        Command::Run { dir, r#mod, chunk, gap_ms, arms } => arms::run(&dir, &r#mod, chunk, gap_ms, arms.as_deref()),
+        Command::Run { dir, r#mod, chunk, gap_ms, arms, trial } => arms::run(&dir, &r#mod, chunk, gap_ms, arms.as_deref(), trial),
         Command::Report { dir } => report::run(&dir),
         Command::Summarize { dirs } => summarize::run(&dirs),
         Command::Show { dir, arm, id } => {
@@ -142,7 +148,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Labels { dir } => labels::build(&dir),
-        Command::Score { dir, labels: file, split, misses } => labels::score(&dir, &file, &split, misses.as_deref()),
+        Command::Score { dir, labels: file, split, misses, trials } => labels::score(&dir, &file, &split, misses.as_deref(), trials),
         Command::Verdicts { dir, arms } => report::verdicts(&dir, &arms),
     }
 }
