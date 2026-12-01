@@ -13,6 +13,7 @@
 //! | I4 | I3, with each way's digest in its guidance block ([`crate::corpus::digest`]) | as I3, with the digests |
 //! | I5 | I3, with each way's model-written summary in its guidance block ([`crate::summarize`]) | as I3, with the summaries |
 //! | I6 | I5; a post-tool call's `<action>` also says what the call did ([`crate::select::Parts::detail`]) | as I5 |
+//! | I7 | I6, with a `Proposed because:` line for each candidate with a deterministic trigger ([`crate::triggers`]) | as I6 |
 //!
 //! Turns are rendered as the gate renders them: whitespace collapsed, `<`
 //! made `‹`, `User: ` before a human turn. I1 and I2 keep each turn's last
@@ -77,19 +78,27 @@ fn ends(text: &str, head: usize, tail: usize) -> String {
 /// The guidance blocks of the live prompt, as the judge saw them; with
 /// `says`, each with what its way says after the description (I4's digest,
 /// I5's summary).
-fn guidance(r: &Request, says: Option<&[String]>) -> String {
+fn guidance(r: &Request, says: Option<&[String]>, reasons: Option<&[String]>) -> String {
     let after = r.prompt.split_once("\n\n").map_or("", |(_, rest)| rest);
     let blocks = after.rsplit_once("\n\n<conversation>\n").map_or(after, |(g, _)| g);
-    let Some(says) = says else {
-        return blocks.to_string();
-    };
+    annotate(blocks, r.n, says, reasons)
+}
+
+/// `blocks`, the `n` guidance blocks of a prompt, each given a `What it
+/// says:` line from `says` and a `Proposed because:` line from `reasons`
+/// where those are not empty.
+pub fn annotate(blocks: &str, n: usize, says: Option<&[String]>, reasons: Option<&[String]>) -> String {
+    let line = |list: Option<&[String]>, i: usize| list.and_then(|l| l.get(i)).filter(|t| !t.is_empty()).map(|t| clean(t).into_iter().collect::<String>());
     let mut out = String::new();
     for (i, block) in blocks.split("\n</guidance>").enumerate() {
         out.push_str(block);
-        if let Some(d) = says.get(i).filter(|d| !d.is_empty()) {
-            out.push_str(&format!("\nWhat it says: {}", clean(d).into_iter().collect::<String>()));
-        }
-        if i < r.n {
+        if i < n {
+            if let Some(d) = line(says, i) {
+                out.push_str(&format!("\nWhat it says: {d}"));
+            }
+            if let Some(why) = line(reasons, i) {
+                out.push_str(&format!("\nProposed because: {why}"));
+            }
             out.push_str("\n</guidance>");
         }
     }
@@ -101,9 +110,10 @@ pub fn question(v: &str, r: &Request) -> (&'static str, String) {
     let p = &r.parts;
     let says: Option<&[String]> = match v {
         "I4" => Some(&p.digests),
-        "I5" | "I6" => Some(&p.summaries),
+        "I5" | "I6" | "I7" => Some(&p.summaries),
         _ => None,
     };
+    let reasons: Option<&[String]> = (v == "I7").then_some(p.reasons.as_slice());
     let digests = says.is_some();
     let wide = v == "I3" || digests;
     let Some(call) = &p.call else {
@@ -123,7 +133,7 @@ pub fn question(v: &str, r: &Request) -> (&'static str, String) {
         }
         let instruction = r.prompt.split_once("\n\n").map_or("", |(i, _)| i);
         let system = if digests { DIGEST_SYSTEM } else { STRUCTURED_SYSTEM };
-        return (system, format!("{instruction}\n\n{}\n\n<conversation>\n{}\n</conversation>", guidance(r, says), turns.join("\n")));
+        return (system, format!("{instruction}\n\n{}\n\n<conversation>\n{}\n</conversation>", guidance(r, says, reasons), turns.join("\n")));
     };
     let asked: Vec<String> = if wide {
         p.requests.iter().rev().map(|t| format!("User: {}", ends(t, HEAD_CHARS, TAIL_CHARS))).collect()
@@ -132,15 +142,15 @@ pub fn question(v: &str, r: &Request) -> (&'static str, String) {
     };
     let request = if asked.is_empty() { String::new() } else { format!("<request>\n{}\n</request>\n\n", asked.join("\n")) };
     let effect = match (v, &p.effect) {
-        ("I2" | "I3" | "I4" | "I5" | "I6", Some(e)) => format!("{}\n", tail(e, TURN_CHARS)),
+        ("I2" | "I3" | "I4" | "I5" | "I6" | "I7", Some(e)) => format!("{}\n", tail(e, TURN_CHARS)),
         _ => String::new(),
     };
     let call = match (&p.detail, v) {
-        (Some(d), "I6") => format!("{call}\n{d}"),
+        (Some(d), "I6" | "I7") => format!("{call}\n{d}"),
         _ => call.clone(),
     };
     let system = if digests { ACTION_DIGEST_SYSTEM } else { ACTION_SYSTEM };
-    (system, format!("{ACTION_INSTRUCTION}\n\n{}\n\n{request}<action>\n{effect}{}\n</action>", guidance(r, says), tail(&call, TURN_CHARS)))
+    (system, format!("{ACTION_INSTRUCTION}\n\n{}\n\n{request}<action>\n{effect}{}\n</action>", guidance(r, says, reasons), tail(&call, TURN_CHARS)))
 }
 
 #[cfg(test)]
@@ -175,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_call_lane_gets_request_and_action_blocks() {
-        let r = request(Parts { requests: vec!["new".into(), "old".into()], call: Some("About to run: x\n$ ls".into()), effect: Some("Effect: reads only".into()), reply: None, digests: vec!["It says <this>.".into()], summaries: vec!["Tells the agent to x.".into()], detail: Some("Ran: ls".into()) });
+        let r = request(Parts { requests: vec!["new".into(), "old".into()], call: Some("About to run: x\n$ ls".into()), effect: Some("Effect: reads only".into()), reply: None, digests: vec!["It says <this>.".into()], summaries: vec!["Tells the agent to x.".into()], detail: Some("Ran: ls".into()), reasons: vec!["the command segment `ls` matches".into()], ..Parts::default() });
         let (system, i1) = question("I1", &r);
         assert_eq!(system, ACTION_SYSTEM);
         assert!(i1.contains("<guidance id=\"g1\">\na › b\nx\n</guidance>\n\n<request>\nUser: new\n</request>\n\n<action>\nAbout to run: x $ ls\n</action>"), "{i1}");
@@ -184,6 +194,9 @@ mod tests {
         assert!(!ACTION_SYSTEM.contains("tool"));
         let (system, i4) = question("I4", &r);
         assert_eq!(system, ACTION_DIGEST_SYSTEM);
+        let (_, i7) = question("I7", &r);
+        assert!(i7.contains("What it says: Tells the agent to x.\nProposed because: the command segment `ls` matches\n</guidance>"), "{i7}");
+        assert!(!question("I6", &r).1.contains("Proposed because"));
         assert!(question("I6", &r).1.contains("About to run: x $ ls Ran: ls\n</action>"));
         assert!(!question("I5", &r).1.contains("Ran: ls"));
         let (_, i5) = question("I5", &r);
@@ -193,7 +206,7 @@ mod tests {
 
     #[test]
     fn a_prompt_lane_keeps_d2_until_i3() {
-        let r = request(Parts { requests: vec!["yes do that".into(), "earlier".into()], call: None, effect: None, reply: Some("Shall I fix it?".into()), digests: vec![], summaries: vec![], detail: None });
+        let r = request(Parts { requests: vec!["yes do that".into(), "earlier".into()], call: None, effect: None, reply: Some("Shall I fix it?".into()), digests: vec![], summaries: vec![], detail: None, ..Parts::default() });
         assert_eq!(question("I2", &r).1, r.prompt);
         let (_, i3) = question("I3", &r);
         assert!(i3.ends_with("<conversation>\nUser: earlier\nAssistant: Shall I fix it?\nUser: yes do that\n</conversation>"), "{i3}");

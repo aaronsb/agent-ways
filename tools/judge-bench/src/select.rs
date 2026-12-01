@@ -108,6 +108,20 @@ pub struct Parts {
     /// the call's main argument.
     #[serde(default)]
     pub detail: Option<String>,
+    /// The call's command, path and tool, and a Write's line count, which
+    /// the trigger reasons name.
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub tool: Option<String>,
+    #[serde(default)]
+    pub written_lines: Option<usize>,
+    /// Variant I7: why each candidate was proposed, for a deterministic
+    /// trigger, in candidate order; empty for a semantic or keyword match.
+    #[serde(default)]
+    pub reasons: Vec<String>,
     /// Variant I5's model-written summary of each candidate's way, in
     /// candidate order, filled by `summarize` ([`crate::summarize`]).
     #[serde(default)]
@@ -125,6 +139,9 @@ struct Scan {
     lane: String,
     ways: Vec<String>,
     p_yes: Vec<f64>,
+    /// Each judged candidate's channel and whether it carries a matcher
+    /// score, which tell its trigger apart ([`crate::triggers`]).
+    channels: Vec<(String, bool)>,
     command: Option<String>,
     judge_ms: u64,
 }
@@ -132,7 +149,7 @@ struct Scan {
 impl Scan {
     fn of(v: &Value) -> Option<Scan> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-        let mut judged: Vec<(u64, String, f64)> = v
+        let mut judged: Vec<(u64, String, f64, (String, bool))> = v
             .get("outcomes")?
             .as_array()?
             .iter()
@@ -140,10 +157,11 @@ impl Scan {
             .filter_map(|(i, o)| {
                 let p = o.get("p_yes")?.as_f64()?;
                 let rank = o.get("rank").and_then(Value::as_u64).unwrap_or(1000 + i as u64);
-                Some((rank, o.get("way")?.as_str()?.to_string(), p))
+                let channel = (o.get("channel").and_then(Value::as_str).unwrap_or_default().to_string(), o.get("p").is_some());
+                Some((rank, o.get("way")?.as_str()?.to_string(), p, channel))
             })
             .collect();
-        judged.sort_by_key(|(rank, _, _)| *rank);
+        judged.sort_by_key(|(rank, _, _, _)| *rank);
         let ts = s("ts")?;
         Some(Scan {
             id: s("scan_id")?,
@@ -153,8 +171,9 @@ impl Scan {
             agent: s("agent").unwrap_or_else(|| "main".into()),
             project: s("project")?,
             lane: s("surface")?,
-            ways: judged.iter().map(|(_, w, _)| w.clone()).collect(),
-            p_yes: judged.iter().map(|(_, _, p)| *p).collect(),
+            ways: judged.iter().map(|(_, w, _, _)| w.clone()).collect(),
+            p_yes: judged.iter().map(|(_, _, p, _)| *p).collect(),
+            channels: judged.iter().map(|(_, _, _, c)| c.clone()).collect(),
             command: v.pointer("/outcomes/0/command").and_then(Value::as_str).map(str::to_string),
             judge_ms: v.pointer("/judge/judge_ms").and_then(Value::as_u64).unwrap_or(0),
         })
@@ -322,6 +341,7 @@ fn build(
     let lines = &transcripts[&path];
     let (turns, mut parts) = turns(scan, lines)?;
     parts.digests = scan.ways.iter().map(|w| corpus::digest(&scan.project, w).unwrap_or_default()).collect();
+    parts.reasons = crate::triggers::reasons(&scan.project, &scan.ways, &scan.channels, &parts);
     let candidates = corpus::candidates(&scan.project, &scan.ways)?;
     // A tool lane's request and call are both its input; the prompt lane
     // reads the profile's window (gate::judge_batch, ADR-712 §4).
@@ -404,18 +424,27 @@ fn turns(scan: &Scan, lines: &[Line]) -> Result<(Vec<Turn>, Parts), String> {
             .ok_or("no matching Bash call")?;
             let command = input_str(&input, "command").unwrap_or_default();
             let description = input_str(&input, "description").map(|d| d.to_lowercase());
-            Ok(with_call(rebuild::bash_call(&command, description.as_deref()), effect::bash(&command)))
+            let (turns, mut parts) = with_call(rebuild::bash_call(&command, description.as_deref()), effect::bash(&command));
+            parts.command = Some(command);
+            parts.tool = Some("Bash".into());
+            Ok((turns, parts))
         }
         "file" => {
             let (name, input) = rebuild::tool_use(lines, end, |name, input| FILE_TOOLS.contains(&name) && input.get("file_path").is_some()).ok_or("no Edit or Write call")?;
-            Ok(with_call(format!("About to edit: {}", input_str(&input, "file_path").unwrap_or_default()), effect::tool(&name)))
+            let path = input_str(&input, "file_path").unwrap_or_default();
+            let (turns, mut parts) = with_call(format!("About to edit: {path}"), effect::tool(&name));
+            parts.path = Some(path);
+            parts.tool = Some(name);
+            Ok((turns, parts))
         }
         "tool" => {
             let patterns: Vec<regex::Regex> =
                 scan.ways.iter().filter_map(|w| corpus::field(&scan.project, w, "tool_name")).filter_map(|p| regex::Regex::new(&format!("^(?:{p})$")).ok()).collect();
             let (name, _) = rebuild::tool_use(lines, end, |name, _| TOOL_TOOLS.contains(&name) && (patterns.is_empty() || patterns.iter().any(|r| r.is_match(name))))
                 .ok_or("no tool-lane call")?;
-            Ok(with_call(format!("About to use the {name} tool."), effect::tool(&name)))
+            let (turns, mut parts) = with_call(format!("About to use the {name} tool."), effect::tool(&name));
+            parts.tool = Some(name);
+            Ok((turns, parts))
         }
         "post_tool" => {
             let (name, input, kind) = rebuild::last_result(lines, end, |name| POST_TOOLS.contains(&name)).ok_or("no post-tool call")?;
@@ -425,6 +454,10 @@ fn turns(scan: &Scan, lines: &[Line]) -> Result<(Vec<Turn>, Parts), String> {
             };
             let (turns, mut parts) = with_call(format!("Used the {name} tool."), effect);
             parts.detail = post_detail(&name, &input, kind.as_deref());
+            parts.path = input_str(&input, "file_path");
+            parts.command = input_str(&input, "command");
+            parts.written_lines = (name == "Write").then(|| input_str(&input, "content").map(|c| c.matches('\n').count())).flatten();
+            parts.tool = Some(name);
             Ok((turns, parts))
         }
         "task" => {

@@ -24,6 +24,7 @@ mod report;
 mod select;
 mod summarize;
 mod time;
+mod triggers;
 mod variants;
 
 use std::path::PathBuf;

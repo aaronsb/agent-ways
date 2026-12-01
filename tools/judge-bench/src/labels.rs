@@ -101,7 +101,12 @@ pub fn build(dir: &Path) -> Result<()> {
     for (n, ((id, i), stratum)) in chosen.iter().enumerate() {
         let item = n + 1;
         let r = &requests[id];
-        let guidance = between(&r.prompt, &format!("<guidance id=\"g{}\">\n", i + 1), "\n</guidance>").context("guidance block")?;
+        let mut guidance = between(&r.prompt, &format!("<guidance id=\"g{}\">\n", i + 1), "\n</guidance>").context("guidance block")?.to_string();
+        // What the judge is told about a deterministic trigger (I7), so the
+        // labeller knows it too.
+        if let Some(why) = r.parts.reasons.get(*i).filter(|w| !w.is_empty()) {
+            guidance.push_str(&format!("\nProposed because: {}", why.replace('<', "‹")));
+        }
         let conversation = between(&r.prompt, "<conversation>\n", "\n</conversation>").context("conversation block")?;
         writeln!(md, "## {item}\n\nlane `{}` · way `{}`\n\nGuidance:\n~~~~text\n{guidance}\n~~~~\nConversation:\n~~~~text\n{conversation}\n~~~~\n", r.lane, r.ways[*i])?;
         let k = Key { item, scan_id: id.clone(), candidate: i + 1, way: r.ways[*i].clone(), lane: r.lane.clone(), stratum: stratum.to_string() };
@@ -125,7 +130,6 @@ pub fn build(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Weighted TPR, TNR and accuracy per arm from the operator's labels.
 /// Each item's half, `dev` or `test`, from `labels.split.tsv`, written
 /// first when it is missing.
 fn split(dir: &Path, keys: &HashMap<usize, Key>) -> Result<HashMap<usize, String>> {
@@ -154,6 +158,8 @@ fn split(dir: &Path, keys: &HashMap<usize, Key>) -> Result<HashMap<usize, String
         .collect()
 }
 
+/// Each arm's precision, misfires, TNR and recall from the operator's
+/// labels, weighted by stratum, and with `misses` one arm's errors by way.
 pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>) -> Result<()> {
     anyhow::ensure!(matches!(half, "dev" | "test" | "all"), "--split is dev, test or all");
     let requests = report::requests(dir)?;
