@@ -5,10 +5,10 @@
 //! What each model accepts in a request: sampling parameters, an effort, a
 //! structured-output format, a forced tool call. These follow the API's
 //! model tables and change when those do, apart from the profile schema
-//! that [`crate::profile`] holds and re-exports them from. Every
-//! predicate reads a model id through [`claude_version`], so the dashed
-//! Anthropic form, the dotted OpenRouter form, a dated snapshot and a
-//! `:variant` suffix all read alike.
+//! that [`crate::profile`] holds and re-exports them from. The predicates
+//! on version numbers read a model id through [`claude_version`], so the
+//! dashed Anthropic form, the dotted OpenRouter form, a dated snapshot and
+//! a `:variant` suffix all read alike.
 
 /// Whether a request to `model` may carry `temperature: 0`.
 ///
@@ -77,20 +77,18 @@ pub fn accepts_effort(model: &str) -> bool {
 /// Whether `model` takes `output_config.format`, the structured output the
 /// key engine asks for its verdicts with.
 ///
-/// True for every Claude 5 model, and of Claude 4 for Haiku 4.5 and Opus
-/// 4.1, 4.5 and 4.8, the models the API documents it for. Any other id
-/// gets the forced tool call instead. Every model that rejects a forced
-/// tool call is a Claude 5 model, so none of them falls back to one.
+/// True for every model that [`accepts_effort`], and for Haiku 4.5: every
+/// Claude 5 model, Opus 4.5 through 4.8, Sonnet 4.6 and Haiku 4.5. The
+/// API's structured-outputs page lists these, and on 2026-12-02 a request
+/// with a format returned 200 from each Claude 4 model among them. Opus
+/// 4.1 and Sonnet 4.5 are retired and returned 404. Any other id gets the
+/// forced tool call instead. Every model that rejects a forced tool call
+/// is a Claude 5 model, so none of them falls back to one.
 ///
 /// References:
 /// - ADR-713 §3: a model without the format keeps the forced tool call.
 pub fn accepts_output_format(model: &str) -> bool {
-    match claude_version(model) {
-        Some((_, major, _)) if major >= 5 => true,
-        Some(("haiku", 4, 5)) => true,
-        Some(("opus", 4, minor)) => [1, 5, 8].contains(&minor),
-        _ => false,
-    }
+    accepts_effort(model) || matches!(claude_version(model), Some(("haiku", 4, 5)))
 }
 
 /// Whether `model` accepts the forced `tool_choice` the judge sends.
@@ -194,18 +192,62 @@ mod tests {
             "claude-fable-5-2",
             "claude-mythos-5-1",
             "claude-opus-4-8",
-            "claude-opus-4-1-20250805",
+            "claude-opus-4-7",
+            "claude-opus-4-6",
+            "claude-opus-4-5-20251101",
+            "claude-sonnet-4-6",
             "anthropic/claude-haiku-4.5",
+            "anthropic/claude-sonnet-4.6",
         ] {
             assert!(accepts_output_format(yes), "{yes}");
         }
-        for no in ["claude-3-5-haiku-latest", "claude-sonnet-4-20250514", "claude-opus-4-7", "openai/gpt-5", "claude-future"] {
+        for no in [
+            "claude-3-5-haiku-latest",
+            "claude-sonnet-4-20250514",
+            "claude-sonnet-4-5",
+            "claude-opus-4-1-20250805",
+            "openai/gpt-5",
+            "claude-future",
+        ] {
             assert!(!accepts_output_format(no), "{no}");
         }
         // A model that rejects a forced tool call always takes the format,
         // so the key engine has a request for it.
         for m in ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2"] {
             assert!(!accepts_forced_tool(m) && accepts_output_format(m), "{m}");
+        }
+    }
+
+    /// Every model sent an effort is sent the format too, so the key
+    /// engine never builds a forced-tool request with an effort in it.
+    #[test]
+    fn a_model_that_takes_an_effort_takes_the_format() {
+        let ids = [
+            "claude-haiku-5-5",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5",
+            "claude-opus-5-5",
+            "claude-opus-5",
+            "claude-fable-5-2",
+            "claude-mythos-5-1",
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-opus-4-6",
+            "claude-opus-4-5",
+            "claude-sonnet-4-6",
+            "claude-sonnet-4-5",
+            "claude-haiku-4-5",
+            "claude-opus-4-1",
+            "claude-sonnet-4-20250514",
+            "claude-3-5-haiku-latest",
+            "anthropic/claude-sonnet-4.6",
+            "anthropic/claude-haiku-5.5:batch",
+            "openai/gpt-5",
+            "claude-future",
+        ];
+        assert!(ids.iter().filter(|m| accepts_effort(m)).count() >= 10, "the control: most of the list takes an effort");
+        for m in ids {
+            assert!(!accepts_effort(m) || accepts_output_format(m), "{m}");
         }
     }
 
