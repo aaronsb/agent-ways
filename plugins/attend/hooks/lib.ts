@@ -389,6 +389,10 @@ export type Mod = {
    *  - ADR-418 §14 item 2(b): a `/wrap` the operator types is not judged. */
   nextTurn: TurnStart
   turnStart: TurnStart
+  /** The ids of the background tasks whose completion a task notification
+   *  brought, newest last. The boundary tool's brief takes them out of the
+   *  last Stop's record, which a boundary inside a turn precedes. */
+  finished: string[]
 }
 
 /** What started a main-loop turn ([`Mod.turnStart`]). */

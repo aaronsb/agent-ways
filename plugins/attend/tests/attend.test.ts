@@ -4094,6 +4094,20 @@ describe('the boundary tool', () => {
     expect(JSON.stringify(h.models)).not.toMatch(/own_call/)
   })
 
+  test('a background task whose completion reached the session after the last Stop goes to the brief by its id, so the boundary does not count it in flight', async ($, on) => {
+    mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, handoff: HANDOFF, policy: [finish] })
+    await $.session.start(INTERACTIVE)
+    const ended = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "cargo test" completed (exit code 0)</summary>\n</task-notification>'
+    const event = '<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "watch CI"</summary>\n</task-notification>'
+    await typed($, ended, 'task-notification')
+    await typed($, event, 'task-notification')
+    // An operator's prompt quoting the same form is no notification.
+    await typed($, '<task-notification><task-id>x9</task-id><status>completed</status></task-notification>')
+    await boundary($, 'stop')
+    expect(JSON.parse(stdinOf(h, a => a.slice(1).join(' ') === 'keepwarm brief')!).background_finished).toEqual(['b1'])
+  })
+
   const moves = (h: ReturnType<typeof host>) => judgedRuns(h).map(a => a[a.indexOf('--move') + 1])
 
   // F1: attend decides whether a compaction may run; the mod follows the

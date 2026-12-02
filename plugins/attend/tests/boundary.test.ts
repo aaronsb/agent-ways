@@ -22,6 +22,7 @@ import {
   boundaryResult,
   briefInput,
   doubtOf,
+  finishedTaskIds,
   followRecord,
   handoffCarries,
   hasRoom,
@@ -38,6 +39,7 @@ import {
   taskLines,
   verdictOf,
   verdictText,
+  withFinished,
 } from '../hooks/boundary.ts'
 import type { Facts, InFlight, Recorded } from '../hooks/boundary.ts'
 
@@ -268,5 +270,21 @@ describe('the inputs', () => {
     const brief = { agents_in_flight: ['stale agent'], shells_in_flight: ['cargo test'], watchers_in_flight: 'unknown' }
     expect(inFlightOf(brief, [])).toEqual({ agents: [], shells: ['cargo test'], watchers: [] })
     expect(inFlightOf(brief, undefined)).toEqual({ agents: ['stale agent'], shells: ['cargo test'], watchers: [] })
+  })
+
+  test('a task notification names the background tasks it reports ended, and the brief gets their ids', () => {
+    const text = [
+      '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>Background command "cargo test" completed (exit code 0)</summary>\n</task-notification>',
+      '<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "watch CI"</summary>\n<event>check passed</event>\n</task-notification>',
+      '<task-notification>\n<task-id>m2</task-id>\n<status>killed</status>\n<summary>Monitor "watch logs" was stopped</summary>\n</task-notification>',
+    ].join('\n')
+    // A monitor's event names no ending: the monitor runs on.
+    expect(finishedTaskIds(text)).toEqual(['b1', 'm2'])
+    expect(finishedTaskIds('a plain prompt <task-id>x</task-id> <status>completed</status>')).toEqual([])
+    expect(JSON.parse(briefInput({ finished: ['b1', 'm2'] }))).toEqual({ background_finished: ['b1', 'm2'] })
+    expect(briefInput({ finished: [] })).toBe('{}')
+    // The mod keeps the newest ids, once each, up to its cap.
+    expect(withFinished(['a', 'b'], ['b', 'c'], 3)).toEqual(['a', 'b', 'c'])
+    expect(withFinished(['a', 'b', 'c'], ['d'], 3)).toEqual(['b', 'c', 'd'])
   })
 })

@@ -83,7 +83,8 @@ export function handoffCarries(text: string, wrapId: string): boolean {
 // ── what is in flight, and the refusals ─────────────────────────────────
 
 /** What is still running, one line each: the agents from `$.agent.list()`,
- *  the shells and watchers from the last Stop's record through the brief. */
+ *  the shells and watchers from the last Stop's record through the brief,
+ *  less the ones whose ids the mod passes as finished. */
 export type InFlight = { agents: string[]; shells: string[]; watchers: string[] }
 
 /** What the refusals read. `operatorTurn`: an operator's prompt started
@@ -109,11 +110,43 @@ export function taskLines(result: unknown): { open: string[]; inProgress: string
   return { open: of('pending'), inProgress: of('in_progress') }
 }
 
+/** The task notification's tags: a `<task-notification>` block names its
+ *  task by `<task-id>`, the id the Stop hook's `background_tasks` gives it,
+ *  and how it ended by `<status>`. A monitor's event names no ending. */
+const NOTIFICATION = /<task-notification>([\s\S]*?)<\/task-notification>/g
+const ENDED = new Set(['completed', 'failed', 'killed', 'stopped'])
+
+/** The ids of the background tasks a task notification reports ended. */
+export function finishedTaskIds(text: string): string[] {
+  const ids: string[] = []
+  for (const [, block = ''] of text.matchAll(NOTIFICATION)) {
+    const id = /<task-id>\s*([^<\s]+)\s*<\/task-id>/.exec(block)?.[1]
+    const status = /<status>\s*([^<\s]+)\s*<\/status>/.exec(block)?.[1]
+    if (id !== undefined && status !== undefined && ENDED.has(status)) ids.push(id)
+  }
+  return ids
+}
+
+/** How many finished ids the mod keeps. */
+const FINISHED_KEPT = 200
+
+/** `seen` with `ids` added, once each, keeping the newest `max`. A task id
+ *  is never reused, so an id stays finished for the rest of the session. */
+export function withFinished(seen: readonly string[], ids: readonly string[], max = FINISHED_KEPT): string[] {
+  const all = [...seen.filter(id => !ids.includes(id)), ...ids]
+  return all.slice(Math.max(0, all.length - max))
+}
+
 /** What the mod passes `attend keepwarm brief` on stdin: what only it sees.
- *  The working agent's own call is never in it. */
-export function briefInput(o: { agents?: string[]; tasks?: { open: string[]; inProgress: string[] }; window?: number; operatorPromptAtMs?: number }): string {
+ *  `finished`: the ids of the background tasks whose completion reached the
+ *  session, which the brief takes out of the last Stop's record, since a
+ *  boundary called in the turn the completion started, or one it was
+ *  delivered into, comes before that turn's Stop. The working agent's own
+ *  call is never in it. */
+export function briefInput(o: { agents?: string[]; tasks?: { open: string[]; inProgress: string[] }; window?: number; operatorPromptAtMs?: number; finished?: readonly string[] }): string {
   const doc: Record<string, unknown> = {}
   if (o.agents) doc.agents_in_flight = o.agents
+  if (o.finished && o.finished.length > 0) doc.background_finished = o.finished
   if (o.tasks) {
     doc.tasks_open = o.tasks.open
     doc.tasks_in_progress = o.tasks.inProgress

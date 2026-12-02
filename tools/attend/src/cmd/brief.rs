@@ -98,8 +98,10 @@ struct Conditions {
 /// What the mod passes on stdin: a JSON object whose `agents_in_flight`,
 /// `shells_in_flight`, `watchers_in_flight`, `tasks_open`,
 /// `tasks_in_progress` and `tasks_closed_since_wrap` are lists of lines,
-/// whose `window` is the model's whole window in tokens, and whose
-/// `operator_prompt_at` is the operator's last prompt in epoch seconds. A
+/// whose `background_finished` lists the ids of background tasks whose
+/// completion reached the session, whose `window` is the model's whole
+/// window in tokens, and whose `operator_prompt_at` is the operator's last
+/// prompt in epoch seconds. A
 /// key attend measures itself is not read from it, and a key missing or of
 /// another shape is not given.
 #[derive(Default)]
@@ -206,8 +208,11 @@ struct InFlight {
 /// The work in flight, by the check's rule: a list the mod gives of shells
 /// or watchers wins over `recorded`, the last Stop's record, and the agents
 /// the mod lists are merged with the ones the Stop recorded (`workflow:
-/// <name>`, `subagent: …` and so on), the mod's first. A list is unknown
-/// only where the mod gives none and there is no record to read.
+/// <name>`, `subagent: …` and so on), the mod's first. The record leaves
+/// out each task whose id the mod lists in `background_finished`: its
+/// completion reached the session after that Stop, so the boundary inside
+/// the next turn does not count it. A list is unknown only where the mod
+/// gives none and there is no record to read.
 ///
 /// References:
 /// - ADR-418 item 5: agents, shells and watchers in flight are pending.
@@ -217,16 +222,18 @@ fn in_flight(from_mod: &FromMod, recorded: Option<sensor_keepwarm::background::B
     let Some(recorded) = recorded else {
         return InFlight { agents: M(mod_agents), shells: M(mod_shells), watchers: M(mod_watchers) };
     };
+    let recorded = recorded.without(&from_mod.lines("background_finished").0.unwrap_or_default());
+    let lines = |tasks: Vec<sensor_keepwarm::background::Task>| tasks.into_iter().map(|t| t.line).collect::<Vec<_>>();
     let mut agents = mod_agents.unwrap_or_default();
-    for a in recorded.agents {
+    for a in lines(recorded.agents) {
         if !agents.contains(&a) {
             agents.push(a);
         }
     }
     InFlight {
         agents: M(Some(agents)),
-        shells: M(Some(mod_shells.unwrap_or(recorded.shells))),
-        watchers: M(Some(mod_watchers.unwrap_or(recorded.watchers))),
+        shells: M(Some(mod_shells.unwrap_or_else(|| lines(recorded.shells)))),
+        watchers: M(Some(mod_watchers.unwrap_or_else(|| lines(recorded.watchers)))),
     }
 }
 
@@ -439,6 +446,26 @@ mod tests {
             (json(&f.agents), json(&f.shells), json(&f.watchers)),
             (serde_json::json!(["workflow: wave3"]), serde_json::json!(["cargo test"]), serde_json::json!(["watch CI"]))
         );
+    }
+
+    /// The last Stop recorded a shell and two watchers in flight. Their
+    /// completions reached the session after that Stop, in the turn that
+    /// calls the boundary, and the mod passes their ids: the brief lists
+    /// none of them in flight.
+    #[test]
+    fn work_the_mod_heard_finish_after_the_stop_is_not_in_flight() {
+        let json = |m: &M<Vec<String>>| serde_json::to_value(m).unwrap();
+        let payload = r#"{"background_tasks":[
+            {"id":"b1","type":"shell","status":"running","command":"cargo test"},
+            {"id":"m1","type":"monitor","status":"running","description":"watch CI"},
+            {"id":"m2","type":"monitor","status":"running","description":"watch logs"}]}"#;
+        let recorded = || sensor_keepwarm::background::from_stop_payload(payload, 1);
+        let from_mod = FromMod { doc: serde_json::json!({"agents_in_flight": [], "background_finished": ["b1", "m1", "m2"]}) };
+        let f = in_flight(&from_mod, recorded());
+        assert_eq!((json(&f.agents), json(&f.shells), json(&f.watchers)), (serde_json::json!([]), serde_json::json!([]), serde_json::json!([])));
+        // Without the ids the record stands.
+        let f = in_flight(&FromMod { doc: serde_json::json!({"agents_in_flight": []}) }, recorded());
+        assert_eq!((json(&f.shells), json(&f.watchers)), (serde_json::json!(["cargo test"]), serde_json::json!(["watch CI", "watch logs"])));
     }
 
     /// The brief names what the session waits on the operator for: a
