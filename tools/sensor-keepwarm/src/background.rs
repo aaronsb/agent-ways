@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 
 /// What one Stop listed in flight: a one-line description of each shell,
 /// each watcher and each agent, the task id of each, and when it was
-/// recorded, in epoch seconds. An agent line names its kind, `subagent:
+/// recorded, in epoch seconds and in epoch milliseconds. An agent line names its kind, `subagent:
 /// <description>`, `teammate: …`, `cloud session: …` or `workflow:
 /// <name>`; a workflow orchestrates agents, so it counts as one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +48,11 @@ pub struct Background {
     pub agents: Vec<String>,
     #[serde(default)]
     pub at: u64,
+    /// When the Stop was recorded, in epoch milliseconds, which an end
+    /// heard in the same second is measured against. `at` stays for an
+    /// older attend; a record that attend wrote has no `at_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
     /// The task id of each line, in the order of the lines. The ids sit
     /// beside the lines rather than in them, so an attend that predates
     /// them reads the record as before and ignores this field, and a record
@@ -89,12 +94,14 @@ impl Background {
     }
 
     /// The record less each task whose end the session heard of after this
-    /// Stop. A report from before the Stop is about an earlier run: Claude
-    /// Code keeps a task's id when an agent is resumed, and a Stop after the
-    /// resume records it running again. A line with no id stays, since
-    /// nothing can say it ended.
+    /// Stop, to the millisecond. A report from before the Stop is about an
+    /// earlier run: Claude Code keeps a task's id when an agent is resumed,
+    /// and a Stop after the resume records it running again. A record with
+    /// no `at_ms` is measured from the start of its second, so an end heard
+    /// earlier in that second counts as after it. A line with no id stays,
+    /// since nothing can say it ended.
     pub fn without(mut self, ended: &[Ended]) -> Background {
-        let stop_ms = self.at.saturating_mul(1000);
+        let stop_ms = self.at_ms.unwrap_or(self.at.saturating_mul(1000));
         let gone = |id: &str| !id.is_empty() && ended.iter().any(|e| e.id == id && e.at_ms > stop_ms);
         keep(&mut self.shells, &mut self.ids.shells, &gone);
         keep(&mut self.watchers, &mut self.ids.watchers, &gone);
@@ -155,7 +162,8 @@ pub fn read(dir: &Path, session_id: &str) -> Option<Background> {
     serde_json::from_str(&text).ok()
 }
 
-/// The background work a Stop hook payload lists, read leniently: `None`
+/// The background work a Stop hook payload lists at `now_ms`, in epoch
+/// milliseconds, read leniently: `None`
 /// where the payload is no JSON object or carries no `background_tasks`
 /// array, so a payload of another shape records nothing. A task no longer
 /// running is left out. Each task's `id` goes beside its line. The types
@@ -169,10 +177,10 @@ pub fn read(dir: &Path, session_id: &str) -> Option<Background> {
 /// `dream`, `auto-mode scan` and `memory save` are the host's own
 /// housekeeping, which no one waits on, and a type this does not know is
 /// left out too.
-pub fn from_stop_payload(payload: &str, now: u64) -> Option<Background> {
+pub fn from_stop_payload(payload: &str, now_ms: u64) -> Option<Background> {
     let doc: serde_json::Value = serde_json::from_str(payload).ok()?;
     let tasks = doc.get("background_tasks")?.as_array()?;
-    let mut b = Background { at: now, ..Background::default() };
+    let mut b = Background { at: now_ms / 1000, at_ms: Some(now_ms), ..Background::default() };
     for t in tasks {
         let field = |k: &str| t.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
         if field("status").is_some_and(|s| matches!(s, "completed" | "failed" | "killed" | "stopped")) {
@@ -232,12 +240,12 @@ mod tests {
             {"id":"a1","type":"subagent","status":"running","description":"review","agent_type":"Explore"},
             {"id":"w1","type":"workflow","status":"running","description":"build the wave","name":"wave3"},
             {"id":"b2","type":"shell","status":"completed","description":"done","command":"true"}]}"#;
-        let b = from_stop_payload(payload, 42).unwrap();
+        let b = from_stop_payload(payload, 42_500).unwrap();
         assert_eq!(b.shells, strings(&["cargo test"]));
         assert_eq!(b.watchers, strings(&["watch CI on #1403"]));
         assert_eq!(b.agents, strings(&["subagent: review", "workflow: wave3"]));
         assert_eq!(b.ids, Ids { shells: strings(&["b1"]), watchers: strings(&["m1"]), agents: strings(&["a1", "w1"]) });
-        assert_eq!(b.at, 42);
+        assert_eq!((b.at, b.at_ms), (42, Some(42_500)));
         let dir = dir("roundtrip");
         record(&dir, "s1", &b).unwrap();
         assert_eq!(read(&dir, "s1"), Some(b));
@@ -275,7 +283,7 @@ mod tests {
         Ended { id: id.to_string(), at_ms }
     }
 
-    /// A Stop at second 100 records a shell, two monitors and an agent. The
+    /// A Stop at 100 s records a shell, two monitors and an agent. The
     /// session then hears, after the Stop, that the shell, one monitor and
     /// the agent ended: only the other monitor stays in flight, with its
     /// id beside it.
@@ -286,7 +294,7 @@ mod tests {
             {"id":"m1","type":"monitor","status":"running","description":"watch CI"},
             {"id":"m2","type":"monitor","status":"running","description":"watch logs"},
             {"id":"a1","type":"subagent","status":"running","description":"review"}]}"#;
-        let b = from_stop_payload(payload, 100).unwrap();
+        let b = from_stop_payload(payload, 100_000).unwrap();
         let left = b.without(&[ended("b1", 100_400), ended("m1", 130_000), ended("a1", 101_000)]);
         assert!(left.shells.is_empty(), "{left:?}");
         assert_eq!((left.watchers.clone(), left.ids.watchers.clone()), (strings(&["watch logs"]), strings(&["m2"])));
@@ -297,16 +305,28 @@ mod tests {
     }
 
     /// Claude Code keeps a task's id when it resumes an agent. The agent's
-    /// first run ended at second 50; it was resumed, and the Stop at second
-    /// 100 records it running again under the same id. The earlier end is
-    /// about the earlier run, so the agent stays listed.
+    /// first run ended at 50 s; it was resumed, and the Stop at 100.9 s
+    /// records it running again under the same id. The earlier end is about
+    /// the earlier run, so the agent stays listed, also when it came at
+    /// 100.4 s, in the Stop's own second: the record's `at_ms` measures it.
     #[test]
     fn an_agent_resumed_under_an_id_that_ended_before_the_stop_stays_listed() {
         let payload = r#"{"background_tasks":[{"id":"a1","type":"teammate","status":"running","description":"scout@crew"}]}"#;
-        let b = from_stop_payload(payload, 100).unwrap();
+        let b = from_stop_payload(payload, 100_900).unwrap();
         assert_eq!(b.clone().without(&[ended("a1", 50_000)]).agents, strings(&["teammate: scout@crew"]));
-        // Its end in the same second as the Stop, before it, is earlier too.
-        assert_eq!(b.without(&[ended("a1", 100_000)]).agents, strings(&["teammate: scout@crew"]));
+        assert_eq!(b.clone().without(&[ended("a1", 100_400)]).agents, strings(&["teammate: scout@crew"]));
+        assert!(b.without(&[ended("a1", 101_000)]).agents.is_empty());
+    }
+
+    /// A record with no `at_ms`, as an older attend wrote it, is measured
+    /// from the start of its second: an end at 100.4 s counts as after a
+    /// Stop recorded at 100 s, and one at 99 s does not.
+    #[test]
+    fn a_record_without_milliseconds_is_measured_from_the_start_of_its_second() {
+        let b: Background = serde_json::from_str(r#"{"shells":["cargo test"],"at":100,"ids":{"shells":["b1"]}}"#).unwrap();
+        assert_eq!(b.at_ms, None);
+        assert_eq!(b.clone().without(&[ended("b1", 99_000)]).shells, strings(&["cargo test"]));
+        assert!(b.without(&[ended("b1", 100_400)]).shells.is_empty());
     }
 
     /// The ids sit beside the lines, so the record keeps the shape an older
@@ -326,7 +346,7 @@ mod tests {
             at: u64,
         }
         let payload = r#"{"background_tasks":[{"id":"b1","type":"shell","status":"running","command":"cargo test"},{"id":"m1","type":"monitor","status":"running","description":"watch CI"}]}"#;
-        let text = serde_json::to_string(&from_stop_payload(payload, 7).unwrap()).unwrap();
+        let text = serde_json::to_string(&from_stop_payload(payload, 7_000).unwrap()).unwrap();
         let older: Older = serde_json::from_str(&text).unwrap();
         assert_eq!(older, Older { shells: strings(&["cargo test"]), watchers: strings(&["watch CI"]), agents: vec![], at: 7 });
         let b: Background = serde_json::from_str(r#"{"shells":["cargo test"],"watchers":["watch CI"],"agents":[],"at":1}"#).unwrap();
@@ -336,8 +356,8 @@ mod tests {
 
     #[test]
     fn an_empty_list_records_nothing_in_flight() {
-        let b = from_stop_payload(r#"{"background_tasks":[]}"#, 7).unwrap();
-        assert_eq!(b, Background { at: 7, ..Background::default() });
+        let b = from_stop_payload(r#"{"background_tasks":[]}"#, 7_000).unwrap();
+        assert_eq!(b, Background { at: 7, at_ms: Some(7_000), ..Background::default() });
         assert!(b.is_empty());
     }
 

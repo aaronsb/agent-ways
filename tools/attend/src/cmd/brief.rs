@@ -457,7 +457,7 @@ mod tests {
         );
     }
 
-    /// The last Stop, at second 100, recorded a shell and two watchers in
+    /// The last Stop, at 100 s, recorded a shell and two watchers in
     /// flight. Their ends reached the session after that Stop, in the turn
     /// that calls the boundary, and the mod passes them with the time it
     /// heard each: the brief lists none of them in flight. An end the mod
@@ -469,7 +469,7 @@ mod tests {
             {"id":"b1","type":"shell","status":"running","command":"cargo test"},
             {"id":"m1","type":"monitor","status":"running","description":"watch CI"},
             {"id":"m2","type":"monitor","status":"running","description":"watch logs"}]}"#;
-        let recorded = || sensor_keepwarm::background::from_stop_payload(payload, 100);
+        let recorded = || sensor_keepwarm::background::from_stop_payload(payload, 100_000);
         let ended = serde_json::json!([{"id": "b1", "at_ms": 101_000}, {"id": "m1", "at_ms": 101_500}, {"id": "m2", "at_ms": 102_000}]);
         let from_mod = FromMod { doc: serde_json::json!({"agents_in_flight": [], "background_finished": ended}) };
         let f = in_flight(&from_mod, recorded());
