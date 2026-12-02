@@ -67,6 +67,18 @@ describe('the refusals', () => {
     expect(refusalOf('compact', OPERATOR)?.why).toBe('the operator prompted this turn, and the agent does not compact itself while the operator is talking')
     expect(['stop', 'continue', 'doubt'].map(c => refusalOf(c as never, OPERATOR))).toEqual([undefined, undefined, undefined])
   })
+
+  test('an operator\'s turn refuses compact and hands the agent a directed /compact line to relay, which says so when the session drains', () => {
+    const line = '/compact keep the continuation prompt in .claude/handoff.wrap.md and the TaskList state; the next step is the handoff\'s DO NEXT; drop the exploratory back-and-forth'
+    expect(refusalOf('compact', OPERATOR)?.todo.split('\n')).toEqual([
+      'Only the operator can run /compact in a turn they started. Answer them, and end your reply with this line for them to run; until they do, the handoff stands as a checkpoint.',
+      line,
+    ])
+    expect(refusalOf('compact', { ...OPERATOR, draining: true })?.todo.split('\n')).toEqual([
+      'The work has landed and the session is at its drain point, so compacting now is the expected move. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.',
+      line,
+    ])
+  })
 })
 
 describe('the move', () => {

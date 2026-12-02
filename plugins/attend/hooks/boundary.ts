@@ -194,16 +194,32 @@ export function inFlightText(f: InFlight): string | undefined {
 
 const COLLECT = 'Finish the work in flight and collect its reports, then run /wrap boundary again at the next boundary.'
 
+/** The directed compaction the operator runs, in the form the wrap skill's
+ *  handoff mode gives: keep the handoff and the task list, drop the rest. */
+const COMPACT_LINE = `/compact keep the continuation prompt in ${HANDOFF_FILE} and the TaskList state; the next step is the handoff's DO NEXT; drop the exploratory back-and-forth`
+
+/** What the agent does with a compact refused in the operator's turn: it
+ *  relays the directed /compact line, since only the operator can run it.
+ *  During the drain the line is the expected move, and the agent says so. */
+function compactTodo(draining: boolean): string {
+  const ask = draining
+    ? 'The work has landed and the session is at its drain point, so compacting now is the expected move. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.'
+    : 'Only the operator can run /compact in a turn they started. Answer them, and end your reply with this line for them to run; until they do, the handoff stands as a checkpoint.'
+  return `${ask}\n${COMPACT_LINE}`
+}
+
 /** The mod's refusal of `call`, or undefined. Things in flight refuse a
  *  stop (and a doubt, which stops), since exiting would end them; they do
  *  not refuse a compaction. During the drain continue is refused. In a turn
- *  an operator's prompt started, compact is refused. The same rules hold
- *  for the agent's call, before the judge, and for the move the mod would
- *  carry out after it.
+ *  an operator's prompt started, compact is refused, and the refusal hands
+ *  the agent the operator's /compact line to relay. The same rules hold for
+ *  the agent's call, before the judge, and for the move the mod would carry
+ *  out after it.
  *
  *  References:
  *  - ADR-418 §10: the mod's refusals come first.
- *  - ADR-418 §13: no self-compaction while the operator is talking. */
+ *  - ADR-418 §13: no self-compaction while the operator is talking; the
+ *    refusal hands the operator the /compact line. */
 export function refusalOf(call: Verdict, f: Facts): Refusal | undefined {
   const busy = inFlightText(f.inFlight)
   if ((call === 'stop' || call === 'doubt') && busy !== undefined) {
@@ -213,7 +229,7 @@ export function refusalOf(call: Verdict, f: Facts): Refusal | undefined {
     return { call, why: 'the session drains, and from the drain point continue is off the table', todo: 'Finish the work in flight, then call attend_boundary again with own_call compact or stop.' }
   }
   if (call === 'compact' && f.operatorTurn) {
-    return { call, why: 'the operator prompted this turn, and the agent does not compact itself while the operator is talking', todo: 'Answer the operator and go on; the handoff stands as a checkpoint.' }
+    return { call, why: 'the operator prompted this turn, and the agent does not compact itself while the operator is talking', todo: compactTodo(f.draining) }
   }
   return undefined
 }

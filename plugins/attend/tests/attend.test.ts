@@ -3688,12 +3688,34 @@ describe('the boundary tool', () => {
     await $.session.start(INTERACTIVE)
     await typed($, 'merge it')
     const r = await boundary($, 'compact', { turnId: 't1' })
-    expect(r.result.split('\n')[0]).toBe('Refused: your call compact, because the operator prompted this turn, and the agent does not compact itself while the operator is talking. Nothing was judged and nothing is armed.')
+    expect(r.result.split('\n')).toEqual([
+      'Refused: your call compact, because the operator prompted this turn, and the agent does not compact itself while the operator is talking. Nothing was judged and nothing is armed.',
+      'Mode: relay on (stop, compact, continue and doubt).',
+      'Only the operator can run /compact in a turn they started. Answer them, and end your reply with this line for them to run; until they do, the handoff stands as a checkpoint.',
+      '/compact keep the continuation prompt in .claude/handoff.wrap.md and the TaskList state; the next step is the handoff\'s DO NEXT; drop the exploratory back-and-forth',
+    ])
     expect(h.models).toEqual([])
     // A turn no operator prompt started (a peer message, a task notice) is judged.
     const again = await boundary($, 'compact', { turnId: 't2' })
     expect(again.isError).toBeUndefined()
     expect(h.models.length).toBe(1)
+  })
+
+  // #1421: the session drains, nothing runs, the handoff is fresh, and the
+  // operator asks for the compaction in their own turn.
+  test('at the drain point, the agent\'s compact in the operator\'s turn is refused with the /compact line for the operator to run', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, policy: [decision({ relay: true, max_relays: 5, draining: true })] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await typed($, 'compact now')
+    const r = await boundary($, 'compact')
+    expect(r.result.split('\n').slice(2)).toEqual([
+      'The work has landed and the session is at its drain point, so compacting now is the expected move. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.',
+      '/compact keep the continuation prompt in .claude/handoff.wrap.md and the TaskList state; the next step is the handoff\'s DO NEXT; drop the exploratory back-and-forth',
+    ])
+    expect(h.models).toEqual([])
+    expect(judgedRuns(h)).toEqual([])
   })
 
   test('a handoff that is missing, or whose first line carries another wrap id, is refused before the brief and the judge', async ($, on) => {
