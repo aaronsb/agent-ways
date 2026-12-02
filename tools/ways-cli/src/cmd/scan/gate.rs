@@ -562,6 +562,7 @@ fn handoff_on(clock: &dyn Clock, claim_window: Duration, store: &Store, settings
         prompt: judge::render_json_prompt(&judge::render_prompt(&turns, &req.candidates)),
         max_tokens: judge::max_tokens(n),
         timeout_ms: budget.as_millis() as u64,
+        effort: p.effort,
     };
     let id = store.write_job(&job).map_err(|e| format!("job: {e}"))?;
     let written = clock.now();
@@ -1695,6 +1696,8 @@ mod tests {
         );
         // The job is the JSON-only request, under the remaining budget.
         assert_eq!(taken.job.model, "claude-haiku-5-5");
+        // The profile's effort rides the job to `$.model.complete`.
+        assert_eq!(taken.job.effort, Some(profile::Effort::Low));
         assert_eq!(taken.job.system, ways_agent_core::judge::SYSTEM);
         assert!(taken.job.prompt.ends_with(ways_agent_core::judge::JSON_ONLY), "{}", taken.job.prompt);
         assert!(taken.job.prompt.contains("<guidance id=\"g2\">"));

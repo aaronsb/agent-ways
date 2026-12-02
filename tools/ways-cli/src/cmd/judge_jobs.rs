@@ -264,7 +264,7 @@ mod tests {
         let writer = s.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));
-            let job = JudgeJob { model: "m".into(), system: "s".into(), prompt: "p".into(), max_tokens: 96, timeout_ms: 1900 };
+            let job = JudgeJob { model: "m".into(), system: "s".into(), prompt: "p".into(), max_tokens: 96, timeout_ms: 1900, effort: None };
             writer.write_job(&job).unwrap();
         });
         let line = take(&s, false, Some(Instant::now() + Duration::from_secs(5)), || false).unwrap().expect("a job");
@@ -290,7 +290,7 @@ mod tests {
     fn take_stopped_while_claiming_puts_the_job_back() {
         let (s, base) = store("unclaim");
         resolved(&s, "claude-code", Provider::ClaudeCode, EXPLICIT);
-        let job = JudgeJob { model: "m".into(), system: "s".into(), prompt: "p".into(), max_tokens: 96, timeout_ms: 1900 };
+        let job = JudgeJob { model: "m".into(), system: "s".into(), prompt: "p".into(), max_tokens: 96, timeout_ms: 1900, effort: None };
         let id = s.write_job(&job).unwrap();
         // The first look finds no stop; the stop lands during the claim.
         let looks = std::cell::Cell::new(0);

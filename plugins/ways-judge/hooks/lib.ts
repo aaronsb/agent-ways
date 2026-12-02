@@ -8,8 +8,9 @@
 //
 // References:
 // - ADR-708 §4, §5: the job and answer the verbs carry.
+// - ADR-713 §5: the job carries the profile's effort.
 
-import type { ModelCompleteRequest, ModelCompleteResult, ModelUsage } from 'claude-code'
+import type { ModelCompleteRequest, ModelCompleteResult, ModelEffort, ModelUsage } from 'claude-code'
 
 export const WAYS = 'ways'
 
@@ -58,6 +59,8 @@ export type JudgeJob = {
   prompt: string
   max_tokens: number
   timeout_ms: number
+  /** The profile's effort; absent, the model's own default. */
+  effort?: ModelEffort
 }
 
 /** What `ways judge answer` reads: the model's text and usage, or why there
@@ -110,13 +113,17 @@ function isJob(v: unknown): v is JudgeJob {
     typeof j.system === 'string' &&
     typeof j.prompt === 'string' &&
     typeof j.max_tokens === 'number' &&
-    typeof j.timeout_ms === 'number'
+    typeof j.timeout_ms === 'number' &&
+    (j.effort === undefined || typeof j.effort === 'string')
   )
 }
 
-/** The job as `$.model.complete` takes it, unchanged. */
+/** The job as `$.model.complete` takes it, unchanged. The effort goes only
+ *  when the job sets one; Claude Code sends it where the model takes one
+ *  and drops it where it does not. */
 export function requestOf(job: JudgeJob): ModelCompleteRequest {
-  return { model: job.model, system: job.system, prompt: job.prompt, maxTokens: job.max_tokens, timeoutMs: job.timeout_ms }
+  const req: ModelCompleteRequest = { model: job.model, system: job.system, prompt: job.prompt, maxTokens: job.max_tokens, timeoutMs: job.timeout_ms }
+  return job.effort === undefined ? req : { ...req, effort: job.effort }
 }
 
 /** The model's result as the answer carries it: text and usage when it

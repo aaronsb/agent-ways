@@ -156,6 +156,9 @@ pub fn judge(
             prompt: continuance::render_prompt(&text, &conditions),
             max_tokens: c.max_tokens as usize,
             timeout_ms: c.timeout_ms,
+            // The continuance judgement sets no effort of its own: its
+            // model thinks at its default, which its budget leaves room for.
+            effort: None,
         });
     }
     let req = ContinuanceRequest { session: session.to_string(), engine: c.engine.clone(), handoff: text, conditions, deadline_ms: Some(c.timeout_ms) };
