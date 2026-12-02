@@ -151,7 +151,7 @@ import {
   requestOf,
   settle,
   taskLines,
-  withFinished,
+  withEnded,
 } from './boundary.ts'
 import type { HandoffSent, InFlight, Judged } from './boundary.ts'
 import { claudePid, cuesIn, hostArgv, hostEndText, hostOfRecord, hostRecord, hostSpecFor, isHostRefused, respawnAfterExit, HOST_EXIT_WAIT_MS, HOST_RESPAWN_MS, HOST_RESPAWNS } from './host.ts'
@@ -1520,7 +1520,7 @@ async function boundary($: $, mod: Mod, e: unknown) {
     tasks: await taskList($),
     window: mod.contextWindow,
     operatorPromptAtMs: mod.ka.operatorPromptAtMs,
-    finished: mod.finished,
+    ended: mod.ended,
   }))
   const brief = r.exitCode === 0 ? parseBrief(r.stdout) : undefined
   // An operator prompt that started this turn, or one queued while it
@@ -1695,7 +1695,7 @@ async function cancelBoundary($: $, b: BoundaryCompaction) {
  *  and watchers through a fresh brief, less those the mod heard finish. */
 async function inFlightNow($: $, mod: Mod): Promise<InFlight> {
   const agents = await inFlightAgents($)
-  const r = await run($, BRIEF_ARGV, BRIEF_TIMEOUT_MS, briefInput({ agents, finished: mod.finished }))
+  const r = await run($, BRIEF_ARGV, BRIEF_TIMEOUT_MS, briefInput({ agents, ended: mod.ended }))
   return inFlightOf(r.exitCode === 0 ? parseBrief(r.stdout) : undefined, agents)
 }
 
@@ -1828,7 +1828,7 @@ export const register: Register = on => {
     contextWindow: undefined,
     nextTurn: { isOperator: false, isTypedWrap: false },
     turnStart: { isOperator: false, isTypedWrap: false },
-    finished: [],
+    ended: [],
   }
 
   on('session.start', async ($, e, next) => {
@@ -2025,13 +2025,17 @@ export const register: Register = on => {
     // check in flight queues nothing behind its turn; only the operator's
     // starts the count again.
     mod.ka.epoch += 1
-    // A task notice that reports background work ended: the boundary's
-    // brief takes it out of the last Stop's record.
+    // A task notice that reports background work ended, with when it came:
+    // the boundary's brief takes the work out of the last Stop's record
+    // when the notice came after that Stop.
     //
     // References:
     // - ADR-418 §10: the shells and watchers in flight come from the last
     //   Stop's record.
-    if (e.origin.kind === 'task-notification') mod.finished = withFinished(mod.finished, finishedTaskIds(e.text))
+    if (e.origin.kind === 'task-notification') {
+      const ids = finishedTaskIds(e.text)
+      if (ids.length > 0) mod.ended = withEnded(mod.ended, ids, await $.clock.now())
+    }
     if (!OPERATOR_ORIGINS.has(e.origin.kind)) return next(e)
     mod.nextTurn.isOperator = true
     // Whether or not the policy applies: a compaction already running

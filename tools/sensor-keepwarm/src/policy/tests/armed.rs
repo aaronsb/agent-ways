@@ -230,7 +230,7 @@ fn pending_parses_the_mod_s_counts() {
 /// Stop's record; a count the host gives wins, zero included.
 #[test]
 fn the_stop_s_record_fills_the_shells_and_watchers_the_host_left_out() {
-    let bg = Background { shells: vec!["cargo test".into()], watchers: vec!["watch CI".into(), "watch logs".into()], agents: vec!["workflow: wave3".into()], at: 1 };
+    let bg = Background { shells: vec!["cargo test".into()], watchers: vec!["watch CI".into(), "watch logs".into()], agents: vec!["workflow: wave3".into()], at: 1, ..Background::default() };
     let g = Given::parse("agents=2").unwrap();
     assert_eq!(g.with(Some(&bg)), Pending { awaiting: 0, agents: 2, shells: 1, watchers: 2 }, "the host's agents win over the recorded ones");
     assert_eq!(g.with(None), Pending { agents: 2, ..Pending::default() });

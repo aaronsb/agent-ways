@@ -4116,18 +4116,20 @@ describe('the boundary tool', () => {
     expect(JSON.stringify(h.models)).not.toMatch(/own_call/)
   })
 
-  test('a background task whose completion reached the session after the last Stop goes to the brief by its id, so the boundary does not count it in flight', async ($, on) => {
-    mock.clock(on, { now: T0 })
+  test('a background task whose end a task notification reported goes to the brief by its id, with when the mod heard it', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
     const h = host(on, { config: DEFAULT, autocompact: true, handoff: HANDOFF, policy: [finish] })
     await $.session.start(INTERACTIVE)
-    const ended = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "cargo test" completed (exit code 0)</summary>\n</task-notification>'
-    const event = '<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "watch CI"</summary>\n</task-notification>'
-    await typed($, ended, 'task-notification')
-    await typed($, event, 'task-notification')
+    const ended = (id: string) => `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n<summary>Agent "review" finished</summary>\n</task-notification>`
+    await typed($, ended('a1'), 'task-notification')
+    await typed($, '<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "watch CI"</summary>\n</task-notification>', 'task-notification')
     // An operator's prompt quoting the same form is no notification.
-    await typed($, '<task-notification><task-id>x9</task-id><status>completed</status></task-notification>')
+    await typed($, ended('x9'))
+    // a1 is resumed, and its second run ends later: the later time stands.
+    await clock.advance(MIN)
+    await typed($, ended('a1'), 'task-notification')
     await boundary($, 'stop')
-    expect(JSON.parse(stdinOf(h, a => a.slice(1).join(' ') === 'keepwarm brief')!).background_finished).toEqual(['b1'])
+    expect(JSON.parse(stdinOf(h, a => a.slice(1).join(' ') === 'keepwarm brief')!).background_finished).toEqual([{ id: 'a1', at_ms: T0 + MIN }])
   })
 
   const moves = (h: ReturnType<typeof host>) => judgedRuns(h).map(a => a[a.indexOf('--move') + 1])

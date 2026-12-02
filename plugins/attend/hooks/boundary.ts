@@ -84,7 +84,7 @@ export function handoffCarries(text: string, wrapId: string): boolean {
 
 /** What is still running, one line each: the agents from `$.agent.list()`,
  *  the shells and watchers from the last Stop's record through the brief,
- *  less the ones whose ids the mod passes as finished. */
+ *  less the ones the mod heard end after that Stop. */
 export type InFlight = { agents: string[]; shells: string[]; watchers: string[] }
 
 /** What the refusals read. `operatorTurn`: an operator's prompt started
@@ -110,43 +110,71 @@ export function taskLines(result: unknown): { open: string[]; inProgress: string
   return { open: of('pending'), inProgress: of('in_progress') }
 }
 
-/** The task notification's tags: a `<task-notification>` block names its
- *  task by `<task-id>`, the id the Stop hook's `background_tasks` gives it,
- *  and how it ended by `<status>`. A monitor's event names no ending. */
-const NOTIFICATION = /<task-notification>([\s\S]*?)<\/task-notification>/g
+/** The task notification's frame. A `<task-notification>` block opens
+ *  with a header, one tag per line: `<task-id>`, the id the Stop hook's
+ *  `background_tasks` gives the task, and for a task that ended its
+ *  `<status>`. The body follows from the first `<summary>`, `<result>`,
+ *  `<event>` or `<usage>`, and holds the task's own words, which may quote
+ *  either tag. A monitor's event carries no status of its own: the monitor
+ *  runs on. */
+const FRAME = /<(\/?)task-notification>/g
+const BODY = /<(summary|result|event|usage|\/?task-notification)>/
 const ENDED = new Set(['completed', 'failed', 'killed', 'stopped'])
 
-/** The ids of the background tasks a task notification reports ended. */
+/** The value of `tag` on a line of its own in `header`. */
+function headerTag(header: string, tag: string): string | undefined {
+  return new RegExp(`^<${tag}>([^<\\n]*)</${tag}>\\s*$`, 'm').exec(header)?.[1]?.trim() || undefined
+}
+
+/** The ids of the background tasks a task notification reports ended, read
+ *  from each outermost notification's header. A notification quoted inside
+ *  another's body is not read. */
 export function finishedTaskIds(text: string): string[] {
   const ids: string[] = []
-  for (const [, block = ''] of text.matchAll(NOTIFICATION)) {
-    const id = /<task-id>\s*([^<\s]+)\s*<\/task-id>/.exec(block)?.[1]
-    const status = /<status>\s*([^<\s]+)\s*<\/status>/.exec(block)?.[1]
+  let depth = 0
+  for (const m of text.matchAll(FRAME)) {
+    if (m[1] === '/') {
+      depth = Math.max(0, depth - 1)
+      continue
+    }
+    if (depth++ > 0) continue
+    const rest = text.slice(m.index + m[0].length)
+    const at = rest.search(BODY)
+    const header = at === -1 ? rest : rest.slice(0, at)
+    const id = headerTag(header, 'task-id')
+    const status = headerTag(header, 'status')
     if (id !== undefined && status !== undefined && ENDED.has(status)) ids.push(id)
   }
   return ids
 }
 
-/** How many finished ids the mod keeps. */
-const FINISHED_KEPT = 200
+/** A background task a task notification reported ended, and when the mod
+ *  heard it, in epoch milliseconds. */
+export type Ended = { id: string; atMs: number }
 
-/** `seen` with `ids` added, once each, keeping the newest `max`. A task id
- *  is never reused, so an id stays finished for the rest of the session. */
-export function withFinished(seen: readonly string[], ids: readonly string[], max = FINISHED_KEPT): string[] {
-  const all = [...seen.filter(id => !ids.includes(id)), ...ids]
+/** How many ends the mod keeps. */
+const ENDED_KEPT = 200
+
+/** `seen` with each of `ids` heard at `atMs`, one entry per id, newest
+ *  last, the newest `max` kept. Claude Code keeps a task's id when it
+ *  resumes an agent, so an id can end more than once: its latest end
+ *  replaces the one before, and the brief counts an end only when it came
+ *  after the Stop whose record it corrects. */
+export function withEnded(seen: readonly Ended[], ids: readonly string[], atMs: number, max = ENDED_KEPT): Ended[] {
+  const all = [...seen.filter(e => !ids.includes(e.id)), ...ids.map(id => ({ id, atMs }))]
   return all.slice(Math.max(0, all.length - max))
 }
 
 /** What the mod passes `attend keepwarm brief` on stdin: what only it sees.
- *  `finished`: the ids of the background tasks whose completion reached the
- *  session, which the brief takes out of the last Stop's record, since a
- *  boundary called in the turn the completion started, or one it was
- *  delivered into, comes before that turn's Stop. The working agent's own
- *  call is never in it. */
-export function briefInput(o: { agents?: string[]; tasks?: { open: string[]; inProgress: string[] }; window?: number; operatorPromptAtMs?: number; finished?: readonly string[] }): string {
+ *  `ended`: the background tasks a task notification reported ended, with
+ *  when the mod heard each. The brief takes those heard after the last
+ *  Stop out of that Stop's record, since a boundary runs inside a turn,
+ *  before the turn's own Stop. The working agent's own call is never in
+ *  it. */
+export function briefInput(o: { agents?: string[]; tasks?: { open: string[]; inProgress: string[] }; window?: number; operatorPromptAtMs?: number; ended?: readonly Ended[] }): string {
   const doc: Record<string, unknown> = {}
   if (o.agents) doc.agents_in_flight = o.agents
-  if (o.finished && o.finished.length > 0) doc.background_finished = o.finished
+  if (o.ended && o.ended.length > 0) doc.background_finished = o.ended.map(e => ({ id: e.id, at_ms: Math.floor(e.atMs) }))
   if (o.tasks) {
     doc.tasks_open = o.tasks.open
     doc.tasks_in_progress = o.tasks.inProgress
