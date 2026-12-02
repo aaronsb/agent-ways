@@ -877,7 +877,7 @@ fn golden_frames() {
     // The profile's model, a picker once `ways agent models` has cached the
     // provider's list (#795): the tuned model first, an older list as good.
     let cached = Fx::new();
-    let models = ["claude-sonnet-5-5", "claude-opus-4-5", "claude-haiku-4-5", "claude-haiku-4-5-20251001"];
+    let models = ["claude-sonnet-5-5", "claude-opus-4-5", "claude-haiku-5-5", "claude-haiku-5-5-20260101"];
     let list: Vec<String> = models.iter().map(|m| format!("{{\"id\":\"{m}\",\"name\":\"{m}\",\"input_per_mtok\":null,\"output_per_mtok\":null}}")).collect();
     cached.file(".cache/agent-ways/agent/models-anthropic.json", &format!("{{\"provider\":\"anthropic\",\"fetched_at\":1700000000,\"models\":[{}]}}\n", list.join(",")));
     let pick = "down down down down right down right down down enter down";
@@ -922,7 +922,7 @@ fn golden_frames() {
     // command printed. The key check, through a stand-in for the binary
     // that answers as a check does, passing and then failing.
     let check = "/ text:keys.anthropic enter end enter a down down enter";
-    keyed.file("runner.sh", "#!/bin/sh\necho 'provider: anthropic'\necho 'key:      sk-ant-…ture'\necho 'model:    claude-haiku-4-5'\necho 'result:   accepted'\n");
+    keyed.file("runner.sh", "#!/bin/sh\necho 'provider: anthropic'\necho 'key:      sk-ant-…ture'\necho 'model:    claude-haiku-5-5'\necho 'result:   accepted'\n");
     executable(&keyed.path("runner.sh"));
     g.check_text("gate-check-pass", &keyed.snap_with("gate", check, "100x30", "16", &[("WAYS_SETTINGS_RUNNER", &keyed.path("runner.sh"))]));
     keyed.file("runner.sh", "#!/bin/sh\necho 'provider: anthropic'\necho 'check: the key was refused (401)' >&2\nexit 1\n");

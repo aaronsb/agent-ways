@@ -1090,7 +1090,8 @@ mod tests {
         let c = &calls[0];
         assert_eq!((field(c, "outcome"), field(c, "candidates"), field(c, "cost_source")), ("judged", "2", "price_table"));
         assert_eq!((field(c, "input_tokens"), field(c, "output_tokens")), ("1000", "100"));
-        assert_eq!(field(c, "cost_usd"), "0.00150000");
+        // The shipped model, Haiku 5.5: $0.10 in, $0.50 out.
+        assert_eq!(field(c, "cost_usd"), "0.00015000");
         assert_eq!(field(c, "session"), "test-gate");
     }
 
@@ -1688,12 +1689,12 @@ mod tests {
         assert!(agent.borrow().is_empty(), "the agent is never asked");
         assert_eq!(g.ids(), HashSet::from(["data/migrations".to_string()]));
         assert!(
-            matches!(&g.status, Status::Judged { engine, model, .. } if engine == "claude-code" && model == "claude-haiku-4-5"),
+            matches!(&g.status, Status::Judged { engine, model, .. } if engine == "claude-code" && model == "claude-haiku-5-5"),
             "{:?}",
             g.status
         );
         // The job is the JSON-only request, under the remaining budget.
-        assert_eq!(taken.job.model, "claude-haiku-4-5");
+        assert_eq!(taken.job.model, "claude-haiku-5-5");
         assert_eq!(taken.job.system, ways_agent_core::judge::SYSTEM);
         assert!(taken.job.prompt.ends_with(ways_agent_core::judge::JSON_ONLY), "{}", taken.job.prompt);
         assert!(taken.job.prompt.contains("<guidance id=\"g2\">"));
@@ -1705,7 +1706,7 @@ mod tests {
         assert_eq!(calls.len(), 1, "{calls:?}");
         let c = &calls[0];
         let got: Vec<&str> = ["outcome", "engine", "provider", "model", "candidates", "input_tokens", "output_tokens"].iter().map(|k| field(c, k)).collect();
-        assert_eq!(got, ["judged", "claude-code", "claude-code", "claude-haiku-4-5", "3", "1160", "117"]);
+        assert_eq!(got, ["judged", "claude-code", "claude-code", "claude-haiku-5-5", "3", "1160", "117"]);
         assert!(c.iter().all(|(k, _)| k != "cost_usd"), "no provider cost: {c:?}");
         assert_eq!(field(c, "cost_source"), "account", "a call that reported tokens is on the account (#1301)");
         let verdicts: Vec<_> = events.borrow().iter().filter(|e| field(e, "event") == "way_judged").map(|e| (field(e, "way").to_string(), field(e, "engine").to_string())).collect();

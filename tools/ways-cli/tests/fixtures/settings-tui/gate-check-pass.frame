@@ -14,7 +14,7 @@ agent-tui frame 100x30
 |│     unset engine│                                                              │                 │|
 |│   ▾ sessions    │ provider: anthropic                                          │ers it masked)   │|
 |│       (none live│ key:      sk-ant-…ture                                       │                 │|
-|│                 │ model:    claude-haiku-4-5                                   │                 │|
+|│                 │ model:    claude-haiku-5-5                                   │                 │|
 |│                 │ result:   accepted                                           │                 │|
 |│                 │                                                              │                 │|
 |│                 │ exit 0                                                       │--provider       │|

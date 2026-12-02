@@ -434,7 +434,7 @@ fn a_profile_s_model_is_one_of_the_cached_list_of_its_provider() {
     list("anthropic", 1, &["claude-sonnet-5-5", "claude-haiku-4-5", "claude-haiku-5-5"]);
     list("openrouter", 1, &["anthropic/claude-haiku-4.5", "anthropic/claude-haiku-5.5", "openai/gpt-5"]);
     let v: serde_json::Value = serde_json::from_str(&f.run(&["settings", "get", key, "--json"]).0).unwrap();
-    assert_eq!(v["options"], serde_json::json!(["claude-haiku-4-5", "claude-haiku-5-5", "claude-sonnet-5-5"]));
+    assert_eq!(v["options"], serde_json::json!(["claude-haiku-5-5", "claude-haiku-4-5", "claude-sonnet-5-5"]), "the current model first");
     let v: serde_json::Value = serde_json::from_str(&f.run(&["settings", "get", "gate.profiles.openrouter.model", "--json"]).0).unwrap();
     assert_eq!(v["options"], serde_json::json!(["anthropic/claude-haiku-4.5", "anthropic/claude-haiku-5.5", "openai/gpt-5"]));
     // The continuance model offers its provider's list too.
@@ -446,7 +446,7 @@ fn a_profile_s_model_is_one_of_the_cached_list_of_its_provider() {
     std::fs::remove_file(&agent).unwrap();
     let (_, err, code) = f.run(&["settings", "set", key, "claude-opus-9"]);
     assert_eq!(code, 3, "{err}");
-    assert!(err.contains("expected one of claude-haiku-4-5, claude-haiku-5-5, claude-sonnet-5-5, found 'claude-opus-9'"), "{err}");
+    assert!(err.contains("expected one of claude-haiku-5-5, claude-haiku-4-5, claude-sonnet-5-5, found 'claude-opus-9'"), "{err}");
     assert!(!agent.exists());
     assert_eq!(f.run(&["settings", "set", key, "claude-sonnet-5-5"]).2, 0);
     // A user profile follows its own provider, and emit notes the choices.
@@ -454,7 +454,7 @@ fn a_profile_s_model_is_one_of_the_cached_list_of_its_provider() {
     assert_eq!(f.run(&["settings", "set", "gate.profiles.mine.model", "openai/gpt-5"]).2, 0);
     assert_eq!(f.run(&["settings", "set", "gate.profiles.mine.model", "claude-sonnet-5-5"]).2, 3);
     let (out, _, _) = f.run(&["settings", "emit", "gate"]);
-    assert!(out.contains("# gate.profiles.anthropic.model: one of claude-haiku-4-5, claude-haiku-5-5, claude-sonnet-5-5\n"), "{out}");
+    assert!(out.contains("# gate.profiles.anthropic.model: one of claude-haiku-5-5, claude-haiku-4-5, claude-sonnet-5-5\n"), "{out}");
     // The pattern as written is no instance: set and get refuse it, and no
     // profile named `*` is written.
     for args in [["settings", "set", "gate.profiles.*.model", "zzz-not-listed"], ["settings", "get", "gate.profiles.*.model", "--json"]] {
@@ -470,7 +470,7 @@ fn a_profile_s_model_is_one_of_the_cached_list_of_its_provider() {
     // even when a stored patch moves that profile to another provider.
     f.write(&agent, "profiles:\n  anthropic:\n    provider: openrouter\n    model: openai/gpt-5\n");
     let (canon, _, _) = f.run(&["settings", "emit", "gate"]);
-    assert!(canon.contains("# gate.profiles.anthropic.model: one of claude-haiku-4-5, claude-haiku-5-5, claude-sonnet-5-5\n") && canon.contains("    provider: anthropic\n"), "{canon}");
+    assert!(canon.contains("# gate.profiles.anthropic.model: one of claude-haiku-5-5, claude-haiku-4-5, claude-sonnet-5-5\n") && canon.contains("    provider: anthropic\n"), "{canon}");
     let (eff, _, _) = f.run(&["settings", "emit", "--effective", "gate"]);
     assert!(eff.contains("# gate.profiles.anthropic.model: one of anthropic/claude-haiku-4.5, anthropic/claude-haiku-5.5, openai/gpt-5\n") && eff.contains("    provider: openrouter\n"), "{eff}");
     f.write(&agent, "profiles:\n  mine:\n    provider: openrouter\n    model: openai/gpt-5\n");
