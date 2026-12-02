@@ -42,7 +42,7 @@ considered:
     said: "probably option 1. [accept Haiku 5.5 at low effort on the claude-code engine, with its occasional unjudged pass, until Claude Code adds an output format]"
     via: the operator in the head session's chat, 2026-12-02, answering the keyless probe
     covers: [keyless]
-status: proposed
+status: accepted
 date: 2026-12-02
 deciders:
   - aaronsb
@@ -82,10 +82,12 @@ The measurements:
 ## Decision
 
 1. **Model.** The `anthropic` and `claude-code` profiles use `claude-haiku-5-5`. `Provider::recommended_model` returns it for both. The OpenRouter profile is unchanged by this record.
-2. **Effort.** A profile has an optional `effort`, one of `low`, `medium`, `high`, `xhigh`, `max`. The shipped `anthropic` and `claude-code` profiles set `low`. The request sends it only to a model that takes the parameter, as it already does for sampling parameters; Haiku 4.5 does not.
-3. **Key engine request.** The `anthropic` engine sends the judge's question with `output_config.format` set to one fixed JSON schema: a `judgements` array of `{id, relevant, confidence}` with `id` a plain string. It sends no tools and no `tool_choice`. The system text asks for one judgement per piece of guidance under its id, with no mention of a tool. The reply is parsed as text by the existing JSON parser, which already checks the ids against the candidates. A model that does not take `output_config.format` keeps the forced tool call, without `strict`.
-4. **Output cap.** The cap leaves room for a reply that thinks: at least 1024 tokens, or `96 + 64n` where that is larger. Output tokens are billed as generated, so the higher cap costs nothing on a reply that does not think.
-5. **`claude-code` engine.** The judge job carries the profile's effort, and the ways-judge mod passes it to `$.model.complete`. The JSON-in-prompt text stays, since that path has no output format.
+2. **Effort.** A profile has an optional `effort`, one of `low`, `medium`, `high`, `xhigh`, `max`. The shipped `anthropic` and `claude-code` profiles set `low`. On the key engine the request sends it only to a model that takes the parameter (`profile::accepts_effort`, a check on the model id built like `accepts_sampling`); Haiku 4.5 does not. The check covers the model, not the level: a level the model lacks, such as `xhigh` on Opus 4.5, gets an HTTP 400 from the provider, and the gate fails open. The OpenRouter engine is sent no effort.
+3. **Key engine request.** The `anthropic` engine sends the judge's question with `output_config.format` set to one fixed JSON schema: a `judgements` array of `{id, relevant, confidence}` with `id` a plain string. It sends no tools and no `tool_choice`. The system text asks for one judgement per piece of guidance under its id, with no mention of a tool. The reply's text blocks, read past any thinking block, are parsed by the existing JSON parser, which already checks the ids against the candidates. Which models take `output_config.format` is decided from the model id (`profile::accepts_output_format`, following the API's documented list), not by retrying after a 400, because a retry would spend a second call inside the deadline. A model outside that list, and every OpenRouter request, keeps the forced tool call, without `strict`, under the judge's original system text.
+4. **Output cap.** `judge::max_tokens` leaves room for a reply that thinks: at least 1024 tokens, or `96 + 64n` where that is larger. Every engine uses it. Output tokens are billed as generated, so the higher cap costs nothing on a reply that does not think.
+5. **`claude-code` engine.** The judge job carries the profile's effort, and the ways-judge mod passes it to `$.model.complete` whatever the model, because Claude Code resolves the model and drops an effort the model does not take. The JSON-in-prompt text stays, since that path has no output format. The continuance judge's jobs send no effort.
+
+*Note (2026-12-02):* Items 2–5 were made precise during implementation. The live check found that Haiku 4.5 also takes `output_config.format`, so neither shipped model uses the forced-tool fallback; unit tests cover it.
 6. **Unchanged.** The judge's input (the turns, the call, the way's path and description), its question, the threshold of 0.3 and the one request per scan stay as ADR-196 and ADR-712 set them.
 
 ## Consequences
