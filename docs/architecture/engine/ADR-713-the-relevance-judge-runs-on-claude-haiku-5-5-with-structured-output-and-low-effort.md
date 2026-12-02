@@ -37,6 +37,11 @@ basis:
 agent:
   name: Claude
   model: claude-opus-5-5
+considered:
+  - operator: aaronsb
+    said: "probably option 1. [accept Haiku 5.5 at low effort on the claude-code engine, with its occasional unjudged pass, until Claude Code adds an output format]"
+    via: the operator in the head session's chat, 2026-12-02, answering the keyless probe
+    covers: [keyless]
 status: proposed
 date: 2026-12-02
 deciders:
