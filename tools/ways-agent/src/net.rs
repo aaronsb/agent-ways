@@ -14,7 +14,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
 use crate::cost::Usage;
-use crate::profile::{accepts_forced_tool, Provider};
+use crate::profile::{accepts_effort, accepts_forced_tool, accepts_output_format, Effort, Provider};
 
 const ANTHROPIC: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -113,14 +113,16 @@ impl std::fmt::Display for Check {
 pub fn check(provider: Provider, key: &str, model: &str) -> Check {
     let Some(api) = Api::of(provider) else { return Check::Failed(0, NOT_CALLED.to_string()) };
     match lookup(api, key, model) {
-        Check::Valid => model_fit(model),
+        Check::Valid => model_fit(api, model),
         other => other,
     }
 }
 
-/// A served model is still unusable if it rejects the judge's forced tool call.
-fn model_fit(model: &str) -> Check {
-    if accepts_forced_tool(model) {
+/// A served model is still unusable if it takes neither of the judge's
+/// request shapes: structured output on Anthropic, or a forced tool call.
+/// OpenRouter is always sent the forced tool call.
+fn model_fit(api: Api, model: &str) -> Check {
+    if (api == Api::Anthropic && accepts_output_format(model)) || accepts_forced_tool(model) {
         Check::Valid
     } else {
         Check::ModelUnavailable(format!("{model} rejects a forced tool call, which the judge needs"))
@@ -245,42 +247,68 @@ impl JudgeFailure {
     }
 }
 
-/// Asks the engine one batched question: P(yes) per candidate, in order,
-/// with the usage the provider reported.
-pub fn judge(
-    http: &ureq::Agent,
-    provider: Provider,
-    key: &str,
-    model: &str,
-    prompt: &str,
-    n: usize,
-    timeout: Duration,
-) -> std::result::Result<(Vec<f64>, Option<Usage>), JudgeFailure> {
+/// How the judge asks a model for its verdicts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// `output_config.format` with [`crate::judge::output_schema`], no
+    /// tools, and the reply's text parsed by [`crate::judge::parse_reply`].
+    ///
+    /// References:
+    /// - ADR-713 §3: the key engine's request.
+    Structured,
+    /// A forced `record_judgements` tool call, without `strict`, for a
+    /// model [`accepts_output_format`] does not list, and always on
+    /// OpenRouter.
+    ForcedTool,
+}
+
+impl Shape {
+    fn of(api: Api, model: &str) -> Shape {
+        if api == Api::Anthropic && accepts_output_format(model) {
+            Shape::Structured
+        } else {
+            Shape::ForcedTool
+        }
+    }
+}
+
+/// The URL, body and shape of a judge request for `n` candidates.
+fn judge_request(api: Api, model: &str, effort: Option<Effort>, prompt: &str, n: usize) -> (String, Value, Shape) {
     use crate::judge;
-    let Some(api) = Api::of(provider) else { return Err(JudgeFailure::bare(NOT_CALLED.to_string())) };
+    use serde_json::json;
     let max_tokens = judge::max_tokens(n);
-    // Newer models answer HTTP 400 to any non-default sampling parameter.
-    let temperature = crate::profile::accepts_sampling(model);
+    let shape = Shape::of(api, model);
     let (url, mut body) = match api {
-        Api::Anthropic => (
-            format!("{ANTHROPIC}/v1/messages"),
-            serde_json::json!({
+        Api::Anthropic => {
+            let mut body = json!({
                 "model": model,
                 "max_tokens": max_tokens,
-                "system": judge::SYSTEM,
-                "tools": [{
-                    "name": judge::TOOL_NAME,
-                    "description": judge::TOOL_DESCRIPTION,
-                    "strict": true,
-                    "input_schema": judge::tool_schema(n),
-                }],
-                "tool_choice": {"type": "tool", "name": judge::TOOL_NAME},
                 "messages": [{"role": "user", "content": prompt}],
-            }),
-        ),
+            });
+            match shape {
+                Shape::Structured => {
+                    body["system"] = json!(judge::STRUCTURED_SYSTEM);
+                    body["output_config"] = json!({"format": {"type": "json_schema", "schema": judge::output_schema()}});
+                }
+                Shape::ForcedTool => {
+                    body["system"] = json!(judge::SYSTEM);
+                    body["tools"] = json!([{
+                        "name": judge::TOOL_NAME,
+                        "description": judge::TOOL_DESCRIPTION,
+                        "input_schema": judge::tool_schema(n),
+                    }]);
+                    body["tool_choice"] = json!({"type": "tool", "name": judge::TOOL_NAME});
+                }
+            }
+            // The effort sits beside the format in `output_config`.
+            if let Some(e) = effort.filter(|_| accepts_effort(model)) {
+                body["output_config"]["effort"] = json!(e.as_str());
+            }
+            (format!("{ANTHROPIC}/v1/messages"), body)
+        }
         Api::Openrouter => (
             format!("{OPENROUTER}/chat/completions"),
-            serde_json::json!({
+            json!({
                 "model": model,
                 "max_tokens": max_tokens,
                 "messages": [
@@ -296,29 +324,61 @@ pub fn judge(
             }),
         ),
     };
-    if temperature {
-        body["temperature"] = serde_json::json!(0);
+    // Newer models answer HTTP 400 to any non-default sampling parameter.
+    if crate::profile::accepts_sampling(model) {
+        body["temperature"] = json!(0);
     }
+    (url, body, shape)
+}
+
+/// Asks the engine one batched question: P(yes) per candidate, in order,
+/// with the usage the provider reported.
+#[allow(clippy::too_many_arguments)]
+pub fn judge(
+    http: &ureq::Agent,
+    provider: Provider,
+    key: &str,
+    model: &str,
+    effort: Option<Effort>,
+    prompt: &str,
+    n: usize,
+    timeout: Duration,
+) -> std::result::Result<(Vec<f64>, Option<Usage>), JudgeFailure> {
+    let Some(api) = Api::of(provider) else { return Err(JudgeFailure::bare(NOT_CALLED.to_string())) };
+    let (url, body, shape) = judge_request(api, model, effort, prompt, n);
     let (reply, usage) = post(http, api, key, &url, &body, timeout)?;
     let failed = |reason: String| JudgeFailure { reason, usage: usage.clone() };
-    let input = match api {
-        Api::Anthropic => reply
+    let p_yes = read_verdicts(api, shape, &reply, n).map_err(failed)?;
+    Ok((p_yes, usage))
+}
+
+/// P(yes) per candidate from a 200 reply, or the failure reason: the
+/// reply's text under structured output, thinking blocks left out, or the
+/// forced tool call's input.
+fn read_verdicts(api: Api, shape: Shape, reply: &Value, n: usize) -> std::result::Result<Vec<f64>, String> {
+    use crate::judge;
+    let stop = || reply.get("stop_reason").or_else(|| reply.pointer("/choices/0/finish_reason")).cloned().unwrap_or(Value::Null);
+    let input = match (api, shape) {
+        (Api::Anthropic, Shape::Structured) => {
+            let text = reply_text(api, reply).ok_or_else(|| format!("answer: no text (stop_reason {})", stop()))?;
+            return judge::parse_reply(&text, n).map_err(|e| e.reason());
+        }
+        (Api::Anthropic, Shape::ForcedTool) => reply
             .get("content")
             .and_then(Value::as_array)
             .and_then(|blocks| blocks.iter().find(|b| b.get("type").and_then(Value::as_str) == Some("tool_use")))
             .and_then(|b| b.get("input"))
             .cloned()
-            .ok_or_else(|| failed(format!("answer: no tool_use block (stop_reason {})", reply["stop_reason"])))?,
-        Api::Openrouter => {
+            .ok_or_else(|| format!("answer: no tool_use block (stop_reason {})", stop()))?,
+        (Api::Openrouter, _) => {
             let args = reply
                 .pointer("/choices/0/message/tool_calls/0/function/arguments")
                 .and_then(Value::as_str)
-                .ok_or_else(|| failed("answer: no tool call".to_string()))?;
-            decode_arguments(args).map_err(|e| failed(format!("answer: arguments are not JSON: {e}")))?
+                .ok_or_else(|| "answer: no tool call".to_string())?;
+            decode_arguments(args).map_err(|e| format!("answer: arguments are not JSON: {e}"))?
         }
     };
-    let p_yes = judge::parse_judgements(&input, n).map_err(|e| failed(format!("answer: {e}")))?;
-    Ok((p_yes, usage))
+    judge::parse_judgements(&input, n).map_err(|e| format!("answer: {e}"))
 }
 
 /// POSTs a model request with the provider's auth headers, held to
@@ -503,9 +563,11 @@ mod tests {
     }
 
     #[test]
-    fn a_model_that_rejects_a_forced_tool_call_is_unavailable() {
-        assert_eq!(model_fit("claude-haiku-5-5"), Check::Valid);
-        let c = model_fit("claude-sonnet-5-5");
+    fn a_model_that_rejects_a_forced_tool_call_is_unavailable_where_it_is_sent_one() {
+        assert_eq!(model_fit(Api::Anthropic, "claude-haiku-5-5"), Check::Valid);
+        // Anthropic sends it structured output instead.
+        assert_eq!(model_fit(Api::Anthropic, "claude-sonnet-5-5"), Check::Valid);
+        let c = model_fit(Api::Openrouter, "claude-sonnet-5-5");
         assert_eq!(c, Check::ModelUnavailable("claude-sonnet-5-5 rejects a forced tool call, which the judge needs".into()));
         assert!(c.to_string().contains("rejects a forced tool call"));
         assert!(!c.to_string().contains("does not offer"));
@@ -534,7 +596,7 @@ mod tests {
         // Each entry point refuses before any request: the URLs below are
         // never built, so nothing reaches the network.
         let http = agent(Duration::from_millis(1));
-        let f = judge(&http, Provider::ClaudeCode, "", "claude-haiku-4-5", "p", 1, Duration::from_millis(1)).unwrap_err();
+        let f = judge(&http, Provider::ClaudeCode, "", "claude-haiku-4-5", None, "p", 1, Duration::from_millis(1)).unwrap_err();
         assert_eq!(f, JudgeFailure { reason: NOT_CALLED.to_string(), usage: None });
         assert_eq!(check(Provider::ClaudeCode, "", "claude-haiku-4-5"), Check::Failed(0, NOT_CALLED.to_string()));
         assert!(models(Provider::ClaudeCode, None).is_err());
@@ -559,6 +621,70 @@ mod tests {
         let http = agent(Duration::from_millis(1));
         let f = complete(&http, Provider::ClaudeCode, "", "m", "s", "p", 10, Duration::from_millis(1)).unwrap_err();
         assert_eq!(f.reason, NOT_CALLED);
+    }
+
+    #[test]
+    fn haiku_5_5_gets_structured_output_and_effort_and_no_tools() {
+        let (url, body, shape) = judge_request(Api::Anthropic, "claude-haiku-5-5", Some(Effort::Low), "the question", 3);
+        assert_eq!((url.as_str(), shape), ("https://api.anthropic.com/v1/messages", Shape::Structured));
+        assert!(body.get("tools").is_none() && body.get("tool_choice").is_none(), "{body}");
+        assert!(body.get("temperature").is_none(), "Haiku 5.5 takes no sampling parameter");
+        assert_eq!(body["system"], crate::judge::STRUCTURED_SYSTEM);
+        assert_eq!(
+            body["output_config"],
+            json!({"effort": "low", "format": {"type": "json_schema", "schema": crate::judge::output_schema()}})
+        );
+        assert_eq!(body["max_tokens"], 1024);
+        assert_eq!(body["messages"], json!([{"role": "user", "content": "the question"}]));
+        // One schema whatever the count: its grammar compiles once.
+        let (_, other, _) = judge_request(Api::Anthropic, "claude-haiku-5-5", Some(Effort::Low), "q", 9);
+        assert_eq!(other["output_config"]["format"], body["output_config"]["format"]);
+        // No effort set: none sent.
+        let (_, bare, _) = judge_request(Api::Anthropic, "claude-haiku-5-5", None, "q", 1);
+        assert!(bare["output_config"].get("effort").is_none(), "{bare}");
+    }
+
+    #[test]
+    fn haiku_4_5_gets_structured_output_at_temperature_0_and_no_effort() {
+        let (_, body, shape) = judge_request(Api::Anthropic, "claude-haiku-4-5", Some(Effort::Low), "q", 2);
+        assert_eq!(shape, Shape::Structured);
+        assert_eq!(body["temperature"], 0);
+        assert!(body["output_config"].get("effort").is_none(), "Haiku 4.5 rejects an effort: {body}");
+        assert!(body["output_config"].get("format").is_some());
+    }
+
+    #[test]
+    fn a_model_without_output_format_gets_the_forced_tool_without_strict() {
+        let (_, body, shape) = judge_request(Api::Anthropic, "claude-sonnet-4-20250514", Some(Effort::Low), "q", 2);
+        assert_eq!(shape, Shape::ForcedTool);
+        assert_eq!(body["system"], crate::judge::SYSTEM);
+        assert_eq!(body["tool_choice"], json!({"type": "tool", "name": "record_judgements"}));
+        assert!(body["tools"][0].get("strict").is_none(), "{body}");
+        assert!(body.get("output_config").is_none(), "{body}");
+        // OpenRouter keeps its forced tool, and is sent no effort.
+        let (_, or, shape) = judge_request(Api::Openrouter, "anthropic/claude-haiku-4.5", Some(Effort::Low), "q", 2);
+        assert_eq!(shape, Shape::ForcedTool);
+        assert!(or.get("output_config").is_none() && or.get("reasoning").is_none(), "{or}");
+        assert_eq!(or["tool_choice"]["function"]["name"], "record_judgements");
+        assert_eq!(or["temperature"], 0);
+    }
+
+    #[test]
+    fn a_structured_reply_is_read_from_its_text_past_any_thinking() {
+        let text = r#"{"judgements":[{"id":"g2","relevant":false,"confidence":0.9},{"id":"g1","relevant":true,"confidence":0.8}]}"#;
+        let reply = json!({"stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": text}]});
+        let p = read_verdicts(Api::Anthropic, Shape::Structured, &reply, 2).unwrap();
+        assert!((p[0] - 0.8).abs() < 1e-9 && (p[1] - 0.1).abs() < 1e-9);
+        // The parser checks the ids against the candidates.
+        let wrong = json!({"content": [{"type": "text", "text": text.replace("g2", "g7")}]});
+        let e = read_verdicts(Api::Anthropic, Shape::Structured, &wrong, 2).unwrap_err();
+        assert!(e.starts_with("invalid_reply: "), "{e}");
+        // A reply cut off while thinking has no text.
+        let cut = json!({"stop_reason": "max_tokens", "content": [{"type": "thinking", "thinking": ""}]});
+        assert_eq!(read_verdicts(Api::Anthropic, Shape::Structured, &cut, 2).unwrap_err(), "answer: no text (stop_reason \"max_tokens\")");
+        // The forced tool's input still reads as before.
+        let tool = json!({"content": [{"type": "tool_use", "input": serde_json::from_str::<Value>(text).unwrap()}]});
+        assert_eq!(read_verdicts(Api::Anthropic, Shape::ForcedTool, &tool, 2).unwrap().len(), 2);
     }
 
     #[test]

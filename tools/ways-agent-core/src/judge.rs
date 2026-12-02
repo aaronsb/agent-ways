@@ -20,6 +20,18 @@ several pieces of guidance and the most recent turns of a conversation. Judge ea
 Call the record_judgements tool exactly once, with one entry per piece of guidance. `relevant` is your yes/no \
 answer; `confidence` is your probability, from 0 to 1, that this answer is correct.";
 
+/// [`SYSTEM`] for a request whose reply format the API enforces with
+/// [`output_schema`]: the sentence that names the tool asks for one
+/// judgement per piece of guidance instead. The rest is the judge's
+/// wording. This is the system text issue #1420 measured as arm D2.
+///
+/// References:
+/// - ADR-713 §3: the key engine's request under structured output.
+pub const STRUCTURED_SYSTEM: &str = "You are a relevance gate for a coding assistant's guidance system. You are given \
+several pieces of guidance and the most recent turns of a conversation. Judge each piece of guidance on its own. \
+Give exactly one judgement per piece of guidance, under its id. `relevant` is your yes/no \
+answer; `confidence` is your probability, from 0 to 1, that this answer is correct.";
+
 const INSTRUCTION: &str =
     "Decide whether each piece of guidance is relevant to what the conversation is doing in its most recent turns.";
 
@@ -38,14 +50,53 @@ to record_judgements, with no other text and no code fence: \
 /// The fallback reason of a reply that is not a `record_judgements` input.
 pub const INVALID_REPLY: &str = "invalid_reply";
 
-/// The output budget for a request judging `n` candidates. Haiku 5.5's
-/// tokenizer counts the same text as about 30% more tokens.
+/// The output budget for a request judging `n` candidates: 64 tokens per
+/// judgement over 96, and never less than [`MIN_MAX_TOKENS`], so a model
+/// that thinks before it answers, as Haiku 5.5 can, still has room for
+/// the answer. Output is billed as generated, so a reply that does not
+/// think costs nothing more for the higher cap.
+///
+/// References:
+/// - ADR-713 §4: the output cap.
 pub fn max_tokens(n: usize) -> usize {
-    96 + 64 * n
+    (96 + 64 * n).max(MIN_MAX_TOKENS)
 }
 
-/// The JSON schema of the tool's input: one judgement per candidate, its id
-/// one of `g1`…`gN`.
+/// The least output budget a judge request gets.
+pub const MIN_MAX_TOKENS: usize = 1024;
+
+/// The JSON schema of the answer under structured output: one judgement
+/// per candidate. The id is a plain string, so one schema serves every
+/// candidate count and the API compiles its grammar once; [`parse_reply`]
+/// checks the ids against the candidates.
+///
+/// References:
+/// - ADR-713 §3: one fixed schema, the id a plain string.
+pub fn output_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["judgements"],
+        "properties": {
+            "judgements": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "relevant", "confidence"],
+                    "properties": {
+                        "id": {"type": "string"},
+                        "relevant": {"type": "boolean"},
+                        "confidence": {"type": "number"}
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// The JSON schema of the forced tool's input, for a model that takes no
+/// output format: one judgement per candidate, its id one of `g1`…`gN`.
 pub fn tool_schema(n: usize) -> Value {
     let ids: Vec<String> = (1..=n).map(|i| format!("g{i}")).collect();
     json!({
@@ -214,11 +265,15 @@ impl std::fmt::Display for InvalidReply {
 
 impl std::error::Error for InvalidReply {}
 
-/// P(yes) per candidate from a text reply (ADR-708 §4). The reply is the
-/// JSON object alone, or that object as the whole of one code fence, which
-/// Haiku sends even when asked not to. It must hold to [`tool_schema`]`(n)`,
-/// as the strict tool call does on the key path; anything else, prose
-/// included, is an [`InvalidReply`].
+/// P(yes) per candidate from a text reply: the claude-code engine's, and
+/// the key engine's under structured output. The reply is the JSON object
+/// alone, or that object as the whole of one code fence, which Haiku sends
+/// even when asked not to. It must hold to [`tool_schema`]`(n)`, ids
+/// included; anything else, prose included, is an [`InvalidReply`].
+///
+/// References:
+/// - ADR-708 §4: the claude-code engine's text reply.
+/// - ADR-713 §3: the key engine's reply under structured output.
 pub fn parse_reply(text: &str, n: usize) -> Result<Vec<f64>, InvalidReply> {
     let invalid = |why: &str| InvalidReply(why.to_string());
     let value: Value = serde_json::from_str(unfence(text)).map_err(|e| InvalidReply(format!("not JSON: {e}")))?;
@@ -403,7 +458,28 @@ mod tests {
         let json = render_json_prompt(&p);
         assert_eq!(json.strip_suffix(JSON_ONLY), Some(format!("{p}\n\n").as_str()));
         assert!(JSON_ONLY.contains(TOOL_NAME));
-        assert_eq!(max_tokens(8), 608);
+    }
+
+    #[test]
+    fn the_output_cap_leaves_room_to_think() {
+        assert_eq!(max_tokens(1), 1024);
+        assert_eq!(max_tokens(14), 1024);
+        assert_eq!(max_tokens(16), 1120);
+    }
+
+    #[test]
+    fn the_structured_request_names_no_tool_and_one_schema_serves_every_count() {
+        assert!(!STRUCTURED_SYSTEM.contains(TOOL_NAME) && !STRUCTURED_SYSTEM.contains("tool"));
+        // Everything but the sentence about the answer is the judge's wording.
+        let head = SYSTEM.split(" Call the").next().unwrap();
+        assert!(STRUCTURED_SYSTEM.starts_with(head));
+        assert!(STRUCTURED_SYSTEM.ends_with(SYSTEM.split("piece of guidance. ").last().unwrap()));
+        let id = &output_schema()["properties"]["judgements"]["items"]["properties"]["id"];
+        assert_eq!(id, &json!({"type": "string"}));
+        // The schema's items are the tool schema's, ids aside.
+        let mut tool = tool_schema(3);
+        tool["properties"]["judgements"]["items"]["properties"]["id"] = json!({"type": "string"});
+        assert_eq!(tool, output_schema());
     }
 
     #[test]

@@ -410,7 +410,7 @@ mod tests {
             timeout_ms: 1800,
         };
         let line = serde_json::to_string(&job).unwrap();
-        assert!(line.contains(r#""model":"claude-haiku-4-5""#) && line.contains(r#""max_tokens":224"#) && line.contains(r#""timeout_ms":1800"#));
+        assert!(line.contains(r#""model":"claude-haiku-4-5""#) && line.contains(r#""max_tokens":1024"#) && line.contains(r#""timeout_ms":1800"#));
         assert_eq!(serde_json::from_str::<JudgeJob>(&line).unwrap(), job);
 
         // `$.model.complete`'s answered result, its usage as Claude Code
