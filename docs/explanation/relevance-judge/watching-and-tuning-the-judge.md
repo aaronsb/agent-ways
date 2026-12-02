@@ -62,6 +62,7 @@ The settings a tuner reaches for, and why:
 |---|---|---|
 | `gate.mode` | `enforce` | `shadow` to watch the verdicts for a while before trusting them to block. |
 | `gate.engine` | unset | To pin a provider. Unset, the first shipped profile whose provider has a key file is used, `anthropic` before `openrouter`, and adding a key never switches it. |
+| `gate.profiles.<p>.effort` | `low` on anthropic and claude-code | How long the model thinks before it answers: `low`, `medium`, `high`, `xhigh` or `max`. A higher level can run past the deadline, and the way then passes unjudged. A model that takes no effort, such as Claude Haiku 4.5, is sent none, and OpenRouter is never sent one. |
 | `gate.profiles.<p>.threshold` | 0.3 | Higher blocks more, at the risk of losing relevant ways. A new model needs its own threshold, since confidence scales differ by model. |
 | `gate.profiles.<p>.turns` | 1 | 2 adds Claude's last reply to what the judge reads, and to what is sent ([what leaves the machine](what-the-judge-sends-and-costs.md#what-leaves-the-machine)). |
 | `gate.profiles.<p>.timeout_ms` | 2800 | The prompt and state lanes' judge deadline. |
