@@ -135,6 +135,7 @@ import {
   isBusy,
   briefInput,
   doubtOf,
+  finishedTaskIds,
   handoffCarries,
   inFlightOf,
   isBoundaryWrap,
@@ -150,6 +151,7 @@ import {
   requestOf,
   settle,
   taskLines,
+  withEnded,
 } from './boundary.ts'
 import type { HandoffSent, InFlight, Judged } from './boundary.ts'
 import { claudePid, cuesIn, hostArgv, hostEndText, hostOfRecord, hostRecord, hostSpecFor, isHostRefused, respawnAfterExit, HOST_EXIT_WAIT_MS, HOST_RESPAWN_MS, HOST_RESPAWNS } from './host.ts'
@@ -1518,6 +1520,7 @@ async function boundary($: $, mod: Mod, e: unknown) {
     tasks: await taskList($),
     window: mod.contextWindow,
     operatorPromptAtMs: mod.ka.operatorPromptAtMs,
+    ended: mod.ended,
   }))
   const brief = r.exitCode === 0 ? parseBrief(r.stdout) : undefined
   // An operator prompt that started this turn, or one queued while it
@@ -1667,7 +1670,7 @@ async function compactBoundary($: $, mod: Mod, b: BoundaryCompaction, operatorTh
   }
   await relayCompact($, mod, {
     instructions: b.instructions,
-    resume: async () => (b.resume !== null && (hasTasks(await taskList($)) || isBusy(await inFlightNow($))) ? b.resume : null),
+    resume: async () => (b.resume !== null && (hasTasks(await taskList($)) || isBusy(await inFlightNow($, mod))) ? b.resume : null),
     relayCount: b.relayCount,
     maxRelays: b.maxRelays,
     trigger: 'boundary',
@@ -1689,10 +1692,10 @@ async function cancelBoundary($: $, b: BoundaryCompaction) {
 }
 
 /** What is in flight now: the agents from `$.agent.list()`, and the shells
- *  and watchers through a fresh brief. */
-async function inFlightNow($: $): Promise<InFlight> {
+ *  and watchers through a fresh brief, less those the mod heard finish. */
+async function inFlightNow($: $, mod: Mod): Promise<InFlight> {
   const agents = await inFlightAgents($)
-  const r = await run($, BRIEF_ARGV, BRIEF_TIMEOUT_MS, briefInput({ agents }))
+  const r = await run($, BRIEF_ARGV, BRIEF_TIMEOUT_MS, briefInput({ agents, ended: mod.ended }))
   return inFlightOf(r.exitCode === 0 ? parseBrief(r.stdout) : undefined, agents)
 }
 
@@ -1825,6 +1828,7 @@ export const register: Register = on => {
     contextWindow: undefined,
     nextTurn: { isOperator: false, isTypedWrap: false },
     turnStart: { isOperator: false, isTypedWrap: false },
+    ended: [],
   }
 
   on('session.start', async ($, e, next) => {
@@ -2021,6 +2025,17 @@ export const register: Register = on => {
     // check in flight queues nothing behind its turn; only the operator's
     // starts the count again.
     mod.ka.epoch += 1
+    // A task notice that reports background work ended, with when it came:
+    // the boundary's brief takes the work out of the last Stop's record
+    // when the notice came after that Stop.
+    //
+    // References:
+    // - ADR-418 §10: the shells and watchers in flight come from the last
+    //   Stop's record.
+    if (e.origin.kind === 'task-notification') {
+      const ids = finishedTaskIds(e.text)
+      if (ids.length > 0) mod.ended = withEnded(mod.ended, ids, await $.clock.now())
+    }
     if (!OPERATOR_ORIGINS.has(e.origin.kind)) return next(e)
     mod.nextTurn.isOperator = true
     // Whether or not the policy applies: a compaction already running
