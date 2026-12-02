@@ -114,7 +114,7 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Choice(&profile::Effort::ALL),
         default: DefaultValue::Fn(|b| shipped_field(b, "effort")),
         doc: "How hard the judge's model thinks before it answers: low, medium, high, xhigh or max.",
-        long: "The shipped anthropic and claude-code profiles set low: Claude Haiku 5.5 thinks at its default, medium, and a reply that thinks can run past the deadline. The anthropic engine sends it only to a model that takes it, and not to Claude Haiku 4.5; the claude-code engine hands it to Claude Code, which drops it for such a model. OpenRouter is not sent it. Unset: the model's own default.",
+        long: "The shipped anthropic and claude-code profiles set low: Claude Haiku 5.5 thinks at its default, medium, and a reply that thinks can run past the deadline. The anthropic engine sends it only to a model that takes it, and not to Claude Haiku 4.5; the claude-code engine hands it to Claude Code, which drops it for such a model. OpenRouter is not sent it. Removing the setting restores the shipped level; for a model's own default, set that level: medium on Claude Haiku 5.5 and Claude Opus 5.5, high on the other current models.",
         instances: EFFORTED,
         ..BASE
     },
