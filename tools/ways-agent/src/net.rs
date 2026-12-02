@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::cost::Usage;
 use crate::model_caps::{accepts_effort, accepts_forced_tool, accepts_output_format, accepts_sampling};
-use crate::profile::{Effort, Provider};
+use crate::profile::{Effort, Profile, Provider};
 
 const ANTHROPIC: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -332,21 +332,27 @@ fn judge_request(api: Api, model: &str, effort: Option<Effort>, prompt: &str, n:
     (url, body, shape)
 }
 
-/// Asks the engine one batched question: P(yes) per candidate, in order,
-/// with the usage the provider reported.
-#[allow(clippy::too_many_arguments)]
+/// The request [`judge`] sends for `profile`: its provider's API, its
+/// model and its effort. `None` for a provider the agent does not call.
+fn profile_request(profile: &Profile, prompt: &str, n: usize) -> Option<(Api, String, Value, Shape)> {
+    let api = Api::of(profile.provider)?;
+    let (url, body, shape) = judge_request(api, &profile.model, profile.effort, prompt, n);
+    Some((api, url, body, shape))
+}
+
+/// Asks the profile's engine one batched question: P(yes) per candidate,
+/// in order, with the usage the provider reported.
 pub fn judge(
     http: &ureq::Agent,
-    provider: Provider,
+    profile: &Profile,
     key: &str,
-    model: &str,
-    effort: Option<Effort>,
     prompt: &str,
     n: usize,
     timeout: Duration,
 ) -> std::result::Result<(Vec<f64>, Option<Usage>), JudgeFailure> {
-    let Some(api) = Api::of(provider) else { return Err(JudgeFailure::bare(NOT_CALLED.to_string())) };
-    let (url, body, shape) = judge_request(api, model, effort, prompt, n);
+    let Some((api, url, body, shape)) = profile_request(profile, prompt, n) else {
+        return Err(JudgeFailure::bare(NOT_CALLED.to_string()));
+    };
     let (reply, usage) = post(http, api, key, &url, &body, timeout)?;
     let failed = |reason: String| JudgeFailure { reason, usage: usage.clone() };
     let p_yes = read_verdicts(api, shape, &reply, n).map_err(failed)?;
@@ -597,7 +603,7 @@ mod tests {
         // Each entry point refuses before any request: the URLs below are
         // never built, so nothing reaches the network.
         let http = agent(Duration::from_millis(1));
-        let f = judge(&http, Provider::ClaudeCode, "", "claude-haiku-4-5", None, "p", 1, Duration::from_millis(1)).unwrap_err();
+        let f = judge(&http, &crate::profile::shipped()["claude-code"], "", "p", 1, Duration::from_millis(1)).unwrap_err();
         assert_eq!(f, JudgeFailure { reason: NOT_CALLED.to_string(), usage: None });
         assert_eq!(check(Provider::ClaudeCode, "", "claude-haiku-4-5"), Check::Failed(0, NOT_CALLED.to_string()));
         assert!(models(Provider::ClaudeCode, None).is_err());
@@ -643,6 +649,23 @@ mod tests {
         // No effort set: none sent.
         let (_, bare, _) = judge_request(Api::Anthropic, "claude-haiku-5-5", None, "q", 1);
         assert!(bare["output_config"].get("effort").is_none(), "{bare}");
+    }
+
+    #[test]
+    fn the_shipped_profiles_send_their_model_and_effort() {
+        let shipped = crate::profile::shipped();
+        let (api, _, body, shape) = profile_request(&shipped["anthropic"], "q", 2).unwrap();
+        assert_eq!((api, shape), (Api::Anthropic, Shape::Structured));
+        assert_eq!((&body["model"], &body["output_config"]["effort"]), (&json!("claude-haiku-5-5"), &json!("low")));
+        // A patched effort reaches the request as patched.
+        let mut p = shipped["anthropic"].clone();
+        p.effort = Some(Effort::High);
+        assert_eq!(profile_request(&p, "q", 2).unwrap().2["output_config"]["effort"], "high");
+        p.effort = None;
+        assert!(profile_request(&p, "q", 2).unwrap().2["output_config"].get("effort").is_none());
+        let (api, _, or, _) = profile_request(&shipped["openrouter"], "q", 2).unwrap();
+        assert_eq!((api, &or["model"]), (Api::Openrouter, &json!("anthropic/claude-haiku-4.5")));
+        assert!(profile_request(&shipped["claude-code"], "q", 2).is_none());
     }
 
     #[test]
