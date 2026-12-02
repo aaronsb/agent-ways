@@ -22,7 +22,7 @@ use ways_agent_core::judge;
 
 use crate::select::{Request, THRESHOLD};
 
-pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-med", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3", "I4", "I5", "I6", "I7"];
+pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-low-nd", "B-med", "C", "D", "E", "D2", "E2", "D-free", "D-free-nd", "I1", "I2", "I3", "I4", "I5", "I6", "I7"];
 
 /// Dollars per million input and output tokens.
 fn price(arm: &str) -> (f64, f64) {
@@ -47,6 +47,10 @@ pub struct Call {
     output: u64,
     stop: Option<String>,
     error: Option<String>,
+    /// The type of the reply's first content block (key arms only).
+    first_block: Option<String>,
+    /// The reply's text or tool input, as the line holds it.
+    answer: Option<String>,
     pub parsed: Result<Vec<f64>, String>,
 }
 
@@ -91,6 +95,8 @@ pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>
                 output: num(&v, "output_tokens"),
                 stop: s("stop_reason"),
                 error: s("error"),
+                first_block: v.pointer("/blocks/0").and_then(Value::as_str).map(str::to_string),
+                answer: s("answer"),
                 parsed: parse(&v, r.n),
                 id,
             });
@@ -128,7 +134,7 @@ pub fn majority(list: &[(u32, Vec<f64>)], i: usize) -> bool {
 }
 
 /// The arms the repeat trials ran (#1420).
-pub const TRIAL_ARMS: &[&str] = &["A", "D2", "I3", "I5", "I6", "I7"];
+pub const TRIAL_ARMS: &[&str] = &["A", "B-low", "B-low-nd", "D-free", "D-free-nd", "D2", "I3", "I5", "I6", "I7"];
 
 /// The trials section: per arm, the flip rate, mean and majority passes,
 /// and how many candidates pass in 0..n trials (all, and the live passes);
@@ -369,7 +375,7 @@ pub fn run(dir: &Path) -> Result<()> {
     writeln!(out, "| X | Y | both pass | X only | Y only | both block | agree |")?;
     writeln!(out, "|---|---|---|---|---|---|---|")?;
     let parsed: HashMap<(&str, &str), &Vec<f64>> = calls.iter().filter_map(|c| Some(((c.arm.as_str(), c.id.as_str()), c.parsed.as_ref().ok()?))).collect();
-    for (x, y) in [("A", "D2"), ("A", "E2"), ("D", "D2"), ("E", "E2"), ("D2", "E2"), ("C", "D2"), ("A", "D-free"), ("D2", "D-free"), ("D", "D-free"), ("B-low", "D-free"), ("D2", "I1"), ("D2", "I2"), ("D2", "I3"), ("A", "I1"), ("A", "I2"), ("A", "I3"), ("I1", "I2"), ("I2", "I3"), ("D2", "I4"), ("I3", "I4"), ("A", "I4"), ("A", "I5"), ("D2", "I5"), ("I3", "I5"), ("I4", "I5"), ("A", "I6"), ("I5", "I6"), ("A", "I7"), ("I6", "I7")] {
+    for (x, y) in [("A", "D2"), ("A", "E2"), ("D", "D2"), ("E", "E2"), ("D2", "E2"), ("C", "D2"), ("A", "D-free"), ("D2", "D-free"), ("D", "D-free"), ("B-low", "D-free"), ("B-low", "B-low-nd"), ("D-free", "D-free-nd"), ("B-low-nd", "D-free-nd"), ("D2", "I1"), ("D2", "I2"), ("D2", "I3"), ("A", "I1"), ("A", "I2"), ("A", "I3"), ("I1", "I2"), ("I2", "I3"), ("D2", "I4"), ("I3", "I4"), ("A", "I4"), ("A", "I5"), ("D2", "I5"), ("I3", "I5"), ("I4", "I5"), ("A", "I6"), ("I5", "I6"), ("A", "I7"), ("I6", "I7")] {
         let mut cells = [0usize; 4];
         for id in requests.keys() {
             if let (Some(a), Some(b)) = (parsed.get(&(x, id.as_str())), parsed.get(&(y, id.as_str()))) {
@@ -450,6 +456,75 @@ pub fn verdicts(dir: &Path, arms: &str) -> Result<()> {
                 .collect();
             let live = r.recorded_p_yes[i];
             println!("| {} | {way} | {live:.2} {} | {} |", r.id, verdict(live >= THRESHOLD), cols.join(" | "));
+        }
+    }
+    Ok(())
+}
+
+/// Output tokens of a bare JSON answer judging `n` candidates on Haiku 5.5:
+/// every reply in this run without a thinking block counts 11 + 23n.
+fn bare_answer_tokens(n: usize) -> u64 {
+    11 + 23 * n as u64
+}
+
+/// How far past [`bare_answer_tokens`] a reply goes before it counts as one
+/// that thought. A thinking reply in this run goes past by 100 or more.
+pub const THOUGHT_MARGIN: u64 = 40;
+
+/// The reply shapes of `arms`, per trial and over all trials: whether the
+/// model thought first, whether the text was fenced or opened with
+/// something other than `{`, and latency and output tokens over warm calls.
+///
+/// "Thinking block" reads the key arms' first content block. The
+/// claude-code engine returns the text alone, so "thought (tokens)" infers
+/// it for every arm from output tokens past [`bare_answer_tokens`] by more
+/// than [`THOUGHT_MARGIN`]; the key arms show both, so the inference can be
+/// checked. Warm calls are all but the arm's first in each trial.
+pub fn shape(dir: &Path, arms: &str) -> Result<()> {
+    let requests = requests(dir)?;
+    let all = load(dir, &requests)?;
+    println!("| Arm | trial | n warm | thinking block | thought (tokens) | parse ok | fenced | not opening with {{ | p50 ms | p95 ms | max ms | past deadline | mean out |");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    for arm in arms.split(',') {
+        let mine: Vec<&Call> = all.iter().filter(|c| c.arm == arm).collect();
+        let mut trials: Vec<u32> = mine.iter().map(|c| c.trial).collect();
+        trials.sort_unstable();
+        trials.dedup();
+        let warm_of = |t: u32| -> Vec<&Call> {
+            let of: Vec<&Call> = mine.iter().copied().filter(|c| c.trial == t).collect();
+            let first = of.iter().copied().min_by_key(|c| (c.chunk, c.seq));
+            of.into_iter().filter(|c| first.is_none_or(|f| !std::ptr::eq(*c, f))).collect()
+        };
+        let mut rows: Vec<(String, Vec<&Call>)> = trials.iter().map(|t| (t.to_string(), warm_of(*t))).collect();
+        if trials.len() > 1 {
+            rows.push(("all".into(), trials.iter().flat_map(|t| warm_of(*t)).collect()));
+        }
+        for (label, calls) in rows {
+            let n = calls.len();
+            let answered: Vec<&Call> = calls.iter().copied().filter(|c| c.error.is_none()).collect();
+            let blocks = answered.iter().filter(|c| c.first_block.is_some()).count();
+            let thinking = answered.iter().filter(|c| c.first_block.as_deref() == Some("thinking")).count();
+            let thought = answered.iter().filter(|c| c.output > bare_answer_tokens(requests[&c.id].n) + THOUGHT_MARGIN).count();
+            let text = |c: &&Call| c.answer.as_deref().unwrap_or("").trim().to_string();
+            let fenced = answered.iter().filter(|c| text(c).contains("```")).count();
+            let open = answered.iter().filter(|c| !text(c).starts_with('{')).count();
+            let mut ms: Vec<u64> = calls.iter().map(|c| c.ms).collect();
+            ms.sort_unstable();
+            let late = calls.iter().filter(|c| c.ms > requests[&c.id].deadline_ms).count();
+            let ok = calls.iter().filter(|c| c.parsed.is_ok()).count();
+            let out = answered.iter().map(|c| c.output).sum::<u64>() as f64 / answered.len().max(1) as f64;
+            println!(
+                "| {arm} | {label} | {n} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {out:.0} |",
+                if blocks == 0 { "–".into() } else { share(thinking, blocks) },
+                share(thought, answered.len()),
+                share(ok, n),
+                share(fenced, answered.len()),
+                share(open, answered.len()),
+                pct(&ms, 0.5),
+                pct(&ms, 0.95),
+                ms.last().copied().unwrap_or(0),
+                share(late, n)
+            );
         }
     }
     Ok(())

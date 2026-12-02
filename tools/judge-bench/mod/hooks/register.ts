@@ -13,7 +13,7 @@
 // Run headless: claude -p --plugin-dir tools/judge-bench/mod "/judge-bench <job.json>"
 import type { ModelCompleteRequest, ModelEffort, Register } from 'claude-code'
 
-type Arm = 'A' | 'B-low' | 'B-med'
+type Arm = 'A' | 'B-low' | 'B-med' | 'B-low-nd'
 
 type Job = {
   out: string
@@ -21,15 +21,21 @@ type Job = {
   gap_ms: number
   timeout_ms: number
   thinking_max_tokens: number
+  /** What the `nd` arms append to the prompt (judge-bench's `nd_suffix`). */
+  nd_suffix: string
   arms: Arm[]
   requests: { id: string; lane: string; n: number; system: string; prompt: string; max_tokens: number }[]
 }
 
-/** Each arm's model and effort; `thinking` arms get the job's larger cap. */
-const ARMS: Record<Arm, { model: string; effort?: ModelEffort; thinking: boolean }> = {
+/**
+ * Each arm's model and effort; `thinking` arms get the job's larger cap, and
+ * `nd` arms the job's `nd_suffix` after the prompt.
+ */
+const ARMS: Record<Arm, { model: string; effort?: ModelEffort; thinking: boolean; nd?: boolean }> = {
   A: { model: 'claude-haiku-4-5', thinking: false },
   'B-low': { model: 'claude-haiku-5-5', effort: 'low', thinking: true },
   'B-med': { model: 'claude-haiku-5-5', thinking: true },
+  'B-low-nd': { model: 'claude-haiku-5-5', effort: 'low', thinking: true, nd: true },
 }
 
 export const register: Register = on => {
@@ -55,7 +61,7 @@ export const register: Register = on => {
         const ask: ModelCompleteRequest = {
           model: spec.model,
           system: r.system,
-          prompt: r.prompt,
+          prompt: spec.nd ? r.prompt + job.nd_suffix : r.prompt,
           maxTokens: spec.thinking ? job.thinking_max_tokens : r.max_tokens,
           timeoutMs: job.timeout_ms,
           ...(spec.effort ? { effort: spec.effort } : {}),

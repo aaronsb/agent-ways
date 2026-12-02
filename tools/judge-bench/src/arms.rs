@@ -17,6 +17,8 @@
 //! | E2 | key | claude-sonnet-5-5 | as D2 |
 //! | I1–I4 | key | claude-haiku-5-5 | as D2, with the input rearranged ([`crate::variants`]) |
 //! | D-free | key | claude-haiku-5-5 | effort low, no tools, no format: the JSON asked for in the prompt (`json_prompt`), as B-low sends it |
+//! | B-low-nd | claude-code | claude-haiku-5-5 | as B-low, with [`NO_DELIBERATION`] after the prompt |
+//! | D-free-nd | key | claude-haiku-5-5 | as D-free, with [`NO_DELIBERATION`] after the prompt |
 //!
 //! The claude-code arms run in the bench mod (`tools/judge-bench/mod`)
 //! under `claude -p`, the key arms here. Requests go in chunks; per chunk
@@ -48,8 +50,8 @@ pub const THINKING_MAX_TOKENS: usize = 2048;
 pub const ANTHROPIC: &str = "https://api.anthropic.com/v1/messages";
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 
-pub const CC_ARMS: &[&str] = &["A", "B-low", "B-med"];
-pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2", "D-free", "I1", "I2", "I3", "I4", "I5", "I6", "I7"];
+pub const CC_ARMS: &[&str] = &["A", "B-low", "B-med", "B-low-nd"];
+pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2", "D-free", "D-free-nd", "I1", "I2", "I3", "I4", "I5", "I6", "I7"];
 
 /// `judge::SYSTEM` for an engine whose reply format the schema enforces:
 /// the sentence that names the tool becomes one about the answer's entries.
@@ -58,6 +60,17 @@ pub const STRUCTURED_SYSTEM: &str = "You are a relevance gate for a coding assis
 several pieces of guidance and the most recent turns of a conversation. Judge each piece of guidance on its own. \
 Give exactly one judgement per piece of guidance, under its id. `relevant` is your yes/no \
 answer; `confidence` is your probability, from 0 to 1, that this answer is correct.";
+
+/// The instruction the `-nd` arms add after the JSON-only text, to see
+/// whether a prompt alone keeps Haiku 5.5 from thinking before it answers.
+pub const NO_DELIBERATION: &str =
+    "Answer immediately with the JSON object. This is a quick relevance check: do not deliberate or reason step by step before answering.";
+
+/// What the `-nd` arms append to `json_prompt`: a blank line, as
+/// `render_json_prompt` puts before the JSON-only text, then [`NO_DELIBERATION`].
+pub fn nd_suffix() -> String {
+    format!("\n\n{NO_DELIBERATION}")
+}
 
 /// The judge's tool input schema with the ids as plain strings, so one
 /// schema serves every candidate count and its grammar compiles once.
@@ -127,13 +140,16 @@ pub fn key_body(arm: &str, r: &Request) -> Value {
             let (system, prompt) = crate::variants::question(arm, r);
             structured("claude-haiku-5-5", system, &prompt)
         }
-        "D-free" => json!({
-            "model": "claude-haiku-5-5",
-            "max_tokens": THINKING_MAX_TOKENS,
-            "system": r.system,
-            "messages": [{"role": "user", "content": r.json_prompt}],
-            "output_config": {"effort": "low"},
-        }),
+        "D-free" | "D-free-nd" => {
+            let prompt = if arm == "D-free-nd" { format!("{}{}", r.json_prompt, nd_suffix()) } else { r.json_prompt.clone() };
+            json!({
+                "model": "claude-haiku-5-5",
+                "max_tokens": THINKING_MAX_TOKENS,
+                "system": r.system,
+                "messages": [{"role": "user", "content": prompt}],
+                "output_config": {"effort": "low"},
+            })
+        }
         other => unreachable!("no key arm {other}"),
     }
 }
@@ -315,6 +331,7 @@ fn run_mod(dir: &Path, mod_dir: &Path, name: &str, k: usize, part: &[Request], a
         "gap_ms": gap_ms,
         "timeout_ms": CALL_TIMEOUT_MS,
         "thinking_max_tokens": THINKING_MAX_TOKENS,
+        "nd_suffix": nd_suffix(),
         "arms": arms,
         "requests": part.iter().map(|r| json!({"id": r.id, "lane": r.lane, "n": r.n, "system": r.system, "prompt": r.json_prompt, "max_tokens": r.max_tokens})).collect::<Vec<_>>(),
     });
@@ -400,6 +417,11 @@ mod tests {
         assert!(free.get("tools").is_none() && free["output_config"].get("format").is_none());
         assert_eq!(free["messages"][0]["content"], "json prompt");
         assert!(!STRUCTURED_SYSTEM.contains(judge::TOOL_NAME) && !STRUCTURED_SYSTEM.contains("tool"));
+        // D-free-nd is D-free with the instruction after the prompt, nothing else.
+        let mut nd = key_body("D-free-nd", &request(2));
+        assert_eq!(nd["messages"][0]["content"], format!("json prompt\n\n{NO_DELIBERATION}"));
+        nd["messages"][0]["content"] = free["messages"][0]["content"].clone();
+        assert_eq!(nd, free);
         // Only the sentence naming the tool differs from the judge's system.
         let tool_sentence = "Call the record_judgements tool exactly once, with one entry per piece of guidance.";
         let judge_rest = judge::SYSTEM.replace(tool_sentence, "");

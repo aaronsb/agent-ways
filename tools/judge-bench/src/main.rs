@@ -124,6 +124,15 @@ enum Command {
         #[arg(long, value_delimiter = ',', required = true)]
         dirs: Vec<PathBuf>,
     },
+    /// Per arm and trial: thinking, fenced and non-JSON replies, warm latency, output tokens
+    Shape {
+        /// The run directory
+        #[arg(long)]
+        dir: PathBuf,
+        /// Comma-separated arms
+        #[arg(long)]
+        arms: String,
+    },
     /// Summarize DIR's per-arm results
     Report {
         /// The run directory
@@ -150,5 +159,6 @@ fn main() -> Result<()> {
         Command::Labels { dir } => labels::build(&dir),
         Command::Score { dir, labels: file, split, misses, trials } => labels::score(&dir, &file, &split, misses.as_deref(), trials),
         Command::Verdicts { dir, arms } => report::verdicts(&dir, &arms),
+        Command::Shape { dir, arms } => report::shape(&dir, &arms),
     }
 }
