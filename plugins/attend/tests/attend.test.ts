@@ -4132,6 +4132,18 @@ describe('the boundary tool', () => {
     expect(JSON.parse(stdinOf(h, a => a.slice(1).join(' ') === 'keepwarm brief')!).background_finished).toEqual([{ id: 'a1', at_ms: T0 + MIN }])
   })
 
+  // #1421, finding 2: work still runs at the drain point.
+  test('at the drain point, with a shell the last Stop recorded still running, the refusal names it', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, policy: [decision({ relay: true, max_relays: 5, draining: true })], brief: briefJson({ shells_in_flight: ['cargo test'] }) })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await typed($, 'wrap up')
+    const r = await boundary($, 'compact')
+    expect(r.result.split('\n')[2]).toBe('The session is at its drain point, so compacting now is the expected move; 1 shell is still running, and a compaction leaves it running. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.')
+    expect(h.models).toEqual([])
+  })
+
   const moves = (h: ReturnType<typeof host>) => judgedRuns(h).map(a => a[a.indexOf('--move') + 1])
 
   // F1: attend decides whether a compaction may run; the mod follows the

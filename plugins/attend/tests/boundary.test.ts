@@ -79,6 +79,13 @@ describe('the refusals', () => {
       COMPACT_LINE,
     ])
   })
+
+  test('at the drain point with work in flight, the refusal names what still runs and claims nothing has landed', () => {
+    const shell = { ...OPERATOR, draining: true, inFlight: { agents: [], shells: ['cargo test'], watchers: [] } }
+    expect(refusalOf('compact', shell)?.todo.split('\n')[0]).toBe('The session is at its drain point, so compacting now is the expected move; 1 shell is still running, and a compaction leaves it running. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.')
+    const two = { ...shell, inFlight: { agents: ['general-purpose: review (running)'], shells: ['cargo test'], watchers: [] } }
+    expect(refusalOf('compact', two)?.todo.split('\n')[0]).toBe('The session is at its drain point, so compacting now is the expected move; 1 agent and 1 shell are still running, and a compaction leaves them running. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.')
+  })
 })
 
 describe('the move', () => {
@@ -146,6 +153,21 @@ describe('the move', () => {
     expect([p.move, p.refused?.call]).toEqual(['continue', 'stop'])
     const d = settle('stop', 'continue', DRAINING, true)
     expect([d.move, d.notes[0]]).toEqual(['stop', 'The session drains, so the continue verdict goes on as a compaction.'])
+  })
+
+  test('a judged move to compact in the operator\'s turn is refused, and the result ends with the /compact line', () => {
+    // The agent's stop, the judge's continue, the drain: the move is a
+    // compaction, which the operator's turn refuses.
+    const p = settle('stop', 'continue', { ...OPERATOR, draining: true }, true, true, { n: 0, max: 5 })
+    expect([p.move, p.refused?.call]).toEqual(['continue', 'compact'])
+    const j = verdictOf({ ...V, verdict: 'continue' })!
+    const r = boundaryResult({ judged: j, plan: p, relay: true, recorded: { exitCode: 0, stdout: '', stderr: '' }, isArmed: false })
+    expect(r.result.split('\n').slice(-4)).toEqual([
+      'The session drains, so the continue verdict goes on as a compaction.',
+      'Outcome: nothing is armed, because the operator prompted this turn, and the agent does not compact itself while the operator is talking.',
+      'The work has landed and the session is at its drain point, so compacting now is the expected move. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.',
+      COMPACT_LINE,
+    ])
   })
 
   test('attend records the judge\'s verdict and the move apart, with the judge\'s own reason', () => {

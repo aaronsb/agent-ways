@@ -209,6 +209,10 @@ function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
+function inFlightCount(f: InFlight): number {
+  return f.agents.length + f.shells.length + f.watchers.length
+}
+
 /** `2 agents and 1 shell`, or undefined when nothing is in flight. */
 export function inFlightText(f: InFlight): string | undefined {
   const parts = [
@@ -228,11 +232,18 @@ const COMPACT_LINE = `/compact keep the continuation prompt in ${HANDOFF_FILE} a
 
 /** What the agent does with a compact refused in the operator's turn: it
  *  relays the directed /compact line, since only the operator can run it.
- *  During the drain the line is the expected move, and the agent says so. */
-function compactTodo(draining: boolean): string {
-  const ask = draining
-    ? 'The work has landed and the session is at its drain point, so compacting now is the expected move. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.'
-    : 'Only the operator can run /compact in a turn they started. Answer them, and end your reply with this line for them to run; until they do, the handoff stands as a checkpoint.'
+ *  During the drain the line is the expected move, and the agent says so,
+ *  and names what still runs, which a compaction leaves running; only with
+ *  nothing in flight has the work landed. */
+function compactTodo(f: Facts): string {
+  const relay = 'Only the operator can run /compact in a turn they started: end your reply with this line for them to run.'
+  const busy = inFlightText(f.inFlight)
+  const one = inFlightCount(f.inFlight) === 1
+  const ask = !f.draining
+    ? 'Only the operator can run /compact in a turn they started. Answer them, and end your reply with this line for them to run; until they do, the handoff stands as a checkpoint.'
+    : busy === undefined
+      ? `The work has landed and the session is at its drain point, so compacting now is the expected move. ${relay}`
+      : `The session is at its drain point, so compacting now is the expected move; ${busy} ${one ? 'is' : 'are'} still running, and a compaction leaves ${one ? 'it' : 'them'} running. ${relay}`
   return `${ask}\n${COMPACT_LINE}`
 }
 
@@ -251,13 +262,13 @@ function compactTodo(draining: boolean): string {
 export function refusalOf(call: Verdict, f: Facts): Refusal | undefined {
   const busy = inFlightText(f.inFlight)
   if ((call === 'stop' || call === 'doubt') && busy !== undefined) {
-    return { call, why: `${busy} ${f.inFlight.agents.length + f.inFlight.shells.length + f.inFlight.watchers.length === 1 ? 'is' : 'are'} in flight, and a stop would end them`, todo: COLLECT }
+    return { call, why: `${busy} ${inFlightCount(f.inFlight) === 1 ? 'is' : 'are'} in flight, and a stop would end them`, todo: COLLECT }
   }
   if (call === 'continue' && f.draining) {
     return { call, why: 'the session drains, and from the drain point continue is off the table', todo: 'Finish the work in flight, then call attend_boundary again with own_call compact or stop.' }
   }
   if (call === 'compact' && f.operatorTurn) {
-    return { call, why: 'the operator prompted this turn, and the agent does not compact itself while the operator is talking', todo: compactTodo(f.draining) }
+    return { call, why: 'the operator prompted this turn, and the agent does not compact itself while the operator is talking', todo: compactTodo(f) }
   }
   return undefined
 }
