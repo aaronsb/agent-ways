@@ -87,7 +87,7 @@ The measurements:
 4. **Output cap.** `judge::max_tokens` leaves room for a reply that thinks: at least 1024 tokens, or `96 + 64n` where that is larger. Every engine uses it. Output tokens are billed as generated, so the higher cap costs nothing on a reply that does not think.
 5. **`claude-code` engine.** The judge job carries the profile's effort, and the ways-judge mod passes it to `$.model.complete` whatever the model, because Claude Code resolves the model and drops an effort the model does not take. The JSON-in-prompt text stays, since that path has no output format. The continuance judge's jobs send no effort.
 
-*Note (2026-12-02):* Items 2–5 were made precise during implementation. The live check found that Haiku 4.5 also takes `output_config.format`, so neither shipped model uses the forced-tool fallback; unit tests cover it.
+*Note (2026-12-02):* Items 2–5 were made precise during implementation. The live check found that Haiku 4.5 also takes `output_config.format`, so neither shipped `anthropic` nor `claude-code` profile uses the forced-tool fallback: the `anthropic` profile gets structured output on Haiku 4.5 and 5.5 alike, and the `claude-code` engine sends no tools. The `openrouter` profile always uses the forced tool call. Unit tests cover the fallback.
 6. **Unchanged.** The judge's input (the turns, the call, the way's path and description), its question, the threshold of 0.3 and the one request per scan stay as ADR-196 and ADR-712 set them.
 
 ## Consequences
