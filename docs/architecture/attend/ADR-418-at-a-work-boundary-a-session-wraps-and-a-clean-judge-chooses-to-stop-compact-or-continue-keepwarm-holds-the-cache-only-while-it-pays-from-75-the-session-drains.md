@@ -310,6 +310,8 @@ An open question is not by itself a reason to stop. Each line under DECISIONS in
 
 > Settled 2026-11-27 in the build (issue #1400, decision 7): in a turn that an operator's prompt started, the mod refuses a `compact` call or move, and a `doubt` stops without compacting. An operator prompt also cancels a boundary compaction that is still waiting for its turn to end. A boundary compaction counts toward `max_relays` through `attend keepwarm compacted --trigger boundary` and `attend keepwarm resumed --trigger boundary`.
 
+> Amended 2026-12-02 (issue #1421): the rule stands, and the agent still does not compact itself in a turn the operator's prompt started. The refusal of a `compact` there now hands the agent a directed `/compact` line to give the operator, in the form the wrap skill's handoff mode uses, keeping the continuation prompt in `.claude/handoff.wrap.md`, because the operator is present and only the operator can run `/compact`. When the session is at its drain point, the refusal says that the work has landed and that compacting now is the expected move. Before, the refusal said only to answer the operator and go on.
+
 ### 14. What changes in the relay mode
 
 The relay-mode record is not edited by this one. When this record is accepted, it gains dated amendment notes at the items below.
