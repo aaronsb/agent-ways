@@ -16,6 +16,7 @@ pub mod judge;
 pub mod models;
 pub mod keys;
 pub mod live;
+pub mod model_caps;
 pub mod profile;
 pub mod protocol;
 pub mod settings;

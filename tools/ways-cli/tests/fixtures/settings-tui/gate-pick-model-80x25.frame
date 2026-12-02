@@ -5,23 +5,23 @@ agent-tui frame 80x25
 |│     engine                               ││                                  │|
 |│     mode                enforce          ││The model a profile calls.        │|
 |│     held_sample         0.1              ││                                  │|
-|│ ▾ profiles · setting    value            ││The shipped profiles are tuned for│|
-|│   ▾ anthropic                            ││Claude Haiku 4.5 (Haiku 5.5 ranked│|
-|│       provider          anthropic        ││worse); another model scores on   │|
-|│▌      model  ┌pick one: gate.profiles.anthropic.model─────────┐ agent models`│|
-|│       thresho│ ● claude-haiku-4-5  current                    │r serves and  │|
-|│       timeout│   claude-haiku-4-5-20251001                    │key offers;   │|
-|│       turns  │   claude-opus-4-5                              │ the profile's│|
-|│       max_tur│   claude-sonnet-5-5                            │es any model  │|
-|│       concurr└────────────────────────────────────────────────┘has aged is   │|
-|│       max_candidates    14               ││still offered.                    │|
-|│       tool_timeout_ms   3000             ││                                  │|
-|│       tool_candidates   16               ││value    claude-haiku-4-5         │|
-|│       price_in_per_mtok                  ││type     one of claude-haiku-4-5 |│|
-|│       price_out_per_mtok                 ││claude-haiku-4-5-20251001 |       │|
-|│     ▸ judgements                         ││claude-opus-4-5 |                 │|
-|│   ▸ openrouter                           ││claude-sonnet-5-5 (Enter picks)   │|
-|│   ▸ claude-code                          ││default  claude-haiku-4-5         │|
+|│ ▾ profiles · setting    value            ││The anthropic and claude-code     │|
+|│   ▾ anthropic                            ││profiles judge on Claude Haiku 5.5│|
+|│       provider          anthropic        ││and openrouter on Claude Haiku    │|
+|│▌      model  ┌pick one: gate.profiles.anthropic.model─────────┐f 0.3 holds   │|
+|│       effort │ ● claude-haiku-5-5  current                    │r model scores│|
+|│       thresho│   claude-haiku-5-5-20260101                    │ays agent     │|
+|│       timeout│   claude-opus-4-5                              │ provider     │|
+|│       turns  │   claude-sonnet-5-5                            │ list this key│|
+|│       max_tur└────────────────────────────────────────────────┘ run for the  │|
+|│       concurrency       8                ││profile's provider the key takes  │|
+|│       max_candidates    14               ││any model id, and a list that has │|
+|│       tool_timeout_ms   3000             ││aged is still offered.            │|
+|│       tool_candidates   16               ││                                  │|
+|│       price_in_per_mtok                  ││value    claude-haiku-5-5         │|
+|│       price_out_per_mtok                 ││type     one of claude-haiku-5-5 |│|
+|│     ▸ judgements                         ││claude-haiku-5-5-20260101 |       │|
+|│   ▸ openrouter                           ││claude-opus-4-5 |                 │|
 |└──────────────────────────────────────────┘└──────────────────────────────────┘|
 | pick   ↑↓ choose · Enter or click sets · Esc closes                            |
 styles
@@ -100,25 +100,24 @@ styles
  16  43-44  - - DIM
  16  79-79  - - DIM
  17   0-0   - - DIM
- 17  43-53  - - DIM
+ 17  43-44  - - DIM
  17  79-79  - - DIM
  18   0-0   - - DIM
- 18  43-53  - - DIM
+ 18  43-44  - - DIM
  18  79-79  - - DIM
  19   0-0   - - DIM
- 19  43-44  - - DIM
+ 19  43-53  - - DIM
  19  79-79  - - DIM
  20   0-0   - - DIM
- 20   2-17  - - BOLD
- 20  43-44  - - DIM
+ 20  43-53  - - DIM
  20  79-79  - - DIM
  21   0-0   - - DIM
- 21   2-15  - - BOLD
+ 21   2-17  - - BOLD
  21  43-44  - - DIM
  21  79-79  - - DIM
  22   0-0   - - DIM
- 22   2-16  - - BOLD
- 22  43-53  - - DIM
+ 22   2-15  - - BOLD
+ 22  43-44  - - DIM
  22  79-79  - - DIM
  23   0-79  - - DIM
  24   0-5   Black Cyan BOLD

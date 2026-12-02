@@ -24,7 +24,7 @@ A request goes out only when all of these hold:
 
 Then the agent makes one HTTPS request per scan, to `api.anthropic.com/v1/messages` or `openrouter.ai/api/v1/chat/completions`, depending on the engine's provider. The request holds:
 
-- a fixed system instruction and the `record_judgements` tool schema;
+- a fixed system instruction and the JSON schema of the answer: on Anthropic as structured output with the profile's effort, on OpenRouter as the `record_judgements` tool;
 - for each candidate: the way's path through the ways tree, with `›` between segments, and its `description`. The way's body is not sent. A tool lane sends one request of up to `tool_candidates` candidates (16 shipped); the prompt and state lanes' request carries at most `max_candidates` (14), and a candidate past it is not sent;
 - the conversation: the last `turns` turns, each with whitespace collapsed, `<` replaced by `‹`, and cut to its last `max_turn_chars` characters (1,200 shipped).
 

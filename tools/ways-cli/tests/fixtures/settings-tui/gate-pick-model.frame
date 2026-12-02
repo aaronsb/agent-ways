@@ -5,28 +5,28 @@ agent-tui frame 100x30
 |│     engine                                          ││                                           │|
 |│     mode                      enforce               ││The model a profile calls.                 │|
 |│     held_sample               0.1                   ││                                           │|
-|│ ▾ profiles · setting          value                 ││The shipped profiles are tuned for Claude  │|
-|│   ▾ anthropic                                       ││Haiku 4.5 (Haiku 5.5 ranked worse); another│|
-|│       provider                anthropic             ││model scores on its own scale. `ways agent │|
-|│▌      model                   claude-haiku-4-5      ││models` lists what a provider serves and   │|
-|│       threshold               0.3                   ││keeps the list this key offers; until it   │|
-|│       timeout_ms              2800                  ││has run for the profile's provider the key │|
-|│       turns            ┌pick one: gate.profiles.anthropic.model─────────┐ and a list that has    │|
-|│       max_turn_chars   │ ● claude-haiku-4-5  current                    │ed.                     │|
-|│       concurrency      │   claude-haiku-4-5-20251001                    │                        │|
-|│       max_candidates   │   claude-opus-4-5                              │ku-4-5                  │|
-|│       tool_timeout_ms  │   claude-sonnet-5-5                            │ude-haiku-4-5 |         │|
-|│       tool_candidates  └────────────────────────────────────────────────┘251001 | claude-opus-4-5│|
-|│       price_in_per_mtok                             ││| claude-sonnet-5-5 (Enter picks)          │|
-|│       price_out_per_mtok                            ││default  claude-haiku-4-5                  │|
-|│     ▸ judgements                                    ││from     default                           │|
-|│   ▸ openrouter                                      ││writes   ~/.config/agent-ways/agent.yaml   │|
-|│   ▸ claude-code                                     ││[gate.profiles.anthropic.model]            │|
-|│ ▸ keys · provider             key                   ││                                           │|
+|│ ▾ profiles · setting          value                 ││The anthropic and claude-code profiles     │|
+|│   ▾ anthropic                                       ││judge on Claude Haiku 5.5 and openrouter on│|
+|│       provider                anthropic             ││Claude Haiku 4.5; the threshold of 0.3     │|
+|│▌      model                   claude-haiku-5-5      ││holds for both, and another model scores on│|
+|│       effort                  low                   ││its own scale. `ways agent models` lists   │|
+|│       threshold               0.3                   ││what a provider serves and keeps the list  │|
+|│       timeout_ms       ┌pick one: gate.profiles.anthropic.model─────────┐til it has run for the  │|
+|│       turns            │ ● claude-haiku-5-5  current                    │the key takes any model │|
+|│       max_turn_chars   │   claude-haiku-5-5-20260101                    │ has aged is still      │|
+|│       concurrency      │   claude-opus-4-5                              │                        │|
+|│       max_candidates   │   claude-sonnet-5-5                            │                        │|
+|│       tool_timeout_ms  └────────────────────────────────────────────────┘ku-5-5                  │|
+|│       tool_candidates         16                    ││type     one of claude-haiku-5-5 |         │|
+|│       price_in_per_mtok                             ││claude-haiku-5-5-20260101 | claude-opus-4-5│|
+|│       price_out_per_mtok                            ││| claude-sonnet-5-5 (Enter picks)          │|
+|│     ▸ judgements                                    ││default  claude-haiku-5-5                  │|
+|│   ▸ openrouter                                      ││from     default                           │|
+|│   ▸ claude-code                                     ││writes   ~/.config/agent-ways/agent.yaml   │|
+|│ ▸ keys · provider             key                   ││[gate.profiles.anthropic.model]            │|
 |│ ▾ judge · state               value                 ││                                           │|
 |│     readiness                 degraded !            ││                                           │|
 |│     unset engine              none                  ││                                           │|
-|│   ▾ sessions                                        ││                                           │|
 |└─────────────────────────────────────────────────────┘└───────────────────────────────────────────┘|
 | pick   ↑↓ choose · Enter or click sets · Esc closes                                                |
 styles
@@ -108,46 +108,45 @@ styles
  17  25-74  LightBlue - -
  17  99-99  - - DIM
  18   0-0   - - DIM
- 18  54-55  - - DIM
+ 18  54-64  - - DIM
  18  99-99  - - DIM
  19   0-0   - - DIM
- 19  54-64  - - DIM
+ 19  54-55  - - DIM
  19  99-99  - - DIM
  20   0-0   - - DIM
- 20   2-17  - - BOLD
- 20  54-64  - - DIM
+ 20  54-55  - - DIM
  20  99-99  - - DIM
  21   0-0   - - DIM
- 21   2-15  - - BOLD
+ 21   2-17  - - BOLD
  21  54-64  - - DIM
  21  99-99  - - DIM
  22   0-0   - - DIM
- 22   2-16  - - BOLD
- 22  54-55  - - DIM
+ 22   2-15  - - BOLD
+ 22  54-64  - - DIM
  22  99-99  - - DIM
  23   0-0   - - DIM
- 23   2-7   - - BOLD
- 23   8-18  - - DIM
- 23  32-34  - - DIM
- 23  54-55  - - DIM
+ 23   2-16  - - BOLD
+ 23  54-64  - - DIM
  23  99-99  - - DIM
  24   0-0   - - DIM
- 24   2-8   - - BOLD
- 24   9-16  - - DIM
- 24  32-36  - - DIM
+ 24   2-7   - - BOLD
+ 24   8-18  - - DIM
+ 24  32-34  - - DIM
  24  54-55  - - DIM
  24  99-99  - - DIM
  25   0-0   - - DIM
- 25  32-39  - - DIM
- 25  40-41  Red - BOLD
+ 25   2-8   - - BOLD
+ 25   9-16  - - DIM
+ 25  32-36  - - DIM
  25  54-55  - - DIM
  25  99-99  - - DIM
  26   0-0   - - DIM
- 26  32-35  - - DIM
+ 26  32-39  - - DIM
+ 26  40-41  Red - BOLD
  26  54-55  - - DIM
  26  99-99  - - DIM
  27   0-0   - - DIM
- 27   2-13  - - BOLD
+ 27  32-35  - - DIM
  27  54-55  - - DIM
  27  99-99  - - DIM
  28   0-99  - - DIM

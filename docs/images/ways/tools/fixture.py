@@ -158,6 +158,7 @@ os.symlink(os.path.join(REPO, "hooks/ways"), os.path.join(HOME, ".claude/hooks/w
 
 # A cached model list, so the gate's model key offers a picker.
 models = [{"id": i, "name": n, "input_per_mtok": p, "output_per_mtok": q} for i, n, p, q in [
+    ("claude-haiku-5-5", "Claude Haiku 5.5", 0.10, 0.50),
     ("claude-haiku-4-5", "Claude Haiku 4.5", 1.0, 5.0),
     ("claude-sonnet-4-5", "Claude Sonnet 4.5", 3.0, 15.0),
     ("claude-opus-4-5", "Claude Opus 4.5", 5.0, 25.0),

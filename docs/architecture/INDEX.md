@@ -240,6 +240,7 @@ _The ways engine, continued after the full 100-199 band: matching, disclosure an
 | [ADR-710](./engine/ADR-710-toggle-patterns-over-way-ids-and-a-switched-off-way-discarded-at-the-last-step-with-a-logged-event.md) | Toggle patterns over way ids, and a switched-off way discarded at the last step with a logged event | accepted |
 | [ADR-711](./engine/ADR-711-refire-backs-off-geometrically-per-agent-thread-with-one-fire-granted-after-compaction.md) | Refire backs off geometrically per agent thread, with one fire granted after compaction | accepted |
 | [ADR-712](./engine/ADR-712-every-injection-candidate-in-every-lane-and-agent-thread-is-judged-after-the-refire-check-and-before-the-fire.md) | Every injection candidate in every lane and agent thread is judged, after the refire check and before the fire | accepted |
+| [ADR-713](./engine/ADR-713-the-relevance-judge-runs-on-claude-haiku-5-5-with-structured-output-and-low-effort.md) | The relevance judge runs on Claude Haiku 5.5 with structured output and low effort | accepted |
 
 ## Archived
 

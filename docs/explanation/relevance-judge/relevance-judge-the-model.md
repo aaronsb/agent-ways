@@ -8,6 +8,7 @@ related:
   - "[[ADR-197]]"
   - "[[ADR-502]]"
   - "[[ADR-712]]"
+  - "[[ADR-713]]"
   - "[[01.021.E]]"
   - "[[01.022.E]]"
 aliases: []
@@ -52,7 +53,7 @@ sequenceDiagram
         Note over G,A: the hook starts the agent if none is listening
         A->>A: settings, verified key, free slot, render prompt
         opt the agent calls the provider
-            A->>P: one forced tool call, at temperature 0 where the model accepts it
+            A->>P: one call that asks for the verdicts as JSON in a fixed shape
             P-->>A: relevant and confidence per candidate, usage
         end
         alt verdicts came back
@@ -82,7 +83,7 @@ Step by step:
 5. Every candidate is judged, whatever trigger fired it, `pattern_strict` ways included. They are taken in matcher order. A tool lane sends one request of up to the profile's `tool_candidates` (16 shipped) within `tool_timeout_ms` (3,000 ms). The prompt and state lanes send one request of up to `max_candidates` (14) within `timeout_ms` (2,800 ms).
 6. The hook sends the request to the ways agent over a Unix socket, starting the agent if none is listening. A request carries the conversation turns and, for each candidate, the way's path and description.
 7. The agent re-reads its settings, confirms the key passed its last check, waits for a free provider slot, and renders the prompt.
-8. The agent makes one call to the provider, Anthropic or OpenRouter, that forces a `record_judgements` tool answer. Models that accept sampling run at temperature 0; Haiku 5.5 rejects sampling parameters, so it runs at its default and the forced tool call constrains the output. Each candidate gets `relevant` and `confidence`, which become P(yes): the confidence of a yes, or one minus the confidence of a no.
+8. The agent makes one call to the provider, Anthropic or OpenRouter. On Anthropic it asks for the answer through structured output: the API holds the reply to one fixed JSON schema, a `judgements` list of `{id, relevant, confidence}`, and the agent reads the reply's text and checks each id against the candidates. The shipped profile sends effort `low`, which keeps Claude Haiku 5.5's thinking short but does not switch it off. Measured on recorded judge requests at effort `low`, none of 120 replies thought when the request used structured output, and about a quarter did when the JSON was asked for in the prompt instead, as the Claude Code internal engine still asks. The output cap leaves room for a reply that thinks. A model that does not take an effort, such as Haiku 4.5, is sent none. A model the API does not document structured output for is asked for a `record_judgements` tool call instead. OpenRouter is always asked for that tool call. Models that accept sampling run at temperature 0; Haiku 5.5 rejects sampling parameters, so it runs at its default. Each candidate gets `relevant` and `confidence`, which become P(yes): the confidence of a yes, or one minus the confidence of a no.
 9. The hook logs the call as `judge_call` and each verdict as `way_judged`. In enforce mode, a way with P(yes) below the threshold is blocked.
 10. Blocked ways are skipped before their fire is recorded, so no `way_fired` line is written and the way keeps its refire budget. The rest are injected as `additionalContext`.
 
@@ -122,7 +123,7 @@ On the tool lanes, shadow mode shows every candidate at once and hands them to t
 
 ## Threshold and cap
 
-Each engine profile carries its own threshold, because each model's confidence sits on its own scale. The shipped profiles use 0.3 for Claude Haiku 4.5, the operating point ADR-195 measured. Haiku 5.5 was measured against it and not adopted: it ranks worse and passes more irrelevant candidates at 0.3, and it stays selectable. A verdict with P(yes) at or above the threshold passes.
+Each engine profile carries its own threshold, because each model's confidence sits on its own scale. The anthropic and Claude Code internal profiles judge on Claude Haiku 5.5 at effort `low`, and the OpenRouter profile on Claude Haiku 4.5. All three use 0.3, the operating point measured on Haiku 4.5 when the gate was built. On 160 candidates the operator labelled, Haiku 5.5 with structured output at 0.3 let through about a third fewer irrelevant ways than Haiku 4.5, and caught about as many relevant ones. A verdict with P(yes) at or above the threshold passes.
 
 A judge call takes about 0.5 s plus 0.1 s per candidate. A tool lane sends one request per call, so a command's candidates are judged together. The shipped 16 take about 2.3 s, which leaves about 0.7 s of the 3,000 ms deadline for a slow call; 22 would take the whole deadline on average. A candidate past `tool_candidates`, or in a request that failed, gets no verdict. In enforce mode one that only the embedding matcher picked is not shown, one a `commands:`, `files:`, `tool_name:` or `pattern:` regex, a state trigger or a check picked is shown as the matcher decided, and each is logged as `way_unjudged` with why. The prompt and state lanes also send one request per scan, of at most `max_candidates` ways (14), in matcher order. 14 take about 2.1 s, which leaves about 0.7 s of the 2,800 ms deadline for a slow call, and about 97% of prompt scans have no more than 14 candidates. A candidate past `max_candidates`, or in a request that failed, gets no verdict and is shown as the matcher decided; a `gate_fallback` line counts the overflow with reason `overflow`.
 
@@ -173,7 +174,8 @@ At or after the provider call:
 | `deadline` | The provider did not answer within the deadline, or the hook stopped reading | Logged as a `judge_call` of unknown cost. |
 | `provider_<status>: …` | The provider answered with an error | A refusal with a 4xx other than 408 costs nothing. A 408 or 5xx has unknown cost. |
 | `transport: …` | The network failed | |
-| `answer: …` | The provider's answer was not the expected tool call | Logged with the usage that came back. |
+| `answer: …` | The provider's answer held no text, or not the expected tool call | Logged with the usage that came back. |
+| `invalid_reply: …` | The answer's text was not one judgement per candidate in the schema's shape, or named an id no candidate has | Logged with the usage that came back. |
 | `io: …`, `agent_closed` | The agent died or closed the connection mid-request | No `judge_call` is logged; whether the provider was called is not known. |
 | `decode: …`, `unexpected_reply: …` | The agent's reply could not be read, or was not a verdict | |
 
@@ -194,6 +196,7 @@ The `config` reason is the one case where a broken setting turns the gate off ra
 
 ## References
 
+- [ADR-713](../../architecture/engine/ADR-713-the-relevance-judge-runs-on-claude-haiku-5-5-with-structured-output-and-low-effort.md): the judge on Claude Haiku 5.5, structured output on the Anthropic API, and the profile's effort.
 - [ADR-712](../../architecture/engine/ADR-712-every-injection-candidate-in-every-lane-and-agent-thread-is-judged-after-the-refire-check-and-before-the-fire.md): every candidate in every lane and agent thread is judged, after the refire check and before the fire; what a tool lane sends; shadow mode and the held sample off the hot path; the hook's one deadline.
 - [ADR-161](../../architecture/ways/ADR-161-queued-mid-turn-operator-messages-as-an-aggregated-scan-surface.md): the queued-message lane.
 - [ADR-197](../../architecture/ways/ADR-197-cap-the-candidates-the-relevance-gate-judges-per-request.md): the cap on candidates per request.

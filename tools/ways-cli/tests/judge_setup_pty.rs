@@ -29,7 +29,7 @@ case "$1 $2" in
     printf 'sk-ant-test-abcdefghijklmnop\n' > "$d/$4"; chmod 600 "$d/$4"
     s="$XDG_STATE_HOME/agent-ways/agent"; mkdir -p "$s"
     set -- $(stat -c '%Y %s' "$d/$4") "$4"
-    printf '{"result":"valid","model":"claude-haiku-4-5","at":0,"source":"%s","stamp":[%s,%s]}\n' "$d/$3" "$1" "$2" > "$s/key-check-$3.json" ;;
+    printf '{"result":"valid","model":"claude-haiku-5-5","at":0,"source":"%s","stamp":[%s,%s]}\n' "$d/$3" "$1" "$2" > "$s/key-check-$3.json" ;;
 esac
 "#;
 

@@ -17,11 +17,12 @@ declare function setTimeout(fn: () => void, ms: number): unknown
 const ID = 'sess-1'
 
 const JOB: JudgeJob = {
-  model: 'claude-haiku-4-5',
+  model: 'claude-haiku-5-5',
   system: 'You judge relevance.',
   prompt: 'Candidates: ...',
-  max_tokens: 224,
+  max_tokens: 1024,
   timeout_ms: 2000,
+  effort: 'low',
 }
 const JOB_2: JudgeJob = { ...JOB, prompt: 'Candidates: the second batch' }
 
@@ -244,7 +245,7 @@ describe('the prompt lane: a job, one model call, one answer', () => {
     await typed($)
     expect(h.outcomes).toEqual(['answered'])
     expect(h.models.length).toBe(1)
-    expect(h.models[0]).toMatchObject({ model: JOB.model, system: JOB.system, prompt: JOB.prompt, maxTokens: JOB.max_tokens, timeoutMs: JOB.timeout_ms })
+    expect(h.models[0]).toMatchObject({ model: JOB.model, system: JOB.system, prompt: JOB.prompt, maxTokens: JOB.max_tokens, timeoutMs: JOB.timeout_ms, effort: 'low' })
     expect(h.models[0]).not.toHaveProperty('id')
     expect(h.answers).toEqual([{ text: '{"judgements":[]}', usage: USAGE }])
     expect(h.argvs).toContainEqual(hostArgv(ID))
@@ -552,13 +553,20 @@ describe('the parts', () => {
     expect(parseTake('', null).kind).toBe('none')
     expect(parseTake('{"model":"x"}', 0).kind).toBe('none')
     expect(parseTake('not json', 0).kind).toBe('none')
+    // A job with no effort is a job; one whose effort is not a string is not.
+    expect(parseTake(JSON.stringify({ ...JOB, effort: undefined }), 0).kind).toBe('job')
+    expect(parseTake(JSON.stringify({ ...JOB, effort: 3 }), 0).kind).toBe('none')
     // A take killed once it printed a whole job line hands that job over.
     expect(parseTake(JSON.stringify(JOB) + '\n', null)).toEqual({ kind: 'job', job: JOB })
     expect(parseTake(JSON.stringify(JOB), null).kind).toBe('none')
   })
 
   test('requestOf and answerOf carry the fields across unchanged', () => {
-    expect(requestOf(JOB)).toEqual({ model: JOB.model, system: JOB.system, prompt: JOB.prompt, maxTokens: 224, timeoutMs: 2000 })
+    expect(requestOf(JOB)).toEqual({ model: JOB.model, system: JOB.system, prompt: JOB.prompt, maxTokens: 1024, timeoutMs: 2000, effort: 'low' })
+    // A job with no effort sends none: the model's default stands.
+    const bare: JudgeJob = { model: JOB.model, system: JOB.system, prompt: JOB.prompt, max_tokens: JOB.max_tokens, timeout_ms: JOB.timeout_ms }
+    expect(requestOf(bare)).toEqual({ model: JOB.model, system: JOB.system, prompt: JOB.prompt, maxTokens: 1024, timeoutMs: 2000 })
+    expect('effort' in requestOf(bare)).toBe(false)
     expect(answerOf({ isAnswered: true, text: 't', usage: USAGE })).toEqual({ text: 't', usage: USAGE })
     expect(answerOf({ isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: ZERO } as never)).toEqual({
       reason: 'api-error',
