@@ -14,7 +14,8 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
 use crate::cost::Usage;
-use crate::profile::{accepts_effort, accepts_forced_tool, accepts_output_format, Effort, Provider};
+use crate::model_caps::{accepts_effort, accepts_forced_tool, accepts_output_format, accepts_sampling};
+use crate::profile::{Effort, Provider};
 
 const ANTHROPIC: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -325,7 +326,7 @@ fn judge_request(api: Api, model: &str, effort: Option<Effort>, prompt: &str, n:
         ),
     };
     // Newer models answer HTTP 400 to any non-default sampling parameter.
-    if crate::profile::accepts_sampling(model) {
+    if accepts_sampling(model) {
         body["temperature"] = json!(0);
     }
     (url, body, shape)
@@ -433,7 +434,7 @@ fn complete_request(api: Api, model: &str, system: &str, prompt: &str, max_token
             }),
         ),
     };
-    if crate::profile::accepts_sampling(model) {
+    if accepts_sampling(model) {
         body["temperature"] = serde_json::json!(0);
     }
     (url, body)
