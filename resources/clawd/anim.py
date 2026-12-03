@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-FileCopyrightText: Anthropic PBC (the Clawd sprite grid)
+# SPDX-License-Identifier: AGPL-3.0-or-later AND LicenseRef-Anthropic-clawd
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
 """Clawd at a party: grabs a name sticker, slaps it on off-centre, wears it long enough to read, tears it off and drops it.
 Each loop is a new name; the torn-off stickers pile up on the floor. Writes an animated GIF and a key-frame contact sheet."""
 import sys

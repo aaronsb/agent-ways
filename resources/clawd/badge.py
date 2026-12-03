@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
 """Pixel-art 'HELLO my name is' badge mock. Draws at native pixel size, then upscales nearest-neighbour."""
 import sys
 from PIL import Image, ImageDraw, ImageFont

@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-FileCopyrightText: Anthropic PBC (the Clawd sprite grid)
+# SPDX-License-Identifier: AGPL-3.0-or-later AND LicenseRef-Anthropic-clawd
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
 """Clawd wearing a 'HELLO my name is' sticker. Sprite grid taken from Claude Code's own 'Clawd stirs a steaming pot' SVG
 (body colour clawd_body rgb(215,119,87)), turned to face front with both arm nubs down."""
 import sys

@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-FileCopyrightText: Anthropic PBC (the Clawd sprite grid)
+# SPDX-License-Identifier: AGPL-3.0-or-later AND LicenseRef-Anthropic-clawd
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
 """Clawd scenes, one per way. Everything is drawn on one art grid (1 unit = 1 art pixel) so pixel size stays uniform;
 the caption strip under each scene is the only native-resolution text."""
 import sys
