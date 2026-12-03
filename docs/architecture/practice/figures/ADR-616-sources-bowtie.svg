@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="712" viewBox="0 0 1120 712" font-family="DejaVu Sans, Arial, sans-serif">
+<defs>
+  <marker id="a-same" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2e7d32"/></marker>
+  <marker id="a-narrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1f5fa8"/></marker>
+  <marker id="a-opp" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b3261e"/></marker>
+  <marker id="a-rel" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#6b6b6b"/></marker>
+</defs>
+<rect width="1120" height="712" fill="#ffffff"/>
+
+<text x="20" y="28" font-size="16" fill="#222">A sources sidecar is a span: the way's plain term, the concept, and formal names with relation labels</text>
+<text x="20" y="48" font-size="12" fill="#555">Three concepts from the 2026-12-02 source check. Only the left column reaches a session without asking.</text>
+
+<!-- column headers -->
+<text x="20" y="88" font-size="13" fill="#222">Way body (injected)</text>
+<text x="20" y="104" font-size="11" fill="#555">the plain term, with no citation</text>
+<rect x="340" y="66" width="764" height="548" rx="6" fill="#f4f4f4" stroke="#bbbbbb" stroke-dasharray="6,4"/>
+<text x="356" y="88" font-size="13" fill="#222">&lt;way&gt;.sources.yaml, beside the way that defines the term (read on request)</text>
+<text x="400" y="104" font-size="11" fill="#555">knot: the concept, our one-sentence meaning</text>
+<text x="800" y="104" font-size="11" fill="#555">right legs: formal names, each with its source</text>
+
+<!-- ============ Row 1: waterline ============ -->
+<g font-size="12">
+  <rect x="20" y="120" width="290" height="22" rx="3" fill="#fff" stroke="#444" stroke-width="1.5"/>
+  <text x="28" y="135" fill="#222">"waterline" · meta/choices (carries the entry)</text>
+  <rect x="20" y="148" width="290" height="22" rx="3" fill="#fff" stroke="#aaa" stroke-dasharray="4,3"/>
+  <text x="28" y="163" fill="#555">"waterline" · meta/choices/interview</text>
+  <rect x="20" y="176" width="290" height="22" rx="3" fill="#fff" stroke="#aaa" stroke-dasharray="4,3"/>
+  <text x="28" y="191" fill="#555">"waterline" · documentation/adr/consider</text>
+  <rect x="20" y="204" width="290" height="22" rx="3" fill="#fff" stroke="#aaa" stroke-dasharray="4,3"/>
+  <text x="28" y="219" fill="#555">"waterline" · softwaredev/delivery/merge</text>
+  <rect x="20" y="232" width="290" height="22" rx="3" fill="#fff" stroke="#aaa" stroke-dasharray="4,3"/>
+  <text x="28" y="247" fill="#555">"waterline" · core.md</text>
+</g>
+<g stroke-width="1.2" fill="none">
+  <line x1="310" y1="131" x2="400" y2="187" stroke="#444"/>
+  <line x1="310" y1="159" x2="400" y2="187" stroke="#aaa" stroke-dasharray="4,3"/>
+  <line x1="310" y1="187" x2="400" y2="187" stroke="#aaa" stroke-dasharray="4,3"/>
+  <line x1="310" y1="215" x2="400" y2="187" stroke="#aaa" stroke-dasharray="4,3"/>
+  <line x1="310" y1="243" x2="400" y2="187" stroke="#aaa" stroke-dasharray="4,3"/>
+</g>
+<text x="20" y="272" font-size="11" fill="#555">Four other ways use the term and carry no copy.</text>
+<rect x="400" y="150" width="290" height="74" rx="10" fill="#fff" stroke="#222" stroke-width="2"/>
+<g font-size="12" fill="#222">
+  <text x="412" y="172">A call goes to the operator when it</text>
+  <text x="412" y="189">is costly to reverse or the operator</text>
+  <text x="412" y="206">holds a stake in it.</text>
+</g>
+<line x1="690" y1="187" x2="800" y2="149" stroke="#b3261e" stroke-width="2" marker-end="url(#a-opp)"/>
+<text x="698" y="150" font-size="12" fill="#b3261e" font-weight="bold">opposite</text>
+<line x1="690" y1="187" x2="800" y2="227" stroke="#1f5fa8" stroke-width="2" marker-end="url(#a-narrow)"/>
+<text x="696" y="234" font-size="12" fill="#1f5fa8" font-weight="bold">narrower</text>
+<g font-size="12">
+  <rect x="800" y="120" width="290" height="58" rx="3" fill="#fff" stroke="#b3261e" stroke-width="1.5"/>
+  <text x="810" y="137" fill="#222">Waterline principle</text>
+  <text x="810" y="153" fill="#555" font-size="11">Gore &amp; Associates, 2022 press kit</text>
+  <text x="810" y="169" fill="#b3261e" font-size="11">consult zone below the line; tests severity</text>
+  <rect x="800" y="204" width="290" height="46" rx="3" fill="#fff" stroke="#1f5fa8" stroke-width="1.5"/>
+  <text x="810" y="221" fill="#222">One-way door (Type 1 decision)</text>
+  <text x="810" y="238" fill="#555" font-size="11">Bezos, 2015 letter to shareholders</text>
+</g>
+
+<line x1="350" y1="290" x2="1094" y2="290" stroke="#dddddd"/>
+
+<!-- ============ Row 2: confirmation bias ============ -->
+<g font-size="12">
+  <rect x="20" y="306" width="290" height="62" rx="3" fill="#fff" stroke="#444" stroke-width="1.5"/>
+  <text x="28" y="324" fill="#222">"Scrutinize an input harder when it</text>
+  <text x="28" y="340" fill="#222">already matches where you were heading"</text>
+  <text x="28" y="358" fill="#555" font-size="11">core.md (carries the entry)</text>
+</g>
+<line x1="310" y1="337" x2="400" y2="337" stroke="#444" stroke-width="1.2"/>
+<rect x="400" y="308" width="290" height="58" rx="10" fill="#fff" stroke="#222" stroke-width="2"/>
+<g font-size="12" fill="#222">
+  <text x="412" y="331">Unwitting partiality to the</text>
+  <text x="412" y="348">hypothesis in hand.</text>
+</g>
+<line x1="690" y1="337" x2="800" y2="337" stroke="#2e7d32" stroke-width="2" marker-end="url(#a-same)"/>
+<text x="728" y="330" font-size="12" fill="#2e7d32" font-weight="bold">same</text>
+<g font-size="12">
+  <rect x="800" y="314" width="290" height="46" rx="3" fill="#fff" stroke="#2e7d32" stroke-width="1.5"/>
+  <text x="810" y="331" fill="#222">Confirmation bias</text>
+  <text x="810" y="348" fill="#555" font-size="11">Nickerson 1998, Review of General Psychology</text>
+</g>
+
+<line x1="350" y1="390" x2="1094" y2="390" stroke="#dddddd"/>
+
+<!-- ============ Row 3: ambient ============ -->
+<g font-size="12">
+  <rect x="20" y="468" width="290" height="22" rx="3" fill="#fff" stroke="#444" stroke-width="1.5"/>
+  <text x="28" y="483" fill="#222">"ambient" · gates/attention (carries the entry)</text>
+  <rect x="20" y="496" width="290" height="22" rx="3" fill="#fff" stroke="#aaa" stroke-dasharray="4,3"/>
+  <text x="28" y="511" fill="#555">"ambient" · softwaredev/code/testing/gates</text>
+</g>
+<line x1="310" y1="479" x2="400" y2="493" stroke="#444" stroke-width="1.2"/>
+<line x1="310" y1="507" x2="400" y2="493" stroke="#aaa" stroke-width="1.2" stroke-dasharray="4,3"/>
+<rect x="400" y="464" width="290" height="58" rx="10" fill="#fff" stroke="#222" stroke-width="2"/>
+<g font-size="12" fill="#222">
+  <text x="412" y="487">One full pass of every gate over the</text>
+  <text x="412" y="504">combined tree, once per tree.</text>
+</g>
+<line x1="690" y1="493" x2="800" y2="429" stroke="#1f5fa8" stroke-width="2" marker-end="url(#a-narrow)"/>
+<text x="698" y="436" font-size="12" fill="#1f5fa8" font-weight="bold">narrower</text>
+<line x1="690" y1="493" x2="800" y2="495" stroke="#6b6b6b" stroke-width="2" marker-end="url(#a-rel)"/>
+<text x="718" y="487" font-size="12" fill="#6b6b6b" font-weight="bold">related</text>
+<line x1="690" y1="493" x2="800" y2="563" stroke="#b3261e" stroke-width="2" marker-end="url(#a-opp)"/>
+<text x="684" y="562" font-size="12" fill="#b3261e" font-weight="bold">opposite</text>
+<g font-size="12">
+  <rect x="800" y="404" width="290" height="60" rx="3" fill="#fff" stroke="#1f5fa8" stroke-width="1.5"/>
+  <text x="810" y="421" fill="#222">Retest-all</text>
+  <text x="810" y="437" fill="#555" font-size="11">Rothermel &amp; Harrold 1997, ACM TOSEM</text>
+  <text x="810" y="453" fill="#1f5fa8" font-size="11">every test on one modified program</text>
+  <rect x="800" y="472" width="290" height="46" rx="3" fill="#fff" stroke="#6b6b6b" stroke-width="1.5"/>
+  <text x="810" y="489" fill="#222">Post-submit</text>
+  <text x="810" y="506" fill="#555" font-size="11">Tannenbaum 2020; affected tests, after landing</text>
+  <rect x="800" y="534" width="290" height="58" rx="3" fill="#fff" stroke="#b3261e" stroke-width="1.5"/>
+  <text x="810" y="551" fill="#222">Presubmit</text>
+  <text x="810" y="567" fill="#555" font-size="11">Tannenbaum 2020, ch. 23</text>
+  <text x="810" y="583" fill="#b3261e" font-size="11">a fixed fast subset run before submit</text>
+</g>
+
+<!-- ============ legend ============ -->
+<text x="20" y="642" font-size="12" fill="#222">Relation: how the formal name, read in its source's sense, relates to the concept</text>
+<g font-size="11">
+  <line x1="20" y1="664" x2="56" y2="664" stroke="#2e7d32" stroke-width="2" marker-end="url(#a-same)"/>
+  <text x="64" y="668" fill="#222">same: means what the concept means</text>
+  <line x1="330" y1="664" x2="366" y2="664" stroke="#1f5fa8" stroke-width="2" marker-end="url(#a-narrow)"/>
+  <text x="374" y="668" fill="#222">narrower: covers part of it</text>
+  <line x1="580" y1="664" x2="616" y2="664" stroke="#1f5fa8" stroke-width="2" stroke-dasharray="5,3" marker-end="url(#a-narrow)"/>
+  <text x="624" y="668" fill="#222">wider: covers it and more</text>
+  <line x1="20" y1="690" x2="56" y2="690" stroke="#b3261e" stroke-width="2" marker-end="url(#a-opp)"/>
+  <text x="64" y="694" fill="#222">opposite: contradicts it or names another concept; a collision</text>
+  <line x1="580" y1="690" x2="616" y2="690" stroke="#6b6b6b" stroke-width="2" marker-end="url(#a-rel)"/>
+  <text x="624" y="694" fill="#222">related: adjacent; neither covers the other</text>
+</g>
+</svg>

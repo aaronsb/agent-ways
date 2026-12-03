@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" font-family="DejaVu Sans, Arial, sans-serif">
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker>
+  <marker id="a-stamp" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b3261e"/></marker>
+  <marker id="a-src" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2e7d32"/></marker>
+</defs>
+<rect width="1120" height="540" fill="#ffffff"/>
+
+<text x="20" y="28" font-size="16" fill="#222">Who reads which file in a way's directory</text>
+<text x="20" y="48" font-size="12" fill="#555">Red arrows stamp a disclosure, which holds the way back from the next matching prompt. The sources read stamps nothing.</text>
+
+<!-- column headers -->
+<text x="20" y="84" font-size="13" fill="#222">A way's directory</text>
+<text x="360" y="84" font-size="13" fill="#222">Reader</text>
+<text x="820" y="84" font-size="13" fill="#222">Result</text>
+
+<!-- files -->
+<rect x="20" y="96" width="280" height="384" rx="6" fill="#f4f4f4" stroke="#bbbbbb" stroke-dasharray="6,4"/>
+<g font-size="12">
+  <rect x="36" y="112" width="248" height="62" rx="3" fill="#fff" stroke="#444" stroke-width="1.5"/>
+  <text x="46" y="130" fill="#222">&lt;way&gt;.md</text>
+  <text x="46" y="147" fill="#555" font-size="11">frontmatter: matching fields</text>
+  <text x="46" y="163" fill="#555" font-size="11">body: plain method, no citations</text>
+
+  <rect x="36" y="290" width="248" height="62" rx="3" fill="#fff" stroke="#2e7d32" stroke-width="1.5"/>
+  <text x="46" y="308" fill="#222">&lt;way&gt;.sources.yaml</text>
+  <text x="46" y="325" fill="#555" font-size="11">concepts: terms, meaning, formal</text>
+  <text x="46" y="341" fill="#555" font-size="11">names with relation and source</text>
+
+  <rect x="36" y="400" width="248" height="62" rx="3" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="46" y="418" fill="#222">provenance.yaml</text>
+  <text x="46" y="435" fill="#555" font-size="11">compliance claims, on a way</text>
+  <text x="46" y="451" fill="#555" font-size="11">that makes any; unchanged</text>
+</g>
+
+<!-- readers -->
+<g font-size="12">
+  <rect x="360" y="104" width="300" height="46" rx="3" fill="#fff" stroke="#444" stroke-width="1.5"/>
+  <text x="370" y="122" fill="#222">Scan hooks, on a prompt or tool call</text>
+  <text x="370" y="139" fill="#555" font-size="11">match, judge, refire check; read no sidecar</text>
+
+  <rect x="360" y="166" width="300" height="46" rx="3" fill="#fff" stroke="#444" stroke-width="1.5"/>
+  <text x="370" y="184" fill="#222">ways_read (MCP), on request</text>
+  <text x="370" y="201" fill="#555" font-size="11">returns the body; the server stamps nothing</text>
+
+  <rect x="360" y="222" width="300" height="40" rx="3" fill="#fff" stroke="#b3261e" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <text x="370" y="238" fill="#222" font-size="11">PostToolUse hook, matcher exactly</text>
+  <text x="370" y="254" fill="#222" font-size="11">mcp__agent-ways__ways_read → ways hook pull</text>
+
+  <rect x="360" y="290" width="300" height="62" rx="3" fill="#fff" stroke="#2e7d32" stroke-width="1.5"/>
+  <text x="370" y="308" fill="#222">ways_sources (MCP), on request</text>
+  <text x="370" y="325" fill="#555" font-size="11">runs ways lookup sources</text>
+  <text x="370" y="341" fill="#555" font-size="11">no hook matches it; stamps nothing</text>
+
+  <rect x="360" y="400" width="300" height="62" rx="3" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="370" y="418" fill="#222">ways-audit; ways author lint</text>
+  <text x="370" y="435" fill="#555" font-size="11">find provenance.yaml by its exact name;</text>
+  <text x="370" y="451" fill="#555" font-size="11">lint also checks the sources structure</text>
+</g>
+
+<!-- results -->
+<g font-size="12">
+  <rect x="820" y="104" width="280" height="62" rx="3" fill="#fff" stroke="#444" stroke-width="1.5"/>
+  <text x="830" y="122" fill="#222">Session context</text>
+  <text x="830" y="139" fill="#555" font-size="11">the way body, frontmatter stripped;</text>
+  <text x="830" y="155" fill="#555" font-size="11">no source reaches it unasked</text>
+
+  <rect x="820" y="206" width="280" height="46" rx="3" fill="#fff" stroke="#b3261e" stroke-width="1.5"/>
+  <text x="830" y="224" fill="#222">Disclosure stamp for the agent</text>
+  <text x="830" y="241" fill="#555" font-size="11">starts the way's refire window</text>
+
+  <rect x="820" y="290" width="280" height="62" rx="3" fill="#fff" stroke="#2e7d32" stroke-width="1.5"/>
+  <text x="830" y="308" fill="#222">Tool result: concepts as JSON</text>
+  <text x="830" y="325" fill="#555" font-size="11">only when a session or person asks;</text>
+  <text x="830" y="341" fill="#555" font-size="11">no way body, no stamp</text>
+
+  <rect x="820" y="400" width="280" height="62" rx="3" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="830" y="418" fill="#222">Governance reports and lint</text>
+  <text x="830" y="435" fill="#555" font-size="11">provenance counts do not change</text>
+  <text x="830" y="451" fill="#555" font-size="11">when a sources sidecar is added</text>
+</g>
+
+<!-- file to reader -->
+<g stroke="#444" stroke-width="1.3" fill="none">
+  <line x1="284" y1="135" x2="360" y2="127" marker-end="url(#a)"/>
+  <line x1="284" y1="152" x2="360" y2="189" marker-end="url(#a)"/>
+  <line x1="284" y1="321" x2="360" y2="321" stroke="#2e7d32" stroke-width="2" marker-end="url(#a-src)"/>
+  <line x1="284" y1="431" x2="360" y2="431" marker-end="url(#a)"/>
+  <line x1="360" y1="452" x2="284" y2="342" stroke="#888" stroke-dasharray="4,3" marker-end="url(#a)"/>
+</g>
+<text x="292" y="396" font-size="10" fill="#555">structure</text>
+
+<!-- reader to result -->
+<g stroke-width="1.3" fill="none">
+  <line x1="660" y1="127" x2="820" y2="127" stroke="#444" marker-end="url(#a)"/>
+  <text x="700" y="120" font-size="11" fill="#555" stroke="none">injects</text>
+  <line x1="660" y1="140" x2="820" y2="220" stroke="#b3261e" stroke-width="1.8" marker-end="url(#a-stamp)"/>
+  <text x="770" y="189" font-size="11" fill="#b3261e" stroke="none">stamps</text>
+  <line x1="660" y1="189" x2="820" y2="145" stroke="#444" marker-end="url(#a)"/>
+  <text x="668" y="206" font-size="11" fill="#555" stroke="none">returns</text>
+  <line x1="660" y1="242" x2="820" y2="236" stroke="#b3261e" stroke-width="1.8" marker-end="url(#a-stamp)"/>
+  <text x="742" y="252" font-size="11" fill="#b3261e" stroke="none">stamps</text>
+  <line x1="660" y1="321" x2="820" y2="321" stroke="#2e7d32" stroke-width="2" marker-end="url(#a-src)"/>
+  <text x="712" y="314" font-size="11" fill="#2e7d32" stroke="none">returns</text>
+  <line x1="660" y1="431" x2="820" y2="431" stroke="#444" marker-end="url(#a)"/>
+</g>
+<line x1="510" y1="212" x2="510" y2="222" stroke="#b3261e" stroke-width="1.2" stroke-dasharray="3,2"/>
+
+<text x="20" y="512" font-size="11" fill="#555">The ways_sources read must stay off the stamp path: ways lookup sources calls no stamping code, and the shipped PostToolUse matcher stays the exact</text>
+<text x="20" y="528" font-size="11" fill="#555">name mcp__agent-ways__ways_read, so it never matches mcp__agent-ways__ways_sources. A test holds both.</text>
+</svg>
