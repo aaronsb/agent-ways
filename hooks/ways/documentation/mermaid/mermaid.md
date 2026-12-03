@@ -88,8 +88,9 @@ Two anchors keep it legible: **one hue = one role** (don't reuse green for both 
 - Full-saturation brand colors on subgraph labels/strokes — fine on dark, washed out on white
 - Unstyled diagrams when 3+ actors or concerns are present — add color
 
-**Validate before committing.** Render the diagram (`mmdc -i diagram.mmd -o /tmp/out.svg`, or the terminal `mmaid` way) — a clean render means the syntax parsed. Eyeball it in both a light and a dark preview.
+**Validate before committing.** Render the diagram (`mmdc -i diagram.mmd -o /tmp/out.svg`, or the terminal `mmaid` way) — a clean render means the syntax parsed. Then capture it on a light and a dark background and look at both (code/testing/evaluation/figures).
 
 ## See Also
 
 - visualization/diagrams(softwaredev) — rendering Mermaid in the terminal with mmaid
+- code/testing/evaluation/figures(softwaredev) — rendering a figure in both themes and checking it on a contact sheet

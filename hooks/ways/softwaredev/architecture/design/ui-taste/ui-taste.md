@@ -15,7 +15,7 @@ A screen that looks generated loses the reader before they use it. The usual tel
 
 - Cut taglines, "how to use this" sections, inline notes and labels that restate the obvious. Filler survives the first pass, so check again.
 - Use progressive disclosure instead of walls of text.
-- Consistent design tokens can still compose badly. Render the screen and critique the screenshot.
+- Consistent design tokens can still compose badly. Capture the screen and look at it (code/testing/evaluation, the visual loop).
 - For a second version, design from the user's goals. Do not port the first version screen by screen.
 
 ## The look
@@ -36,7 +36,7 @@ If a user of a familiar tool would need instructions, redesign.
 
 ## Progress and layout
 
-- Check desktop, phone portrait and phone landscape.
+- Check the layout at the sizes code/testing/evaluation/web sets for a page, or evaluative/perceptual for a desktop window.
 - Stream model output, and show whether the app is working or idle so it never looks hung.
 - Put the working indicator inside the region doing the work, never over the whole UI.
 - Status text says what the system is doing, in the user's terms, without internal phase names.
@@ -57,6 +57,8 @@ Users judge a product by its weakest screen. When extending existing work, match
 ## See Also
 
 - architecture/design(softwaredev) — parent: deliberation before building
-- code/testing/evaluation/screens(softwaredev) — capturing screens at the sizes users run
+- code/testing/evaluation(softwaredev) — the visual loop: capture, look, judge and record
+- code/testing/evaluation/web(softwaredev) — capturing a page at phone, tablet and desktop sizes in both themes
+- code/testing/evaluation/screens(softwaredev) — capturing terminal screens at the sizes users run
 - evaluative/perceptual(evaluative) — driving the running UI and looking at it
 - visualization/charts(softwaredev) — charts inside the UI
