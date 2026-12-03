@@ -1,6 +1,6 @@
 ---
 description: verification gates before merge, whether the tests and checks actually ran, reporting whether each gate ran, was left unrun, checked nothing, or does not exist, positive controls for empty results, gate depth by change class, focal gates on a branch and the full suite once at integration
-vocabulary: gate gates ci check checks verification verify verified tests ran coverage scanner scan lint pass green ready merge executed deselected inert unrun absent positive control null result zero findings clean instrument report zero-count four-state uninvoked glob breadth
+vocabulary: gate gates ci check checks verification verify verified tests ran coverage scanner scan lint pass green ready merge executed deselected inert discovered unrun absent positive control null result zero findings clean instrument report zero-count four-state uninvoked glob breadth
 scope: agent, subagent
 refire: 0.15
 ---
