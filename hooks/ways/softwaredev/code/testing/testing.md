@@ -60,7 +60,7 @@ Detect the test framework from project files (package.json, requirements.txt, Ca
 
 - code/testing/mocking(softwaredev) — when and how to mock, and when a call count may be asserted
 - code/testing/tdd(softwaredev) — test-driven development cycle
-- code/testing/gates(softwaredev) — every gate reports executed, discovered, or absent; a zero needs a positive control
+- code/testing/gates(softwaredev) — every gate reports executed, deselected, inert, or absent; a zero needs a positive control
 - code/testing/gates/assertions(softwaredev) — golden baselines and the rapid iteration phase
 - code/testing/evaluation(softwaredev) — reproduce as reported, drive the real path, re-review fixes, count what ran
 - code/quality(softwaredev) — tests enforce quality thresholds

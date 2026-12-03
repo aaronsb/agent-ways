@@ -41,7 +41,7 @@ These apply wherever several gates run at once, on a local host or on a CI runne
 | A lockfile-only change wakes every build workflow | Each workflow whose path filter lists the lockfile starts, whether or not it builds from the changed entries | List a shared file, such as a lockfile or a top-level build manifest, only in the workflows that build from it, or have the job check which entries changed before it builds. |
 | A tag push starts one docs deploy per tag on the same commit | The deploy triggers on each tag, and one commit carries a tag per component | Trigger the deploy on the commit, or skip a deploy whose commit SHA already deployed. |
 | Release builds sit queued behind duplicate runs on main | The duplicates hold the runners the release needs | Cancel the duplicate runs. The push-to-main and superseded-runs rules above keep them from coming back. |
-| A merge has waited an hour on a check that is queued, not started, on a runner known to be slow or flaky | A check that only waits for a runner has not failed | Merge on the checks that ran, using the command in delivery/merge, and record the waiting check as discovered (code/testing/gates). A check that is running, a pending check on any other runner, and a failed check still gate. |
+| A merge has waited an hour on a check that is queued, not started, on a runner known to be slow or flaky | A check that only waits for a runner has not failed | Merge on the checks that ran, using the command in delivery/merge, and record the waiting check as deselected, waiting for a runner (code/testing/gates). A check that is running, a pending check on any other runner, and a failed check still gate. |
 | Several agents run gates in parallel and share one build or target directory | The gates wait on its lock or overwrite each other's artifacts | Give each gate its own build and target directories, as the infrastructure list above sets out. |
 | Tests fail on timeouts only while gates run in parallel | The timeout was tuned on an idle host, so the failure reads as a flaky test | Retune the slow-test timeout, as the infrastructure list above sets out. |
 
@@ -55,7 +55,7 @@ These apply wherever several gates run at once, on a local host or on a CI runne
 ## See Also
 
 - code/testing/gates/attention(softwaredev) — focal and ambient verification, and who runs each
-- code/testing/gates(softwaredev) — gate states, including discovered, and the planted-defect rule
+- code/testing/gates(softwaredev) — gate states, including deselected and inert, and the planted-defect rule
 - delivery/merge(softwaredev) — the green-CI command and the waiting-check rule
 - delivery/github/follow-through(softwaredev) — confirming a tree passed once after the merge
 - delivery/release(softwaredev) — the bump PR and the release build

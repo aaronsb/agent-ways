@@ -56,7 +56,7 @@ A check only waiting for a runner does not gate a merge, and a failed check does
 gh pr checks <n> --json name,state,bucket -q '[.[] | select(.bucket != "pending" or .state == "IN_PROGRESS" or (.name | test("<slow-runner-pattern>") | not))] | all(.bucket=="pass" or .bucket=="skipping")'
 ```
 
-A matching check that fails still blocks. Record each check passed over as discovered, waiting for a runner (code/testing/gates). A required check on a protected branch still holds the merge.
+A matching check that fails still blocks. Record each check passed over as deselected, waiting for a runner (code/testing/gates). A required check on a protected branch still holds the merge.
 
 ## Remediate before you merge
 
