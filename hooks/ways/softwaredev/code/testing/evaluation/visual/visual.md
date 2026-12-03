@@ -14,13 +14,12 @@ A terminal screen, a web page, a desktop window or a figure is checked by lookin
 3. **Judge**: compare what it shows with the criteria written for that capture, and with its golden when one exists.
 4. **Record**: keep the captures and the operator's verdict, so the next run compares against them.
 
-A golden is a capture that the operator accepted and the project committed as the reference. The child ways supply each target's capture tool, sizes and criteria.
+A golden here is a reference capture, and code/testing/gates/assertions defines the term and who accepts one. The child ways supply each target's capture tool, sizes and criteria.
 
 ## Capture
 
 - Keep the framing fixed: the same camera, scale and size in every run, so two builds compare tile for tile. Name captures by target, state and size.
 - Write the criteria beside each capture, in the scenario script or the capture list, so the judge step reads them instead of recalling them: `# look-for: all four key hints on one footer row` and `# wrong-looks-like: the last hint cut off`.
-
 - When a change alters a picture, capture the same state on the base commit as well, and keep that before image.
 
 ## Look
@@ -32,7 +31,7 @@ A golden is a capture that the operator accepted and the project committed as th
 
 ## Judge and record
 
-- The operator's own look is a cheap, fast tier, and often the fastest one: a contact sheet takes them seconds. Ask for the verdict as lines, one capture or group per line:
+- The operator's look comes after the agent's own, as code/testing/gates/attention sets out. Ask for the verdict as lines, one capture or group per line:
 
   ```
   accepted: menu-80x25, menu-100x30
