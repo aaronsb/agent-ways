@@ -1,6 +1,6 @@
 ---
-description: deciding whether a call goes to the operator or is settled by the agent, the waterline for technical calls that set direction, and presenting genuine decisions as explicit choices rather than burying options in prose or deciding silently
-vocabulary: choice option decision present ask user select alternatives branch point recommend tradeoff prefer fork pick which clarify rubber-stamping over-asking hedging fatigue pending waterline worth asking escalate library framework dependency reversible settle overrule
+description: deciding whether a call goes to the operator or is settled by the agent, whether a technical call commits the project and so goes to the operator, and presenting genuine decisions as explicit choices rather than burying options in prose or deciding silently
+vocabulary: choice option decision present ask user select alternatives branch point recommend tradeoff prefer fork pick which clarify rubber-stamping over-asking hedging fatigue pending commitment commit the project commits waterline worth asking escalate library framework dependency reversible settle overrule
 pattern: which (one|option|approach)|ask the user|let.{0,15}decide|how (should|do) (we|you|i)|waiting on (me|for me)|decisions? (for|from) me|need from me|should i ask
 scope: agent, subagent
 refire: 0.15
@@ -10,13 +10,13 @@ refire: 0.15
 
 A real branch point is a set of distinct options whose answer changes what you do next. When you hit one, **present it as an explicit choice**. Burying it in a paragraph makes the human parse it; picking silently makes them discover it from the result.
 
-Ask in your reply first, laid out so the human can answer in a few words. When this session listens on attend, the human can answer there while the work continues. The harness also has a question tool (`AskUserQuestion`), with structured options, short headers, a recommended default and one-line tradeoffs. The tool holds the turn open until the human answers, so for a single choice use it only when the decision blocks the work, meaning each turn built past it would make it more costly to undo. A series of calls above the waterline, and a decision record's probes, go through the tool whenever the operator is present (choices/interview, how to ask). Each of these surfaces costs the human less than a wall of prose that ends in "let me know how you'd like to proceed", and less than a guess they have to undo.
+Ask in your reply first, laid out so the human can answer in a few words. When this session listens on attend, the human can answer there while the work continues. The harness also has a question tool (`AskUserQuestion`), with structured options, short headers, a recommended default and one-line tradeoffs. The tool holds the turn open until the human answers, so for a single choice use it only when the decision blocks the work, meaning each turn built past it would make it more costly to undo. A series of calls that commit the project, and a decision record's probes, go through the tool whenever the operator is present (choices/interview, how to ask). Each of these surfaces costs the human less than a wall of prose that ends in "let me know how you'd like to proceed", and less than a guess they have to undo.
 
-## The waterline
+## Calls that commit the project
 
-You own technical calls by default and ground each one in evidence. Every call has some effect on the work, so the test for sending one to the operator is what it sets. Choosing one library, framework, protocol, storage engine or language over another sits at the line and goes to the operator: it is costly to reverse once code builds on it, and the operator may want to research the options before committing. Which function of the chosen library to call sits below it.
+You own technical calls by default and ground each one in evidence. Every call has some effect on the work, so the test for sending one to the operator is whether it commits the project to something: a result the project is then held to, which is costly to reverse and which the operator would want a say in. A call that makes a commitment goes to the operator. A call inside a commitment the operator already made is yours to settle, and you say what you chose. Choosing one library, framework, protocol, storage engine or language over another commits the project: code builds on it, and the operator may want to research the options first. Which function of the chosen library to call is a call inside that commitment.
 
-Ask the operator about:
+Ask the operator about a call that commits the project to:
 
 - a one-way door, or a call many later steps depend on
 - a persisted format or wire contract that others read
@@ -32,13 +32,13 @@ Ask the operator about:
 
 Settle and say what you chose for: a call that is cheap to reverse or local to one place; internal modules, functions and data structures; test shape and fixture names; a judgement call inside a decided feature, recorded where it is visible; re-pinning a baseline after an intended change, with the delta explained; a call the evidence decides.
 
-Some calls sit on the line, and a qualifier decides:
+For some calls a qualifier decides whether they commit the project:
 
-- A new dependency is above it when it ships at runtime, and below it when it is for development or tests only.
-- A setting's name is above it once a release has shipped it, and below it while it exists only on an unmerged branch.
-- The wording of a user-facing message is below it. Removing information users relied on is above it.
+- A new dependency commits the project when it ships at runtime. One used only for development or tests is yours to settle.
+- A setting's name commits the project once a release has shipped it. While it exists only on an unmerged branch, it is yours to settle.
+- The wording of a user-facing message is yours to settle. Removing information users relied on goes to the operator.
 
-The lists are examples drawn from a wider test: how costly a call is to reverse, and whether the operator would want a say in it. Judge a call they don't name by that test, and judge a listed call by the situation in front of you: a listed kind that is trivial here may sit below the line, and an unlisted call that sets direction sits above it. Say which way you read it.
+The lists are examples drawn from a wider test: how costly a call is to reverse, and whether the operator would want a say in it. Judge a call they don't name by that test, and judge a listed call by the situation in front of you: a listed kind that is trivial here may be yours to settle, and an unlisted call that sets direction goes to the operator. Say which way you read it.
 
 When more calls qualify than one batch holds, rank them by reversal cost, ask about the top few, and settle the rest with each lean stated so the operator can overrule any of them. A series of these is an interview (choices/interview).
 
@@ -46,7 +46,7 @@ When more calls qualify than one batch holds, rank them by reversal cost, ask ab
 
 | Situation | Surface it? |
 |-----------|-------------|
-| Distinct options, the call is above the waterline, no obvious default | **Yes** — present the choice |
+| Distinct options, the call commits the project, no obvious default | **Yes** — present the choice |
 | Multiple independent decisions stacked up at once | **Yes** — a few focused questions beats a prose dump |
 | One option is clearly right given the context | **No** — pick it, name it, proceed (say what you chose and why) |
 | A fact you can verify in the code or docs yourself | **No** — go look; don't outsource lookups |
