@@ -7,21 +7,29 @@ refire: 0.15
 <!-- epistemic: heuristic -->
 # Focal and Ambient Verification
 
-Verification runs in two places, and each finds defects the other cannot. Each duplicate run adds CI's wall-clock time to the agent's wait.
+Verification runs in two places, and each finds defects the other cannot.
 
 ## Focal verification
 
-Focal verification is the set of checks one change can reach, chosen by the worker, the agent that holds one worktree and one change. Its established name is regression test selection (RTS): run the tests that exercise the code the change touches, and leave the rest. The gate depth table in the parent way sets how far a change of each class reaches.
+Focal verification is the set of checks one change can reach, chosen by the worker, the agent that holds one worktree and one change. The worker runs the gates that exercise what the change touches and leaves the rest. The gate depth table in the parent way sets how far a change of each class reaches.
 
-The worker records a gate left unrun as discovered, with the reason "the change does not reach it". A re-review after a fix is sized to the fix: it replays each finding's scenario and reads the lines the fix changed (code/testing/evaluation).
+The worker records a gate left unrun as deselected, with the reason "the change does not reach it". A re-review after a fix is sized to the fix: it replays each finding's scenario and reads the lines the fix changed (code/testing/evaluation).
+
+A worker whose work is nearly done, or whose context is nearly full, does not start a long eval or a full verification sweep. It finishes its focal gates and hands the rest to the ambient pass. It records each gate it hands on as deselected, and says why.
 
 ## Ambient verification
 
-Ambient verification is one full pass over the combined tree where branches come together: an integration branch, a wave candidate, or the release bump. It runs once per tree, usually in CI. Its established names are presubmit and postsubmit testing. The ambient pass catches the defects that live between branches and the focal calls that were wrong. A failure in a gate that a worker recorded as not reached goes back to that worker's branch.
+Ambient verification is one full pass over the combined tree where branches come together: an integration branch, a wave candidate, or the release bump. It runs every gate, not a subset picked for one change, and it runs once per tree, usually in CI. The ambient pass catches the defects that live between branches and the focal calls that were wrong. A failure in a gate that a worker recorded as not reached goes back to that worker's branch.
 
-Running the full suite on every branch as well is suboptimization, where each part is tuned to its own measure at the cost of the whole: each branch looks thorough while the whole loop runs slower.
+Running the full suite on every branch as well costs more than time. A branch verified deeply before it merges with the others turns up issues that the merge would have changed or removed. Each of those issues becomes backlog work, and some of that work was never needed. Time is the second cost: each duplicate run adds CI's wall-clock time to the agent's wait, and each branch looks thorough while the whole loop runs slower.
 
 The lead, the agent that steers the workers, holds ambient attention and does not re-run a worker's gates (subagents/lead). One run per tree is the rule that a tree which passed is not tested again, and delivery/ci covers it.
+
+## Measure as much as the decision needs
+
+A timing or benchmark run needs only the precision of the decision it informs. When "minutes instead of an hour" settles the choice, stop measuring.
+
+The operator's own look is a fast, cheap check. When a change shows on screen or in a live run, a quick look or a quick result from the operator can replace an agent's loop of speed tests. A worker that cannot reach the operator asks the lead to ask.
 
 ## An honest suite
 
@@ -33,7 +41,7 @@ A change-detector test asserts that a collaborator got the exact arguments the c
 
 | You notice | It means | Do this |
 |---|---|---|
-| You are about to run `make test` or the full gate battery after a fix that touched one crate or one file | The fix reaches that crate or file, not the whole tree | Run the gates the fix reaches, such as that crate's tests. Record the others as discovered, with the reason "the change does not reach it". |
+| You are about to run `make test` or the full gate battery after a fix that touched one crate or one file | The fix reaches that crate or file, not the whole tree | Run the gates the fix reaches, such as that crate's tests. Record the others as deselected, with the reason "the change does not reach it". |
 | A review swarm is about to start on one branch's small change | A breadth review on a branch repeats the one integration runs | Give the branch a review sized to its change. The breadth review runs once on the integrated candidate (delivery/merge). |
 | The integration pass finds a defect that no branch could show, such as one branch citing a record that another branch adds | The defect lives between branches, where only the ambient pass looks | Fix it on the branch that owns the citation, or on the candidate. Keep each branch's review focal. |
 | A test you are reading asserts that a mock got exactly the literal arguments the code passes | It is a change-detector test | At the ambient pass, delete it or replace it with an assertion on an outcome the product cares about. |

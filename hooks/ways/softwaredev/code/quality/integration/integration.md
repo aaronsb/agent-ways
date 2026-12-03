@@ -8,7 +8,7 @@ scope: agent, subagent
 <!-- epistemic: heuristic -->
 # Integration Over Patching
 
-A fix landed as the smallest diff that satisfies the request leaves a seam. The new branch sits beside the old logic, the helper it made redundant stays, and the next reader has to work out which path is current. Six months of such seams and the file records its requests in the order they arrived.
+A fix landed as the smallest diff that satisfies the request leaves a visible patch. The new branch sits beside the old logic, the helper it made redundant stays, and the next reader has to work out which path is current. After six months of such patches, the file records its requests in the order they arrived.
 
 ## The unit of work
 

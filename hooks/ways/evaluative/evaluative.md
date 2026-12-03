@@ -49,7 +49,7 @@ Some of these sit close together. `sandboxed` isolates a running subject so it c
 ## See Also
 
 - delivery/groundwork/claims(softwaredev) — an agent's report is a claim until something else has run it
-- code/testing/gates(softwaredev) — executed, discovered, absent; a zero needs a positive control
+- code/testing/gates(softwaredev) — executed, deselected, inert, absent; a zero needs a positive control
 - code/testing/evaluation(softwaredev) — reproduce as reported, drive the real path, count what ran
 - code/testing/gates/assertions(softwaredev) — golden baselines and the rapid iteration phase
 - environment/hostparity(softwaredev) — a verdict on the authoring host says nothing about other hosts
