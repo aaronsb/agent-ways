@@ -42,7 +42,9 @@ The assertion passes while the bug lives and flips red the moment the bug is fix
 
 ## Golden and snapshot assertions
 
-A snapshot is an assertion whose expected side was captured from the subject. It becomes a witness, called a golden, once a person has reviewed it and the review is on record. Capture it before the change, with volatile leaves masked (timestamps, ids, tokens). After the change, allow only an enumerated list of intended deltas, each with its reason. An unexplained diff is a red to explain before the gate is green. Re-recording the snapshot to make it pass turns the golden back into an echo.
+A snapshot is an assertion whose expected side was captured from the subject. It becomes a witness, called a golden, once a person has reviewed it and the review is on record. Capture it before the change, with volatile leaves masked (timestamps, ids, tokens). An unexplained diff is a red to explain before the gate is green.
+
+A golden moves in the same change that alters the behaviour it pins. That change lists every difference, each with its reason, and the operator sees the before and after and approves the pair before the merge. A golden re-recorded only to make the gate pass, without that list and that approval, is an echo again.
 
 ## Rapid iteration phase
 

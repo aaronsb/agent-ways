@@ -19,7 +19,7 @@ Capture the current approved output exactly, and keep it as the golden: generate
 
 - **Score image diffs, but never on pixels alone.** An auto-pass needs a pixel score above the threshold and identical numerics. A changed count or header value queues the case whatever its pixel score, because a tolerance on pixels can hide a numeric drift.
 - **The agent reads the queue only.** Cases that auto-passed stay unopened. Each queued case is read, explained, and either fixed or proposed as a delta.
-- **Deltas go to the operator.** A golden moves only with the operator's approval, given against a report of what changed. Record each approved delta with its size ("moved 72 table values by at most 0.012 degrees") so the golden's lineage can be audited.
+- **Deltas go to the operator.** A golden moves only in the change that alters the output it pins, and the operator approves its before and after at the merge, with every difference listed (code/testing/gates/assertions). Record each approved delta with its size ("moved 72 table values by at most 0.012 degrees") so the golden's lineage can be audited.
 - **A golden before its first approval is provisional.** While the output's shape is still being decided, keep a few anchor cases frozen and the rest provisional (code/testing/gates/assertions, rapid iteration phase). The answer key is never provisional. A provisional case becomes part of the golden when the operator accepts the output.
 
 ## Fidelity: argued against the reference, with numbers

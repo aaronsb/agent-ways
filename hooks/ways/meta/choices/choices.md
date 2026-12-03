@@ -30,7 +30,7 @@ Ask the operator about a call that commits the project to:
 - a semantic rule other code will rely on, or a change of scope
 - giving up something the operator said they wanted, or shutting out an approach they might still want
 
-Settle and say what you chose for: a call that is cheap to reverse or local to one place; internal modules, functions and data structures; test shape and fixture names; a judgement call inside a decided feature, recorded where it is visible; re-pinning a baseline after an intended change, with the delta explained; a call the evidence decides.
+Settle and say what you chose for: a call that is cheap to reverse or local to one place; internal modules, functions and data structures; test shape and fixture names; a judgement call inside a decided feature, recorded where it is visible; a call the evidence decides. A golden, a frozen reference output, is re-recorded in the change that alters the behaviour it pins, and the operator approves its before and after at the merge (code/testing/gates/assertions).
 
 For some calls a qualifier decides whether they commit the project:
 
