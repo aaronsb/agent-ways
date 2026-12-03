@@ -8,7 +8,7 @@ refire: 0.15
 <!-- epistemic: heuristic -->
 # Figure Evaluation
 
-This way supplies the capture tool, sizes and criteria for figures: charts, diagrams and drawings, whether they live in a document, a decision record, a slide or a PR. The parent way, code/testing/evaluation, holds the loop itself: capture, look, judge and record. Read the parent for the rules every target shares: fixed framing, the contact sheet, before beside after, images at 1:1, and the operator's verdict as the record. Choosing the figure's form and palette is in visualization and mermaid. When the harness has a chart-design skill, use it before the first render.
+This way supplies the capture tool, sizes and criteria for figures: charts, diagrams and drawings, whether they live in a document, a decision record, a slide or a PR. The parent way, code/testing/evaluation/visual, holds the loop (capture, look, judge and record) and the rules every target shares. Choosing the figure's form and palette is in visualization and mermaid. When the harness has a chart-design skill, use it before the first render.
 
 ## Capture
 
@@ -35,7 +35,7 @@ Tile the run's renders with the light and dark render of each figure side by sid
 
 ## See Also
 
-- code/testing/evaluation(softwaredev) — parent: the visual loop, contact sheets, the operator's verdict, and provisional goldens
+- code/testing/evaluation/visual(softwaredev) — parent: the loop and its shared rules
 - documentation/adr/figure(documentation) — a figure in a decision record, and the contact sheet command
 - mermaid(documentation) — Mermaid syntax, and a palette that reads in both themes
 - visualization(softwaredev) — when a picture explains better than prose

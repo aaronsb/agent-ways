@@ -1,5 +1,5 @@
 ---
-description: the evaluation loop that decides a fix or a test is done; reproduce the reported failure in the reporter's environment, drive the path the real program takes, fix every review finding and re-review on the scenarios that found them with the re-review sized to the fix and the rounds per branch capped, and state how many runs a flaky or intermittent test result rests on; it also sets out the visual loop of capture, look, judge and record
+description: the evaluation loop that decides a fix or a test is done; reproduce the reported failure in the reporter's environment, drive the path the real program takes, fix every review finding and re-review on the scenarios that found them with the re-review sized to the fix and the rounds per branch capped, and state how many runs a flaky or intermittent test result rests on
 vocabulary: reproduce reproduced repro reporter reported environment real path real loop event loop stateful headless driver tick ticks redraw draw between keys calls hand directly test-only shortcut reviewer review finding findings re-review round rounds original scenario replay loop count runs looped repeat thousand times denominator failure rate once a week intermittent sometimes fails passed locally passed 50 times race call it fixed reproduced before fix confirm fixed flaky flake can't reproduce run-count unreproduced statistics
 pattern: \bre-?review(ed|ing)?\b|(can.?t|cannot|unable to|could ?n.?t) (repro|reproduce)\b
 scope: agent, subagent
@@ -8,7 +8,7 @@ refire: 0.15
 <!-- epistemic: heuristic -->
 # Evaluation Loops
 
-An evaluation loop is the run that decides whether a fix or a test is done. It has four moves: reproduce the failure where it was reported, drive the path the real program takes, re-review each fix on the scenario that found it, and count what ran. A fifth move, planting the defect to prove the test can see it, is in the gates way. A change to something people look at also runs the visual loop below.
+An evaluation loop is the run that decides whether a fix or a test is done. It has four moves: reproduce the failure where it was reported, drive the path the real program takes, re-review each fix on the scenario that found it, and count what ran. A fifth move, planting the defect to prove the test can see it, is in the gates way. A change to something people look at also runs the visual loop in code/testing/evaluation/visual.
 
 ## Reproduce the failure as reported
 
@@ -40,28 +40,11 @@ Report each evaluation with three facts: the command that ran, how many times, a
 - Original review scenarios replayed: 4 of 4 pass
 ```
 
-## The visual loop
-
-A terminal screen, a web page, a desktop window or a figure is checked by looking at pictures of it, in four steps:
-
-1. **Capture**: make an image of the target in a named state, with fixed framing: the same camera, scale and size in every run, so two builds compare tile for tile.
-2. **Look**: read each image and say in a sentence what it shows. Read the run's contact sheet first, one labelled sheet of all its captures (documentation/adr/figure has the `montage` command).
-3. **Judge**: compare what it shows with the criteria written beside the capture, and with its golden, the capture the operator accepted as the reference.
-4. **Record**: keep the captures and the operator's verdict.
-
-- Write the criteria into the scenario script or capture list, as `# look-for:` and `# wrong-looks-like:` lines for each capture.
-- When a change alters a picture, capture the base commit too, and put each before image beside its after image.
-- The agent looks at every capture. The operator's look is a cheap, fast tier, often the fastest. Show them images at natural resolution (1:1), never scaled to fit, which hides a clipped glyph.
-- Check that the operator can see an image. Some terminal paths, such as kitty over ssh inside tmux, draw it as text blocks. Then give the file path, or open it in a viewer they have.
-- The operator's verdict is the record, given as lines: `accepted:`, `not accepted:` with the reason, and `notes:`. A capture they have not judged carries the agent's reading, reported as the agent's.
-- While the operator is still deciding the layout, keep few goldens and the rest provisional (code/testing/gates/assertions, rapid iteration phase). A golden changes as that way describes.
-
 ## Common Rationalizations
 
 | Rationalization | Counter |
 |---|---|
 | "It passes on my machine" | Run it in the reporter's setup, or name what differs. |
-| "The change is right, I can tell from the code" | Capture it and say what the image shows. |
 | "The unit test covers that state" | Does the test reach the state the way the real loop does? |
 | "The diff addresses each comment" | Replay each finding's scenario on the fixed code. |
 | "One more full review of the branch, to be safe" | Size the re-review to the fix. Breadth comes at integration. |
@@ -70,10 +53,7 @@ A terminal screen, a web page, a desktop window or a figure is checked by lookin
 
 ## See Also
 
-- code/testing/evaluation/screens(softwaredev) — child: the visual loop's capture, sizes and criteria for terminal UIs
-- code/testing/evaluation/web(softwaredev) — child: the same for pages rendered in a browser
-- code/testing/evaluation/figures(softwaredev) — child: the same for charts and diagrams
-- evaluative/perceptual(evaluative) — making an interactive program drivable; the same for desktop windows
+- code/testing/evaluation/visual(softwaredev) — child: the visual loop for screens, pages, windows and figures
 - code/testing/gates(softwaredev) — plant the defect so a gate is seen red; read state through the client's path
 - code/testing/gates/attention(softwaredev) — focal checks on the branch, breadth once at integration
 - code/testing/gates/assertions(softwaredev) — goldens, the enumerated-delta review, and the rapid iteration phase

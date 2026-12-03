@@ -8,11 +8,11 @@ refire: 0.15
 <!-- epistemic: heuristic -->
 # Screen Evaluation
 
-This way supplies the capture tool, sizes and criteria for terminal UIs. The parent way, code/testing/evaluation, holds the loop itself: capture, look, judge and record. Read the parent for the rules every target shares: fixed framing, the contact sheet, before beside after, images at 1:1, and the operator's verdict as the record.
+This way supplies the capture tool, sizes and criteria for terminal UIs. The parent way, code/testing/evaluation/visual, holds the loop (capture, look, judge and record) and the rules every target shares.
 
 ## Capture
 
-Run the program under a terminal multiplexer or a pseudo-terminal harness in a private session, send it keys, and capture the pane as text or as an image. When the project ships a harness or a snapshot skill for this, use it. Script the key sequence that reaches each state and keep it beside the golden, with the state's `# look-for:` and `# wrong-looks-like:` lines. The script drives the real input loop, as the parent way's headless-driver rule requires.
+Run the program under a terminal multiplexer or a pseudo-terminal harness in a private session, send it keys, and capture the pane as text or as an image. When the project ships a harness or a snapshot skill for this, use it. Script the key sequence that reaches each state and keep it beside the golden, with the state's `# look-for:` and `# wrong-looks-like:` lines. The script drives the real input loop, as the headless-driver rule in code/testing/evaluation requires.
 
 ## Sizes and palettes
 
@@ -34,6 +34,6 @@ When a screen shows the output of an external command, run it against a stand-in
 
 ## See Also
 
-- code/testing/evaluation(softwaredev) — parent: the visual loop, contact sheets, the operator's verdict, and provisional goldens
+- code/testing/evaluation/visual(softwaredev) — parent: the loop and its shared rules
 - code/testing/gates/assertions(softwaredev) — goldens, masked volatile leaves, the enumerated-delta rule, and the rapid iteration phase
 - code/testing/mocking(softwaredev) — test doubles for the commands a stand-in runner replaces

@@ -7,7 +7,7 @@ refire: 0.15
 <!-- epistemic: heuristic -->
 # Web Render Evaluation
 
-This way supplies the capture tool, sizes and criteria for pages shown in a browser: an app's pages, an HTML report, a docs site, or markdown in the viewer its readers use. The parent way, code/testing/evaluation, holds the loop itself: capture, look, judge and record. Read the parent for the rules every target shares: fixed framing, the contact sheet, before beside after, images at 1:1, and the operator's verdict as the record.
+This way supplies the capture tool, sizes and criteria for pages shown in a browser: an app's pages, an HTML report, a docs site, or markdown in the viewer its readers use. The parent way, code/testing/evaluation/visual, holds the loop (capture, look, judge and record) and the rules every target shares.
 
 ## Capture
 
@@ -32,7 +32,7 @@ This way supplies the capture tool, sizes and criteria for pages shown in a brow
 
 ## See Also
 
-- code/testing/evaluation(softwaredev) — parent: the visual loop, contact sheets, the operator's verdict, and provisional goldens
+- code/testing/evaluation/visual(softwaredev) — parent: the loop and its shared rules
 - evaluative/perceptual(evaluative) — making an interactive page drivable, and waiting on its state
 - architecture/design/ui-taste(softwaredev) — what a crafted page looks like
 - code/testing/evaluation/handoff(softwaredev) — rendered static documents and the handoff

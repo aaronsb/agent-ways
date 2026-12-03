@@ -29,4 +29,4 @@ Render to the terminal with the tools in the children of this way:
 - visualization/charts(softwaredev) — quantitative data rendering
 - visualization/diagrams(softwaredev) — structural diagram rendering
 - mermaid(documentation) — Mermaid syntax for diagrams
-- code/testing/evaluation/figures(softwaredev) — checking a rendered figure in both themes before it ships
+- code/testing/evaluation/visual/figures(softwaredev) — checking a rendered figure in both themes before it ships

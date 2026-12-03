@@ -7,7 +7,7 @@ refire: 0.15
 <!-- epistemic: heuristic -->
 # Perceptual Loop
 
-The product is a running program a person looks at. The agent makes it drivable, drives it headlessly, reads its state, and then looks at it. The look runs the visual loop of capture, look, judge and record in code/testing/evaluation, with its child ways for terminal UIs and web pages. Nothing can call the result right without someone reading the image, so the agent is one of the instruments here, and the shared core in `evaluative` keeps that honest.
+The product is a running program a person looks at. The agent makes it drivable, drives it headlessly, reads its state, and then looks at it. The look runs the visual loop of capture, look, judge and record in code/testing/evaluation/visual. Nothing can call the result right without someone reading the image, so the agent is one of the instruments here, and the shared core in `evaluative` keeps that honest.
 
 ## When it applies
 
@@ -34,7 +34,7 @@ Each feature adds a named scenario that drives to it, asserts on state, and cont
 
 ## Desktop windows
 
-A desktop GUI app, or a game that runs in its own window, has no child way of its own. Its capture tool, sizes and criteria are here.
+For a desktop GUI app, or a game in its own window, this section supplies the visual loop's capture tool, sizes and criteria.
 
 - **Capture.** Run the app under a virtual display so the size and scale stay the same in every run: Xvfb (`xvfb-run`), or a headless Wayland compositor. Use the toolkit's own screenshot call when it has one, or the display's capture tool, such as `import -window root` under X or `grim` under wlroots.
 - **Sizes.** The app's minimum window size, its default size and a large window. Add a 2x scale factor when the app runs on high-DPI screens, and the light and dark system theme when the toolkit follows it.
@@ -43,7 +43,7 @@ A desktop GUI app, or a game that runs in its own window, has no child way of it
 ## See Also
 
 - evaluative(evaluative) — parent: author and judge, the shared core, choosing the loop
-- code/testing/evaluation(softwaredev) — the visual loop of capture, look, judge and record; drive the path the real program takes
-- code/testing/evaluation/web(softwaredev) — capture, sizes and themes for a program that runs in a browser
-- code/testing/evaluation/screens(softwaredev) — capture, sizes and criteria for a terminal program
-- code/testing/gates/assertions(softwaredev) — goldens and the rapid iteration phase
+- code/testing/evaluation/visual(softwaredev) — the visual loop of capture, look, judge and record
+- code/testing/evaluation(softwaredev) — drive the path the real program takes
+- code/testing/evaluation/visual/web(softwaredev) — a program that runs in a browser
+- code/testing/evaluation/visual/screens(softwaredev) — a terminal program

@@ -61,5 +61,5 @@ A provisional golden is not yet a judge, so changing one during the phase does n
 - code/testing/mocking(softwaredev) — the rule on when a call count may be asserted
 - code/testing/gates/attention(softwaredev) — the ambient pass that prunes change-detector tests
 - freshness/groundtruth(softwaredev) — the golden-master oracle captured before a refactor or migration
-- code/testing/evaluation(softwaredev) — the visual loop that produces and judges golden images
+- code/testing/evaluation/visual(softwaredev) — the visual loop that produces and judges golden images
 - code/testing/tdd(softwaredev) — a test must be seen red before its green means anything

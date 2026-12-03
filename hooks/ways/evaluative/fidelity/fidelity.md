@@ -41,4 +41,4 @@ Each gate prints one pass or fail line and writes its full log to disk. On failu
 - evaluative(evaluative) — parent: author and judge, the shared core, choosing the loop
 - code/testing/gates/assertions(softwaredev) — goldens, the enumerated-delta rule, and the rapid iteration phase
 - freshness/groundtruth(softwaredev) — the golden master captured before a migration
-- code/testing/evaluation(softwaredev) — the visual loop, when the output is rendered images
+- code/testing/evaluation/visual(softwaredev) — the visual loop, when the output is rendered images
