@@ -43,7 +43,7 @@ Once the area meets the four conditions, capture the working commands, gates, an
 
 - code/testing/gates(softwaredev) — each gate reported as executed, deselected, inert, or absent; an inherited codebase gets every gate on its own absent line
 - environment/hostparity(softwaredev) — a green result on the authoring host is evidence about that host only
-- freshness/groundtruth(softwaredev) — capturing the baseline before a refactor
+- freshness/groundtruth(softwaredev) — capturing a golden before a refactor
 - environment/recovery(softwaredev) — right-sizing an increment when gates go red
 - delivery/implement(softwaredev) — the failing test and rollback path each task carries
 - knowledge/authoring(meta) — writing the instructions once the process exists

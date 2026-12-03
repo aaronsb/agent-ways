@@ -18,7 +18,7 @@ Someone has finished a change and is about to call it done, hand it over, or shi
 These hold in every loop type below.
 
 - **The author does not touch the judge.** The agent never weakens the oracle that judges its own change, and never regenerates it silently: no widened tolerance, deleted case, or rubric item rewritten to match what the code now produces. A golden moves only in the change that alters the behaviour it pins, with every difference listed and the before and after shown to the operator, who approves the pair before the merge (code/testing/gates/assertions). Any other change to the oracle is its own change, shown to the operator with what moved and by how much.
-- **A provisional baseline is not yet a judge.** While the design or layout is still being decided, keep frozen baselines few and provisional, and pin behaviour with state or transition checks (code/testing/gates/assertions, rapid iteration phase). Changing a provisional baseline during that phase does not touch the judge. Marking a baseline provisional, or promoting it once the operator accepts the result, is a reviewed change.
+- **A provisional golden is not yet a judge.** While the design or layout is still being decided, keep goldens few and provisional, and pin behaviour with state or transition checks (code/testing/gates/assertions, rapid iteration phase). Changing a provisional golden during that phase does not touch the judge. Marking a golden provisional, or promoting it once the operator accepts the result, is a reviewed change.
 - **The verdict is the exit status.** A harness that prints failures and exits zero leaves the agent as the only gate. The run fails when a check fails.
 - **Gates and instruments are proven as code/testing/gates requires:** a skipped check reads as skipped, and each instrument has been seen red on a planted defect (core.md).
 - **A cited count comes from a run on this tree.** A pass count in a commit, PR, or handoff names the command and was produced on the tree it describes, after the last edit. A later push, merge or bump of that same tree does not need a new run (code/testing/gates/attention).
@@ -33,7 +33,7 @@ Pick by what the product emits and what can judge it. A project often runs more 
 | A running interactive program: a game, a web page, a GUI | State readouts plus the agent looking at screenshots | `evaluative/perceptual` |
 | Behaviour inside a platform that is risky or hidden to run directly: a compositor, a kernel module, a device, a shared service | The platform's own state, read inside an isolated instance | `evaluative/sandboxed` |
 | An installer, package, or first-run setup | A fresh disposable environment, seeded with a user's existing configuration | `evaluative/clean-room` |
-| A reconstruction or port with surviving reference output | An external answer key, plus a frozen baseline for regression | `evaluative/fidelity` |
+| A reconstruction or port with surviving reference output | An external answer key, plus a golden for regression | `evaluative/fidelity` |
 | A ranking, routing, retrieval, or scoring change | A metric over a sampled set, with an unrelated set for separation | `evaluative/probe-set` |
 | A model's answer, worded differently every run | Deterministic checks plus a rubric with a hit threshold | `evaluative/rubric` |
 | A multi-turn agent that uses tools | The end state it leaves and its trajectory, over repeated trials | `evaluative/agent-eval` |
@@ -51,6 +51,6 @@ Some of these sit close together. `sandboxed` isolates a running subject so it c
 - delivery/groundwork/claims(softwaredev) — an agent's report is a claim until something else has run it
 - code/testing/gates(softwaredev) — executed, deselected, inert, absent; a zero needs a positive control
 - code/testing/evaluation(softwaredev) — reproduce as reported, drive the real path, count what ran
-- code/testing/gates/assertions(softwaredev) — golden baselines and the rapid iteration phase
+- code/testing/gates/assertions(softwaredev) — goldens and the rapid iteration phase
 - environment/hostparity(softwaredev) — a verdict on the authoring host says nothing about other hosts
 - evaluative/statistics(evaluative) — child: what a pass rate counts, intervals, paired tests, pass@k estimators

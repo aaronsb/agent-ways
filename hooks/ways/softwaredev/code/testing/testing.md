@@ -64,4 +64,4 @@ Detect the test framework from project files (package.json, requirements.txt, Ca
 - code/testing/gates/assertions(softwaredev) — goldens and the rapid iteration phase
 - code/testing/evaluation(softwaredev) — reproduce as reported, drive the real path, re-review fixes, count what ran
 - code/quality(softwaredev) — tests enforce quality thresholds
-- freshness/groundtruth(softwaredev) — the golden-master baseline captured before a refactor or migration
+- freshness/groundtruth(softwaredev) — the golden captured before a refactor or migration

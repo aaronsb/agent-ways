@@ -12,7 +12,7 @@ When several calls that commit the project (choices) are open at once, put them 
 
 ## Before the questions
 
-Triage first. Settle the calls that fall inside a commitment the operator already made, yourself or with subagents, and list each with your lean in a line the operator can overrule. If you cannot write a real case against your lean, the call is yours. A call made under high doubt (core.md) goes to the operator even when it commits the project to nothing new.
+Triage first. Settle the calls that commit the project to nothing new, yourself or with subagents, and list each with your lean in a line the operator can overrule. If you cannot write a real case against your lean, the call is yours. A call made under high doubt (core.md) goes to the operator even when it commits the project to nothing new.
 
 Then frame the set in the reply as a markdown table with numbered rows, so an answer can name rows: each open decision, what it changes in the finished work, and your order. Keep artifact pages for things the operator looks at or uses.
 
