@@ -36,6 +36,10 @@ considered:
     via: agent-ways Claude Code session, 2026-12-03, answering the Summary's two probes in chat after the bowtie and read-paths figures were shown; paraphrased at the operator's request
     paraphrase: true
     covers: [keep-collisions]
+  - operator: aaronsb
+    said: "Yes to the two review amendments: the reserved id core for core.md's sidecar, and the word field on opposite names with the tiebreak for where an entry lives."
+    via: agent-ways Claude Code session, 2026-12-03, after the amended lines for PR 1427 findings 1 and 2 were quoted in chat
+    paraphrase: true
 status: accepted
 date: 2026-12-02
 deciders:
