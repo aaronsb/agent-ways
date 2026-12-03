@@ -36,7 +36,7 @@ considered:
     via: agent-ways Claude Code session, 2026-12-03, answering the Summary's two probes in chat after the bowtie and read-paths figures were shown; paraphrased at the operator's request
     paraphrase: true
     covers: [keep-collisions]
-status: proposed
+status: accepted
 date: 2026-12-02
 deciders:
   - aaronsb
