@@ -8,11 +8,11 @@
 <rect width="1120" height="712" fill="#ffffff"/>
 
 <text x="20" y="28" font-size="16" fill="#222">A sources sidecar is a span: the way's plain term, the concept, and formal names with relation labels</text>
-<text x="20" y="48" font-size="12" fill="#555">Three concepts from the 2026-12-02 source check. Only the left column reaches a session without asking.</text>
+<text x="20" y="48" font-size="12" fill="#555">Three concepts as of the 2026-12-02 source check. Only the left column reaches a session without asking.</text>
 
 <!-- column headers -->
 <text x="20" y="88" font-size="13" fill="#222">Way body (injected)</text>
-<text x="20" y="104" font-size="11" fill="#555">the plain term, with no citation</text>
+<text x="20" y="104" font-size="11" fill="#555">examples of the ways that use each term</text>
 <rect x="340" y="66" width="764" height="548" rx="6" fill="#f4f4f4" stroke="#bbbbbb" stroke-dasharray="6,4"/>
 <text x="356" y="88" font-size="13" fill="#222">&lt;way&gt;.sources.yaml, beside the way that defines the term (read on request)</text>
 <text x="400" y="104" font-size="11" fill="#555">knot: the concept, our one-sentence meaning</text>
@@ -50,10 +50,11 @@
 <line x1="690" y1="187" x2="800" y2="227" stroke="#1f5fa8" stroke-width="2" marker-end="url(#a-narrow)"/>
 <text x="696" y="234" font-size="12" fill="#1f5fa8" font-weight="bold">narrower</text>
 <g font-size="12">
-  <rect x="800" y="120" width="290" height="58" rx="3" fill="#fff" stroke="#b3261e" stroke-width="1.5"/>
+  <rect x="800" y="116" width="290" height="76" rx="3" fill="#fff" stroke="#b3261e" stroke-width="1.5"/>
   <text x="810" y="137" fill="#222">Waterline principle</text>
   <text x="810" y="153" fill="#555" font-size="11">Gore &amp; Associates, 2022 press kit</text>
   <text x="810" y="169" fill="#b3261e" font-size="11">consult zone below the line; tests severity</text>
+  <text x="810" y="185" fill="#b3261e" font-size="11">word: waterline</text>
   <rect x="800" y="204" width="290" height="46" rx="3" fill="#fff" stroke="#1f5fa8" stroke-width="1.5"/>
   <text x="810" y="221" fill="#222">One-way door (Type 1 decision)</text>
   <text x="810" y="238" fill="#555" font-size="11">Bezos, 2015 letter to shareholders</text>
@@ -87,9 +88,10 @@
 <!-- ============ Row 3: ambient ============ -->
 <g font-size="12">
   <rect x="20" y="468" width="290" height="22" rx="3" fill="#fff" stroke="#444" stroke-width="1.5"/>
-  <text x="28" y="483" fill="#222">"ambient" · gates/attention (carries the entry)</text>
+  <text x="28" y="483" fill="#222">"ambient" · testing/gates (carries the entry)</text>
   <rect x="20" y="496" width="290" height="22" rx="3" fill="#fff" stroke="#aaa" stroke-dasharray="4,3"/>
-  <text x="28" y="511" fill="#555">"ambient" · softwaredev/code/testing/gates</text>
+  <text x="28" y="511" fill="#555">"ambient" · testing/gates/attention</text>
+<text x="20" y="536" font-size="11" fill="#555">Two of the ten ways that use the term.</text>
 </g>
 <line x1="310" y1="479" x2="400" y2="493" stroke="#444" stroke-width="1.2"/>
 <line x1="310" y1="507" x2="400" y2="493" stroke="#aaa" stroke-width="1.2" stroke-dasharray="4,3"/>
@@ -112,10 +114,11 @@
   <rect x="800" y="472" width="290" height="46" rx="3" fill="#fff" stroke="#6b6b6b" stroke-width="1.5"/>
   <text x="810" y="489" fill="#222">Post-submit</text>
   <text x="810" y="506" fill="#555" font-size="11">Tannenbaum 2020; affected tests, after landing</text>
-  <rect x="800" y="534" width="290" height="58" rx="3" fill="#fff" stroke="#b3261e" stroke-width="1.5"/>
+  <rect x="800" y="532" width="290" height="76" rx="3" fill="#fff" stroke="#b3261e" stroke-width="1.5"/>
   <text x="810" y="551" fill="#222">Presubmit</text>
   <text x="810" y="567" fill="#555" font-size="11">Tannenbaum 2020, ch. 23</text>
   <text x="810" y="583" fill="#b3261e" font-size="11">a fixed fast subset run before submit</text>
+  <text x="810" y="599" fill="#b3261e" font-size="11">word: presubmit, in attention.md</text>
 </g>
 
 <!-- ============ legend ============ -->
