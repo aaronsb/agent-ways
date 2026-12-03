@@ -1,0 +1,10 @@
+Clawd is the mascot character of Claude Code, by Anthropic PBC.
+
+The sprite in these files is drawn from the cell grid and body colour of the
+"Clawd stirs a steaming pot" figure shipped inside the Claude Code CLI
+(clawd_body rgb(215,119,87)), turned to face front. The scenes and the party
+animation built on it are working sketches, kept for reference.
+
+Copyright in the character remains with Anthropic PBC. No license grant is
+claimed, and the agent-ways licenses do not cover the character. The scene
+code and props drawn around it are the agent-ways authors' own work.

@@ -82,3 +82,17 @@ path = "tools/agent-fmt/fonts/**"
 precedence = "override"
 SPDX-FileCopyrightText = "figlet-fonts contributors (https://github.com/xero/figlet-fonts)"
 SPDX-License-Identifier = "MIT"
+
+# Clawd, Claude Code's mascot, drawn from the sprite in the Claude Code CLI.
+# The character stays Anthropic's; the scene code and props around it are ours.
+[[annotations]]
+path = ["resources/clawd/clawd.png", "resources/clawd/scenes.png", "resources/clawd/party.gif", "resources/clawd/party-keys.png"]
+precedence = "override"
+SPDX-FileCopyrightText = "Anthropic PBC (the Clawd character)"
+SPDX-License-Identifier = "LicenseRef-Anthropic-clawd"
+
+[[annotations]]
+path = ["resources/clawd/clawd.py", "resources/clawd/scenes.py", "resources/clawd/anim.py"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 Aaron Bockelie", "Anthropic PBC (the Clawd sprite grid)"]
+SPDX-License-Identifier = "AGPL-3.0-or-later AND LicenseRef-Anthropic-clawd"
