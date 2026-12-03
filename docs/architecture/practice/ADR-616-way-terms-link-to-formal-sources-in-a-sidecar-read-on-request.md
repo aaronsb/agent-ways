@@ -25,6 +25,17 @@ basis:
 agent:
   name: Claude
   model: claude-opus-5-5
+considered:
+  - operator: aaronsb
+    said: "Yes: a session sees a source only when it asks, including a session editing a way."
+    via: agent-ways Claude Code session, 2026-12-03, answering the Summary's two probes in chat after the bowtie and read-paths figures were shown; paraphrased at the operator's request
+    paraphrase: true
+    covers: [no-steer]
+  - operator: aaronsb
+    said: "Remove a collision entry once the way no longer uses the word, because the entry is then no longer current. The agent's lean was to keep it as history for a later lint; it conceded that the lint does not exist, the ledger, this record and git already hold the history, and a reintroduction guard is a separate do-not-use list designed with the lint."
+    via: agent-ways Claude Code session, 2026-12-03, answering the Summary's two probes in chat after the bowtie and read-paths figures were shown; paraphrased at the operator's request
+    paraphrase: true
+    covers: [keep-collisions]
 status: proposed
 date: 2026-12-02
 deciders:
@@ -153,6 +164,8 @@ The figure below shows the read paths: what a session receives without asking, w
 `ways author lint` validates each `*.sources.yaml` in the same change that adds the format: it parses as a mapping with a `concepts` list, each required field is present, `relation` and `quote_from` hold allowed values, `verified` is a date, `record` names a file in the repository, and a way file of the same name sits beside it. A defect is an error, as for `provenance.yaml`.
 
 The collision lint is a follow-up. It would warn when a way body uses a term that its own sidecar marks `opposite`, as a whole word and case-insensitively. It waits for three reasons. No sidecar exists yet, so the rule has no positive control in the real corpus until the first entries land. A string match cannot tell word senses apart: `integration.md` uses seam both for the patch join and in a sense close to Feathers', so the rule needs a run over populated sidecars before its strength is set. And which collision fixes land is a separate call, so a lint added first would warn on words the operator has not yet decided to change. The follow-up adds the rule with a planted-defect test.
+
+A sidecar describes the way as it is now. An entry marked `opposite` records a collision in a word the way still uses. When the way stops using the word, the entry is removed in the same change, and the history stays in the record the entry named, in this ADR, and in git. A guard against bringing a retired word back is not a sources entry: if the collision lint is built, it gets its own list of words to avoid, designed with the lint. (2026-12-03: settled by the operator's answer to the keep-collisions probe.)
 
 ### 5. Governance stays as it is
 
