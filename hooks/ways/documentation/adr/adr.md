@@ -72,7 +72,7 @@ Records ship with the codebase and rarely with the software built from it. Where
 
 A record that rests on an outside concept, practice or paper cites it in its References section: the author, title, year and a link. The entry says whether the source was read in full or through a secondary account, and it states in the record's own words what the decision takes from the source. Before citing, run the checks in research/provenance.
 
-ADRs and research records carry the formal references. A way's `<way>.sources.yaml` links to those records, and the way's text carries none.
+ADRs and research records carry the formal references, and a way's text carries none. Where a `<way>.sources.yaml` sits beside a way, that file is the way's link to those records.
 
 ## Fixing ADR Issues
 

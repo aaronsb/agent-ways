@@ -12,7 +12,7 @@ refire: 0.15
 <!-- epistemic: convention -->
 # Considering a Decision
 
-The consider step records the operator's intent (ADR-304 §12 and its notes). The agent owns the technical calls by default and grounds each one in its `basis`: evidence, a standard, upstream, or a precedent. A technical call that commits the project goes to the operator (choices(meta)): a choice of library, framework, protocol, storage engine or language, a persisted format, a default users will feel, a call that is costly to reverse. The rest of what goes to the operator is a check that the decision serves what they wanted, and why they wanted it.
+The consider step records the operator's intent, in their own words, as answers to the decision's probes. The agent owns the technical calls by default and grounds each one in its `basis`: evidence, a standard, upstream, or a precedent. A technical call that commits the project goes to the operator (choices(meta)): a choice of library, framework, protocol, storage engine or language, a persisted format, a default users will feel, a call that is costly to reverse. The rest of what goes to the operator is a check that the decision serves what they wanted, and why they wanted it.
 
 ## Handing a decision over
 

@@ -48,7 +48,7 @@ The rules above fix dense prose, and they can be overdone. A draft can use simpl
 | State it positively | The hook does not skip a file unless it is not tracked. | The hook skips untracked files and checks every tracked one. |
 | Say what happens | After an update: no restart and no config change. | After an update, the next session picks up the change by itself. |
 | Say how it works | The cache knows when to let go. | The cache drops an entry an hour after writing it. |
-| Write for one reader | A file is a place where settings are stored. Set the refire fraction there. | Set the refire fraction in the way's frontmatter. It is the share of the context window that has to fill before the way can fire again. |
+| Explain the new term, not the obvious one | A file is a place where settings are stored. Set the refire fraction there. | Set the refire fraction in the way's frontmatter. It is the share of the context window that has to fill before the way can fire again. |
 
 Once a term is defined, keep using it. A synonym on the next line makes the reader wonder whether the synonym names a different thing.
 
