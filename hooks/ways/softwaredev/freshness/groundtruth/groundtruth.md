@@ -40,7 +40,7 @@ Design docs accrete like migrations. When enough of a domain's docs have drifted
 
 Before a refactor, a migration, or a re-platforming, "it builds and the tests pass" says nothing about preserved behavior. Capture the current observable outputs (endpoint responses, persisted shapes, message payloads, computed results) over a representative input set, one baseline per consumer, normalized to mask only volatile leaves such as timestamps and ids. Review the capture and land it as its own slice, before any code change. Capture it read-only: once the migration has overwritten the system, that evidence is gone. On a codebase with no tests this baseline is often the only executable gate; say so, and treat effort estimates as floors.
 
-After the change, re-capture and diff. The gate passes when everything matches the baseline except an enumerated list of intended deltas, each row naming the change and why it is deliberate. An unexplained diff, or an additive-only edit to the pinning tests, is justified before the gate goes green. Never re-baseline silently.
+After the change, re-capture and diff. The gate passes when everything matches the baseline except an enumerated list of intended deltas, each row naming the change and why it is deliberate. An unexplained diff, or an additive-only edit to the pinning tests, is justified before the gate goes green. Never re-baseline silently: a golden moves only under the rule in code/testing/gates/assertions, with the operator approving the before and after at the merge.
 
 ## See Also
 
