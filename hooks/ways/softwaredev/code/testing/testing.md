@@ -40,7 +40,7 @@ Pick the lowest level that proves the contract.
 | Integration | The code crosses a real adapter (database, file, network, SDK, model) correctly |
 | Contract | An endpoint, message, or structured output matches its published schema |
 | End-to-end | A critical user flow works through the whole stack; one or two per flow |
-| Golden | A deterministic transform, prompt, or renderer still produces the reviewed baseline |
+| Golden | A deterministic transform, prompt, or renderer still produces the reviewed golden |
 | Property | An algorithm holds an invariant across generated inputs |
 | Evaluation | Model behavior meets a rubric at a stated pass threshold |
 
@@ -60,8 +60,8 @@ Detect the test framework from project files (package.json, requirements.txt, Ca
 
 - code/testing/mocking(softwaredev) — when and how to mock, and when a call count may be asserted
 - code/testing/tdd(softwaredev) — test-driven development cycle
-- code/testing/gates(softwaredev) — every gate reports executed, discovered, or absent; a zero needs a positive control
-- code/testing/gates/assertions(softwaredev) — golden baselines and the rapid iteration phase
+- code/testing/gates(softwaredev) — every gate reports executed, deselected, inert, or absent; a zero needs a positive control
+- code/testing/gates/assertions(softwaredev) — goldens and the rapid iteration phase
 - code/testing/evaluation(softwaredev) — reproduce as reported, drive the real path, re-review fixes, count what ran
 - code/quality(softwaredev) — tests enforce quality thresholds
-- freshness/groundtruth(softwaredev) — the golden-master baseline captured before a refactor or migration
+- freshness/groundtruth(softwaredev) — the golden captured before a refactor or migration

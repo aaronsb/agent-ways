@@ -2,7 +2,7 @@
 description: drafting a commit message, a PR description, an issue, a README section, a doc page, a docstring or a code comment so that a newcomer understands it on the first read; whole sentences in plain words and the present tense, each fact said once, a project term defined where it first appears, and each sentence naming who does what
 vocabulary: readme section doc page docs documentation explain explaining add a comment doc comment docstring code comment what this function does commit message pr description issue body write draft plain clear readable sentence present tense past tense newcomer first read define term everyday word who does what compressed reread
 files: \.md$
-pattern: \b(doc ?comments?|docstrings?|jsdoc|tsdoc|rustdoc|godoc|pydoc|javadoc)\b
+pattern: \b(doc ?comments?|docstrings?|jsdoc|tsdoc|rustdoc|godoc|pydoc|javadoc)\b|\bobtuse(ly)?\b|\bdouble negatives?\b|\bhard to (parse|unpack)\b
 refire: 0.15
 scope: agent, subagent
 ---
@@ -33,6 +33,24 @@ In a markdown file, each paragraph stays on one line (markdown(documentation)). 
 | Unpack | A child under a fired parent clears a boosted bar. | Once a parent way has fired, its child ways fire on a weaker match. |
 | Define | The projection refuses a real directory. | agent-ways links its folders into `~/.claude` (the projection), and it stops when one of those paths is already a real folder. |
 | Who does what | The keyword lane falls to the semantic floor. | The matcher fires a way on a keyword hit only when the prompt's meaning is already close to the way. |
+
+## Plain without going flat
+
+The rules above fix dense prose, and they can be overdone. A draft can use simple words throughout and still be hard to read: one noun repeated in every sentence, every sentence built the same way, the obvious explained at length beside a term that is never defined. The colleague in rule 3 is a capable adult who is new to the project. Explain what is new to them and trust them with the rest.
+
+| Rule | Before | After |
+|---|---|---|
+| Use a pronoun when the reader can tell what it stands for | The installer copies the binaries. Then the installer checks the installer's version. | The installer copies the binaries and then checks its own version. |
+| Name the thing again when "it" could mean two things | The hook reads the config, and if it is missing, it writes it. | The hook reads the config file. If the file is missing, the hook writes a default one. |
+| Vary the sentence shape | The script checks the branch. The script runs the tests. The script opens the PR. | The script checks the branch and runs the tests. If they pass, it opens the PR. |
+| Use the verb a colleague would say | The hook takes in the prompt and steers the matcher toward the right way. | The hook passes the prompt to the matcher, which picks the way. |
+| Say the thing itself | To put it simply, this section explains that retries stop after three attempts. | Retries stop after three attempts. |
+| State it positively | The hook does not skip a file unless it is not tracked. | The hook skips untracked files and checks every tracked one. |
+| Say what happens | After an update: no restart and no config change. | After an update, the next session picks up the change by itself. |
+| Say how it works | The cache knows when to let go. | The cache drops an entry an hour after writing it. |
+| Explain the new term, not the obvious one | A file is a place where settings are stored. Set the refire fraction there. | Set the refire fraction in the way's frontmatter. It is the share of the context window that has to fill before the way can fire again. |
+
+Once a term is defined, keep using it. A synonym on the next line makes the reader wonder whether the synonym names a different thing.
 
 ## See Also
 

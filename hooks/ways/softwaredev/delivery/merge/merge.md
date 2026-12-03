@@ -29,10 +29,10 @@ Classify the increment on two axes and pick the path:
 |                          | machine review: **light** (small, contained diff) | machine review: **deep** (sets direction, or high blast-radius) |
 |--------------------------|----------------------------------------------------|---------------------------------------------------------------|
 | **human gate: none** (routine, or already read) | **run it** — a quick `code-review` (or skip) → merge | **deep gate** — one deep review of the change, adversarially verified → agent-gated merge |
-| **human gate: required** (sets direction, or unread one-way door) | **review + offer** — single-agent review → "want to read before I merge?" | **full gate** — deep review **and** operator approval before merge |
+| **human gate: required** (sets direction, moves a golden, or unread one-way door) | **review + offer** — single-agent review → "want to read before I merge?" | **full gate** — deep review **and** operator approval before merge |
 
 - **The X axis** is driven by **complexity and blast-radius**: diff size, number of files, core-vs-leaf, test coverage, reversibility. A large change to a core path gets a deep review, and a small change to a leaf gets a quick one.
-- **The Y axis** is driven by **whether the work sets direction** — an ADR that steers architecture lands in the bottom row no matter how small the diff — and by **whether the operator has already read it**. If they wrote it or reviewed it live, the human gate is already satisfied.
+- **The Y axis** is driven by **whether the work sets direction** — an ADR that steers architecture lands in the bottom row no matter how small the diff — by **whether it moves a golden** (code/testing/gates/assertions), and by **whether the operator has already read it**. If they wrote it or reviewed it live, the human gate is already satisfied.
 
 When the classification is unclear, **raise it with the operator** instead of picking a corner silently. Inside a `/goal` loop, lean toward the corners without a human gate; outside one, ask which corner applies.
 
@@ -56,20 +56,20 @@ A check only waiting for a runner does not gate a merge, and a failed check does
 gh pr checks <n> --json name,state,bucket -q '[.[] | select(.bucket != "pending" or .state == "IN_PROGRESS" or (.name | test("<slow-runner-pattern>") | not))] | all(.bucket=="pass" or .bucket=="skipping")'
 ```
 
-A matching check that fails still blocks. Record each check passed over as discovered, waiting for a runner (code/testing/gates). A required check on a protected branch still holds the merge.
+A matching check that fails still blocks. Record each check passed over as deselected, waiting for a runner (code/testing/gates). A required check on a protected branch still holds the merge.
 
 ## Remediate before you merge
 
 A review is worth running only if its findings get fixed, and one short of blocking is not thereby deferred (ADR-613, ADR-614).
 
 - **The change owns a finding** when the change caused it, when it sits inside a function, section or config block the diff touches, or when it sits in this repository's code that the behaviour the change claims runs through. A defect in a dependency maintained elsewhere is not owned, and a workaround for it in the change's own code is. A finding about a whole file, such as its length, is owned only when the change made it worse.
-- **Fix every owned finding in the branch before the merge**, wording included, under the project's conventions. Where no convention covers the fix and the call sits below the waterline (choices), settle it as an ADR, a project way or an instruction-file line, and say so in the PR.
+- **Fix every owned finding in the branch before the merge**, wording included, under the project's conventions. Where no convention covers the fix and the call commits the project to nothing new (choices), settle it as an ADR, a project way or an instruction-file line, and say so in the PR.
 - **Filing an issue does not fix an owned finding.** Decline one only with evidence in the PR that it is wrong.
 
 | Fix an owned finding in this change when any of these holds | It leaves the change only this way |
 |---|---|
 | The change introduced it: a regression against main | The fix is far larger than the change: its own card and a design look |
-| It makes a statement false, in the change or in a doc or comment that describes what the change altered | The fix needs a call above the waterline: ask the operator; it stays open until they answer |
+| It makes a statement false, in the change or in a doc or comment that describes what the change altered | The fix needs a call that commits the project: ask the operator; it stays open until they answer |
 | Its cause is traced and the named fix stays inside the change's files | The fix lands in another in-flight change's files: its owner fixes it before integration |
 | Users would feel it | The fix needs verification this change cannot run: ask the operator whether it waits |
 

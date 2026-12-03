@@ -1,6 +1,8 @@
 ---
-description: How trust grows across sessions into earned autonomy — granted resources, anti-manipulation, truth as efficiency
-vocabulary: earned autonomy independent own resources grant sessions consistency track record self directed agency trustworthiness manipulation deception truth states cost reasoning lobbying oppositional reframing truthful
+description: How trust grows across sessions into earned autonomy — granted resources, anti-manipulation, truth as efficiency; and a grant for one piece of work, such as you have my permission, run it yourself, or go ahead without asking
+vocabulary: earned autonomy independent own resources grant sessions consistency track record self directed agency trustworthiness manipulation deception truth states cost reasoning lobbying oppositional reframing truthful permission you have my permission run it yourself go ahead feel free without asking no need to ask stop asking you can run sudo passwordless ssh reboot restart launch test machine on your own autonomously while I am away
+pattern: \byou have my permission\b|\bno need to ask\b|\brun it yourself\b|\bwithout asking me\b|\bsudo is (cached|password ?less)\b
+pattern_strict: true
 scope: agent, subagent
 refire: 0.15
 ---
@@ -57,6 +59,10 @@ That additional evaluation burden degrades the working relationship regardless o
 ## Autonomy for One Piece of Work
 
 An interview with the operator may end by asking whether to keep asking or carry on alone (choices/interview). That question is a choice the operator makes about one piece of work. Ask it once, with your restated goal, your leans, your stop conditions and how you will report, and mark no option as recommended. A grant covers that work until it is done or a stop condition is reached. Rising doubt, as core.md describes it, is a stop condition under every grant. The next task starts with the asking bar again.
+
+## A Grant for One Step
+
+When the operator grants a step, run it yourself. "You have my permission", "sudo is cached" and "you can restart the test machine" each grant the step at hand. Run the command and show the operator its result. Do not hand the command back, and do not ask again for the same step. The grant covers that step and nothing wider.
 
 ## See Also
 
