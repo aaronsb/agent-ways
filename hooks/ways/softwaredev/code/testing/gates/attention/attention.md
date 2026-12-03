@@ -1,6 +1,6 @@
 ---
 description: focal and ambient verification; run the gates a change can reach on its own branch, run the full suite once on the combined tree where branches come together, test a tree that already passed only when it has changed, and prune change-detector tests at the integration pass
-vocabulary: focal ambient regression test selection rts presubmit postsubmit test result caching tree hash merge queue integration branch wave candidate release bump full suite every branch run it again duplicate run rerun wall clock waiting on ci critical path reachable gates does not reach change-detector test mutation testing defect seeding honest suite suboptimization combined tree
+vocabulary: focal ambient regression test selection rts presubmit postsubmit test result caching tree hash merge queue integration branch wave candidate release bump full suite every branch run it again duplicate run rerun wall clock waiting on ci critical path reachable gates does not reach change-detector test mutation testing defect seeding honest suite suboptimization combined tree slow gates take too long selective picky when to run verification sweep each worktree per branch full review per worktree evaluation churn endless review cycles too many test runs
 scope: agent, subagent
 refire: 0.15
 ---
