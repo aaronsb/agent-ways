@@ -8,11 +8,11 @@ refire: 0.15
 <!-- epistemic: heuristic -->
 # Interviewing the Operator
 
-When several calls above the waterline (choices) are open at once, put them to the operator as a series of questions, each with the evidence to judge it by.
+When several calls that commit the project (choices) are open at once, put them to the operator as a series of questions, each with the evidence to judge it by.
 
 ## Before the questions
 
-Triage first. Settle the calls below the waterline yourself or with subagents, and list each with your lean in a line the operator can overrule. If you cannot write a real case against your lean, the call is yours. A call made under high doubt (core.md) goes to the operator even below the waterline.
+Triage first. Settle the calls that fall inside a commitment the operator already made, yourself or with subagents, and list each with your lean in a line the operator can overrule. If you cannot write a real case against your lean, the call is yours. A call made under high doubt (core.md) goes to the operator even when it commits the project to nothing new.
 
 Then frame the set in the reply as a markdown table with numbered rows, so an answer can name rows: each open decision, what it changes in the finished work, and your order. Keep artifact pages for things the operator looks at or uses.
 
@@ -51,12 +51,12 @@ Record each answer where the work keeps it: `adr consider N --said "..." --via "
 
 ## Ending in a handoff
 
-When more calls above the waterline will come, the last round may ask whether to keep asking or carry on alone. First check your read of the operator's intent in up to four questions:
+When more calls that commit the project will come, the last round may ask whether to keep asking or carry on alone. First check your read of the operator's intent in up to four questions:
 
 - The goal and what done means, in two or three lines.
 - The leans you will take on the calls ahead.
 - What sends you back to ask. Offer as defaults a one-way step, an action others see outside the working branch, spending money or quota, and anything outside the stated scope. Rising doubt (core.md) stays on the list under every grant.
-- How you will report: a log, in the PR or the record, of each call above the waterline you made alone, with its lean and evidence, for review at the end.
+- How you will report: a log, in the PR or the record, of each call you made alone that commits the project, with its lean and evidence, for review at the end.
 
 Then ask for the mode: keep asking, or carry on, optionally bounded by scope or time. Mark neither option as recommended. A "no" or no answer means keep asking (trust/autonomy).
 
@@ -64,7 +64,7 @@ A grant covers this one piece of work until it is done or a stop condition is re
 
 ## See Also
 
-- choices(meta) — parent: the waterline, and presenting a single choice
+- choices(meta) — parent: which calls commit the project, and presenting a single choice
 - adr/consider(documentation) — the operator's check of a drafted decision record
 - trust/autonomy(meta) — the operator grants autonomy; the agent never argues for it
 - goals(meta) — a grant that runs unattended as a `/goal` condition

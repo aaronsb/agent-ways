@@ -63,13 +63,13 @@ A matching check that fails still blocks. Record each check passed over as desel
 A review is worth running only if its findings get fixed, and one short of blocking is not thereby deferred (ADR-613, ADR-614).
 
 - **The change owns a finding** when the change caused it, when it sits inside a function, section or config block the diff touches, or when it sits in this repository's code that the behaviour the change claims runs through. A defect in a dependency maintained elsewhere is not owned, and a workaround for it in the change's own code is. A finding about a whole file, such as its length, is owned only when the change made it worse.
-- **Fix every owned finding in the branch before the merge**, wording included, under the project's conventions. Where no convention covers the fix and the call sits below the waterline (choices), settle it as an ADR, a project way or an instruction-file line, and say so in the PR.
+- **Fix every owned finding in the branch before the merge**, wording included, under the project's conventions. Where no convention covers the fix and the call falls inside a commitment the operator already made (choices), settle it as an ADR, a project way or an instruction-file line, and say so in the PR.
 - **Filing an issue does not fix an owned finding.** Decline one only with evidence in the PR that it is wrong.
 
 | Fix an owned finding in this change when any of these holds | It leaves the change only this way |
 |---|---|
 | The change introduced it: a regression against main | The fix is far larger than the change: its own card and a design look |
-| It makes a statement false, in the change or in a doc or comment that describes what the change altered | The fix needs a call above the waterline: ask the operator; it stays open until they answer |
+| It makes a statement false, in the change or in a doc or comment that describes what the change altered | The fix needs a call that commits the project: ask the operator; it stays open until they answer |
 | Its cause is traced and the named fix stays inside the change's files | The fix lands in another in-flight change's files: its owner fixes it before integration |
 | Users would feel it | The fix needs verification this change cannot run: ask the operator whether it waits |
 
