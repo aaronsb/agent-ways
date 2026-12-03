@@ -1,6 +1,6 @@
 ---
-description: interviewing the operator on a series of open directional decisions, such as a draft record's open questions or a design's forks, each question carrying a brief, the case for and against, and a lean defended from checkable evidence, and ending when the operator trusts the agent to carry on alone
-vocabulary: interview operator directional open questions lean evidence brief for against judge micro-decisions microdecisions framing round series satiation consequence defend grounded accept leans hold research unknowns handoff get it done carry on alone sufficient trust stop conditions
+description: interviewing the operator on a series of open directional decisions, such as a draft record's open questions or a design's forks, each question carrying a brief, the case for and against, and a lean defended from checkable evidence, and ending when the operator trusts the agent to carry on alone, or laying out pending decisions for the operator with the case for, the case against, a lean and its defense
+vocabulary: interview operator directional open questions lean evidence brief for against judge micro-decisions microdecisions framing round series satiation consequence defend grounded accept leans hold research unknowns handoff get it done carry on alone sufficient trust stop conditions interviewing defense pros cons recommendation arguments reasons pending decisions to decide go over the choices lay out
 pattern: \bopen questions?\b|\binterview (me|the operator)\b|\bmicro-?decisions?\b
 scope: agent, subagent
 refire: 0.15
