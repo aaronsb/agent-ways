@@ -1,0 +1,2 @@
+{"kind":"direct","prompt":"render the mermaid diagrams and svg charts to png in light and dark themes and put them on a contact sheet so I can check them"}
+{"kind":"situational","prompt":"the labels on the bar chart I generated overlap each other and the legend text disappears when github shows it on a dark background"}

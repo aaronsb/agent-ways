@@ -47,3 +47,4 @@ When a subagent writes the record, the brief carries these three steps, names ea
 - adr/consider(documentation) — handing the record to the operator; the figure is shown before the probes
 - mermaid(documentation) — Mermaid for structure, flow and state, styled for both themes
 - visualization(softwaredev) — when a picture explains better than prose
+- code/testing/evaluation/visual/figures(softwaredev) — rendering in both themes, and what a broken figure looks like
