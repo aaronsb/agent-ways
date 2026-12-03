@@ -68,6 +68,12 @@ Records ship with the codebase and rarely with the software built from it. Where
 
 `adr cite` checks where each citation sits. `cite.placement` in `adr.yaml` sets the strength (`error`, `warn` or `off`; unset reads as `warn`), and `cite.shipped` lists paths whose text ships. `adr cite --check --since <ref>` holds only the lines changed since `<ref>` to the rule, so a project with old citations can enforce it on new text first.
 
+## Citing Outside Literature
+
+A record that rests on an outside concept, practice or paper cites it in its References section: the author, title, year and a link. The entry says whether the source was read in full or through a secondary account, and it states in the record's own words what the decision takes from the source. Before citing, run the checks in research/provenance.
+
+ADRs and research records carry the formal references. A way's `<way>.sources.yaml` links to those records, and the way's text carries none.
+
 ## Fixing ADR Issues
 
 **Run `adr lint` before editing ADR files.** The linter names what is wrong: missing or unclosed frontmatter, invalid fields, dangling or one-sided links, and under adr/v1 the contract's own rules. Fix what it reports rather than opening files and guessing.
