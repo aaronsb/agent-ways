@@ -5,10 +5,24 @@ A probe, run 2026-12-03, of one question. In one long-running project, the opera
 ## Answer
 
 - **Interview requests (theme a): matching mostly works.** The current matcher fires `meta/choices/interview` on 17 of 25 requests, and `interview` or `meta/choices` on 19 of 25. The misses are requests inside a long reply that answers several numbered items, and requests that name the format (for, against, lean, defense) or "the choices" without the word "interview". In the live sessions the way had already been shown earlier in the same session before 11 of the 18 requests made after it existed. The operator's request is itself the sign of the miss: the agent should have laid the decisions out that way before being asked. This theme points to delivery, not matching.
-- **Prose complaints (theme b): the prompt lane misses, but the way was delivered anyway.** `writing/plain` fires on 2 of 25 complaints and `meta/trust/prose` on 1; on 15 of 25 nothing fires at all. In the live sessions, `writing/plain` had been shown to the main agent earlier in the same session before 17 of the 19 complaints made after it existed, mostly when the agent edited a markdown file or ran a command. The way reached the agent and the agent still wrote the prose the operator corrected. The body also lacks rules for the specific faults the operator named (below). This theme points to content and delivery more than matching.
+- **Prose complaints (theme b): the prompt lane misses, but the way was delivered anyway.** `writing/plain` fires on 2 of 25 complaints and `meta/trust/prose` on 1; on 15 of 25 nothing fires at all. In the live sessions, `writing/plain` had been shown to the main agent earlier in the same session before 17 of the 19 complaints made after it existed, mostly when the agent edited a markdown file or ran a command. The way reached the agent and the agent still wrote the prose the operator corrected. The body, as the probe found it, lacked rules for the specific faults the operator named; this branch merges them. This theme points to content and delivery more than matching.
 - **"Run it yourself" (theme c): `meta/trust/autonomy` never fires, and its body does not cover the case.** It fires on 0 of 27 messages, ranked about 145th of the ways in the median; nothing at all fires on 23 of 27. Its body is about trust earned across sessions and says nothing about acting on a permission the operator has just granted. The way that does say "run it yourself first", `code/testing/evaluation/handoff`, had been shown earlier in the same session before 26 of the 27 messages.
 - **Too many test and review runs (theme d): the target ways barely fire.** `code/testing/gates/attention` fires on 0 of 14, `meta/subagents/lead` on 2 of 14. The operator's words (slow gates, be selective, a full review per worktree, churning on evaluation) pull the evaluative ways (`evaluative/agent-eval`, `evaluative/ablation/rounds`) and `delivery/merge` instead. All 14 messages predate both target ways, which were written on 2026-11-27, so they measure whether the new ways would catch this phrasing now. The parent ways `code/testing/gates` and `code/testing/evaluation`, whose bodies already say to size re-reviews to the fix and defer breadth to integration, had been shown in every one of these sessions before the complaint.
-- **Vocabulary alone moves ranks more than fires.** On the late-interaction path a way must also pass body confirmation, so a way whose body does not talk about the operator's complaint stays out even when its alias ranks first. Proposed vocabulary raises `interview` from 17 to 21 of 25. `autonomy` and `attention` need vocabulary plus one body passage (and, for `autonomy`, a strict keyword pattern) to reach 9 of 27 and 5 of 14. No change brought `writing/plain` above 4 of 25. None of the changes made a target way fire on the near-miss prompts or changed the shipped probe results, apart from one gain for `interview`.
+- **Vocabulary alone moves ranks more than fires.** On the late-interaction path a way must also pass body confirmation, so a way whose body does not talk about the operator's complaint stays out even when its alias ranks first. The changes this branch makes raise `interview` from 17 to 21 of 25, `autonomy` from 0 to 9 of 27, `attention` from 0 to 3 of 14 and `writing/plain` from 2 to 4 of 25. None of them makes a target way fire on the near-miss prompts. On the shipped probes the only change is one more `interview` row passing.
+
+## What changed and why
+
+The same branch merges new body rules for `code/testing/gates/attention` (late evals, timing precision, the operator's look as a check, the backlog cost of verifying each branch deeply) and a "plain without going flat" section for `writing/plain` (double negatives, an "it" with no clear referent, "no X and no Y"). Those bodies did not move the fire rate on their own. The baseline below is that merged tree with no matching changes; the final is the tree this branch commits.
+
+| Way | Change kept | Why | Theme fires, base → final | Golden prompts, base → final (calibrated score) |
+|---|---|---|---|---|
+| `meta/choices/interview` | Description adds laying out pending decisions with the case for and against, a lean and its defense. Vocabulary adds `interviewing defense pros cons recommendation arguments reasons pending decisions to decide go over the choices lay out` | The misses named the format or "the choices" without the word "interview" | 17/25 → 21/25 (with `meta/choices`: 19 → 22) | direct 0.970 → 0.984; situational 0.373 → 0.530, now fires |
+| `meta/trust/autonomy` | Body section: run a granted step and show its result instead of handing the command back. Strict pattern on `you have my permission`, `no need to ask`, `run it yourself`, `without asking me`, `sudo is cached` or `passwordless`. Description clause naming a grant for one piece of work, and the matching vocabulary | The way never fired and its body did not cover a grant. The pattern alone gives 8/27; the description and vocabulary add one more and make the situational golden fire | 0/27 → 9/27 | direct 0.877 → 0.751, still fires; situational 0.177 → 0.541, now fires |
+| `code/testing/gates/attention` | Vocabulary adds `slow gates take too long selective picky when to run verification sweep each worktree per branch full review per worktree evaluation churn endless review cycles too many test runs` | The operator's words pulled evaluative ways instead. Adding the description clause too reached 4/14 but lowered the direct golden to 0.991, so only the vocabulary is kept | 0/14 → 3/14 (with `lead`: 2 → 3) | direct 0.997 → 0.996; situational 0.585 → 0.720 |
+| `writing/plain` | Pattern adds `\bobtuse(ly)?\b\|\bdouble negatives?\b\|\bhard to (parse\|unpack)\b` | A keyword hit is the only change that moved complaints; a description clause raised the golden scores but no complaint | 2/25 → 4/25 | unchanged: direct 0.985, situational 0.810 |
+| `meta/subagents/lead` | None | The theme belongs to `attention` | 2/14 → 2/14 | not measured |
+
+`meta/trust/prose` is unchanged at 1/25: its vocabulary change measured no gain. The final tree passes 150 of 199 rows of `tests/probes/tree-sample.tsv` (149 at base; the extra row is an `interview` situational prompt) and fires nothing on `tests/probes/unrelated-golden-none.tsv`. On the 20 near-miss prompts the target ways fire exactly where they fired at base: `interview` on the job-interview prompt and `attention` on the changelog prompt, both before any change.
 
 ## Data
 
@@ -34,7 +48,7 @@ Theme d has only 14 messages because the operator raised it less often. Theme b 
 
 ## Results
 
-**Fire rate, current corpus** (probe: fresh session, judge off)
+**Fire rate before any change** (main at commit 9f09a1ac; probe: fresh session, judge off)
 
 | Theme | Target way | Fires | Median rank | What fired on the misses |
 |---|---|---|---|---|
@@ -66,9 +80,9 @@ On the late-interaction path, most misses in themes b and d were "not admitted":
 
 In the live sessions `writing/plain` was shown 1,787 times: 196 times to the main agent across 27 sessions, and 1,591 times to subagents, mostly through the `.md` file trigger and through commands. The relevance judge ran in enforce mode throughout.
 
-## Proposed changes
+## Rounds measured before the merge
 
-These go to the owner of each way. `writing/plain`, `code/testing/gates/attention` and `meta/subagents/lead` belong to another worker; no real way was edited. Rates are fires on the labelled messages.
+These rounds ran on scratch copies of the tree before the new `attention` and `plain` bodies were merged, and chose what the section above applies. Rates are fires on the labelled messages.
 
 | Way | Change | Before | After |
 |---|---|---|---|
@@ -92,8 +106,8 @@ Round 1 for `writing/plain` lowered its rate: appending 20 terms spread the alia
 ## Where matching is not the problem
 
 - **Theme a.** The way fires on most requests and was already in context before most of them, sometimes still inside its refire window. The request comes after the agent presented decisions some other way, so a prompt-lane fire on the request is too late. The fix lies in when the way reaches the agent (when it is about to present decisions), or in what the body asks of the agent by default.
-- **Theme b.** `writing/plain` reached the main agent before nearly every complaint, and most of its showings (1,591 of 1,787) went to subagents. Its body lacks rules for the faults the operator named most: double negatives, an "it" whose referent is elsewhere, cadences such as "no x and no y", and the opposite failure, plain writing pushed so far it reads flat and unnatural. Several complaints were about strings in source code, where the `\.md$` file trigger does not fire.
-- **Theme c.** The instruction the operator kept giving lives in `code/testing/evaluation/handoff`, which was shown before 26 of 27 messages. Many of the messages also carry little for a matcher: "sudo is cached" or "you can restart the test laptop" restate a standing grant rather than describe a task. A standing grant written into the project's instruction file may serve better than a way.
+- **Theme b.** `writing/plain` reached the main agent before nearly every complaint, and most of its showings (1,591 of 1,787) went to subagents. Its body lacked rules for the faults the operator named most: double negatives, an "it" whose referent is elsewhere, cadences such as "no x and no y", and the opposite failure, plain writing pushed so far it reads flat and unnatural. The "plain without going flat" section merged on this branch adds them. Several complaints were about strings in source code, where the `\.md$` file trigger does not fire.
+- **Theme c.** The instruction the operator kept giving lives in `code/testing/evaluation/handoff`, which was shown before 26 of 27 messages. Many of the messages also carry little for a matcher: "sudo is cached" or "you can restart the test laptop" restate a standing grant rather than describe a task. A standing grant written into the project's instruction file may serve better than a way. This branch also gives `autonomy` a body section and a strict pattern for the grant phrases.
 - **Theme d.** `code/testing/gates` and `code/testing/evaluation` were shown before every complaint; their bodies already defer breadth to integration. `attention` and `lead` came after these messages and now carry that rule, but they would fire on only some of this phrasing even with the proposed changes.
 
 ## What this probe did not measure
