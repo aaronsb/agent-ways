@@ -499,6 +499,11 @@ export type Keepalive = {
    *    turn ends, and an operator prompt that comes first cancels it.
    *  - ADR-417 item 4: the mod compacts and resumes only between turns. */
   boundary: BoundaryCompaction | undefined
+  /** The compaction after the policy's wrap (`after: compact` with no
+   *  keepalives) is scheduled for the wrap turn's end. A boundary
+   *  compaction stands down while it is, and while a boundary compaction
+   *  waits none is scheduled, so one turn's end compacts once. */
+  isAfterWrapDue: boolean
 }
 
 /** A boundary compaction ([`Keepalive.boundary`]): attend's compaction

@@ -45,7 +45,7 @@ import {
 import type { Facts, InFlight, Recorded } from '../hooks/boundary.ts'
 
 const NONE: InFlight = { agents: [], shells: [], watchers: [] }
-const QUIET: Facts = { inFlight: NONE, draining: false, operatorTurn: false }
+const QUIET: Facts = { inFlight: NONE, draining: false, operatorTurn: false, isModWrap: false }
 const BUSY: Facts = { ...QUIET, inFlight: { agents: ['general-purpose: review (running)'], shells: [], watchers: [] } }
 const DRAINING: Facts = { ...QUIET, draining: true }
 const OPERATOR: Facts = { ...QUIET, operatorTurn: true }
@@ -67,6 +67,18 @@ describe('the refusals', () => {
     expect(['stop', 'compact', 'doubt'].map(c => refusalOf(c as never, DRAINING))).toEqual([undefined, undefined, undefined])
     expect(['stop', 'compact', 'continue', 'doubt'].map(c => refusalOf(c as never, OPERATOR))).toEqual([undefined, undefined, undefined, undefined])
     expect(refusalOf('compact', { ...OPERATOR, draining: true })).toBeUndefined()
+  })
+
+  test('the mod\'s own wrap turn refuses a compact, whose follow-up is the wrap\'s route, and nothing else', () => {
+    const wrapTurn = { ...QUIET, isModWrap: true }
+    expect(refusalOf('compact', wrapTurn)).toEqual({
+      call: 'compact',
+      why: 'this turn is the wrap the attend mod asked for, and the mod carries out what follows that wrap',
+      todo: 'End the wrap as its prompt says; the mod carries out what follows it.',
+    })
+    expect(['stop', 'continue', 'doubt'].map(c => refusalOf(c as never, wrapTurn))).toEqual([undefined, undefined, undefined])
+    // A compaction the drain makes of the judge's continue is refused there too.
+    expect(settle('stop', 'continue', { ...wrapTurn, draining: true }, true).refused?.call).toBe('compact')
   })
 })
 
@@ -270,6 +282,9 @@ describe('the inputs', () => {
       expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus })).toEqual({ error: `Did you wrap the session first? A compact call carries focus, and this one has none. ${steps}` })
     }
     expect(boundaryInput({ wrap_id: 'short', own_call: 'stop' })).toEqual({ error: `Did you wrap the session first? wrap_id "short" is no wrap id. ${steps}` })
+    // A focus is one line, held to the 2,000 characters a compaction keeps.
+    expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus: 'f'.repeat(2_000) })).toMatchObject({ own: 'compact' })
+    expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus: 'f'.repeat(2_001) })).toEqual({ error: "focus is 2001 characters, past the 2,000 a compaction keeps: pass the one line of the wrap's closing /compact" })
     expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'doubt' })).toEqual({ error: 'own_call "doubt" is not stop, compact or continue' })
     expect(handoffCarries('2026-11-27 e6bbfbdd wrap=20261127T0900Z-3f9a1c2e\nbody', '20261127T0900Z-3f9a1c2e')).toBe(true)
     expect(handoffCarries('2026-11-27 e6bbfbdd wrap=20261127T0900Z-3f9a1c2e-x\nbody', '20261127T0900Z-3f9a1c2e')).toBe(false)

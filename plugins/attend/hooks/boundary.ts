@@ -84,8 +84,14 @@ export function wrapFirst(why: string): string {
   return `${WRAP_FIRST} ${why}. ${WRAP_STEPS}`
 }
 
+/** The most a focus may hold, in characters: the one line of a wrap's
+ *  closing `/compact`. attend keeps as much of it ahead of the handoff
+ *  (`ways_core::handoff::FOCUS_CAP`), and the focus goes to attend as one
+ *  argument. */
+export const FOCUS_CAP = 2_000
+
 /** The tool's input, or why it cannot be used. A compact carries a focus
- *  that holds more than whitespace. */
+ *  that holds more than whitespace, and no focus passes [`FOCUS_CAP`]. */
 export function boundaryInput(e: unknown): { wrapId: string; own: Call; focus?: string } | { error: string } {
   const a = (e ?? {}) as { wrap_id?: unknown; own_call?: unknown; focus?: unknown }
   const wrapId = typeof a.wrap_id === 'string' ? a.wrap_id.trim() : ''
@@ -94,6 +100,7 @@ export function boundaryInput(e: unknown): { wrapId: string; own: Call; focus?: 
   if (own !== 'stop' && own !== 'compact' && own !== 'continue') return { error: `own_call ${JSON.stringify(own)} is not stop, compact or continue` }
   const focus = typeof a.focus === 'string' ? a.focus.trim() : ''
   if (own === 'compact' && focus === '') return { error: wrapFirst('A compact call carries focus, and this one has none') }
+  if (focus.length > FOCUS_CAP) return { error: `focus is ${focus.length} characters, past the ${FOCUS_CAP.toLocaleString('en-US')} a compaction keeps: pass the one line of the wrap's closing /compact` }
   return focus === '' ? { wrapId, own } : { wrapId, own, focus }
 }
 
@@ -111,8 +118,9 @@ export function handoffCarries(text: string, wrapId: string): boolean {
 export type InFlight = { agents: string[]; shells: string[]; watchers: string[] }
 
 /** What the refusals and the move read. `operatorTurn`: an operator's
- *  prompt started the turn the call runs in, or waits to start the next. */
-export type Facts = { inFlight: InFlight; draining: boolean; operatorTurn: boolean }
+ *  prompt started the turn the call runs in, or waits to start the next.
+ *  `isModWrap`: the turn is the wrap the mod itself asked for. */
+export type Facts = { inFlight: InFlight; draining: boolean; operatorTurn: boolean; isModWrap: boolean }
 
 export type Refusal = { call: Verdict; why: string; todo: string }
 
@@ -195,8 +203,9 @@ export function withEnded(seen: readonly Ended[], ids: readonly string[], atMs: 
  *  before the turn's own Stop. `operatorInTurn`: an operator's prompt
  *  started the turn or waits to start the next. `turnsSinceCompaction`
  *  and `compactedAtMs`: the main-loop turns since the last compaction the
- *  mod saw, and when it saw it, or the session's start where it saw none.
- *  `focus`: the compact message the agent gave. The working agent's own
+ *  mod saw, and when it saw it, or the session's start; both left out
+ *  while the mod has seen neither, as after a resume, so the brief reports
+ *  them unknown. `focus`: the compact message the agent gave. The working agent's own
  *  call is never in it.
  *
  *  References:
@@ -276,14 +285,18 @@ const COLLECT = 'Finish the work in flight and collect its reports, then run /wr
 /** The mod's refusal of `call`, or undefined. Things in flight refuse a
  *  stop (and a doubt, which stops), since exiting would end them; they do
  *  not refuse a compaction, which leaves them running. During the drain
- *  continue is refused. Nothing refuses a compaction: the judge decides it,
+ *  continue is refused. In the turn of a wrap the mod asked for, a
+ *  compaction is refused: what follows that wrap is the mod's, by the route
+ *  the policy gave it (a compaction after it, keepalives, or a lapse), and
+ *  one turn's end compacts once. Otherwise the judge decides a compaction,
  *  in any turn. The same rules hold for the agent's call, before the
  *  judge, and for the move the mod would carry out after it.
  *
  *  References:
  *  - ADR-418 §10: the mod's refusals come first.
  *  - ADR-418 §13 (amended 2026-12-03): self-compaction is judged in any
- *    turn, one the operator started included. */
+ *    turn, one the operator started included.
+ *  - ADR-414 item 6: what follows the policy's wrap is its route. */
 export function refusalOf(call: Verdict, f: Facts): Refusal | undefined {
   const busy = inFlightText(f.inFlight)
   if ((call === 'stop' || call === 'doubt') && busy !== undefined) {
@@ -291,6 +304,9 @@ export function refusalOf(call: Verdict, f: Facts): Refusal | undefined {
   }
   if (call === 'continue' && f.draining) {
     return { call, why: 'the session drains, and from the drain point continue is off the table', todo: 'Finish the work in flight, then call attend_boundary again with own_call compact or stop.' }
+  }
+  if (call === 'compact' && f.isModWrap) {
+    return { call, why: 'this turn is the wrap the attend mod asked for, and the mod carries out what follows that wrap', todo: 'End the wrap as its prompt says; the mod carries out what follows it.' }
   }
   return undefined
 }

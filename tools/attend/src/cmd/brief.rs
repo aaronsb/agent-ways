@@ -113,10 +113,12 @@ struct Conditions {
 /// operator's prompt started the turn or waits to start the next, whose
 /// `turns_since_compaction` counts the main-loop turns since the last
 /// compaction the mod saw, whose `compacted_at` is that compaction in epoch
-/// seconds, or the session's start where it saw none, and whose `focus` is
-/// the compact message the agent gave the boundary tool. The mod alone sees
-/// the turns and every compaction, a `/compact` typed and an automatic one
-/// included. A key attend measures itself is not read from it, and a key
+/// seconds, or the session's start, and whose `focus` is the compact
+/// message the agent gave the boundary tool. The mod alone sees the turns
+/// and every compaction, a `/compact` typed and an automatic one included.
+/// Over a transcript it did not see start, as after a resume, it gives
+/// neither count, and both are unknown until it sees a compaction or a
+/// session's start. A key attend measures itself is not read from it, and a key
 /// missing or of another shape is not given.
 #[derive(Default)]
 struct FromMod {

@@ -249,15 +249,17 @@ const attendResume = (n: number, max: number) => `relay: attend's boundary resum
  *  compact while a relay wrap is pending is recorded as stop, which arms,
  *  or in the operator's turn as continue, with the reason; any other
  *  compact is recorded as asked, and says why no resume follows it (the
- *  operator's turn, relay off, or max_relays reached); stop and doubt arm;
- *  the exit is acted on while keepwarm is on; the instructions, the focus
- *  first, come with a compact, and with a doubt under relay outside the
- *  operator's turn; the resume with a compact a resume may follow. */
+ *  operator's turn, relay off, keepwarm off, or max_relays reached), in
+ *  attend's order and words; stop and doubt arm; the exit is acted on
+ *  while keepwarm is on; the instructions, the focus first, come with a
+ *  compact, and with a doubt under relay outside the operator's turn; the
+ *  resume with a compact a resume may follow. */
 function judgedOf(argv: string[], world: World, briefText: string): Record<string, unknown> {
   const flag = (f: string) => argv[argv.indexOf(f) + 1] ?? ''
   const focus = argv.find(a => a.startsWith('--focus='))?.slice('--focus='.length)
   const config: Record<string, unknown> = { 'continuity.keepalive': true, ...world.config }
-  const isRelay = config['continuity.relay'] === 'on' && config.keepwarm !== 'off'
+  const isRelay = config['continuity.relay'] === 'on'
+  const isKeepwarmOff = config.keepwarm === 'off'
   const isOperatorTurn = argv.includes('--operator-turn')
   const relays = (JSON.parse(briefText) as { relays?: { n: number; max: number } }).relays ?? { n: 0, max: 5 }
   const asked = flag('--move')
@@ -267,8 +269,9 @@ function judgedOf(argv: string[], world: World, briefText: string): Record<strin
     move !== 'compact' ? null
       : isOperatorTurn ? 'the operator is in this turn'
         : !isRelay ? 'relay is off'
-          : relays.n >= relays.max ? 'max_relays reached'
-            : null
+          : isKeepwarmOff ? 'keepwarm is off, so no tick carries a relay out'
+            : relays.n >= relays.max ? 'max_relays reached'
+              : null
   const hasInstructions = move === 'compact' || (move === 'doubt' && isRelay && !isOperatorTurn)
   const instructions = attendInstructions(flag('--wrap'))
   const out = {
@@ -2805,6 +2808,47 @@ describe('keepalive policy', () => {
     expect(h.status()?.afterCompaction).toBe(true)
   })
 
+  // #1433 review: the wrap the policy asked for owns what follows it. A
+  // compact the agent asks the boundary tool for in that wrap's turn is
+  // refused before the judge, so the turn's end compacts once, by the
+  // wrap's route.
+  for (const keepalives of [0, 2]) {
+    test(`a boundary compact in the policy's wrap turn is refused, and the wrap's route decides what follows (${keepalives} keepalives after it)`, async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const wrapId = '20261127T0900Z-3f9a1c2e'
+      const handoff = `2026-11-27 e6bbfbdd wrap=${wrapId}\nContinue work.\nDO NEXT: pick the next card.\n`
+      const h = host(on, { autocompact: false, handoff, model: { isAnswered: true, text: verdictJson('compact') }, policy: [wrap(route('transcript', { after: 'compact', after_keepalives: keepalives }))] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await $.turn.start({ text: framedPluginPrompt('attend', WRAP), turnId: 'tw' } as never)
+      const r = (await $.tool.call({ tool: 'mcp__attend__attend_boundary', wrap_id: wrapId, own_call: 'compact', focus: 'keep the ADR-414 plan' } as never)) as unknown as { result: string; isError?: boolean }
+      expect(r.isError).toBe(true)
+      expect(r.result.split('\n')[0]).toBe('Refused: your call compact, because this turn is the wrap the attend mod asked for, and the mod carries out what follows that wrap. Nothing was judged and nothing is armed.')
+      expect(r.result.split('\n')[2]).toBe('End the wrap as its prompt says; the mod carries out what follows it.')
+      expect(h.models).toEqual([])
+      expect(h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm judged')).toEqual([])
+      await $.turn.complete({ turnId: 'tw', reason: 'answer', answer: 'Continuation prompt.\n\n`/compact keep the ADR-414 plan`', durationMs: 1, isAborted: false } as never)
+      await clock.advance(5_000)
+      expect(h.compacts).toEqual(keepalives === 0 ? ['keep the ADR-414 plan'] : [])
+      if (keepalives > 0) expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--focus', 'keep the ADR-414 plan'])
+    })
+  }
+
+  test('a doubt in the policy\'s wrap turn compacts with its handoff, and the compaction after the wrap does not run beside it', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const wrapId = '20261127T0900Z-3f9a1c2e'
+    const handoff = `2026-11-27 e6bbfbdd wrap=${wrapId}\nContinue work.\nDO NEXT: pick the next card.\n`
+    const h = host(on, { config: { 'continuity.relay': 'on' }, autocompact: false, handoff, model: { isAnswered: true, text: verdictJson('doubt') }, policy: [wrap(route('transcript', { after: 'compact' }))] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await $.turn.start({ text: framedPluginPrompt('attend', WRAP), turnId: 'tw' } as never)
+    await $.tool.call({ tool: 'mcp__attend__attend_boundary', wrap_id: wrapId, own_call: 'stop' } as never)
+    await $.turn.complete({ turnId: 'tw', reason: 'answer', answer: 'Continuation prompt.\n\n`/compact keep the ADR-414 plan`', durationMs: 1, isAborted: false } as never)
+    await clock.advance(5_000)
+    expect(h.compacts).toEqual([attendInstructions(wrapId)])
+    expect(h.logs).toContain("attend: the boundary's compaction waits, so the compaction after the wrap does not run")
+  })
+
   test('the check passes the skills the session lists, a plugin\'s by both its names', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
     const h = host(on, { autocompact: false, skills: [{ name: 'wrap' }, { name: 'plugin-authoring', pluginName: 'mods' }], policy: [due(S + 50 * MIN)] })
@@ -4249,7 +4293,7 @@ describe('the boundary tool', () => {
     expect(r.result.split('\n').slice(3, 6)).toEqual([
       'Mode: relay off (a compaction waits for the operator, and a doubt does not compact).',
       'Relay is on, but keepwarm is off, so no tick carries a relay out: this boundary runs as relay off.',
-      'Outcome: compact. Nothing is armed. Once this turn ends, the mod compacts with your focus and the handoff, and no resume follows, since relay is off: the mod then arms the exit, and the session waits for the operator. A turn that starts first defers the compaction, and an operator prompt cancels it.',
+      'Outcome: compact. Nothing is armed. Once this turn ends, the mod compacts with your focus and the handoff, and no resume follows, since keepwarm is off, so no tick carries a relay out: the mod then arms the exit, and the session waits for the operator. A turn that starts first defers the compaction, and an operator prompt cancels it.',
     ])
     // The operator types before the tool's turn ends: the prompt came first.
     await typed($, 'back now')
@@ -4259,6 +4303,22 @@ describe('the boundary tool', () => {
     expect(h.submitted).toEqual([])
     expect(moves(h)).toEqual(['compact', 'continue'])
     expect(policyChecks(h)).toEqual([])
+  })
+
+  // #1433 review: with keepwarm off no tick carries a relay out, so the
+  // result promises no resume even where attend's record offers one.
+  test('relay on with keepwarm off: a resume attend offers is not promised and not submitted', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { ...RELAY, keepwarm: 'off' }, autocompact: true, handoff: HANDOFF, tasks: TWO_TASKS, model: COMPACT, judgedEdit: o => (o.move === 'compact' ? { ...o, no_resume: null, resume: RESUME(1) } : o) })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    const r = await boundary($, 'compact', { end: false })
+    expect(r.result).toContain('and no resume follows, since relay does not run in this session: the mod then arms the exit')
+    expect(r.result).not.toContain('submits the resume')
+    await endTurn($, 'tb')
+    await clock.advance(2_000)
+    expect(h.compacts).toEqual([INSTRUCTIONS])
+    expect(h.submitted).toEqual([])
   })
 
   test('relay turned off before a deferred boundary compaction runs: it compacts, submits no resume, and records the same wrap as a stop', async ($, on) => {
@@ -4404,6 +4464,119 @@ describe('the boundary tool', () => {
   })
 })
 
+// The count of turns and minutes since the last compaction, which the
+// boundary tool's brief gives the judge (#1433). It runs from the session's
+// start where the mod sees it, and from each compaction the mod sees; it is
+// unknown over a transcript the mod did not see start.
+//
+// References:
+// - ADR-418 §13 (amended 2026-12-03): the judge reads the turns and minutes
+//   since the last compaction.
+describe('the compaction count', () => {
+  const MIN = 60_000
+  const since = (h: ReturnType<typeof host>) => h.status()?.sinceCompaction
+  async function turn($: Engine, turnId: string) {
+    await $.turn.start({ text: 'go on', turnId } as never)
+    await $.turn.complete({ turnId, reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false } as never)
+  }
+
+  test('a new conversation counts from its start, and each main-loop turn adds one', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { keepwarm: 'off' } })
+    await $.session.start(INTERACTIVE)
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 })
+    await clock.advance(MIN)
+    await turn($, 't1')
+    await turn($, 't2')
+    expect(since(h)).toEqual({ turns: 2, atMs: T0 })
+  })
+
+  test('an operator /compact, a fill that drops by half, and the compaction after a wrap each start it again', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { keepwarm: 'off' }, contextTokens: 90_000 })
+    await $.session.start(INTERACTIVE)
+    await turn($, 't1')
+    await clock.advance(MIN)
+    h.world.contextTokens = undefined
+    await $.command.run({ command: 'compact', args: '' } as never)
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + MIN })
+    await turn($, 't2')
+    await measured($, 150_000)
+    await clock.advance(MIN)
+    await measured($, 40_000)
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + 2 * MIN })
+  })
+
+  test('the compaction after the policy\'s wrap starts it again', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const text = "wrap: 7h30m since the operator's last prompt and 8 keepalives, the most this session allows.\nThe operator is away."
+    const r = { dest: 'transcript', file: '/state/wrap/s1.md', to: 'aaron', after: 'compact', after_keepalives: 0, handoff: '' }
+    const h = host(on, { autocompact: false, policy: [decision({ action: 'wrap', text, count: 8, state: 'wrapped', wrapped_at_hm: '07:30', wrap: r })] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await $.turn.start({ text: framedPluginPrompt('attend', text), turnId: 'tw' } as never)
+    await $.turn.complete({ turnId: 'tw', reason: 'answer', answer: 'Continuation prompt.\n\n`/compact keep the plan`', durationMs: 1, isAborted: false } as never)
+    expect(since(h)?.turns).toBe(1)
+    await clock.advance(2_000)
+    expect(h.compacts).toEqual(['keep the plan'])
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + 6_000 })
+  })
+
+  test('a boundary compaction starts it again', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const wrapId = '20261127T0900Z-3f9a1c2e'
+    const handoff = `2026-11-27 e6bbfbdd wrap=${wrapId}\nContinue work.\nDO NEXT: pick the next card.\n`
+    const h = host(on, { config: { 'continuity.relay': 'on' }, autocompact: true, handoff, model: { isAnswered: true, text: verdictJson('compact') } })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await turn($, 't1')
+    await $.turn.start({ text: 'the card landed; run /wrap boundary', turnId: 'tb' } as never)
+    await $.tool.call({ tool: 'mcp__attend__attend_boundary', wrap_id: wrapId, own_call: 'compact', focus: 'keep the plan' } as never)
+    expect(JSON.parse(h.stdins.find(x => x.argv.slice(1).join(' ') === 'keepwarm brief')!.stdin!)).toMatchObject({ turns_since_compaction: 2, compacted_at: T0 / 1000 })
+    await $.turn.complete({ turnId: 'tb', reason: 'answer', answer: 'wrapped', durationMs: 1, isAborted: false } as never)
+    await clock.advance(2_000)
+    expect(h.compacts.length).toBe(1)
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + 6_000 })
+  })
+
+  test('a /clear starts it again; an in-session /resume leaves it unknown, and the brief says so', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { keepwarm: 'off' }, sessionId: 's1' })
+    await $.session.start(INTERACTIVE)
+    await turn($, 't1')
+    await clock.advance(MIN)
+    await clear($, h, 's2', 'clear')
+    await clock.advance(5_000)
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + MIN })
+    await turn($, 't2')
+    expect(since(h)?.turns).toBe(1)
+    await clear($, h, 's3', 'resume')
+    await clock.advance(5_000)
+    expect(since(h)).toBeNull()
+    await turn($, 't3')
+    expect(since(h)).toBeNull()
+  })
+
+  test('a process that resumes a transcript leaves it unknown until the mod sees a compaction', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { keepwarm: 'off' }, transcript: 4 })
+    await $.session.start(INTERACTIVE)
+    // Nothing is written: $.state holds the default, unknown.
+    expect(since(h) ?? null).toBeNull()
+    await clock.advance(MIN)
+    h.world.contextTokens = undefined
+    await $.command.run({ command: 'compact', args: '' } as never)
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + MIN })
+  })
+
+  test('a reload keeps the count in $.state, over a transcript', async ($, on) => {
+    mock.clock(on, { now: T0 })
+    const h = host(on, { config: { keepwarm: 'off' }, transcript: 6, status: { sinceCompaction: { turns: 5, atMs: T0 - 30 * MIN } } })
+    await $.session.start(INTERACTIVE)
+    expect(since(h)).toEqual({ turns: 5, atMs: T0 - 30 * MIN })
+  })
+})
+
 // The policy's pure pieces in lib.ts, apart from the mod's hooks.
 describe('keepalive policy: the pure pieces', () => {
   const route = { dest: 'file', file: '/s/wrap/s1.md', to: 'aaron', after: 'lapse', afterKeepalives: 0, handoff: 'handoff: from A (p), wrapped at 07:30 while its operator was away.' } as const
@@ -4493,7 +4666,7 @@ describe('keepalive policy: the pure pieces', () => {
 
   test('the row: the segment alone while dormant and shown, beside the peers while active', () => {
     const k: KeepaliveRow = { state: 'running', count: 2, max: 8, afterCount: 0, afterMax: 0, compactsAt: null, compactedAt: null, nextAt: 41 * 60, wrapsAt: '21:40', wrappedAt: null, idle: null, isRefused: false, isShown: true, relayCount: 0, maxRelays: 0, relayStop: null }
-    const base: AttendStatus = { mode: 'dormant', listening: null, peers: 3, unread: 1, channels: ['#room'], deliveries: 0, afterCompaction: false, turnsSinceFull: 0, turnsSinceCompaction: 0, compactedAtMs: null, heldNote: null, cacheLapsed: false, keepalive: null, move: null, hostStopped: false, hostFor: null }
+    const base: AttendStatus = { mode: 'dormant', listening: null, peers: 3, unread: 1, channels: ['#room'], deliveries: 0, afterCompaction: false, turnsSinceFull: 0, sinceCompaction: null, heldNote: null, cacheLapsed: false, keepalive: null, move: null, hostStopped: false, hostFor: null }
     expect(rowText({ ...base, keepalive: k }, 0)).toBe('⟳ 2/8 · next 41m · wrap ~21:40')
     expect(rowText({ ...base, keepalive: rowAfterPrompt(k) }, 0)).toBeUndefined()
     expect(rowText({ ...base, keepalive: null }, 0)).toBeUndefined()
@@ -4556,7 +4729,7 @@ describe('keepalive policy: the pure pieces', () => {
   })
 
   test('the row says why the policy is idle: under the 50k floor, the 5m tier, no request yet', () => {
-    const base: AttendStatus = { mode: 'dormant', listening: null, peers: 0, unread: 0, channels: [], deliveries: 0, afterCompaction: false, turnsSinceFull: 0, turnsSinceCompaction: 0, compactedAtMs: null, heldNote: null, cacheLapsed: false, keepalive: null, move: null, hostStopped: false, hostFor: null }
+    const base: AttendStatus = { mode: 'dormant', listening: null, peers: 0, unread: 0, channels: [], deliveries: 0, afterCompaction: false, turnsSinceFull: 0, sinceCompaction: null, heldNote: null, cacheLapsed: false, keepalive: null, move: null, hostStopped: false, hostFor: null }
     const idle = (o: Record<string, unknown>) => keepaliveRowOf(parseKeepaliveDecision(decision({ count: 0, max: 1, ...o }))!, { state: 'running', count: 0, max: 1, afterCount: 0, afterMax: 0, compactsAt: null, compactedAt: null, nextAt: null, wrapsAt: null, wrappedAt: null, idle: null, isRefused: false, isShown: true, relayCount: 0, maxRelays: 0, relayStop: null })
     expect(rowText({ ...base, keepalive: idle({ idle: 'under 50k' }) }, 0)).toBe('⟳ 0/1 · idle: under 50k')
     expect(rowText({ ...base, keepalive: idle({ idle: '5m tier' }) }, 0)).toBe('⟳ 0/1 · idle: 5m tier')
