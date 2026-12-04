@@ -215,6 +215,23 @@ pub(crate) enum ChannelCmd {
     /// Any invitation it had there is spent.
     Add(AddArgs),
 
+    /// Remove a member from a channel; a live one is told
+    ///
+    /// The member is named by its name, its session id, or a prefix of
+    /// the id of four characters or more, so a session that ended and is
+    /// still listed (`session 6607d598`) is removed by its id. Asks
+    /// nothing. An agent may not remove a human member, and a session
+    /// leaves with `attend channel leave` instead of removing itself.
+    Remove(RemoveArgs),
+
+    /// Remove every ended session from a channel, or from every channel
+    ///
+    /// An ended session is one attend's tombstone would accept: its
+    /// process exited, or no session record here names it and no recent
+    /// heartbeat speaks for it. A quiet session that still runs stays, and
+    /// so does every human. An unpinned channel left empty goes.
+    Prune(PruneArgs),
+
     #[command(about = describe::LEAVE)]
     Leave(LeaveArgs),
 
@@ -481,6 +498,31 @@ pub(crate) struct AddArgs {
     /// Channel name (with or without the # prefix); with none, the one
     /// channel this session is in
     pub(crate) channel: Option<String>,
+    /// Print the result as one JSON document
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct RemoveArgs {
+    /// The member to remove: its name, its session id, or an id prefix
+    pub(crate) member: String,
+    /// Channel name (with or without the # prefix); with none, the one
+    /// channel this session is in
+    pub(crate) channel: Option<String>,
+    /// Print the result as one JSON document
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct PruneArgs {
+    /// Channel name (with or without the # prefix); with none, every
+    /// channel
+    pub(crate) channel: Option<String>,
+    /// Say what would be removed, and remove nothing
+    #[arg(long)]
+    pub(crate) dry_run: bool,
     /// Print the result as one JSON document
     #[arg(long)]
     pub(crate) json: bool,

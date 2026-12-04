@@ -96,10 +96,14 @@ attend channel                               # list all channels and their membe
 attend channel join deploy                   # join the "deploy" channel
 attend channel join infra --pin              # join + pin (persists when empty)
 attend channel add Chaucer-beta deploy       # add a session to a channel; it is told and handed the recent history
+attend channel remove Chaucer-beta deploy    # remove a member by name, session id or id prefix; a live one is told
+attend channel prune                         # remove every ended session from every channel (name one, or --dry-run)
 attend channel leave deploy                  # leave a channel
 attend channel dissolve deploy               # remove a channel for every member
 attend channel scene private                 # leave all channels (project only)
 ```
+
+None of these asks for confirmation. A session that sets up a channel for a piece of work cleans it up when the work ends: it removes members that are done, prunes ended sessions, and dissolves the channel. An agent cannot remove a human member.
 
 The chat idiom carries its usual meanings — and stops where attend stops: there are no read receipts, typing indicators, or message edits, and message lifetime is bound to project liveness (ADR-136), not a retention policy.
 

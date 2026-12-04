@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! `attend channel join` / `add` / `leave` / `list` / `dissolve` — channel
+//! `attend channel join` / `add` / `remove` / `prune` / `leave` / `list` /
+//! `dissolve` — channel
 //! membership, the chat-idiom verbs (ADR-173).
 //!
 //! Storage is untouched by the vocabulary: channels are still `@name/`
@@ -70,6 +71,73 @@ fn added_line(a: &crate::verbs::channels::Added) -> String {
         n => line += &format!("; {n} older ones are held back"),
     }
     line
+}
+
+pub(crate) fn cmd_remove(member: &str, channel: Option<&str>, json: bool) {
+    match crate::verbs::channels::remove(member, channel) {
+        Ok(r) => {
+            if json {
+                crate::cmd::print_json(&r);
+            } else {
+                println!("[attend] {}", removed_line(&r));
+            }
+            if let Some(e) = &r.not_told {
+                eprintln!("[attend] remove: {} is out of #{}, but telling them failed: {e}", r.member, r.name);
+            }
+        }
+        Err(e) => {
+            if json {
+                crate::cmd::print_json_error(&e, &e.to_string());
+            }
+            eprintln!("[attend] remove: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// What a remove did, as the actor reads it.
+fn removed_line(r: &crate::verbs::channels::Removed) -> String {
+    let mut line = format!("removed {} from #{}", r.member, r.name);
+    if !r.settled {
+        line += "; it may hear the channel until the channels lock frees";
+    }
+    line
+}
+
+pub(crate) fn cmd_prune(channel: Option<&str>, dry_run: bool, json: bool) {
+    let pruned = match crate::verbs::channels::prune(channel, dry_run) {
+        Ok(p) => p,
+        Err(e) => {
+            if json {
+                crate::cmd::print_json_error(&e, &e.to_string());
+            }
+            eprintln!("[attend] prune: {e}");
+            std::process::exit(1);
+        }
+    };
+    if json {
+        return crate::cmd::print_json(&pruned);
+    }
+    for line in pruned_lines(&pruned, channel) {
+        println!("[attend] {line}");
+    }
+}
+
+/// What a prune did, or would do, a line per channel.
+fn pruned_lines(p: &crate::verbs::channels::Pruned, channel: Option<&str>) -> Vec<String> {
+    if p.channels.is_empty() {
+        let scope = channel.map_or_else(|| "any channel".to_string(), |c| format!("#{}", c.trim_start_matches('#')));
+        return vec![format!("no ended sessions in {scope}")];
+    }
+    let verb = if p.dry_run { "would remove" } else { "removed" };
+    p.channels
+        .iter()
+        .map(|c| {
+            let names: Vec<&str> = c.members.iter().map(|m| m.member.as_str()).collect();
+            let n = names.len();
+            format!("{verb} {n} ended session{} from #{}: {}", if n == 1 { "" } else { "s" }, c.name, names.join(", "))
+        })
+        .collect()
 }
 
 pub(crate) fn cmd_leave(name: &str, json: bool) {

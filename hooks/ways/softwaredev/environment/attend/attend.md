@@ -89,7 +89,10 @@ A private channel suits long-running coordinated work. `attend_join` enters one;
 attend channel join deploy  # join a named channel
 attend message send --channel deploy "message"  # post in that channel only
 attend channel add Chaucer-beta deploy  # add a session to a channel; it is told and handed the recent history
+attend channel remove Chaucer-beta deploy  # remove a member (name or id); asks nothing
+attend channel prune  # drop ended sessions from every channel
 attend channel leave deploy  # leave
+attend channel dissolve deploy  # remove the channel for everyone
 attend channel scene private  # leave all channels
 attend channel  # all channels and their members, joined ones marked
 attend peer status  # sensor hosts, signals, channel state

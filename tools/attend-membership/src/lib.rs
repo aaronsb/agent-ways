@@ -203,6 +203,17 @@ pub fn add_body(actor: &str, channel: &str, dir: &Path) -> String {
     format!("{actor} added you to #{channel}.{history} Leave with attend channel leave {channel}.")
 }
 
+/// The message that tells a member `actor` removed it from `channel`.
+pub fn remove_body(actor: &str, channel: &str) -> String {
+    format!("{actor} removed you from #{channel}. Rejoin with attend channel join {channel}.")
+}
+
+/// Tell `target` that `actor` removed it from `channel` ([`remove`]), by a
+/// direct message to its project tray.
+pub fn tell_removed(bus: &Bus, actor: &Actor, channel: &str, target: Target) -> Result<Told, String> {
+    tell(bus, actor, target, &remove_body(&actor.name, channel.trim_start_matches('#')))
+}
+
 /// Write `body` to `target`'s project tray as `actor`, addressed to the
 /// target's session.
 fn tell(bus: &Bus, actor: &Actor, target: Target, body: &str) -> Result<Told, String> {

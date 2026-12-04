@@ -65,7 +65,7 @@ const SECTIONS: &[SectionSpec] = &[
         entry: None,
         repair: None,
         columns: None,
-        doc: "attend-chat, the operator's screen: how its tabs are reached, whether it starts with the mouse, how long a message waits before it is sent, and whether it asks before it removes something.",
+        doc: "attend-chat, the operator's screen: how its tabs are reached, whether it starts with the mouse, and how long a message waits before it is sent.",
     },
     SectionSpec {
         name: "attend.project_sensors",
