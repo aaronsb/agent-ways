@@ -18,7 +18,9 @@
 //! Files, in the run directory: `labels.md` (the items, as the judge saw
 //! them), `labels.answers.txt` (one `<item> ` line each, to fill with `y`,
 //! `n` or `?`), `labels.key.jsonl`, `labels.strata.json` and
-//! `labels.split.tsv`.
+//! `labels.split.tsv`. The answers and the split are keyed by item number,
+//! so `labels` refuses to rewrite a key or strata file that would change
+//! ([`unchanged`]): item numbers would move under answers already given.
 //!
 //! The split puts each item in `dev` or `test` by its way, so that every
 //! item of one way is in the same half ([`score::split_by_way`]). `score
@@ -126,9 +128,13 @@ pub fn build(dir: &Path) -> Result<()> {
         writeln!(key, "{}", serde_json::to_string(&k)?)?;
         writeln!(answers, "{item} ")?;
     }
+    let strata = serde_json::to_string_pretty(&sizes)?;
+    for (name, text) in [("labels.key.jsonl", &key), ("labels.strata.json", &strata)] {
+        unchanged(&dir.join(name), text)?;
+    }
     std::fs::write(dir.join("labels.md"), md)?;
     std::fs::write(dir.join("labels.key.jsonl"), key)?;
-    std::fs::write(dir.join("labels.strata.json"), serde_json::to_string_pretty(&sizes)?)?;
+    std::fs::write(dir.join("labels.strata.json"), strata)?;
     let answers_path = dir.join("labels.answers.txt");
     if answers_path.exists() {
         eprintln!("{} exists; left as it is", answers_path.display());
@@ -144,6 +150,20 @@ pub fn build(dir: &Path) -> Result<()> {
 }
 
 const SPLIT_HEADER: &str = "item\tstratum\tway\tsplit";
+
+/// Refuses when `path` exists and holds other text than `text`. The
+/// answers file and the split are keyed by item number, so a key built
+/// from a different set (after a trial-1 chunk was run again, say) would
+/// move items under the answers already given.
+fn unchanged(path: &Path, text: &str) -> Result<()> {
+    match std::fs::read_to_string(path) {
+        Ok(old) if old != text => bail!(
+            "{} exists and the labelling set has changed since it was written; the answers and the split are keyed by its item numbers. Move labels.key.jsonl, labels.strata.json, labels.answers.txt and labels.split.tsv aside to start a new set",
+            path.display()
+        ),
+        _ => Ok(()),
+    }
+}
 
 /// Each item's half, `dev` or `test`, from `labels.split.tsv`, written
 /// first when it is missing. A file in the older format, split by item
@@ -318,4 +338,21 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_key_is_refused_and_the_same_key_is_not() {
+        let dir = std::env::temp_dir().join(format!("judge-bench-labels-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("labels.key.jsonl");
+        assert!(unchanged(&path, "a").is_ok(), "no file yet");
+        std::fs::write(&path, "a").unwrap();
+        assert!(unchanged(&path, "a").is_ok(), "the same key");
+        assert!(unchanged(&path, "b").unwrap_err().to_string().contains("has changed"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
