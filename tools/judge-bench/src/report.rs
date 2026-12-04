@@ -102,8 +102,13 @@ fn parse(v: &Value, n: usize) -> Result<Vec<f64>, String> {
     }
 }
 
+/// Every result line in `dir` whose request is in `requests`. A file named
+/// `t<n>-…` holds trial n, any other trial 1. The same arm, scan and trial
+/// in two files is refused: arm-set file names differ, so `run --arms D2`
+/// followed by a full run writes D2's trial 1 twice.
 pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>> {
     let mut calls = Vec::new();
+    let mut seen: HashMap<(String, String, u32), String> = HashMap::new();
     let mut files: Vec<_> = std::fs::read_dir(dir)?.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains(".chunk")).collect();
     files.sort();
     for path in files {
@@ -114,8 +119,12 @@ pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>
             let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
             let id = s("id").unwrap_or_default();
             let Some(r) = requests.get(&id) else { continue };
+            let arm = s("arm").unwrap_or_default();
+            if let Some(other) = seen.insert((arm.clone(), id.clone(), trial), name.clone()).filter(|o| *o != name) {
+                anyhow::bail!("{arm} on {id}, trial {trial}, is in both {other} and {name}; delete one, or rename it with a t<n>- prefix to make it another trial");
+            }
             calls.push(Call {
-                arm: s("arm").unwrap_or_default(),
+                arm,
                 trial,
                 lane: r.lane.clone(),
                 run: s("run").unwrap_or_default(),
@@ -516,4 +525,40 @@ pub fn shape(dir: &Path, arms: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir_with(tag: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("judge-bench-load-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        dir
+    }
+
+    const D2: &str = r#"{"arm":"D2","id":"s","chunk":0,"seq":0,"ms":500,"answer":"{\"judgements\":[]}","answer_kind":"text"}"#;
+
+    #[test]
+    fn a_file_prefix_names_the_trial() {
+        let reqs = HashMap::from([("s".to_string(), Request::sample(1))]);
+        let dir = dir_with("prefix", &[("key-D2.chunk00.jsonl", D2), ("t2-key-D2.chunk00.jsonl", D2), ("t3-cc-A.chunk00.jsonl", "")]);
+        let mut trials: Vec<u32> = load(&dir, &reqs).unwrap().iter().map(|c| c.trial).collect();
+        trials.sort();
+        assert_eq!(trials, vec![1, 2]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_same_trial_in_two_files_is_refused() {
+        let reqs = HashMap::from([("s".to_string(), Request::sample(1))]);
+        let dir = dir_with("dup", &[("key-D2.chunk00.jsonl", D2), ("key-A-key-D2.chunk00.jsonl", D2), ("x", "")]);
+        let err = load(&dir, &reqs).err().expect("a duplicate trial loads").to_string();
+        assert!(err.contains("key-D2.chunk00.jsonl") && err.contains("key-A-key-D2.chunk00.jsonl"), "{err}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
