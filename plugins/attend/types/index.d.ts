@@ -82,6 +82,13 @@ export type AttendStatus = {
   afterCompaction: boolean
   /** Turns since the preamble line last showed. */
   turnsSinceFull: number
+  /** Main-loop turns since the last compaction the mod saw, or since the
+   *  session started; the boundary tool's brief gives them to the judge. */
+  turnsSinceCompaction: number
+  /** When the mod last saw a compaction, in epoch ms, or the session's
+   *  start where it saw none; null until the first turn or session start
+   *  sets it. A reload keeps it, and a /clear starts it again. */
+  compactedAtMs: number | null
   /** The cold start's held-back note a poll's drain returned, waiting to
    *  ride the operator's next prompt; null when none waits. Kept here so a
    *  reloaded module still carries it. */

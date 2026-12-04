@@ -15,10 +15,12 @@
 //   operator over attend.
 // - ADR-418 §12: the stop, compact and continue rows of the tool's table.
 // - ADR-418 §13: every stop writes a handoff, the handoff is the exit flag,
-//   no self-compaction while the operator is talking, and self-relays count
-//   toward `max_relays`.
-// - ADR-418 §14 item 2(b): the agent's own wrap calls the boundary tool, and
-//   a `/wrap` the operator types is not judged.
+//   and self-relays count toward `max_relays`. Amended 2026-12-03:
+//   self-compaction is judged in any turn, a typed `/wrap` included; a
+//   compact call carries a focus; a compaction runs whatever the relay
+//   setting says, and a resume follows it only with relay on, the operator
+//   away, tasks open and room under `max_relays`.
+// - ADR-418 §14 item 2(b): the agent's own wrap calls the boundary tool.
 
 import { ATTEND, WAYS, oneLine, parseRoute } from './lib.ts'
 import type { WrapRoute } from './lib.ts'
@@ -43,7 +45,7 @@ export const BRIEF_ARGV = [ATTEND, 'keepwarm', 'brief'] as const
 export const BOUNDARY_TOOL = {
   name: 'attend_boundary',
   description:
-    'Call this only at the end of `/wrap boundary`, after the handoff is written, when a piece of work has landed. A judge, a separate model call that reads only the handoff and the conditions the mod measures, decides whether the session stops, compacts or continues; the mod refuses some calls first (a stop while agents, shells or watchers are in flight; continue while the session drains; compact in a turn the operator started). With mods.attend.continuity.relay on, the verdicts are stop, compact, continue and doubt. With relay off, the tool offers stop and continue only: compaction stays with the operator, so a compact verdict is carried out as stop, and doubt stops without compacting and sends the handoff to the operator over attend. The result names the outcome and what to do next; act on it, not on your own call. A `/wrap` the operator types is not judged: do not call this tool for one.',
+    'Call this at the end of a wrap, after the handoff is written: `/wrap boundary` when a piece of work has landed, and a wrap whose next move is a compaction, in any turn, one the operator started included. A judge, a separate model call that reads only the handoff, the focus and the conditions the mod measures, decides whether the session stops, compacts or continues; the mod refuses some calls first (a stop while agents, shells or watchers are in flight; continue while the session drains). A compact call passes focus, the compact message of the wrap\'s closing `/compact` line. A compaction keeps the focus and the handoff, runs once the turn ends, and an operator prompt that comes first cancels it. A resume follows it only with mods.attend.continuity.relay on, the operator away, tasks open and room under max_relays; otherwise the session waits for the operator. A doubt arms the exit and sends the handoff to the operator over attend, and compacts only with relay on and the operator away. The result names the outcome and what to do next; act on it, not on your own call.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -52,6 +54,10 @@ export const BOUNDARY_TOOL = {
         type: 'string',
         enum: ['stop', 'compact', 'continue'],
         description: 'Your own call: stop, compact or continue, as the wrap skill defines them. The mod records it beside the judge\'s verdict; it does not reach the judge.',
+      },
+      focus: {
+        type: 'string',
+        description: 'The compact message: what the `/compact <focus>` line closing the wrap would say. Required when own_call is compact. The judge reads it, and the compaction keeps it ahead of the handoff.',
       },
     },
     required: ['wrap_id', 'own_call'],
@@ -64,14 +70,31 @@ export function isWrapId(s: string): boolean {
   return /^[0-9A-Za-z-]{8,64}$/.test(s)
 }
 
-/** The tool's input, or why it cannot be used. */
-export function boundaryInput(e: unknown): { wrapId: string; own: Call } | { error: string } {
-  const a = (e ?? {}) as { wrap_id?: unknown; own_call?: unknown }
+/** What every refusal that finds no wrap behind the call opens with, and
+ *  says to do.
+ *
+ *  References:
+ *  - ADR-418 §13 (amended 2026-12-03): a refusal for a missing focus or a
+ *    missing handoff asks whether the session was wrapped first. */
+export const WRAP_FIRST = 'Did you wrap the session first?'
+const WRAP_STEPS = `Run the wrap skill: it writes ${HANDOFF_FILE} with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed.`
+
+/** A refusal that finds no wrap behind the call: `why`, then the steps. */
+export function wrapFirst(why: string): string {
+  return `${WRAP_FIRST} ${why}. ${WRAP_STEPS}`
+}
+
+/** The tool's input, or why it cannot be used. A compact carries a focus
+ *  that holds more than whitespace. */
+export function boundaryInput(e: unknown): { wrapId: string; own: Call; focus?: string } | { error: string } {
+  const a = (e ?? {}) as { wrap_id?: unknown; own_call?: unknown; focus?: unknown }
   const wrapId = typeof a.wrap_id === 'string' ? a.wrap_id.trim() : ''
-  if (!isWrapId(wrapId)) return { error: `wrap_id ${JSON.stringify(wrapId)} is no wrap id: pass the id on the handoff's first line (wrap=<id>)` }
+  if (!isWrapId(wrapId)) return { error: wrapFirst(`wrap_id ${JSON.stringify(wrapId)} is no wrap id`) }
   const own = typeof a.own_call === 'string' ? a.own_call.trim() : ''
   if (own !== 'stop' && own !== 'compact' && own !== 'continue') return { error: `own_call ${JSON.stringify(own)} is not stop, compact or continue` }
-  return { wrapId, own }
+  const focus = typeof a.focus === 'string' ? a.focus.trim() : ''
+  if (own === 'compact' && focus === '') return { error: wrapFirst('A compact call carries focus, and this one has none') }
+  return focus === '' ? { wrapId, own } : { wrapId, own, focus }
 }
 
 /** Whether the handoff's first line carries `wrap=<id>`, as one word. */
@@ -87,8 +110,8 @@ export function handoffCarries(text: string, wrapId: string): boolean {
  *  less the ones the mod heard end after that Stop. */
 export type InFlight = { agents: string[]; shells: string[]; watchers: string[] }
 
-/** What the refusals read. `operatorTurn`: an operator's prompt started
- *  the turn the call runs in. */
+/** What the refusals and the move read. `operatorTurn`: an operator's
+ *  prompt started the turn the call runs in, or waits to start the next. */
 export type Facts = { inFlight: InFlight; draining: boolean; operatorTurn: boolean }
 
 export type Refusal = { call: Verdict; why: string; todo: string }
@@ -169,9 +192,29 @@ export function withEnded(seen: readonly Ended[], ids: readonly string[], atMs: 
  *  `ended`: the background tasks a task notification reported ended, with
  *  when the mod heard each. The brief takes those heard after the last
  *  Stop out of that Stop's record, since a boundary runs inside a turn,
- *  before the turn's own Stop. The working agent's own call is never in
- *  it. */
-export function briefInput(o: { agents?: string[]; tasks?: { open: string[]; inProgress: string[] }; window?: number; operatorPromptAtMs?: number; ended?: readonly Ended[] }): string {
+ *  before the turn's own Stop. `operatorInTurn`: an operator's prompt
+ *  started the turn or waits to start the next. `turnsSinceCompaction`
+ *  and `compactedAtMs`: the main-loop turns since the last compaction the
+ *  mod saw, and when it saw it, or the session's start where it saw none.
+ *  `focus`: the compact message the agent gave. The working agent's own
+ *  call is never in it.
+ *
+ *  References:
+ *  - ADR-418 §10: the conditions row of the brief table.
+ *  - ADR-418 §13 (amended 2026-12-03): the judge reads the focus, whether
+ *    the operator is in the turn, and the turns and minutes since the last
+ *    compaction. */
+export function briefInput(o: {
+  agents?: string[]
+  tasks?: { open: string[]; inProgress: string[] }
+  window?: number
+  operatorPromptAtMs?: number
+  ended?: readonly Ended[]
+  operatorInTurn?: boolean
+  turnsSinceCompaction?: number
+  compactedAtMs?: number
+  focus?: string
+}): string {
   const doc: Record<string, unknown> = {}
   if (o.agents) doc.agents_in_flight = o.agents
   if (o.ended && o.ended.length > 0) doc.background_finished = o.ended.map(e => ({ id: e.id, at_ms: Math.floor(e.atMs) }))
@@ -181,6 +224,10 @@ export function briefInput(o: { agents?: string[]; tasks?: { open: string[]; inP
   }
   if (o.window !== undefined && o.window > 0) doc.window = o.window
   if (o.operatorPromptAtMs !== undefined) doc.operator_prompt_at = Math.floor(o.operatorPromptAtMs / 1000)
+  if (o.operatorInTurn !== undefined) doc.operator_in_turn = o.operatorInTurn
+  if (o.turnsSinceCompaction !== undefined) doc.turns_since_compaction = o.turnsSinceCompaction
+  if (o.compactedAtMs !== undefined) doc.compacted_at = Math.floor(o.compactedAtMs / 1000)
+  if (o.focus !== undefined) doc.focus = o.focus
   return JSON.stringify(doc)
 }
 
@@ -226,39 +273,17 @@ export function inFlightText(f: InFlight): string | undefined {
 
 const COLLECT = 'Finish the work in flight and collect its reports, then run /wrap boundary again at the next boundary.'
 
-/** The directed compaction the operator runs, in the form the wrap skill's
- *  handoff mode gives: keep the handoff and the task list, drop the rest. */
-const COMPACT_LINE = `/compact keep the continuation prompt in ${HANDOFF_FILE} and the TaskList state; the next step is the handoff's DO NEXT; drop the exploratory back-and-forth`
-
-/** What the agent does with a compact refused in the operator's turn: it
- *  relays the directed /compact line, since only the operator can run it.
- *  During the drain the line is the expected move, and the agent says so,
- *  and names what still runs, which a compaction leaves running; only with
- *  nothing in flight has the work landed. */
-function compactTodo(f: Facts): string {
-  const relay = 'Only the operator can run /compact in a turn they started: end your reply with this line for them to run.'
-  const busy = inFlightText(f.inFlight)
-  const one = inFlightCount(f.inFlight) === 1
-  const ask = !f.draining
-    ? 'Only the operator can run /compact in a turn they started. Answer them, and end your reply with this line for them to run; until they do, the handoff stands as a checkpoint.'
-    : busy === undefined
-      ? `The work has landed and the session is at its drain point, so compacting now is the expected move. ${relay}`
-      : `The session is at its drain point, so compacting now is the expected move; ${busy} ${one ? 'is' : 'are'} still running, and a compaction leaves ${one ? 'it' : 'them'} running. ${relay}`
-  return `${ask}\n${COMPACT_LINE}`
-}
-
 /** The mod's refusal of `call`, or undefined. Things in flight refuse a
  *  stop (and a doubt, which stops), since exiting would end them; they do
- *  not refuse a compaction. During the drain continue is refused. In a turn
- *  an operator's prompt started, compact is refused, and the refusal hands
- *  the agent the operator's /compact line to relay. The same rules hold for
- *  the agent's call, before the judge, and for the move the mod would carry
- *  out after it.
+ *  not refuse a compaction, which leaves them running. During the drain
+ *  continue is refused. Nothing refuses a compaction: the judge decides it,
+ *  in any turn. The same rules hold for the agent's call, before the
+ *  judge, and for the move the mod would carry out after it.
  *
  *  References:
  *  - ADR-418 §10: the mod's refusals come first.
- *  - ADR-418 §13: no self-compaction while the operator is talking; the
- *    refusal hands the operator the /compact line. */
+ *  - ADR-418 §13 (amended 2026-12-03): self-compaction is judged in any
+ *    turn, one the operator started included. */
 export function refusalOf(call: Verdict, f: Facts): Refusal | undefined {
   const busy = inFlightText(f.inFlight)
   if ((call === 'stop' || call === 'doubt') && busy !== undefined) {
@@ -266,9 +291,6 @@ export function refusalOf(call: Verdict, f: Facts): Refusal | undefined {
   }
   if (call === 'continue' && f.draining) {
     return { call, why: 'the session drains, and from the drain point continue is off the table', todo: 'Finish the work in flight, then call attend_boundary again with own_call compact or stop.' }
-  }
-  if (call === 'compact' && f.operatorTurn) {
-    return { call, why: 'the operator prompted this turn, and the agent does not compact itself while the operator is talking', todo: compactTodo(f) }
   }
   return undefined
 }
@@ -409,10 +431,10 @@ export function doubtOf(reason: string): Judged {
 
 // ── the move ─────────────────────────────────────────────────────────────
 
-/** What the mod carries out. `compact`: it compacts with the handoff once
- *  the tool's turn ends, then resumes or stops. `doubt`: the exit is armed,
- *  the handoff goes to the operator, and the mod compacts with it and
- *  submits no resume. */
+/** What the mod carries out. `compact`: it compacts with the focus and the
+ *  handoff once the tool's turn ends, then resumes, arms the exit, or
+ *  waits for the operator. `doubt`: the exit is armed, the handoff goes to
+ *  the operator, and the mod compacts with it and submits no resume. */
 export type Move = 'stop' | 'compact' | 'continue' | 'doubt'
 
 /** Whether a fallback doubt compacts as the judge's own doubt does with
@@ -445,12 +467,7 @@ export type Plan = { move: Move; record: Move; isHandoffSent: boolean; notes: st
 const TODO_STOP = 'End the turn and start nothing new. An operator prompt disarms the exit.'
 const TODO_CONTINUE = 'Go back to work at DO NEXT. The handoff stands as the checkpoint for an exit that cannot run a wrap.'
 const TODO_COMPACT = 'End the turn now and start nothing new: the mod compacts once it ends.'
-
-/** Whether the relay count leaves room for one more relay; an unknown
- *  count leaves none. */
-export function hasRoom(r: Relays | undefined): boolean {
-  return r !== undefined && r.n < r.max
-}
+const TODO_COMPACT_OPERATOR = 'Finish your answer to the operator and end the turn; start nothing new. The mod compacts once the turn ends, unless the operator prompts first.'
 
 /** The relay count from the brief's `relays`, or undefined where it
  *  reports none (`unknown`). */
@@ -467,28 +484,24 @@ export function relaysOf(brief: Record<string, unknown> | undefined): Relays | u
  *    move wins, so the agent fixes the handoff and continues; nothing is
  *    armed. Own stop against compact: an armed stop beats a compaction.
  *  - During the drain a continue verdict goes on as a compaction.
- *  - With relay off, compaction stays with the operator: compact is
- *    carried out as stop, and doubt stops without compacting and sends the
- *    handoff to the operator.
- *  - With relay on, compact is carried out as stop once `max_relays` is
- *    reached: `canCompact` is false at the cap or where the count is
- *    unknown, and `relays` names the count in the note.
- *  - A doubt in a turn the operator's prompt started stops without
- *    compacting, since the agent does not compact while the operator talks.
- *  - A fallback doubt (`isFallback`: no verdict came back) stops without
- *    compacting, relay on or off ([`FALLBACK_DOUBT_COMPACTS`]).
+ *  - A compact stands whatever the relay setting, the relay count or the
+ *    operator: attend decides whether a resume follows it.
+ *  - A doubt compacts only with relay on, the operator away, and a verdict
+ *    from the judge; otherwise it stops without compacting. A fallback
+ *    doubt (`isFallback`: no verdict came back) never compacts
+ *    ([`FALLBACK_DOUBT_COMPACTS`]).
  *  - The refusals then hold for the move: a stop or a doubt with things in
  *    flight arms nothing, and the agent collects their reports.
  *
  *  References:
  *  - ADR-418 §10: when the two calls disagree, the more reversible move
- *    wins; the `max_relays` cap ends the chain.
+ *    wins.
  *  - ADR-418 §11: in relay mode doubt stops, and the handoff goes to the
  *    operator over attend.
  *  - ADR-418 §12: the stop, compact and continue rows.
- *  - ADR-418 §13: no self-compaction while the operator is talking;
- *    self-relays count toward `max_relays`. */
-export function settle(own: Call, v: Verdict, f: Facts, relay: boolean, canCompact = false, relays?: Relays, isFallback = false): Plan {
+ *  - ADR-418 §13 (amended 2026-12-03): a compaction runs whatever the relay
+ *    setting says, in any turn; a doubt keeps its rows. */
+export function settle(own: Call, v: Verdict, f: Facts, relay: boolean, isFallback = false): Plan {
   if (own === 'continue' && (v === 'stop' || v === 'compact')) {
     return {
       move: 'continue',
@@ -509,18 +522,6 @@ export function settle(own: Call, v: Verdict, f: Facts, relay: boolean, canCompa
     move = 'compact'
     notes.push('The session drains, so the continue verdict goes on as a compaction.')
   }
-  if (move === 'compact' && !relay) {
-    notes.push('Relay is off in this session, so compaction stays with the operator: the compact verdict is carried out as stop.')
-    move = 'stop'
-  }
-  if (move === 'compact' && !canCompact) {
-    notes.push(
-      relays
-        ? `${relays.n} of ${relays.max} relays have run since the operator's last prompt, the most this session allows: the compact verdict is carried out as stop.`
-        : 'The relay count could not be read, so max_relays cannot be checked: the compact verdict is carried out as stop.',
-    )
-    move = 'stop'
-  }
   // A doubt stops either way, and compacts only with relay on, the
   // operator away, and a verdict from the judge.
   let record: Move = move
@@ -538,43 +539,52 @@ export function settle(own: Call, v: Verdict, f: Facts, relay: boolean, canCompa
   }
   const refused = refusalOf(record, f)
   if (refused) return { move: 'continue', record: 'continue', isHandoffSent: false, notes, todo: refused.todo, refused, isFixHandoff: false }
-  const todo = move === 'compact' ? TODO_COMPACT : move === 'continue' ? TODO_CONTINUE : TODO_STOP
+  const todo = move === 'compact' ? (f.operatorTurn ? TODO_COMPACT_OPERATOR : TODO_COMPACT) : move === 'continue' ? TODO_CONTINUE : TODO_STOP
   return { move, record, isHandoffSent: record === 'doubt', notes, todo, isFixHandoff: false }
 }
 
 /** `attend keepwarm judged --json` for the boundary: the judge's verdict,
  *  its sufficiency answer, the agent's call, the move the mod asks for,
  *  which arms the exit on stop and doubt, and the judge's reason.
- *  `--operator-turn`: an operator's prompt started the turn, so attend
- *  records a compact as stop. A second record of the same wrap replaces the
- *  first, as after a compaction that left no tasks.
+ *  `--operator-turn`: an operator's prompt started the turn or waits to
+ *  start the next, so no resume follows a compact and a doubt does not
+ *  compact. `--focus`: the compaction's instructions open with it. A
+ *  second record of the same wrap replaces the first, as after a
+ *  compaction that left no tasks.
  *
  *  References:
  *  - ADR-418 §14 item 4: the ledger records the judge's verdict, its
- *    sufficiency answer and the working agent's own call. */
-export function judgedArgv(wrapId: string, move: Move, j: Judged, own: Call, isOperatorTurn = false): string[] {
+ *    sufficiency answer and the working agent's own call.
+ *  - ADR-418 §13 (amended 2026-12-03): the compaction's instructions are
+ *    the focus, then attend's from the handoff. */
+export function judgedArgv(wrapId: string, move: Move, j: Judged, own: Call, isOperatorTurn = false, focus?: string): string[] {
   const argv = [ATTEND, 'keepwarm', 'judged', '--json', '--wrap', wrapId, '--verdict', j.verdict, '--handoff', j.handoff, '--own', own, '--move', move, '--reason', oneLine(j.reason)]
-  return isOperatorTurn ? [...argv, '--operator-turn'] : argv
+  if (isOperatorTurn) argv.push('--operator-turn')
+  if (focus !== undefined) argv.push(`--focus=${focus}`)
+  return argv
 }
 
 /** What `judged --json` printed. attend decides whether a compaction may
- *  run: with no room for one (the relay is stopped, a relay wrap is
- *  pending, `max_relays` is reached, or the operator's prompt started the
- *  turn) it records a compact as stop, which arms, and `compactRefused`
- *  says why. `move`: the move attend recorded. `isArmed`: attend armed the
- *  exit. `isActedOn`: a keepwarm tick will act on it, false while keepwarm
- *  is off. `route`: for a doubt, where its handoff goes (`wrap_to`, else the
- *  operator) with its `handoff:` line; null where attend gave none or it
- *  does not parse. `instructions`: attend's compaction instructions, built
- *  as for the marker relay, set for a compact and for a doubt with relay on
- *  outside the operator's turn. `resume`: attend's resume text, with the
- *  relay's stop escape, set for a compact. Undefined where the output is no
- *  record. */
+ *  run, and whether a resume follows it. While a relay wrap is pending the
+ *  relay owns the turn end's compaction: attend records a compact as stop,
+ *  which arms, or in the operator's turn as continue, and `compactRefused`
+ *  says why. A compact that runs with no resume after it says why in
+ *  `noResume`: relay off, the relay stopped, `max_relays` reached, the
+ *  operator in the turn. `move`: the move attend recorded. `isArmed`:
+ *  attend armed the exit. `isActedOn`: a keepwarm tick will act on it,
+ *  false while keepwarm is off. `route`: for a doubt, where its handoff
+ *  goes (`wrap_to`, else the operator) with its `handoff:` line; null
+ *  where attend gave none or it does not parse. `instructions`: attend's
+ *  compaction instructions, the focus first, set for a compact and for a
+ *  doubt with relay on outside the operator's turn. `resume`: attend's
+ *  resume text, with the relay's stop escape, set for a compact a resume
+ *  may follow. Undefined where the output is no record. */
 export type Recorded = {
   move: Move
   isArmed: boolean
   isActedOn: boolean
   compactRefused: string | null
+  noResume: string | null
   route: WrapRoute | null
   instructions: string | null
   resume: string | null
@@ -602,6 +612,7 @@ export function parseRecorded(stdout: string): Recorded | undefined {
     isArmed: o.armed,
     isActedOn: o.acted_on,
     compactRefused: text('compact_refused'),
+    noResume: text('no_resume'),
     route: parseRoute(o.wrap),
     instructions: text('instructions'),
     resume: text('resume'),
@@ -609,27 +620,35 @@ export function parseRecorded(stdout: string): Recorded | undefined {
 }
 
 /** The plan as attend recorded it. The recorded move wins: where attend
- *  recorded stop for the mod's compact, the mod carries out the stop and
- *  says why. A compact needs attend's instructions and its resume, and a
- *  doubt's compaction its instructions; without them the mod compacts
- *  nothing. A compact then stops, and `isStopDue` says the mod records the
- *  same wrap again as a stop, which arms; a doubt has armed already.
+ *  recorded stop or continue for the mod's compact, the mod carries it out
+ *  and says why. A compact needs attend's instructions, and a doubt's
+ *  compaction its instructions; without them the mod compacts nothing. A
+ *  compact then stops, or in the operator's turn continues, and `again`
+ *  names the move the mod records the same wrap with, since attend
+ *  recorded a compaction; a doubt has armed already.
  *
  *  References:
- *  - ADR-418 §10: the `max_relays` cap ends the chain.
- *  - ADR-418 §12: the compact row. */
-export function followRecord(plan: Plan, rec: Recorded | undefined): { plan: Plan; isStopDue: boolean } {
+ *  - ADR-418 §12: the compact row.
+ *  - ADR-418 §13 (amended 2026-12-03): the exit is not armed in the
+ *    operator's turn. */
+export function followRecord(plan: Plan, rec: Recorded | undefined, isOperatorTurn: boolean): { plan: Plan; again?: 'stop' | 'continue' } {
   const stop = (note: string): Plan => ({ ...plan, move: 'stop', notes: [...plan.notes, note], todo: TODO_STOP })
+  const goOn = (note: string): Plan => ({ ...plan, move: 'continue', record: 'continue', notes: [...plan.notes, note], todo: TODO_CONTINUE })
   if (plan.move === 'compact') {
-    if (rec?.move === 'stop') return { plan: { ...stop(`attend recorded stop, not compact: ${oneLine(rec.compactRefused ?? 'it gave no reason')}.`), record: 'stop' }, isStopDue: false }
-    if (!rec || rec.instructions === null || rec.resume === null) {
-      return { plan: { ...stop('attend returned no compaction instructions or no resume, so the compact verdict is carried out as stop.'), record: 'stop' }, isStopDue: true }
+    if (rec?.move === 'stop' || rec?.move === 'continue') {
+      const note = `attend recorded ${rec.move}, not compact: ${oneLine(rec.compactRefused ?? 'it gave no reason')}.`
+      return { plan: rec.move === 'stop' ? { ...stop(note), record: 'stop' } : goOn(note) }
+    }
+    if (!rec || rec.instructions === null) {
+      return isOperatorTurn
+        ? { plan: goOn('attend returned no compaction instructions, so nothing compacts, and the handoff stands as a checkpoint.'), again: 'continue' }
+        : { plan: { ...stop('attend returned no compaction instructions, so the compact verdict is carried out as stop.'), record: 'stop' }, again: 'stop' }
     }
   }
   if (plan.move === 'doubt' && (!rec || rec.instructions === null)) {
-    return { plan: stop(`attend returned no compaction instructions, so the doubt stops without compacting, and the handoff in ${HANDOFF_FILE} goes to the operator over attend.`), isStopDue: false }
+    return { plan: stop(`attend returned no compaction instructions, so the doubt stops without compacting, and the handoff in ${HANDOFF_FILE} goes to the operator over attend.`) }
   }
-  return { plan, isStopDue: false }
+  return { plan }
 }
 
 // ── the compaction ───────────────────────────────────────────────────────
@@ -649,7 +668,9 @@ export function isBusy(f: InFlight): boolean {
 // ── the result ───────────────────────────────────────────────────────────
 
 function modeLine(relay: boolean): string {
-  return relay ? 'Mode: relay on (stop, compact, continue and doubt).' : 'Mode: relay off (stop and continue only; compaction stays with the operator).'
+  return relay
+    ? 'Mode: relay on (a resume follows a compaction while the operator is away and tasks remain).'
+    : 'Mode: relay off (a compaction waits for the operator, and a doubt does not compact).'
 }
 
 /** A call the mod refused before any judge call: nothing judged, nothing
@@ -676,12 +697,27 @@ function sentLine(s: HandoffSent): string {
 const EXIT_ARMED = 'The exit is armed: idle ticks keep the cache warm while something is pending or the handoff holds detail, up to the price of what replaces the session, and otherwise let it lapse and mark the session finished.'
 const EXIT_IDLE = 'attend recorded the exit, but it does nothing while keepwarm is off (mods.attend.keepwarm), since no keepwarm tick runs to carry it out.'
 
+/** What follows a compaction: the resume, as relay `n + 1` of `max`; or
+ *  none, and why (attend's `noResume`), where the session waits for the
+ *  operator, who is in the turn or for whom the mod arms the exit. */
+export type AfterCompact = { resume: true; relays?: Relays } | { resume: false; why: string; isOperatorTurn: boolean }
+
+function compactOutcome(a: AfterCompact, hasFocus: boolean): string {
+  const what = hasFocus ? 'your focus and the handoff' : 'the handoff'
+  const after = a.resume
+    ? `${a.relays ? ` as relay ${a.relays.n + 1} of ${a.relays.max}` : ''}, then submits the resume while tasks remain, or arms the exit when none do`
+    : a.isOperatorTurn
+      ? ', and no resume follows, since the operator is in this turn: the session waits for their next prompt'
+      : `, and no resume follows, since ${a.why}: the mod then arms the exit, and the session waits for the operator`
+  return `Outcome: compact. Nothing is armed. Once this turn ends, the mod compacts with ${what}${after}. A turn that starts first defers the compaction, and an operator prompt cancels it.`
+}
+
 /** The tool's result: the verdict fields, the move and why, what happens
  *  next, where the handoff went, and the next step. Nothing else of the
  *  judge's text. `isArmed` is attend's word on the exit, and `isActedOn`
- *  whether a keepwarm tick will carry it out; `relays` the count before a
- *  compaction. */
-export function boundaryResult(o: { judged: Judged; plan: Plan; relay: boolean; recorded: { exitCode: number; stdout: string; stderr: string }; isArmed: boolean; isActedOn?: boolean; relays?: Relays; sent?: HandoffSent }) {
+ *  whether a keepwarm tick will carry it out; `after`, what follows a
+ *  compaction; `hasFocus`, the compaction keeps the agent's focus. */
+export function boundaryResult(o: { judged: Judged; plan: Plan; relay: boolean; recorded: { exitCode: number; stdout: string; stderr: string }; isArmed: boolean; isActedOn?: boolean; after?: AfterCompact; hasFocus?: boolean; sent?: HandoffSent }) {
   const { judged: j, plan, relay, recorded } = o
   const fields = [
     `Verdict: ${j.verdict}; handoff ${j.handoff}; turns left ${j.turnsLeft}.`,
@@ -696,7 +732,6 @@ export function boundaryResult(o: { judged: Judged; plan: Plan; relay: boolean; 
     }
   }
   const exit = o.isActedOn === false ? EXIT_IDLE : o.isArmed ? EXIT_ARMED : 'attend armed no exit.'
-  const relayN = o.relays ? ` as relay ${o.relays.n + 1} of ${o.relays.max}` : ''
   const outcome = plan.refused
     ? `Outcome: nothing is armed, because ${plan.refused.why}.`
     : plan.move === 'stop'
@@ -704,23 +739,8 @@ export function boundaryResult(o: { judged: Judged; plan: Plan; relay: boolean; 
       : plan.move === 'doubt'
         ? `Outcome: doubt. ${exit} Once this turn ends, the mod compacts with the handoff and submits no resume.`
         : plan.move === 'compact'
-          ? `Outcome: compact. Nothing is armed. Once this turn ends, the mod compacts with the handoff${relayN}, then submits the resume while tasks remain, or arms the exit when none do. A turn that starts first defers the compaction, and an operator prompt cancels it.`
+          ? compactOutcome(o.after ?? { resume: true }, o.hasFocus === true)
           : 'Outcome: continue. Nothing is armed.'
   const sent = o.sent ? [sentLine(o.sent)] : []
   return { result: [...fields, modeLine(relay), ...plan.notes, outcome, ...sent, plan.todo].join('\n') }
-}
-
-/** A typed `/wrap`, refused: the operator's own wrap is not judged.
- *
- *  References:
- *  - ADR-418 §14 item 2(b): a `/wrap` the operator types stays the
- *    operator's own and is not judged. */
-export const TYPED_WRAP_REFUSAL = {
-  result: 'Refused: this turn runs a /wrap the operator typed, which stays the operator\'s own and is not judged. Nothing was judged and nothing is armed. End the wrap as its mode says.',
-  isError: true as const,
-}
-
-/** Whether a typed `/wrap`'s arguments ask for the boundary mode. */
-export function isBoundaryWrap(args: string): boolean {
-  return args.split(/\s+/).includes('boundary')
 }
