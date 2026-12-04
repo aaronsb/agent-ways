@@ -55,6 +55,30 @@ pub struct Call {
     pub parsed: Result<Vec<f64>, String>,
 }
 
+#[cfg(test)]
+impl Call {
+    /// A call of `arm` on scan `id` in `trial`, with its parsed reply or a
+    /// parse failure, for tests.
+    pub fn sample(arm: &str, id: &str, trial: u32, parsed: Result<Vec<f64>, String>) -> Call {
+        Call {
+            arm: arm.into(),
+            id: id.into(),
+            trial,
+            lane: "command".into(),
+            chunk: 0,
+            seq: 0,
+            ms: 0,
+            input: 0,
+            output: 0,
+            stop: None,
+            error: None,
+            first_block: None,
+            answer: None,
+            parsed,
+        }
+    }
+}
+
 fn num(v: &Value, k: &str) -> u64 {
     v.get(k).and_then(Value::as_u64).unwrap_or(0)
 }
@@ -182,12 +206,18 @@ fn trials_section(out: &mut String, requests: &HashMap<String, Request>, t: &Tri
     Ok(())
 }
 
-/// The requests in `dir`, by scan id.
+/// The requests in `dir`, by scan id, with their candidates' channels
+/// filled from the decision log where the run predates them.
 pub fn requests(dir: &Path) -> Result<HashMap<String, Request>> {
-    Ok(std::fs::read_to_string(dir.join("requests.jsonl"))?
+    let mut requests: HashMap<String, Request> = std::fs::read_to_string(dir.join("requests.jsonl"))?
         .lines()
         .map(|l| serde_json::from_str::<Request>(l).map(|r| (r.id.clone(), r)))
-        .collect::<Result<_, _>>()?)
+        .collect::<Result<_, _>>()?;
+    let missing = crate::select::backfill_channels(&mut requests);
+    if missing > 0 {
+        eprintln!("warning: {missing} requests have no candidate channels in requests.jsonl or the decision log; a reply of theirs that fails to parse is left out of scoring");
+    }
+    Ok(requests)
 }
 
 /// The latency columns over `calls`: n, parse-ok, p50, p95, max, past deadline.
@@ -332,7 +362,7 @@ pub fn run(dir: &Path) -> Result<()> {
         }
     }
 
-    trials_section(&mut out, &requests, &trials(calls.iter().chain(&later)))?;
+    trials_section(&mut out, &requests, &trials(calls.iter().chain(&later), &requests))?;
 
     rebuild_section(&mut out, &requests, &a_of)?;
 
@@ -390,7 +420,7 @@ fn rebuild_section(out: &mut String, requests: &HashMap<String, Request>, a_of: 
 pub fn verdicts(dir: &Path, arms: &str) -> Result<()> {
     let requests = requests(dir)?;
     let all = load(dir, &requests)?;
-    let t = trials(&all);
+    let t = trials(&all, &requests);
     let arms: Vec<&str> = arms.split(',').collect();
     let mut ids: Vec<&Request> = requests.values().collect();
     ids.sort_by(|a, b| a.ts.cmp(&b.ts));
@@ -402,6 +432,7 @@ pub fn verdicts(dir: &Path, arms: &str) -> Result<()> {
             let cols: Vec<String> = arms
                 .iter()
                 .map(|a| match t.get(&(a.to_string(), r.id.clone())) {
+                    Some(list) if list.len() == 1 && list[0].fallback => format!("fallback {}", verdict(list[0].p[i] >= THRESHOLD)),
                     Some(list) if list.len() == 1 => format!("{:.2} {}", list[0].p[i], verdict(list[0].p[i] >= THRESHOLD)),
                     Some(list) => {
                         let (k, n) = passes(list, i);

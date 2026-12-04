@@ -85,6 +85,11 @@ pub struct Request {
     #[serde(default)]
     pub project: String,
     pub ways: Vec<String>,
+    /// Each candidate's channel in the decision record, which tells the
+    /// gate's fallback verdict ([`crate::score::fallback_pass`]). Empty in a
+    /// run selected before it was kept; [`backfill_channels`] fills it.
+    #[serde(default)]
+    pub channels: Vec<String>,
     pub n: usize,
     /// The lane's deadline: the profile's `timeout_ms` on the prompt and
     /// state lanes, `tool_timeout_ms` on the others.
@@ -122,6 +127,7 @@ impl Request {
             rebuilt_input_tokens: None,
             project: String::new(),
             ways: (1..=n).map(|i| format!("w/{i}")).collect(),
+            channels: vec!["semantic:embedding:en".into(); n],
             n,
             deadline_ms: 3000,
             recorded_p_yes: vec![0.5; n],
@@ -260,6 +266,25 @@ struct Call {
 
 pub fn fnv1a(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+/// Fills the channels of requests selected before they were kept, from
+/// the decision log and its archives, by scan id. Returns how many
+/// requests still have none.
+pub fn backfill_channels(requests: &mut HashMap<String, Request>) -> usize {
+    let missing = |r: &Request| r.channels.len() != r.n;
+    if requests.values().any(missing) {
+        for path in ways_core::paths::decisions_log_sources() {
+            let Some(text) = ways_core::event_archive::read_source(&path) else { continue };
+            for v in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+                let Some(r) = v.get("scan_id").and_then(Value::as_str).and_then(|id| requests.get_mut(id)) else { continue };
+                if let Some(scan) = Scan::of(&v).filter(|s| s.ways == r.ways) {
+                    r.channels = scan.channels.into_iter().map(|(c, _)| c).collect();
+                }
+            }
+        }
+    }
+    requests.values().filter(|r| missing(r)).count()
 }
 
 fn jsonl(path: &Path, mut each: impl FnMut(Value)) -> Result<()> {
@@ -446,6 +471,7 @@ fn build(
         live_shape: String::new(),
         rebuilt_input_tokens: None,
         ways: scan.ways.clone(),
+        channels: scan.channels.iter().map(|(c, _)| c.clone()).collect(),
         n,
         deadline_ms: if tool_lane { profile.tool_timeout_ms } else { profile.timeout_ms },
         recorded_p_yes: scan.p_yes.clone(),

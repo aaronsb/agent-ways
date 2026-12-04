@@ -50,7 +50,7 @@ struct Key {
 
 /// P(yes) per candidate, by arm and scan id, one list per trial.
 fn verdicts(dir: &Path, requests: &HashMap<String, Request>) -> Result<Trials> {
-    Ok(score::trials(&report::load(dir, requests)?))
+    Ok(score::trials(&report::load(dir, requests)?, requests))
 }
 
 /// The text between `open` and `close` in `text`.
@@ -75,7 +75,7 @@ pub fn build(dir: &Path) -> Result<()> {
                         .get(&(arm.to_string(), id.clone()))
                         .and_then(|l| l.first().filter(|t| t.trial == 1))
                         .map(|t| t.p[i] >= THRESHOLD)
-                        .with_context(|| format!("arm {arm} has no parsed trial-1 reply for {id}"))
+                        .with_context(|| format!("arm {arm} has no trial-1 verdict for {id}"))
                 })
                 .collect::<Result<Vec<bool>>>()?;
             let stratum = match (votes.iter().all(|v| *v), votes.iter().any(|v| *v)) {
@@ -216,23 +216,32 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
     // context; a random miss gets another chance on a later turn, a
     // systematic one does not, so recall is a floor check.
     println!("Precision: the share of an arm's passes labelled y. Misfires: the arm's passes labelled n, per 100 candidates. TNR: the share of n items it blocks. Recall: the share of y items it passes, a floor check.\n");
-    println!("Split: labelled items whose trials did not all agree (2–1 over three), the near-threshold ones.\n");
-    println!("| Arm | precision | misfires per 100 | TNR | recall (floor) | items scored | split |");
-    println!("|---|---|---|---|---|---|---|");
+    println!("Split: labelled items whose trials did not all agree (2–1 over three), the near-threshold ones. Fallback: the share of the scored trials whose reply failed to parse, scored as the live gate's fallback verdict.\n");
+    println!("| Arm | precision | misfires per 100 | TNR | recall (floor) | items scored | split | fallback |");
+    println!("|---|---|---|---|---|---|---|---|");
     // An arm's verdict is the majority over its trials; `which` picks one
     // trial instead.
     let rates = |arm: &str, which: Option<u32>| {
         let (mut tp, mut fp, mut pos, mut neg, mut scored, mut split) = (0.0, 0.0, 0.0, 0.0, 0, 0);
+        let (mut fallback, mut ran) = (0usize, 0usize);
         for (item, truth) in &label {
             let k = &keys[item];
             let Some(list) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
             let i = k.candidate - 1;
             let pass = match which {
                 Some(t) => match list.iter().find(|x| x.trial == t) {
-                    Some(x) => x.p[i] >= THRESHOLD,
+                    Some(x) => {
+                        fallback += usize::from(x.fallback);
+                        ran += 1;
+                        x.p[i] >= THRESHOLD
+                    }
                     None => continue,
                 },
-                None => score::majority(list, i),
+                None => {
+                    fallback += list.iter().filter(|x| x.fallback).count();
+                    ran += list.len();
+                    score::majority(list, i)
+                }
             };
             let (passed, n) = score::passes(list, i);
             split += usize::from(n > 1 && passed != 0 && passed != n);
@@ -251,12 +260,12 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
                 (false, false) => neg += w,
             }
         }
-        (tp, fp, pos, neg, scored, split)
+        (tp, fp, pos, neg, scored, split, score::share(fallback, ran))
     };
-    let row = |name: String, (tp, fp, pos, neg, scored, split): (f64, f64, f64, f64, usize, usize)| {
+    let row = |name: String, (tp, fp, pos, neg, scored, split, fallback): (f64, f64, f64, f64, usize, usize, String)| {
         let rate = |a: f64, b: f64| if b > 0.0 { format!("{:.1}%", 100.0 * a / b) } else { "–".into() };
         let per100 = if pos + neg > 0.0 { format!("{:.1}", 100.0 * fp / (pos + neg)) } else { "–".into() };
-        println!("| {name} | {} | {per100} | {} | {} | {scored} | {split} |", rate(tp, tp + fp), rate(neg - fp, neg), rate(tp, pos));
+        println!("| {name} | {} | {per100} | {} | {} | {scored} | {split} | {fallback} |", rate(tp, tp + fp), rate(neg - fp, neg), rate(tp, pos));
     };
     for arm in ORDER {
         let r = rates(arm, None);

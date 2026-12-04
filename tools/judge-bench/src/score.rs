@@ -4,31 +4,62 @@
 
 //! The arithmetic behind the bench's numbers, kept apart from the file
 //! reading and the printing so each piece has its own tests: verdicts per
-//! trial, the majority over trials, the pass/block tally of two arms, and
+//! trial with the gate's fallback for a reply that fails to parse, the
+//! majority over trials, the pass/block tally of two arms, and
 //! nearest-rank percentiles.
 
 use std::collections::HashMap;
 
 use crate::report::Call;
-use crate::select::THRESHOLD;
+use crate::select::{Request, THRESHOLD};
 
-/// One trial's P(yes) per candidate for one arm and request.
+/// One trial's P(yes) per candidate for one arm and request. A reply that
+/// failed to parse carries the gate's fallback verdicts, 1 for pass and 0
+/// for block, and is marked `fallback`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Trial {
     pub trial: u32,
     pub p: Vec<f64>,
+    pub fallback: bool,
 }
 
 /// The trials of each arm and scan id, in trial order.
 pub type Trials = HashMap<(String, String), Vec<Trial>>;
 
-/// The trials of `calls`, for the replies that parsed.
-pub fn trials<'a>(calls: impl IntoIterator<Item = &'a Call>) -> Trials {
+/// What the live gate does with a candidate when the judge's reply does not
+/// parse. On the prompt and state lanes it fails open: the matcher's
+/// decision stands, and the matcher proposed the candidate. On a tool lane
+/// in enforce mode it keeps out a candidate only the embedding matcher
+/// picked (a `semantic:*` channel), unless it is a check, and shows every
+/// other one as the matcher decided (`gate.rs`, `settle_unjudged`).
+pub fn fallback_pass(lane: &str, way: &str, channel: &str) -> bool {
+    if matches!(lane, "prompt" | "state") {
+        return true;
+    }
+    !(channel.starts_with("semantic") && !way.starts_with("check:"))
+}
+
+/// The gate's fallback verdict on every candidate of `r`, or `None` when
+/// the request does not carry its candidates' channels.
+pub fn fallback_verdicts(r: &Request) -> Option<Vec<f64>> {
+    (r.channels.len() == r.n).then(|| r.ways.iter().zip(&r.channels).map(|(w, c)| if fallback_pass(&r.lane, w, c) { 1.0 } else { 0.0 }).collect())
+}
+
+/// The trials of `calls`. A reply that failed to parse counts as the gate's
+/// fallback verdict, so every arm is scored on the same items and a lost
+/// trial cannot turn a 1-1 split into a block. It is left out only when its
+/// request has no channels to tell the fallback.
+pub fn trials<'a>(calls: impl IntoIterator<Item = &'a Call>, requests: &HashMap<String, Request>) -> Trials {
     let mut t: Trials = HashMap::new();
     for c in calls {
-        if let Ok(p) = &c.parsed {
-            t.entry((c.arm.clone(), c.id.clone())).or_default().push(Trial { trial: c.trial, p: p.clone() });
-        }
+        let trial = match &c.parsed {
+            Ok(p) => Trial { trial: c.trial, p: p.clone(), fallback: false },
+            Err(_) => match requests.get(&c.id).and_then(fallback_verdicts) {
+                Some(p) => Trial { trial: c.trial, p, fallback: true },
+                None => continue,
+            },
+        };
+        t.entry((c.arm.clone(), c.id.clone())).or_default().push(trial);
     }
     for list in t.values_mut() {
         list.sort_by_key(|t| t.trial);
@@ -84,7 +115,51 @@ mod tests {
     use super::*;
 
     fn list(ps: &[f64]) -> Vec<Trial> {
-        ps.iter().enumerate().map(|(i, p)| Trial { trial: i as u32 + 1, p: vec![*p] }).collect()
+        ps.iter().enumerate().map(|(i, p)| Trial { trial: i as u32 + 1, p: vec![*p], fallback: false }).collect()
+    }
+
+    fn requests(lane: &str, ways: &[&str], channels: &[&str]) -> HashMap<String, Request> {
+        let r = Request {
+            lane: lane.into(),
+            ways: ways.iter().map(|w| w.to_string()).collect(),
+            channels: channels.iter().map(|c| c.to_string()).collect(),
+            ..Request::sample(ways.len())
+        };
+        HashMap::from([(r.id.clone(), r)])
+    }
+
+    #[test]
+    fn the_fallback_follows_the_gate() {
+        assert!(fallback_pass("prompt", "a/b", "semantic:embedding:en"));
+        assert!(fallback_pass("state", "a/b", "state"));
+        assert!(!fallback_pass("command", "a/b", "semantic:bash:en"));
+        assert!(!fallback_pass("task", "a/b", "semantic:embedding:multi"));
+        assert!(fallback_pass("command", "check:a/b", "semantic:bash:en"));
+        assert!(fallback_pass("command", "a/b", "bash"));
+        assert!(fallback_pass("file", "a/b", "file"));
+        assert!(fallback_pass("command", "a/b", "keyword"));
+    }
+
+    #[test]
+    fn a_reply_that_fails_to_parse_is_scored_as_the_fallback() {
+        let reqs = requests("command", &["a/sem", "a/decl"], &["semantic:bash:en", "bash"]);
+        let calls = [Call::sample("X", "s", 1, Ok(vec![0.9, 0.1])), Call::sample("X", "s", 2, Err("invalid_reply".into())), Call::sample("X", "s", 3, Ok(vec![0.1, 0.9]))];
+        let t = trials(&calls, &reqs);
+        let list = &t[&("X".to_string(), "s".to_string())];
+        assert_eq!(list.len(), 3, "the failed trial is kept");
+        assert_eq!(list[1], Trial { trial: 2, p: vec![0.0, 1.0], fallback: true });
+        // The semantic candidate: pass, fallback block, block: a 1-2 block,
+        // where dropping the failed trial would have left a 1-1 tie.
+        assert_eq!(passes(list, 0), (1, 3));
+        // The declared candidate: block, fallback pass, pass: a 2-1 pass.
+        assert!(majority(list, 1));
+    }
+
+    #[test]
+    fn a_failed_reply_without_channels_is_left_out() {
+        let reqs = requests("command", &["a/sem"], &[]);
+        let t = trials(&[Call::sample("X", "s", 1, Err("invalid_reply".into()))], &reqs);
+        assert!(t.is_empty());
     }
 
     #[test]
