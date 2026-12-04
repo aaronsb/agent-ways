@@ -17,12 +17,15 @@
 
 mod arms;
 mod corpus;
+mod count;
 mod effect;
 mod labels;
 mod rebuild;
 mod report;
+mod request;
 mod score;
 mod select;
+mod shape;
 mod summarize;
 mod time;
 mod triggers;
@@ -160,6 +163,6 @@ fn main() -> Result<()> {
         Command::Labels { dir } => labels::build(&dir),
         Command::Score { dir, labels: file, split, misses, trials } => labels::score(&dir, &file, &split, misses.as_deref(), trials),
         Command::Verdicts { dir, arms } => report::verdicts(&dir, &arms),
-        Command::Shape { dir, arms } => report::shape(&dir, &arms),
+        Command::Shape { dir, arms } => shape::run(&dir, &arms),
     }
 }

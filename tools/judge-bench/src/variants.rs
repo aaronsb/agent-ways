@@ -12,7 +12,7 @@
 //! | I3 | I2, with two human turns, each cut to its start and its end | D2's wording over the turn before, the assistant's reply and the prompt |
 //! | I4 | I3, with each way's digest in its guidance block ([`crate::corpus::digest`]) | as I3, with the digests |
 //! | I5 | I3, with each way's model-written summary in its guidance block ([`crate::summarize`]) | as I3, with the summaries |
-//! | I6 | I5; a post-tool call's `<action>` also says what the call did ([`crate::select::Parts::detail`]) | as I5 |
+//! | I6 | I5; a post-tool call's `<action>` also says what the call did ([`crate::request::Parts::detail`]) | as I5 |
 //! | I7 | I6, with a `Proposed because:` line for each candidate with a deterministic trigger ([`crate::triggers`]) | as I6 |
 //!
 //! Turns are rendered as the gate renders them: whitespace collapsed, `<`
@@ -25,7 +25,7 @@
 //! - ADR-707: a tool lane's input leaves out the assistant's narration.
 
 use crate::arms::STRUCTURED_SYSTEM;
-use crate::select::Request;
+use crate::request::Request;
 
 /// The system text for a question about an action.
 pub const ACTION_SYSTEM: &str = "You are a relevance gate for a coding assistant's guidance system. You are given \
@@ -159,7 +159,7 @@ pub fn question(v: &str, r: &Request) -> (&'static str, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::select::Parts;
+    use crate::request::Parts;
 
     fn request(parts: Parts) -> Request {
         let prompt = "Decide.\n\n<guidance id=\"g1\">\na › b\nx\n</guidance>\n\n<conversation>\nUser: hi\n</conversation>".to_string();

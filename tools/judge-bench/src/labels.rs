@@ -37,7 +37,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::report::{self, ORDER};
 use crate::score::{self, Trials};
-use crate::select::{fnv1a, Request, THRESHOLD};
+use crate::request::Request;
+use crate::select::{fnv1a, THRESHOLD};
 
 pub const PANEL: &[&str] = &["A", "C", "D2", "E2"];
 pub const AGREE_SAMPLE: usize = 40;

@@ -21,7 +21,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::report::Call;
-use crate::select::{fnv1a, Request, THRESHOLD};
+use crate::request::Request;
+use crate::select::{fnv1a, THRESHOLD};
 
 /// One trial's P(yes) per candidate for one arm and request. A reply that
 /// failed to parse carries the gate's fallback verdicts, 1 for pass and 0

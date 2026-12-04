@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::corpus;
-use crate::select::Request;
+use crate::request::Request;
 
 pub const MODEL: &str = "claude-opus-5-5";
 

@@ -19,7 +19,7 @@
 //! | `keyword`, `semantic:*`, a check with `p` | no deterministic trigger | none |
 
 use crate::corpus;
-use crate::select::Parts;
+use crate::request::Parts;
 
 /// The reason line for each candidate, in order; empty for none.
 pub fn reasons(project: &str, ways: &[String], channels: &[(String, bool)], parts: &Parts) -> Vec<String> {
