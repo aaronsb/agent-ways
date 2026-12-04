@@ -16,5 +16,9 @@
   "commits_since_wrap": "unknown",
   "merges_since_wrap": "unknown",
   "tasks_closed_since_wrap": "unknown",
-  "waiting_on_operator": "unknown"
+  "waiting_on_operator": "unknown",
+  "operator_in_turn": "unknown",
+  "turns_since_compaction": "unknown",
+  "minutes_since_compaction": "unknown",
+  "focus": "unknown"
 }
