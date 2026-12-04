@@ -344,7 +344,10 @@ fn build(
     parts.reasons = crate::triggers::reasons(&scan.project, &scan.ways, &scan.channels, &parts);
     let candidates = corpus::candidates(&scan.project, &scan.ways)?;
     // A tool lane's request and call are both its input; the prompt lane
-    // reads the profile's window (gate::judge_batch, ADR-712 §4).
+    // reads the profile's window (gate::judge_batch).
+    //
+    // References:
+    // - ADR-712 §4: the window each lane reads.
     let min_turns = (scan.lane != "prompt").then_some(turns.len());
     let rendered = judge::render_turns(&turns, judge::window(profile.turns, min_turns), profile.max_turn_chars);
     let prompt = judge::render_prompt(&rendered, &candidates);

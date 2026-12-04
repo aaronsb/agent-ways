@@ -19,7 +19,10 @@
 //! made `‹`, `User: ` before a human turn. I1 and I2 keep each turn's last
 //! 1200 characters, as the profile does; I3 keeps the first 1000 and the
 //! last 1800, and the reply's last 800. A tool lane never gets the
-//! assistant's narration (ADR-707).
+//! assistant's narration.
+//!
+//! References:
+//! - ADR-707: a tool lane's input leaves out the assistant's narration.
 
 use crate::arms::STRUCTURED_SYSTEM;
 use crate::select::Request;

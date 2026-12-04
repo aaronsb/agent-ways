@@ -7,9 +7,12 @@
 //!
 //! The scan reads `description:` from the way file's frontmatter, in the
 //! project's `.claude/ways/` first, then the user's ways, then the shipped
-//! ways (ADR-143 precedence). A way `a/b/c` lives at `<root>/a/b/c/c.md`; a
-//! check, judged as `check:a/b`, at `<root>/a/b/b.check.md`. The corpus is
-//! read as it stands now, not as it stood when the request was recorded.
+//! ways. A way `a/b/c` lives at `<root>/a/b/c/c.md`; a check, judged as
+//! `check:a/b`, at `<root>/a/b/b.check.md`. The corpus is read as it stands
+//! now, not as it stood when the request was recorded.
+//!
+//! References:
+//! - ADR-143: the precedence of project, user and shipped ways.
 
 use std::path::{Path, PathBuf};
 
