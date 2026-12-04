@@ -825,9 +825,11 @@ pub enum KeepwarmCmd {
     /// something is pending or the handoff holds detail, up to the price of
     /// what replaces the session, and otherwise lets the cache lapse and
     /// marks the session finished. Compact and continue arm nothing. A
-    /// compact runs whatever the relay setting says; while a relay wrap is
-    /// on record its compaction is the relay's, and the compact is recorded
-    /// as stop, which arms, or with --operator-turn as continue. A resume
+    /// compact runs whatever the relay setting says. While a relay wrap is
+    /// on record its compaction is the relay's, and without
+    /// --operator-turn a relay a doubt stopped refuses it too; the compact
+    /// is then recorded as stop, which arms, or with --operator-turn as
+    /// continue. A resume
     /// follows a compact only with relay on, the relay not stopped, fewer
     /// than max_relays resumes since the operator's prompt, and no
     /// --operator-turn. A doubt with relay on stops the relay until the

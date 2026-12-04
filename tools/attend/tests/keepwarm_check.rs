@@ -1402,7 +1402,8 @@ fn a_compact_without_a_resume_still_compacts_with_the_reason() {
 }
 
 /// A doubt with relay on stops the relay, so a later compact in the same
-/// absence resumes nothing. Its JSON carries the instructions the mod compacts
+/// absence is refused and recorded as stop, which arms; in the operator's
+/// turn the stop refuses nothing, and the compact runs with no resume. Its JSON carries the instructions the mod compacts
 /// with, no resume, and a `handoff:` line that says the relay stopped. In
 /// a turn the operator's prompt started, the doubt does not compact, and
 /// the line does not say the operator was away.
@@ -1426,7 +1427,11 @@ fn a_doubt_with_relay_on_stops_the_relay() {
     let d = policy(&w, "off");
     assert_eq!((d["relay_stop"].as_str(), d["send_handoff"].as_bool()), (Some("doubt"), Some(false)), "the mod sent the doubt's handoff already: {d}");
     let v = judged_json(&w, "compact", Some("compact"), &[]);
-    assert_eq!((v["move"].as_str(), v["no_resume"].as_str(), v["resume"].clone()), (Some("compact"), Some("the relay stopped: doubt"), serde_json::Value::Null), "{v}");
+    assert_eq!((v["move"].as_str(), v["compact_refused"].as_str(), v["armed"].as_bool()), (Some("stop"), Some("the relay stopped: doubt"), Some(true)), "{v}");
+    assert!(v["instructions"].is_null() && v["resume"].is_null(), "{v}");
+    let v = judged_json(&w, "compact", Some("compact"), &["--operator-turn"]);
+    assert_eq!((v["move"].as_str(), v["compact_refused"].clone(), v["no_resume"].as_str(), v["armed"].as_bool()), (Some("compact"), serde_json::Value::Null, Some("the operator is in this turn"), Some(false)), "{v}");
+    assert!(v["instructions"].is_string(), "{v}");
     let w = Warm::new("kw-judged-doubt-operator");
     w.settings(RELAY_ON);
     handoff_for(&w, Some(WRAP));

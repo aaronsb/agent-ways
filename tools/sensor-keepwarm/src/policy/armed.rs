@@ -194,17 +194,34 @@ pub fn resume_refusal(p: &Policy, cfg: &Config, operator_turn: bool) -> Option<S
     (p.relays >= cfg.max_relays).then(|| "max_relays reached".into())
 }
 
-/// `attend keepwarm judged` under the settings `cfg`: a `compact` while a
-/// relay wrap is on record ([`super::relay_wrap_on_record`]) cannot run,
-/// since one turn's end compacts once and that compaction is the relay's.
-/// It is recorded as `stop`, which arms, or in the operator's turn as
-/// `continue`, which does not. The relay setting, the relay count and the
-/// operator refuse no compaction: a `compact` that runs says why no resume
-/// follows it ([`resume_refusal`]). Then the judgment is recorded
-/// ([`judged`]). A `doubt` with relay on stops the relay as `relay: stop
-/// doubt` does, so a later boundary in the same absence resumes nothing.
-/// The mod sends the doubt's handoff itself, so the stop is marked handed.
-/// A relay already stopped keeps its stop.
+/// Why a boundary compaction cannot run, or `None` where it may. A relay
+/// wrap on record owns the turn end's one compaction. A relay a doubt
+/// stopped refuses a compaction while the operator is away: the doubt
+/// handed the call to the operator, and compacting without them is the less
+/// reversible move. An operator prompt clears that stop ([`super::reset`]),
+/// and in the operator's turn it refuses nothing. The relay setting, the
+/// relay count and the operator refuse no compaction otherwise; they decide
+/// its resume ([`resume_refusal`]).
+///
+/// References:
+/// - ADR-418 item 11: in relay mode, `doubt` becomes `relay: stop doubt`.
+/// - ADR-418 §13 (amended 2026-12-03): a compaction runs whatever the
+///   relay setting says, and a doubt keeps its rows.
+pub fn compact_refusal(p: &Policy, operator_turn: bool) -> Option<String> {
+    if let Some(why) = super::relay_wrap_on_record(p) {
+        return Some(why);
+    }
+    (!operator_turn && p.relay_stop.as_deref() == Some("doubt")).then(|| "the relay stopped: doubt".into())
+}
+
+/// `attend keepwarm judged` under the settings `cfg`: a `compact` that
+/// cannot run ([`compact_refusal`]) is recorded as `stop`, which arms, or
+/// in the operator's turn as `continue`, which does not. A `compact` that
+/// runs says why no resume follows it ([`resume_refusal`]). Then the
+/// judgment is recorded ([`judged`]). A `doubt` with relay on stops the
+/// relay as `relay: stop doubt` does, so a later boundary in the same
+/// absence cannot compact. The mod sends the doubt's handoff itself, so the
+/// stop is marked handed. A relay already stopped keeps its stop.
 ///
 /// References:
 /// - ADR-418 item 11: in relay mode, `doubt` becomes `relay: stop doubt`,
@@ -212,7 +229,7 @@ pub fn resume_refusal(p: &Policy, cfg: &Config, operator_turn: bool) -> Option<S
 /// - ADR-418 §13 (amended 2026-12-03): self-compaction is judged in any
 ///   turn; the exit is not armed in the operator's turn.
 pub fn record(p: &mut Policy, mut j: Judgement, handoff: Option<&Handoff>, cfg: &Config, operator_turn: bool, now: u64) -> Result<Recorded, String> {
-    let compact_refused = (j.moved == Verdict::Compact).then(|| super::relay_wrap_on_record(p)).flatten();
+    let compact_refused = (j.moved == Verdict::Compact).then(|| compact_refusal(p, operator_turn)).flatten();
     if compact_refused.is_some() {
         j.moved = if operator_turn { Verdict::Continue } else { Verdict::Stop };
     }

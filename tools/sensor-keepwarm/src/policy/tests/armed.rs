@@ -622,6 +622,37 @@ fn a_compact_without_a_resume_still_compacts_and_says_why() {
     assert_eq!(compacts(&mut Policy::default(), &unread, false), "the mods.attend settings could not be read");
 }
 
+/// A relay a doubt stopped refuses a compaction while the operator is
+/// away, recorded as stop, which arms. In the operator's turn it refuses
+/// nothing: the compaction runs, with no resume. The operator's prompt
+/// clears the stop, so a later compact in the next absence runs too.
+///
+/// References:
+/// - ADR-418 item 11: in relay mode, `doubt` becomes `relay: stop doubt`.
+/// - ADR-418 §13 (amended 2026-12-03): a doubt keeps its rows.
+#[test]
+fn a_doubt_stopped_relay_refuses_a_compact_only_with_the_operator_away() {
+    use super::relay::relay;
+    let doubted = || {
+        let mut p = Policy::default();
+        record_move(&mut p, Verdict::Doubt, Verdict::Doubt, &relay(), false);
+        assert_eq!(p.relay_stop.as_deref(), Some("doubt"));
+        p
+    };
+    let mut away = doubted();
+    let r = record_move(&mut away, Verdict::Compact, Verdict::Compact, &relay(), false);
+    assert_eq!(r, exit::Recorded { moved: Verdict::Stop, compact_refused: Some("the relay stopped: doubt".into()), no_resume: None });
+    assert!(away.exit.as_ref().unwrap().armed());
+    let mut here = doubted();
+    let r = record_move(&mut here, Verdict::Compact, Verdict::Compact, &relay(), true);
+    assert_eq!(r, exit::Recorded { moved: Verdict::Compact, compact_refused: None, no_resume: Some("the operator is in this turn".into()) });
+    assert!(!here.exit.as_ref().unwrap().armed());
+    // The operator's prompt clears the stop.
+    let mut back = doubted();
+    reset(&mut back, MONDAY + MIN);
+    assert_eq!(record_move(&mut back, Verdict::Compact, Verdict::Compact, &relay(), false).moved, Verdict::Compact);
+}
+
 /// A relay wrap on record owns the turn end's one compaction, so a
 /// boundary compact is refused: with the operator away it is recorded as
 /// stop, which arms; in the operator's turn as continue, which does not.
@@ -642,14 +673,14 @@ fn a_compact_while_a_relay_wrap_waits_is_refused() {
 }
 
 /// A doubt with relay on stops the relay as `relay: stop doubt` does, so a
-/// later boundary in the same absence resumes nothing. The mod sends the
+/// later boundary in the same absence cannot compact. The mod sends the
 /// doubt's handoff itself, so the next check hands nothing over again. A
 /// doubt with relay off stops nothing.
 ///
 /// References:
 /// - ADR-418 item 11: in relay mode, `doubt` becomes `relay: stop doubt`.
 #[test]
-fn a_doubt_with_relay_on_stops_the_relay_and_a_later_compact_resumes_nothing() {
+fn a_doubt_with_relay_on_stops_the_relay_and_a_later_compact_is_refused() {
     use super::relay::relay;
     let mut s = Session::on(OPUS, MONDAY, 350_000);
     let r = record_move(&mut s.state.policy, Verdict::Doubt, Verdict::Doubt, &relay(), false);
@@ -666,7 +697,8 @@ fn a_doubt_with_relay_on_stops_the_relay_and_a_later_compact_resumes_nothing() {
     let j = Judgement { wrap_id: "20261127T1000Z-3f9a1c2e".into(), ..judgement(Verdict::Compact, Sufficiency::Sufficient) };
     let later = Handoff { wrap_id: Some(j.wrap_id.clone()), ..handoff(WRAP) };
     let r = exit::record(&mut s.state.policy, j, Some(&later), &relay(), false, MONDAY + 2 * MIN).unwrap();
-    assert_eq!(r, exit::Recorded { moved: Verdict::Compact, compact_refused: None, no_resume: Some("the relay stopped: doubt".into()) });
+    assert_eq!(r, exit::Recorded { moved: Verdict::Stop, compact_refused: Some("the relay stopped: doubt".into()), no_resume: None });
+    assert!(s.state.policy.exit.as_ref().unwrap().armed(), "the stop arms");
     let mut p = Policy::default();
     record_move(&mut p, Verdict::Doubt, Verdict::Doubt, &cfg(), false);
     assert_eq!((p.stopped, p.relay_stop), (None, None), "relay off stops no relay");
