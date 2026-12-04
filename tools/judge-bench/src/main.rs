@@ -21,6 +21,7 @@ mod effect;
 mod labels;
 mod rebuild;
 mod report;
+mod score;
 mod select;
 mod summarize;
 mod time;

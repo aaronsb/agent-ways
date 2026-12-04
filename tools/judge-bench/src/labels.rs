@@ -31,6 +31,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::report::{self, ORDER};
+use crate::score::{self, Trials};
 use crate::select::{fnv1a, Request, THRESHOLD};
 
 pub const PANEL: &[&str] = &["A", "C", "D2", "E2"];
@@ -48,8 +49,8 @@ struct Key {
 }
 
 /// P(yes) per candidate, by arm and scan id, one list per trial.
-fn verdicts(dir: &Path, requests: &HashMap<String, Request>) -> Result<report::Trials> {
-    Ok(report::trials(&report::load(dir, requests)?))
+fn verdicts(dir: &Path, requests: &HashMap<String, Request>) -> Result<Trials> {
+    Ok(score::trials(&report::load(dir, requests)?))
 }
 
 /// The text between `open` and `close` in `text`.
@@ -72,8 +73,8 @@ pub fn build(dir: &Path) -> Result<()> {
                 .map(|arm| {
                     verdicts
                         .get(&(arm.to_string(), id.clone()))
-                        .and_then(|l| l.first().filter(|(t, _)| *t == 1))
-                        .map(|(_, p)| p[i] >= THRESHOLD)
+                        .and_then(|l| l.first().filter(|t| t.trial == 1))
+                        .map(|t| t.p[i] >= THRESHOLD)
                         .with_context(|| format!("arm {arm} has no parsed trial-1 reply for {id}"))
                 })
                 .collect::<Result<Vec<bool>>>()?;
@@ -227,13 +228,13 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
             let Some(list) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
             let i = k.candidate - 1;
             let pass = match which {
-                Some(t) => match list.iter().find(|(n, _)| *n == t) {
-                    Some((_, p)) => p[i] >= THRESHOLD,
+                Some(t) => match list.iter().find(|x| x.trial == t) {
+                    Some(x) => x.p[i] >= THRESHOLD,
                     None => continue,
                 },
-                None => report::majority(list, i),
+                None => score::majority(list, i),
             };
-            let (passed, n) = report::passes(list, i);
+            let (passed, n) = score::passes(list, i);
             split += usize::from(n > 1 && passed != 0 && passed != n);
             let w = weight(&k.stratum);
             scored += 1;
@@ -276,7 +277,7 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
         for (item, truth) in &label {
             let k = &keys[item];
             let Some(list) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
-            let pass = report::majority(list, k.candidate - 1);
+            let pass = score::majority(list, k.candidate - 1);
             let kind = match (*truth, pass) {
                 (true, false) => "miss",
                 (false, true) => "misfire",

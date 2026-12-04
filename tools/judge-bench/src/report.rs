@@ -20,6 +20,7 @@ use anyhow::Result;
 use serde_json::Value;
 use ways_agent_core::judge;
 
+use crate::score::{majority, passes, pct, share, tally, trials, Trials};
 use crate::select::{Request, THRESHOLD};
 
 pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-low-nd", "B-med", "C", "D", "E", "D2", "E2", "D-free", "D-free-nd", "I1", "I2", "I3", "I4", "I5", "I6", "I7"];
@@ -105,34 +106,6 @@ pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>
     Ok(calls)
 }
 
-/// P(yes) per candidate by arm and scan id, one list per trial in trial
-/// order, for the replies that parsed.
-pub type Trials = HashMap<(String, String), Vec<(u32, Vec<f64>)>>;
-
-pub fn trials<'a>(calls: impl IntoIterator<Item = &'a Call>) -> Trials {
-    let mut t: Trials = HashMap::new();
-    for c in calls {
-        if let Ok(p) = &c.parsed {
-            t.entry((c.arm.clone(), c.id.clone())).or_default().push((c.trial, p.clone()));
-        }
-    }
-    for list in t.values_mut() {
-        list.sort_by_key(|(trial, _)| *trial);
-    }
-    t
-}
-
-/// How many of a candidate's trials pass, and how many trials there are.
-pub fn passes(list: &[(u32, Vec<f64>)], i: usize) -> (usize, usize) {
-    (list.iter().filter(|(_, p)| p[i] >= THRESHOLD).count(), list.len())
-}
-
-/// The majority verdict over the trials: pass when more than half pass.
-pub fn majority(list: &[(u32, Vec<f64>)], i: usize) -> bool {
-    let (k, n) = passes(list, i);
-    2 * k > n
-}
-
 /// The arms the repeat trials ran (#1420).
 pub const TRIAL_ARMS: &[&str] = &["A", "B-low", "B-low-nd", "D-free", "D-free-nd", "D2", "I3", "I5", "I6", "I7"];
 
@@ -215,35 +188,6 @@ pub fn requests(dir: &Path) -> Result<HashMap<String, Request>> {
         .lines()
         .map(|l| serde_json::from_str::<Request>(l).map(|r| (r.id.clone(), r)))
         .collect::<Result<_, _>>()?)
-}
-
-/// Adds each candidate's pair of verdicts at [`THRESHOLD`] to `cells`:
-/// both pass, `x` only, `y` only, both block.
-fn tally(cells: &mut [usize; 4], x: &[f64], y: &[f64]) {
-    for (a, b) in x.iter().zip(y) {
-        cells[match (*a >= THRESHOLD, *b >= THRESHOLD) {
-            (true, true) => 0,
-            (true, false) => 1,
-            (false, true) => 2,
-            (false, false) => 3,
-        }] += 1;
-    }
-}
-
-fn pct(sorted: &[u64], p: f64) -> u64 {
-    if sorted.is_empty() {
-        return 0;
-    }
-    let rank = ((p * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len());
-    sorted[rank - 1]
-}
-
-fn share(k: usize, n: usize) -> String {
-    if n == 0 {
-        "–".into()
-    } else {
-        format!("{:.1}%", 100.0 * k as f64 / n as f64)
-    }
 }
 
 /// The latency columns over `calls`: n, parse-ok, p50, p95, max, past deadline.
@@ -446,7 +390,7 @@ pub fn verdicts(dir: &Path, arms: &str) -> Result<()> {
             let cols: Vec<String> = arms
                 .iter()
                 .map(|a| match t.get(&(a.to_string(), r.id.clone())) {
-                    Some(list) if list.len() == 1 => format!("{:.2} {}", list[0].1[i], verdict(list[0].1[i] >= THRESHOLD)),
+                    Some(list) if list.len() == 1 => format!("{:.2} {}", list[0].p[i], verdict(list[0].p[i] >= THRESHOLD)),
                     Some(list) => {
                         let (k, n) = passes(list, i);
                         format!("{} {k}/{n}", verdict(majority(list, i)))
