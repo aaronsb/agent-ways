@@ -284,6 +284,8 @@ describe('the inputs', () => {
     expect(boundaryInput({ wrap_id: 'short', own_call: 'stop' })).toEqual({ error: `Did you wrap the session first? wrap_id "short" is no wrap id. ${steps}` })
     // A focus is one line, held to the 2,000 characters a compaction keeps.
     expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus: 'f'.repeat(2_000) })).toMatchObject({ own: 'compact' })
+    // Counted in code points, as attend counts: 2,000 emoji are 4,000 UTF-16 units.
+    expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus: '🙂'.repeat(2_000) })).toMatchObject({ own: 'compact' })
     expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus: 'f'.repeat(2_001) })).toEqual({ error: "focus is 2001 characters, past the 2,000 a compaction keeps: pass the one line of the wrap's closing /compact" })
     expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'doubt' })).toEqual({ error: 'own_call "doubt" is not stop, compact or continue' })
     expect(handoffCarries('2026-11-27 e6bbfbdd wrap=20261127T0900Z-3f9a1c2e\nbody', '20261127T0900Z-3f9a1c2e')).toBe(true)

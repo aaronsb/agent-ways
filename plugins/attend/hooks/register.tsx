@@ -168,6 +168,7 @@ const DEFAULTS = {
   afterCompaction: false,
   turnsSinceFull: 0,
   sinceCompaction: null,
+  startedAtMs: null,
   heldNote: null,
   cacheLapsed: false,
   keepalive: null,
@@ -464,7 +465,7 @@ async function holdMove($: $, mod: Mod, m: MoveRecord) {
   // - ADR-418 §13 (amended 2026-12-03): the judge reads the turns and
   //   minutes since the last compaction.
   const now = await $.clock.now()
-  const since = isKept ? {} : { sinceCompaction: m.reason === 'clear' ? { turns: 0, atMs: now } : null }
+  const since = isKept ? {} : { sinceCompaction: m.reason === 'clear' ? { turns: 0, atMs: now } : null, startedAtMs: null }
   await updateStatus($, t => ({
     ...t,
     ...since,
@@ -534,14 +535,21 @@ async function isFillCleared($: $): Promise<boolean> {
   }
 }
 
-/** Whether the session starts a new conversation: its transcript holds
- *  nothing yet. A transcript that cannot be read counts as a resumed one,
- *  the side that leaves the count unknown. */
-async function isNewConversation($: $): Promise<boolean> {
+/** How many of the newest messages the first turn reads to tell a new
+ *  conversation from a resumed one. */
+const REPLY_PROBE = 16
+
+/** Whether the transcript holds a reply from before the turn that starts:
+ *  an assistant message among the newest few. A new conversation holds
+ *  none; one resumed holds its history, loaded by the first prompt. A
+ *  read that fails or is denied counts as a reply, the side that leaves
+ *  the count unknown. */
+async function hasEarlierReply($: $): Promise<boolean> {
   try {
-    return (await $.session.messages()).length === 0
+    const r = await $.session.messages({ last: REPLY_PROBE })
+    return 'deny' in r || r.some(m => m.role === 'assistant')
   } catch {
-    return false
+    return true
   }
 }
 
@@ -556,7 +564,7 @@ async function isNewConversation($: $): Promise<boolean> {
  *    minutes since the last compaction. */
 async function markCompacted($: $) {
   const now = await $.clock.now()
-  await updateStatus($, s => ({ ...s, afterCompaction: true, sinceCompaction: { turns: 0, atMs: now } }))
+  await updateStatus($, s => ({ ...s, afterCompaction: true, sinceCompaction: { turns: 0, atMs: now }, startedAtMs: null }))
   await lapseEvents($)
 }
 
@@ -1292,6 +1300,18 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
     await serialize(ka, () => run($, argv))
     return true
   }
+  // The wrap's route decides what follows its turn. A boundary compaction
+  // from an earlier turn that still waits (deferred into this turn) is
+  // cancelled, and attend records its wrap as continue: it would compact
+  // with the earlier wrap's handoff in place of this one's.
+  //
+  // References:
+  // - ADR-414 item 6: what follows the policy's wrap is its route.
+  const stale = ka.boundary
+  if (stale) {
+    ka.boundary = undefined
+    await serialize(ka, () => cancelBoundary($, stale, "the policy's wrap ended, and its route decides what follows"))
+  }
   // An unfinished wrap wrote no handoff, so it records no focus and
   // nothing compacts after it.
   if (plan.kind === 'unfinished') {
@@ -1317,14 +1337,8 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
     }
   }
   // With keepalives after the wrap, attend asks for the compaction at a
-  // due point instead, with the focus reported above. A boundary
-  // compaction waiting from the wrap's turn (a doubt's) runs in its place,
-  // since one turn's end compacts once.
+  // due point instead, with the focus reported above.
   if (w.route.after === 'compact' && w.route.afterKeepalives === 0) {
-    if (ka.boundary) {
-      $.ui.log("attend: the boundary's compaction waits, so the compaction after the wrap does not run")
-      return true
-    }
     const instructions = compactFocus(reply)
     ka.isAfterWrapDue = true
     // Between turns: a compaction rejects while a turn runs. A prompt or a
@@ -1722,7 +1736,7 @@ function standDown($: $, ka: Keepalive) {
 async function compactBoundary($: $, mod: Mod, b: BoundaryCompaction) {
   const ka = mod.ka
   if (ka.operatorEpoch !== b.operatorThen) {
-    await cancelBoundary($, b)
+    await cancelBoundary($, b, 'the operator prompted')
     return
   }
   if (isCompactionOwned(ka)) {
@@ -1756,11 +1770,12 @@ async function compactBoundary($: $, mod: Mod, b: BoundaryCompaction) {
   })
 }
 
-/** An operator prompt cancelled a boundary compaction that had not run:
- *  attend records the same wrap again as continue, so its ledger and the
- *  status card claim no compaction. */
-async function cancelBoundary($: $, b: BoundaryCompaction) {
-  $.ui.log("attend: the operator prompted, so the boundary's compaction does not run; the handoff stands as a checkpoint")
+/** A boundary compaction that had not run is cancelled, `why`: an
+ *  operator prompt came first, or the policy's wrap ended and its route
+ *  decides what follows. attend records the same wrap again as continue,
+ *  so its ledger and the status card claim no compaction. */
+async function cancelBoundary($: $, b: BoundaryCompaction, why: string) {
+  $.ui.log(`attend: ${why}, so the boundary's compaction does not run; the handoff stands as a checkpoint`)
   await run($, b.continueArgv)
 }
 
@@ -1940,15 +1955,12 @@ export const register: Register = on => {
     // References:
     // - ADR-418 §12: the tool the agent calls.
     if (e.isInteractive) await $.tool.register(BOUNDARY_TOOL)
-    // The count of turns and minutes since the last compaction runs from
-    // the session's start where the mod sees it: a new conversation, with
-    // no transcript yet. A process that resumes one (`claude --resume`)
-    // leaves it unknown until the mod sees a compaction, and a reload
+    // The count of turns and minutes since the last compaction may run
+    // from here, the session's start. The first main-loop turn decides,
+    // once a resumed transcript has surely loaded (turn.start); a reload
     // keeps the count it had.
-    if ((await readStatus($)).sinceCompaction === null && (await isNewConversation($))) {
-      const startedAt = await $.clock.now()
-      await updateStatus($, s => ({ ...s, sinceCompaction: s.sinceCompaction ?? { turns: 0, atMs: startedAt } }))
-    }
+    const startedAt = await $.clock.now()
+    await updateStatus($, s => (s.sinceCompaction === null && s.startedAtMs === null ? { ...s, startedAtMs: startedAt } : s))
     mod.isStarted = true
     // The move's watch runs on this hook's `$`: session.end's bound aborts
     // the waits of its own.
@@ -2141,7 +2153,7 @@ export const register: Register = on => {
     const b = mod.ka.boundary
     if (b) {
       mod.ka.boundary = undefined
-      void serialize(mod.ka, () => cancelBoundary($, b))
+      void serialize(mod.ka, () => cancelBoundary($, b, 'the operator prompted'))
     }
     await keepaliveOperator($, mod)
     const isHeldCold = (await readStatus($)).cacheLapsed || mod.isPendingCold
@@ -2175,13 +2187,27 @@ export const register: Register = on => {
     // turn while the id still reads as one that ended leaves the watch on.
     if (mod.move || mod.gaveUp) await settleIfMoved($, mod)
     // The count since the last compaction runs listening or not, where it
-    // is known. Keepwarm's ping turns count too: the mod does not mark them.
+    // is known. The first turn after session.start decides it: from the
+    // session's start in a new conversation, unknown over a resumed
+    // transcript until the mod sees a compaction. Keepwarm's ping turns
+    // count too: the mod does not mark them.
+    //
+    // References:
+    // - ADR-418 §13 (amended 2026-12-03): the judge reads the turns and
+    //   minutes since the last compaction.
     const isListening = await isOn($, mod)
-    await updateStatus($, s => ({
-      ...s,
-      sinceCompaction: s.sinceCompaction && { ...s.sinceCompaction, turns: s.sinceCompaction.turns + 1 },
-      ...(isListening ? { turnsSinceFull: s.turnsSinceFull + 1 } : {}),
-    }))
+    const kept = await readStatus($)
+    const startedAt = kept.sinceCompaction === null ? kept.startedAtMs : null
+    const decided = startedAt === null ? undefined : (await hasEarlierReply($)) ? null : { turns: 0, atMs: startedAt }
+    await updateStatus($, s => {
+      const since = decided !== undefined && s.sinceCompaction === null ? decided : s.sinceCompaction
+      return {
+        ...s,
+        sinceCompaction: since && { ...since, turns: since.turns + 1 },
+        ...(decided !== undefined ? { startedAtMs: null } : {}),
+        ...(isListening ? { turnsSinceFull: s.turnsSinceFull + 1 } : {}),
+      }
+    })
     return next(e)
   })
 

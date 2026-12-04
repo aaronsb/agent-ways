@@ -85,11 +85,17 @@ export type AttendStatus = {
   /** Where the count of turns and minutes since the last compaction runs
    *  from, which the boundary tool's brief gives the judge: `atMs`, the
    *  last compaction the mod saw or the session's start in epoch ms, and
-   *  `turns`, the main-loop turns since. Null while it is unknown: a
-   *  session the mod did not see start (a new process over a transcript,
+   *  `turns`, the main-loop turns since. Null while it is unknown: before
+   *  the first main-loop turn decides it from `startedAtMs`, and over a
+   *  transcript the mod did not see start (a new process that resumes one,
    *  or an in-session /resume) until the mod sees a compaction. A reload
    *  keeps it, and a /clear starts it again. */
   sinceCompaction: { turns: number; atMs: number } | null
+  /** When session.start ran, in epoch ms, held until the first main-loop
+   *  turn decides the count: it runs from here when the transcript holds
+   *  no reply from before that turn, and is unknown when it does. Null
+   *  once decided. */
+  startedAtMs: number | null
   /** The cold start's held-back note a poll's drain returned, waiting to
    *  ride the operator's next prompt; null when none waits. Kept here so a
    *  reloaded module still carries it. */

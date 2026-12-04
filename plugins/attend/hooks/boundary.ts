@@ -84,10 +84,10 @@ export function wrapFirst(why: string): string {
   return `${WRAP_FIRST} ${why}. ${WRAP_STEPS}`
 }
 
-/** The most a focus may hold, in characters: the one line of a wrap's
- *  closing `/compact`. attend keeps as much of it ahead of the handoff
- *  (`ways_core::handoff::FOCUS_CAP`), and the focus goes to attend as one
- *  argument. */
+/** The most a focus may hold, in characters, counted as code points as
+ *  attend counts them: the one line of a wrap's closing `/compact`. attend
+ *  keeps as much of it ahead of the handoff (`ways_core::handoff::FOCUS_CAP`),
+ *  and the focus goes to attend as one argument. */
 export const FOCUS_CAP = 2_000
 
 /** The tool's input, or why it cannot be used. A compact carries a focus
@@ -100,7 +100,8 @@ export function boundaryInput(e: unknown): { wrapId: string; own: Call; focus?: 
   if (own !== 'stop' && own !== 'compact' && own !== 'continue') return { error: `own_call ${JSON.stringify(own)} is not stop, compact or continue` }
   const focus = typeof a.focus === 'string' ? a.focus.trim() : ''
   if (own === 'compact' && focus === '') return { error: wrapFirst('A compact call carries focus, and this one has none') }
-  if (focus.length > FOCUS_CAP) return { error: `focus is ${focus.length} characters, past the ${FOCUS_CAP.toLocaleString('en-US')} a compaction keeps: pass the one line of the wrap's closing /compact` }
+  const chars = [...focus].length
+  if (chars > FOCUS_CAP) return { error: `focus is ${chars} characters, past the ${FOCUS_CAP.toLocaleString('en-US')} a compaction keeps: pass the one line of the wrap's closing /compact` }
   return focus === '' ? { wrapId, own } : { wrapId, own, focus }
 }
 
