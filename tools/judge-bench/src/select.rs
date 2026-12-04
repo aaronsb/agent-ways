@@ -220,6 +220,9 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
     let mut skipped = String::from("scan_id\tlane\tstratum\treason\n");
     let mut transcripts: HashMap<std::path::PathBuf, Vec<Line>> = HashMap::new();
     let counter = crate::count::Counter::new()?;
+    if let Err(e) = counter.probe() {
+        eprintln!("warning: count_tokens refused a structured-output body ({e}); key-engine scans whose live request was structured cannot be checked and will be skipped as count_tokens failed");
+    }
     let check = |mut r: Request| {
         let (shape, tokens) = crate::count::match_shape(&r, |body| counter.count(body))?;
         r.live_shape = shape;
@@ -268,12 +271,19 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
     write(out, &requests, &skipped, Some(&strata_tsv))
 }
 
-/// The skips in `skipped.tsv` by reason, the text before the first `:`.
+/// The skips in `skipped.tsv` by kind: the text before the first `;`
+/// where the reason has one ([`crate::count::match_shape`]), so a count
+/// failure keeps the provider's message, else the text before the first
+/// `:`.
 fn skip_counts(skipped: &str) -> Vec<(String, usize)> {
     let mut by: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for line in skipped.lines().skip(1) {
         let reason = line.splitn(4, '\t').nth(3).unwrap_or("");
-        *by.entry(reason.split(':').next().unwrap_or(reason).to_string()).or_default() += 1;
+        let kind = match reason.split_once(';') {
+            Some((kind, _)) => kind,
+            None => reason.split(':').next().unwrap_or(reason),
+        };
+        *by.entry(kind.to_string()).or_default() += 1;
     }
     let mut v: Vec<(String, usize)> = by.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -473,5 +483,23 @@ fn turns(scan: &Scan, lines: &[Line]) -> Result<(Vec<Turn>, Parts), String> {
             Ok((turn.map(user).into_iter().collect(), parts))
         }
         other => Err(format!("lane {other} not rebuilt")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_count_by_kind_and_a_count_failure_keeps_its_message() {
+        let tsv = "scan_id\tlane\tstratum\treason\n\
+a\tcommand\tpass\tcount_tokens failed: HTTP 400: output_config: Extra inputs are not permitted; recorded 500 on m, rebuilt structured not counted, forced-tool 499\n\
+b\tcommand\tpass\tcount_tokens failed: HTTP 400: output_config: Extra inputs are not permitted; recorded 610 on m, rebuilt structured not counted, forced-tool 600\n\
+c\tfile\tblocked\ttoken mismatch; recorded 300 on m, rebuilt claude-code 301\n\
+d\tfile\tblocked\ttranscript: No such file or directory\n";
+        assert_eq!(
+            skip_counts(tsv),
+            vec![("count_tokens failed: HTTP 400: output_config: Extra inputs are not permitted".to_string(), 2), ("token mismatch".to_string(), 1), ("transcript".to_string(), 1)]
+        );
     }
 }
