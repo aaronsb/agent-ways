@@ -19,9 +19,11 @@
 //! `n` or `?`), `labels.key.jsonl`, `labels.strata.json` and
 //! `labels.split.tsv`.
 //!
-//! The split puts each item in `dev` or `test`: within each stratum, items
-//! in ascending FNV-1a-64 of `split:<scan_id>#<candidate>` alternate dev,
-//! test, dev, … so each stratum is halved. Tune on dev; score test once.
+//! The split puts each item in `dev` or `test` by its way, so that every
+//! item of one way is in the same half ([`score::split_by_way`]). `score
+//! --misses` lists errors by way, and the input variants change what a
+//! way's block says, so a fix tuned on a way's dev items would otherwise
+//! carry into its test items. Tune on dev; score test once.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -138,30 +140,37 @@ pub fn build(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+const SPLIT_HEADER: &str = "item\tstratum\tway\tsplit";
+
 /// Each item's half, `dev` or `test`, from `labels.split.tsv`, written
-/// first when it is missing.
+/// first when it is missing. A file in the older format, split by item
+/// rather than by way, is refused: dev tuning against it has seen test
+/// items of the same ways.
 fn split(dir: &Path, keys: &HashMap<usize, Key>) -> Result<HashMap<usize, String>> {
     let path = dir.join("labels.split.tsv");
     if !path.exists() {
-        let mut by: BTreeMap<&str, Vec<&Key>> = BTreeMap::new();
-        for k in keys.values() {
-            by.entry(k.stratum.as_str()).or_default().push(k);
+        let items: Vec<(usize, &str)> = keys.values().map(|k| (k.item, k.way.as_str())).collect();
+        let half = score::split_by_way(&items);
+        let mut rows: Vec<&Key> = keys.values().collect();
+        rows.sort_by_key(|k| k.item);
+        let mut text = format!("{SPLIT_HEADER}\n");
+        let mut counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+        for k in rows {
+            text.push_str(&format!("{}\t{}\t{}\t{}\n", k.item, k.stratum, k.way, half[&k.item]));
+            *counts.entry((k.stratum.as_str(), half[&k.item])).or_default() += 1;
         }
-        let mut rows: Vec<(usize, &str, &str)> = Vec::new();
-        for (stratum, mut list) in by {
-            list.sort_by_key(|k| fnv1a(&format!("split:{}#{}", k.scan_id, k.candidate)));
-            rows.extend(list.iter().enumerate().map(|(i, k)| (k.item, stratum, if i % 2 == 0 { "dev" } else { "test" })));
-        }
-        rows.sort();
-        let text: String = std::iter::once("item\tstratum\tsplit\n".to_string()).chain(rows.iter().map(|(i, s, h)| format!("{i}\t{s}\t{h}\n"))).collect();
         std::fs::write(&path, text)?;
+        eprintln!("wrote {}, split by way: {counts:?}", path.display());
     }
-    std::fs::read_to_string(&path)?
-        .lines()
+    let text = std::fs::read_to_string(&path)?;
+    if text.lines().next() != Some(SPLIT_HEADER) {
+        bail!("{} splits items one by one, so a way's items sit in both halves; move it aside and score again to split by way (tuning done on the old dev half has seen test items of the same ways)", path.display());
+    }
+    text.lines()
         .skip(1)
         .map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            Ok((f[0].parse()?, f.get(2).context("a split row without its split")?.to_string()))
+            Ok((f[0].parse()?, f.get(3).context("a split row without its split")?.to_string()))
         })
         .collect()
 }
@@ -197,8 +206,10 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
             Some(other) => bail!("line {}: {other} is not y, n or ?", no + 1),
         }
     }
-    let halves = split(dir, &keys)?;
-    label.retain(|item, _| half == "all" || halves.get(item).map(String::as_str) == Some(half));
+    if half != "all" {
+        let halves = split(dir, &keys)?;
+        label.retain(|item, _| halves.get(item).map(String::as_str) == Some(half));
+    }
     // Each stratum's labelled items stand for the whole stratum.
     let mut labelled: BTreeMap<&str, usize> = BTreeMap::new();
     for item in label.keys() {

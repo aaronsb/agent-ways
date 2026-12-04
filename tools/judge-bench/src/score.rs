@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use crate::report::Call;
-use crate::select::{Request, THRESHOLD};
+use crate::select::{fnv1a, Request, THRESHOLD};
 
 /// One trial's P(yes) per candidate for one arm and request. A reply that
 /// failed to parse carries the gate's fallback verdicts, 1 for pass and 0
@@ -110,6 +110,29 @@ pub fn share(k: usize, n: usize) -> String {
     }
 }
 
+/// Each labelling item's half, `dev` or `test`, split by way: every item
+/// of one way lands in the same half, in every stratum, so tuning a way on
+/// dev cannot carry into its test items. Ways go in ascending FNV-1a-64 of
+/// `split:<way>`, each to the half that holds fewer items so far (dev on a
+/// tie), which keeps the halves near equal in size. `items` is
+/// `(item, way)`.
+pub fn split_by_way(items: &[(usize, &str)]) -> HashMap<usize, &'static str> {
+    let mut by_way: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (item, way) in items {
+        by_way.entry(way).or_default().push(*item);
+    }
+    let mut ways: Vec<(&str, Vec<usize>)> = by_way.into_iter().collect();
+    ways.sort_by_key(|(w, _)| (fnv1a(&format!("split:{w}")), w.to_string()));
+    let (mut dev, mut test) = (0usize, 0usize);
+    let mut half = HashMap::new();
+    for (_, list) in ways {
+        let h = if dev <= test { "dev" } else { "test" };
+        if h == "dev" { dev += list.len() } else { test += list.len() }
+        half.extend(list.into_iter().map(|i| (i, h)));
+    }
+    half
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +183,21 @@ mod tests {
         let reqs = requests("command", &["a/sem"], &[]);
         let t = trials(&[Call::sample("X", "s", 1, Err("invalid_reply".into()))], &reqs);
         assert!(t.is_empty());
+    }
+
+    #[test]
+    fn the_split_keeps_each_way_in_one_half() {
+        let items: Vec<(usize, String)> = (1..=60).map(|i| (i, format!("way/{}", i % 13))).collect();
+        let refs: Vec<(usize, &str)> = items.iter().map(|(i, w)| (*i, w.as_str())).collect();
+        let half = split_by_way(&refs);
+        assert_eq!(half.len(), 60);
+        let mut of_way: HashMap<&str, &str> = HashMap::new();
+        for (i, w) in &refs {
+            assert_eq!(*of_way.entry(w).or_insert(half[i]), half[i], "way {w} is in both halves");
+        }
+        let dev = half.values().filter(|h| **h == "dev").count();
+        assert!((dev as i64 - 30).abs() <= 5, "dev {dev} of 60");
+        assert_eq!(split_by_way(&refs), half, "the split is the same on every run");
     }
 
     #[test]
