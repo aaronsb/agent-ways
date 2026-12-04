@@ -7,7 +7,7 @@
 //! | Arm | Engine | Model | Request |
 //! |---|---|---|---|
 //! | A | claude-code | claude-haiku-4-5 | JSON-in-prompt, as shipped |
-//! | A-key | key | claude-haiku-4-5 | forced strict tool, `tool_schema(n)`, as shipped (`ways-agent` net.rs) |
+//! | A-key | key | claude-haiku-4-5 | forced strict tool, `tool_schema(n)`: the key engine's request before it moved to structured output, kept as the baseline |
 //! | B-low | claude-code | claude-haiku-5-5 | JSON-in-prompt, effort low |
 //! | B-med | claude-code | claude-haiku-5-5 | JSON-in-prompt, default effort |
 //! | C | key | claude-haiku-5-5 | forced strict tool, [`fixed_schema`] |
@@ -383,11 +383,11 @@ mod tests {
     }
 
     #[test]
-    fn a_key_is_the_shipped_shape() {
+    fn a_key_is_the_strict_tool_baseline() {
         let b = key_body("A-key", &request(3));
         assert_eq!(b["tools"][0]["input_schema"], judge::tool_schema(3));
         assert_eq!(b["tool_choice"]["name"], judge::TOOL_NAME);
-        assert_eq!(b["max_tokens"], 96 + 64 * 3);
+        assert_eq!(b["max_tokens"], judge::max_tokens(3));
         assert_eq!(b["temperature"], 0);
         assert_eq!(b["messages"][0]["content"], "tool prompt");
     }
