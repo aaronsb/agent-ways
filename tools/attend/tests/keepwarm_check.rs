@@ -1233,20 +1233,22 @@ fn judged_json_gives_the_doubt_handoff_s_route() {
     }
     assert_eq!(
         v,
-        serde_json::json!({ "recorded": true, "armed": true, "acted_on": true, "move": "doubt", "compact_refused": null, "wrap": r, "instructions": null, "resume": null })
+        serde_json::json!({ "recorded": true, "armed": true, "acted_on": true, "move": "doubt", "compact_refused": null, "no_resume": null, "wrap": r, "instructions": null, "resume": null })
     );
     let v = judged_json(&w, "compact", Some("stop"), &[]);
     assert_eq!(
         v,
-        serde_json::json!({ "recorded": true, "armed": true, "acted_on": true, "move": "stop", "compact_refused": null, "wrap": null, "instructions": null, "resume": null })
+        serde_json::json!({ "recorded": true, "armed": true, "acted_on": true, "move": "stop", "compact_refused": null, "no_resume": null, "wrap": null, "instructions": null, "resume": null })
     );
     let v = judged_json(&w, "stop", Some("continue"), &[]);
     assert_eq!(
         v,
-        serde_json::json!({ "recorded": true, "armed": false, "acted_on": false, "move": "continue", "compact_refused": null, "wrap": null, "instructions": null, "resume": null })
+        serde_json::json!({ "recorded": true, "armed": false, "acted_on": false, "move": "continue", "compact_refused": null, "no_resume": null, "wrap": null, "instructions": null, "resume": null })
     );
+    // Relay off compacts too, and no resume follows.
     let v = judged_json(&w, "compact", Some("compact"), &[]);
-    assert_eq!((v["move"].as_str(), v["compact_refused"].as_str(), v["armed"].as_bool()), (Some("stop"), Some("relay is off"), Some(true)), "{v}");
+    assert_eq!((v["move"].as_str(), v["no_resume"].as_str(), v["armed"].as_bool()), (Some("compact"), Some("relay is off"), Some(false)), "{v}");
+    assert!(v["instructions"].is_string() && v["resume"].is_null(), "{v}");
     let w = Warm::new("kw-judged-json-refused");
     handoff_for(&w, None);
     let out = w.run(&["keepwarm", "judged", "--wrap", WRAP, "--verdict", "doubt", "--handoff", "sufficient", "--own", "stop", "--json"]);
@@ -1320,7 +1322,7 @@ fn a_compact_with_room_gives_the_instructions_and_the_resume() {
     let (instructions, resume) = (v["instructions"].as_str().unwrap().to_string(), v["resume"].as_str().unwrap().to_string());
     assert_eq!(
         v,
-        serde_json::json!({ "recorded": true, "armed": false, "acted_on": false, "move": "compact", "compact_refused": null, "wrap": null, "instructions": instructions, "resume": resume })
+        serde_json::json!({ "recorded": true, "armed": false, "acted_on": false, "move": "compact", "compact_refused": null, "no_resume": null, "wrap": null, "instructions": instructions, "resume": resume })
     );
     assert!(instructions.starts_with("Summarize this session as the handoff below; keep its TASKS and DO NEXT whole.\n\n2026-11-27 e6bbfbdd wrap="), "{instructions}");
     assert!(instructions.chars().count() <= 10_000, "within the cap: {}", instructions.chars().count());
@@ -1333,57 +1335,80 @@ fn a_compact_with_room_gives_the_instructions_and_the_resume() {
     assert!(resume.starts_with("relay: the conversation was compacted at a work boundary; this is relay 1 of 5 since the operator's last prompt."), "{resume}");
     assert!(resume.contains("relay: stop decision or relay: stop doubt"), "{resume}");
     assert!(resume.ends_with("run /wrap boundary."), "{resume}");
+    // With a focus, the instructions open with it, then a blank line, then
+    // the instructions built from the handoff, still within the cap.
+    let v = judged_json(&w, "compact", Some("compact"), &["--focus", "keep the grammar port; drop the log reading"]);
+    let focused = v["instructions"].as_str().unwrap();
+    assert!(focused.starts_with("keep the grammar port; drop the log reading\n\nSummarize this session as the handoff below;"), "{focused}");
+    assert!(focused.chars().count() <= 10_000 && focused.contains("DO NEXT — start #1 from the grammar file."), "{focused}");
 }
 
-/// With no room a compact is recorded as stop, which arms, and the JSON
-/// says why: the relay stopped on `decision`, a relay wrap pending,
-/// `max_relays` reached, the operator in the turn. No instructions or
-/// resume go with it.
+/// A compaction runs whatever the relay setting says. Where no resume may
+/// follow it, the compact is still recorded as compact, arms nothing,
+/// carries its instructions and no resume, and the JSON says why: the
+/// relay stopped on `decision`, `max_relays` reached, the operator in the
+/// turn. Only a relay wrap pending refuses the compaction, recorded as a
+/// stop, which arms, or in the operator's turn as a continue.
 ///
 /// References:
 /// - ADR-418 item 10: the `max_relays` cap ends the chain.
-/// - ADR-418 item 13: no self-compaction while the operator is talking.
+/// - ADR-418 §13 (amended 2026-12-03): a resume follows only with relay
+///   on, the operator not in the turn, tasks open and room under
+///   `max_relays`; only a compaction followed by a resume counts a relay.
 #[test]
-fn a_compact_without_room_is_recorded_as_stop_with_the_reason() {
-    let refused = |w: &Warm, extra: &[&str]| {
+fn a_compact_without_a_resume_still_compacts_with_the_reason() {
+    let no_resume = |w: &Warm, extra: &[&str]| {
         let v = judged_json(w, "compact", Some("compact"), extra);
-        assert_eq!((v["move"].as_str(), v["armed"].as_bool(), v["acted_on"].as_bool()), (Some("stop"), Some(true), Some(true)), "{v}");
-        assert_eq!((v["instructions"].clone(), v["resume"].clone(), v["wrap"].clone()), (serde_json::Value::Null, serde_json::Value::Null, serde_json::Value::Null), "{v}");
-        assert_eq!(status_json(w, &[])["boundary"]["move"], "stop");
-        v["compact_refused"].as_str().unwrap().to_string()
+        assert_eq!((v["move"].as_str(), v["armed"].as_bool(), v["compact_refused"].clone()), (Some("compact"), Some(false), serde_json::Value::Null), "{v}");
+        assert!(v["instructions"].is_string() && v["resume"].is_null() && v["wrap"].is_null(), "{v}");
+        assert_eq!(status_json(w, &[])["boundary"]["move"], "compact");
+        v["no_resume"].as_str().unwrap().to_string()
     };
     // One boundary relay, then its resumed turn's `relay: stop decision`.
     let w = Warm::new("kw-judged-stopped");
     w.settings(RELAY_ON);
     handoff_for(&w, Some(WRAP));
     let v = judged_json(&w, "compact", Some("compact"), &[]);
-    assert_eq!(v["compact_refused"], serde_json::Value::Null, "{v}");
+    assert_eq!(v["no_resume"], serde_json::Value::Null, "{v}");
     assert!(w.run(&["keepwarm", "compacted", "--trigger", "boundary"]).status.success());
     assert!(w.run(&["keepwarm", "resumed", "--trigger", "boundary"]).status.success());
     assert!(w.run(&["keepwarm", "stopped", "decision", "--detail", "which database"]).status.success());
-    assert_eq!(refused(&w, &[]), "the relay stopped: decision");
-    // A relay wrap waits for its answer.
+    assert_eq!(no_resume(&w, &[]), "the relay stopped: decision");
+    // A relay wrap waits for its answer: its compaction is the relay's.
     let w = Warm::new("kw-judged-pending");
     let (id, _) = relay_wrap_judged(&w, "continue");
-    let out = w.run(&["keepwarm", "judged", "--json", "--wrap", &id, "--verdict", "compact", "--handoff", "sufficient", "--own", "compact", "--move", "compact"]);
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!((v["move"].as_str(), v["compact_refused"].as_str()), (Some("stop"), Some("a relay wrap is pending")), "{v}");
-    // max_relays of 1, after one boundary relay.
+    let pending = |extra: &[&str]| {
+        let mut args = vec!["keepwarm", "judged", "--json", "--wrap", id.as_str(), "--verdict", "compact", "--handoff", "sufficient", "--own", "compact", "--move", "compact"];
+        args.extend(extra);
+        serde_json::from_slice::<serde_json::Value>(&w.run(&args).stdout).unwrap()
+    };
+    let v = pending(&[]);
+    assert_eq!((v["move"].as_str(), v["compact_refused"].as_str(), v["armed"].as_bool()), (Some("stop"), Some("a relay wrap is pending"), Some(true)), "{v}");
+    let v = pending(&["--operator-turn"]);
+    assert_eq!((v["move"].as_str(), v["compact_refused"].as_str(), v["armed"].as_bool()), (Some("continue"), Some("a relay wrap is pending"), Some(false)), "{v}");
+    // max_relays of 1, after one boundary relay: the compaction stands, the
+    // resume goes.
     let w = Warm::new("kw-judged-max");
     w.settings(r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.relay":{"value":"on"},"mods.attend.continuity.max_relays":{"value":1}}"#);
     handoff_for(&w, Some(WRAP));
     assert!(w.run(&["keepwarm", "compacted", "--trigger", "boundary"]).status.success());
     assert!(w.run(&["keepwarm", "resumed", "--trigger", "boundary"]).status.success());
-    assert_eq!(refused(&w, &[]), "max_relays reached");
+    assert_eq!(no_resume(&w, &[]), "max_relays reached");
+    // Relay on with keepwarm off: no tick carries a relay out.
+    let w = Warm::new("kw-judged-keepwarm-off");
+    w.settings(r#"{"mods.attend.keepwarm":{"value":"off"},"mods.attend.continuity.relay":{"value":"on"}}"#);
+    handoff_for(&w, Some(WRAP));
+    assert_eq!(no_resume(&w, &[]), "keepwarm is off, so no tick carries a relay out");
     // The operator's prompt started this turn.
     let w = Warm::new("kw-judged-operator");
     w.settings(RELAY_ON);
     handoff_for(&w, Some(WRAP));
-    assert_eq!(refused(&w, &["--operator-turn"]), "the operator is in this turn");
+    assert_eq!(no_resume(&w, &["--operator-turn"]), "the operator is in this turn");
 }
 
 /// A doubt with relay on stops the relay, so a later compact in the same
-/// absence is refused. Its JSON carries the instructions the mod compacts
+/// absence is refused and recorded as stop, which arms; in the operator's
+/// turn the stop refuses nothing, and the compact runs with no resume. Its JSON carries the instructions the mod compacts
 /// with, no resume, and a `handoff:` line that says the relay stopped. In
 /// a turn the operator's prompt started, the doubt does not compact, and
 /// the line does not say the operator was away.
@@ -1399,7 +1424,7 @@ fn a_doubt_with_relay_on_stops_the_relay() {
     let (r, instructions) = (v["wrap"].clone(), v["instructions"].as_str().unwrap().to_string());
     assert_eq!(
         v,
-        serde_json::json!({ "recorded": true, "armed": true, "acted_on": true, "move": "doubt", "compact_refused": null, "wrap": r, "instructions": instructions, "resume": null })
+        serde_json::json!({ "recorded": true, "armed": true, "acted_on": true, "move": "doubt", "compact_refused": null, "no_resume": null, "wrap": r, "instructions": instructions, "resume": null })
     );
     assert!(instructions.ends_with("DO NEXT — start."), "{instructions}");
     assert!(r["handoff"].as_str().unwrap().ends_with(" while its operator was away. The relay stopped: the boundary judge said doubt, the release landed."), "{r}");
@@ -1407,7 +1432,11 @@ fn a_doubt_with_relay_on_stops_the_relay() {
     let d = policy(&w, "off");
     assert_eq!((d["relay_stop"].as_str(), d["send_handoff"].as_bool()), (Some("doubt"), Some(false)), "the mod sent the doubt's handoff already: {d}");
     let v = judged_json(&w, "compact", Some("compact"), &[]);
-    assert_eq!((v["move"].as_str(), v["compact_refused"].as_str()), (Some("stop"), Some("the relay stopped: doubt")), "{v}");
+    assert_eq!((v["move"].as_str(), v["compact_refused"].as_str(), v["armed"].as_bool()), (Some("stop"), Some("the relay stopped: doubt"), Some(true)), "{v}");
+    assert!(v["instructions"].is_null() && v["resume"].is_null(), "{v}");
+    let v = judged_json(&w, "compact", Some("compact"), &["--operator-turn"]);
+    assert_eq!((v["move"].as_str(), v["compact_refused"].clone(), v["no_resume"].as_str(), v["armed"].as_bool()), (Some("compact"), serde_json::Value::Null, Some("the operator is in this turn"), Some(false)), "{v}");
+    assert!(v["instructions"].is_string(), "{v}");
     let w = Warm::new("kw-judged-doubt-operator");
     w.settings(RELAY_ON);
     handoff_for(&w, Some(WRAP));

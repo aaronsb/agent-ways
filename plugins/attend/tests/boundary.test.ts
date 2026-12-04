@@ -13,6 +13,9 @@
 //   `max_relays` cap ends the chain.
 // - ADR-418 §11: doubt sends the handoff to the operator.
 // - ADR-418 §12: the stop, compact and continue rows.
+// - ADR-418 §13 (amended 2026-12-03): a compact call carries a focus and is
+//   judged in any turn; a compaction runs whatever the relay setting says,
+//   and attend decides whether a resume follows it.
 
 import { describe, expect, test } from 'claude-code/testing'
 
@@ -25,10 +28,8 @@ import {
   finishedTaskIds,
   followRecord,
   handoffCarries,
-  hasRoom,
   hasTasks,
   inFlightOf,
-  isBoundaryWrap,
   isBusy,
   judgedArgv,
   parseJudgeOut,
@@ -44,11 +45,10 @@ import {
 import type { Facts, InFlight, Recorded } from '../hooks/boundary.ts'
 
 const NONE: InFlight = { agents: [], shells: [], watchers: [] }
-const QUIET: Facts = { inFlight: NONE, draining: false, operatorTurn: false }
+const QUIET: Facts = { inFlight: NONE, draining: false, operatorTurn: false, isModWrap: false }
 const BUSY: Facts = { ...QUIET, inFlight: { agents: ['general-purpose: review (running)'], shells: [], watchers: [] } }
 const DRAINING: Facts = { ...QUIET, draining: true }
 const OPERATOR: Facts = { ...QUIET, operatorTurn: true }
-const COMPACT_LINE = '/compact keep the continuation prompt in .claude/handoff.wrap.md and the TaskList state; the next step is the handoff\'s DO NEXT; drop the exploratory back-and-forth'
 const V = { verdict: 'stop', handoff: 'sufficient', reason: 'nothing remains', turns_left: 0, next_step: 'pick the next card' }
 
 describe('the refusals', () => {
@@ -62,79 +62,67 @@ describe('the refusals', () => {
     expect(refusalOf('stop', QUIET)).toBeUndefined()
   })
 
-  test('the drain refuses continue alone, and an operator\'s turn refuses compact alone', () => {
+  test('the drain refuses continue alone, and an operator\'s turn refuses nothing: the judge decides a compaction in any turn', () => {
     expect(refusalOf('continue', DRAINING)?.why).toBe('the session drains, and from the drain point continue is off the table')
     expect(['stop', 'compact', 'doubt'].map(c => refusalOf(c as never, DRAINING))).toEqual([undefined, undefined, undefined])
-    expect(refusalOf('compact', OPERATOR)?.why).toBe('the operator prompted this turn, and the agent does not compact itself while the operator is talking')
-    expect(['stop', 'continue', 'doubt'].map(c => refusalOf(c as never, OPERATOR))).toEqual([undefined, undefined, undefined])
+    expect(['stop', 'compact', 'continue', 'doubt'].map(c => refusalOf(c as never, OPERATOR))).toEqual([undefined, undefined, undefined, undefined])
+    expect(refusalOf('compact', { ...OPERATOR, draining: true })).toBeUndefined()
   })
 
-  test('an operator\'s turn refuses compact and hands the agent a directed /compact line to relay, which says so when the session drains', () => {
-    expect(refusalOf('compact', OPERATOR)?.todo.split('\n')).toEqual([
-      'Only the operator can run /compact in a turn they started. Answer them, and end your reply with this line for them to run; until they do, the handoff stands as a checkpoint.',
-      COMPACT_LINE,
-    ])
-    expect(refusalOf('compact', { ...OPERATOR, draining: true })?.todo.split('\n')).toEqual([
-      'The work has landed and the session is at its drain point, so compacting now is the expected move. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.',
-      COMPACT_LINE,
-    ])
-  })
-
-  test('at the drain point with work in flight, the refusal names what still runs and claims nothing has landed', () => {
-    const shell = { ...OPERATOR, draining: true, inFlight: { agents: [], shells: ['cargo test'], watchers: [] } }
-    expect(refusalOf('compact', shell)?.todo.split('\n')[0]).toBe('The session is at its drain point, so compacting now is the expected move; 1 shell is still running, and a compaction leaves it running. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.')
-    const two = { ...shell, inFlight: { agents: ['general-purpose: review (running)'], shells: ['cargo test'], watchers: [] } }
-    expect(refusalOf('compact', two)?.todo.split('\n')[0]).toBe('The session is at its drain point, so compacting now is the expected move; 1 agent and 1 shell are still running, and a compaction leaves them running. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.')
+  test('the mod\'s own wrap turn refuses a compact, whose follow-up is the wrap\'s route, and nothing else', () => {
+    const wrapTurn = { ...QUIET, isModWrap: true }
+    expect(refusalOf('compact', wrapTurn)).toEqual({
+      call: 'compact',
+      why: 'this turn is the wrap the attend mod asked for, and the mod carries out what follows that wrap',
+      todo: 'End the wrap as its prompt says; the mod carries out what follows it.',
+    })
+    expect(['stop', 'continue', 'doubt'].map(c => refusalOf(c as never, wrapTurn))).toEqual([undefined, undefined, undefined])
+    // A compaction the drain makes of the judge's continue is refused there too.
+    expect(settle('stop', 'continue', { ...wrapTurn, draining: true }, true).refused?.call).toBe('compact')
   })
 })
 
 describe('the move', () => {
-  test('relay off never compacts: compact and doubt stop, even once the tool can compact', () => {
-    for (const canCompact of [false, true]) {
-      expect(settle('stop', 'compact', QUIET, false, canCompact).move).toBe('stop')
-      expect(settle('compact', 'compact', QUIET, false, canCompact).move).toBe('stop')
-      expect(settle('stop', 'doubt', QUIET, false, canCompact).move).toBe('stop')
+  test('a compact stands whatever the relay setting: relay off compacts, and attend decides the resume', () => {
+    for (const relay of [false, true]) {
+      const p = settle('compact', 'compact', QUIET, relay)
+      expect([p.move, p.record, p.notes, p.todo]).toEqual(['compact', 'compact', [], 'End the turn now and start nothing new: the mod compacts once it ends.'])
     }
-    expect(settle('compact', 'compact', QUIET, false).notes).toEqual(['Relay is off in this session, so compaction stays with the operator: the compact verdict is carried out as stop.'])
+    // An agent in flight comes through a compaction; it refuses a stop.
+    expect(settle('compact', 'compact', BUSY, true).move).toBe('compact')
+    expect(settle('compact', 'stop', BUSY, true).refused?.call).toBe('stop')
+  })
+
+  test('in the operator\'s turn a compact stands, and the agent answers the operator before the turn ends', () => {
+    const p = settle('compact', 'compact', OPERATOR, true)
+    expect([p.move, p.record, p.refused]).toEqual(['compact', 'compact', undefined])
+    expect(p.todo).toBe('Finish your answer to the operator and end the turn; start nothing new. The mod compacts once the turn ends, unless the operator prompts first.')
+    // The drain turns the judge's continue into a compaction there too.
+    const d = settle('stop', 'continue', { ...OPERATOR, draining: true }, true)
+    expect([d.move, d.refused]).toEqual(['compact', undefined])
   })
 
   test('relay off records doubt, which arms and sends the handoff, and still compacts nothing', () => {
-    const p = settle('stop', 'doubt', QUIET, false, true)
+    const p = settle('stop', 'doubt', QUIET, false)
     expect([p.move, p.record, p.isHandoffSent]).toEqual(['stop', 'doubt', true])
     expect(p.notes).toEqual(['Relay is off in this session: doubt stops without compacting, and the handoff in .claude/handoff.wrap.md goes to the operator over attend.'])
-    const c = settle('compact', 'compact', QUIET, false, true)
-    expect([c.move, c.record, c.isHandoffSent]).toEqual(['stop', 'stop', false])
-  })
-
-  test('relay on compacts below max_relays, and at the cap or with no count the compact verdict is carried out as stop', () => {
-    const p = settle('compact', 'compact', QUIET, true, true, { n: 2, max: 5 })
-    expect([p.move, p.record, p.notes, p.todo]).toEqual(['compact', 'compact', [], 'End the turn now and start nothing new: the mod compacts once it ends.'])
-    const cap = settle('compact', 'compact', QUIET, true, false, { n: 5, max: 5 })
-    expect([cap.move, cap.record, cap.notes]).toEqual(['stop', 'stop', ["5 of 5 relays have run since the operator's last prompt, the most this session allows: the compact verdict is carried out as stop."]])
-    expect(settle('compact', 'compact', QUIET, true, false).notes).toEqual(['The relay count could not be read, so max_relays cannot be checked: the compact verdict is carried out as stop.'])
-    // An agent in flight comes through a compaction; it refuses a stop.
-    expect(settle('compact', 'compact', BUSY, true, true, { n: 0, max: 5 }).move).toBe('compact')
-    expect(settle('compact', 'compact', BUSY, true, false, { n: 5, max: 5 }).refused?.call).toBe('stop')
-    expect([hasRoom({ n: 4, max: 5 }), hasRoom({ n: 5, max: 5 }), hasRoom(undefined)]).toEqual([true, false, false])
   })
 
   test('relay on, doubt compacts and sends the handoff; in an operator\'s turn it stops without compacting; things in flight refuse it', () => {
-    const p = settle('stop', 'doubt', QUIET, true, true)
+    const p = settle('stop', 'doubt', QUIET, true)
     expect([p.move, p.record, p.isHandoffSent, p.notes]).toEqual(['doubt', 'doubt', true, []])
-    // At the cap too: a doubt counts no relay.
-    expect(settle('compact', 'doubt', QUIET, true, false, { n: 5, max: 5 }).move).toBe('doubt')
-    const o = settle('stop', 'doubt', OPERATOR, true, true)
+    const o = settle('stop', 'doubt', OPERATOR, true)
     expect([o.move, o.record, o.isHandoffSent]).toEqual(['stop', 'doubt', true])
-    const busy = settle('stop', 'doubt', BUSY, true, true)
+    const busy = settle('stop', 'doubt', BUSY, true)
     expect([busy.move, busy.record, busy.isHandoffSent, busy.refused?.call]).toEqual(['continue', 'continue', false, 'doubt'])
   })
 
   test('a fallback doubt, which no verdict produced, stops without compacting even with relay on, and records doubt', () => {
-    const f = settle('stop', 'doubt', QUIET, true, true, { n: 0, max: 5 }, true)
+    const f = settle('stop', 'doubt', QUIET, true, true)
     expect([f.move, f.record, f.isHandoffSent]).toEqual(['stop', 'doubt', true])
     expect(f.notes).toEqual(['The judge gave no verdict, so this doubt stops without compacting, and the handoff in .claude/handoff.wrap.md goes to the operator over attend.'])
     // Relay off names relay off, as before.
-    expect(settle('stop', 'doubt', QUIET, false, true, undefined, true).notes[0]).toMatch(/^Relay is off in this session/)
+    expect(settle('stop', 'doubt', QUIET, false, true).notes[0]).toMatch(/^Relay is off in this session/)
   })
 
   test('the disagreement rule: own continue against stop or compact continues and fixes the handoff; own stop against compact stops', () => {
@@ -152,47 +140,34 @@ describe('the move', () => {
     const p = settle('compact', 'stop', BUSY, false)
     expect([p.move, p.refused?.call]).toEqual(['continue', 'stop'])
     const d = settle('stop', 'continue', DRAINING, true)
-    expect([d.move, d.notes[0]]).toEqual(['stop', 'The session drains, so the continue verdict goes on as a compaction.'])
+    expect([d.move, d.notes[0]]).toEqual(['compact', 'The session drains, so the continue verdict goes on as a compaction.'])
   })
 
-  test('a judged move to compact in the operator\'s turn is refused, and the result ends with the /compact line', () => {
-    // The agent's stop, the judge's continue, the drain: the move is a
-    // compaction, which the operator's turn refuses.
-    const p = settle('stop', 'continue', { ...OPERATOR, draining: true }, true, true, { n: 0, max: 5 })
-    expect([p.move, p.refused?.call]).toEqual(['continue', 'compact'])
-    const j = verdictOf({ ...V, verdict: 'continue' })!
-    const r = boundaryResult({ judged: j, plan: p, relay: true, recorded: { exitCode: 0, stdout: '', stderr: '' }, isArmed: false })
-    expect(r.result.split('\n').slice(-4)).toEqual([
-      'The session drains, so the continue verdict goes on as a compaction.',
-      'Outcome: nothing is armed, because the operator prompted this turn, and the agent does not compact itself while the operator is talking.',
-      'The work has landed and the session is at its drain point, so compacting now is the expected move. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.',
-      COMPACT_LINE,
-    ])
-  })
-
-  test('attend records the judge\'s verdict and the move apart, with the judge\'s own reason', () => {
+  test('attend records the judge\'s verdict and the move apart, with the judge\'s own reason, the operator\'s turn and the focus', () => {
     const j = verdictOf({ ...V, verdict: 'compact' })!
     expect(judgedArgv('20261127T0900Z-3f9a1c2e', settle('compact', 'compact', QUIET, false).record, j, 'compact')).toEqual([
-      'attend', 'keepwarm', 'judged', '--json', '--wrap', '20261127T0900Z-3f9a1c2e', '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'stop', '--reason', 'nothing remains',
+      'attend', 'keepwarm', 'judged', '--json', '--wrap', '20261127T0900Z-3f9a1c2e', '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'nothing remains',
     ])
     const d = verdictOf({ ...V, verdict: 'doubt', reason: 'two\nlines' })!
     expect(judgedArgv('20261127T0900Z-3f9a1c2e', 'doubt', d, 'stop').slice(-6)).toEqual(['--own', 'stop', '--move', 'doubt', '--reason', 'two lines'])
-    // In the operator's turn attend hears so, and records no compaction.
-    expect(judgedArgv('20261127T0900Z-3f9a1c2e', 'doubt', d, 'stop', true).slice(-3)).toEqual(['--reason', 'two lines', '--operator-turn'])
+    // In the operator's turn attend hears so; a focus goes as one word, so
+    // one that opens with a dash is no flag.
+    expect(judgedArgv('20261127T0900Z-3f9a1c2e', 'compact', j, 'compact', true, '-- keep the plan').slice(-4)).toEqual(['--reason', 'nothing remains', '--operator-turn', '--focus=-- keep the plan'])
   })
 
-  const RECORD = { recorded: true, armed: false, acted_on: true, move: 'compact', compact_refused: null, wrap: null, instructions: 'compact as the relay does', resume: 'relay: resume' }
+  const RECORD = { recorded: true, armed: false, acted_on: true, move: 'compact', compact_refused: null, no_resume: null, wrap: null, instructions: 'compact as the relay does', resume: 'relay: resume' }
   const rec = (o: Record<string, unknown> = {}): Recorded => parseRecorded(JSON.stringify({ ...RECORD, ...o }))!
 
-  test('attend\'s record: the move it recorded, whether it armed and acts, why it refused a compaction, the doubt\'s route, and its instructions and resume', () => {
+  test('attend\'s record: the move it recorded, whether it armed and acts, why it refused a compaction or its resume, the doubt\'s route, and its instructions and resume', () => {
     const route = { dest: 'send', file: '/state/wrap/s1.md', to: 'aaron', after: 'relay', after_keepalives: 0, handoff: 'handoff: the boundary judge said doubt.' }
     expect(parseRecorded(JSON.stringify({ ...RECORD, armed: true, move: 'doubt', wrap: route, resume: null }))).toEqual({
-      move: 'doubt', isArmed: true, isActedOn: true, compactRefused: null, instructions: 'compact as the relay does', resume: null,
+      move: 'doubt', isArmed: true, isActedOn: true, compactRefused: null, noResume: null, instructions: 'compact as the relay does', resume: null,
       route: { dest: 'send', file: '/state/wrap/s1.md', to: 'aaron', after: 'relay', afterKeepalives: 0, handoff: 'handoff: the boundary judge said doubt.' },
     })
-    expect(rec({ move: 'stop', armed: true, acted_on: false, compact_refused: 'max_relays is reached', instructions: null, resume: null })).toEqual({
-      move: 'stop', isArmed: true, isActedOn: false, compactRefused: 'max_relays is reached', route: null, instructions: null, resume: null,
+    expect(rec({ move: 'stop', armed: true, acted_on: false, compact_refused: 'a relay wrap is pending', instructions: null, resume: null })).toEqual({
+      move: 'stop', isArmed: true, isActedOn: false, compactRefused: 'a relay wrap is pending', noResume: null, route: null, instructions: null, resume: null,
     })
+    expect(rec({ no_resume: 'max_relays reached', resume: null })).toMatchObject({ move: 'compact', noResume: 'max_relays reached', resume: null })
     // A route that does not parse is none.
     expect(rec({ move: 'doubt', wrap: { to: 'aaron' } }).route).toBeNull()
     expect(parseRecorded('exit armed for wrap 20261127T0900Z-3f9a1c2e')).toBeUndefined()
@@ -202,27 +177,50 @@ describe('the move', () => {
     expect(parseRecorded(JSON.stringify({ ...RECORD, move: 'pause' }))).toBeUndefined()
   })
 
-  test('the move attend recorded wins: its stop for a compact stops and says why, and a compaction without its instructions does not run', () => {
-    const compact = settle('compact', 'compact', QUIET, true, true, { n: 1, max: 5 })
-    expect(followRecord(compact, rec())).toEqual({ plan: compact, isStopDue: false })
-    const refused = followRecord(compact, rec({ move: 'stop', armed: true, compact_refused: 'a relay wrap is pending', instructions: null, resume: null }))
-    expect([refused.plan.move, refused.plan.record, refused.isStopDue]).toEqual(['stop', 'stop', false])
+  test('the move attend recorded wins: its stop or continue for a compact is carried out and says why, and a compaction without its instructions does not run', () => {
+    const compact = settle('compact', 'compact', QUIET, true)
+    expect(followRecord(compact, rec(), false)).toEqual({ plan: compact })
+    // No resume is no reason to stop: the compaction runs.
+    expect(followRecord(compact, rec({ resume: null, no_resume: 'relay is off' }), false)).toEqual({ plan: compact })
+    const refused = followRecord(compact, rec({ move: 'stop', armed: true, compact_refused: 'a relay wrap is pending', instructions: null, resume: null }), false)
+    expect([refused.plan.move, refused.plan.record, refused.again]).toEqual(['stop', 'stop', undefined])
     expect(refused.plan.notes).toEqual(['attend recorded stop, not compact: a relay wrap is pending.'])
     expect(refused.plan.todo).toBe('End the turn and start nothing new. An operator prompt disarms the exit.')
-    // No instructions or no resume: the compact stops, and the stop is recorded again.
-    for (const o of [{ instructions: null }, { resume: null }]) {
-      const none = followRecord(compact, rec(o))
-      expect([none.plan.move, none.plan.record, none.isStopDue]).toEqual(['stop', 'stop', true])
-    }
-    expect(followRecord(compact, undefined).isStopDue).toBe(true)
+    const kept = followRecord(compact, rec({ move: 'continue', compact_refused: 'a relay wrap is pending', instructions: null, resume: null }), true)
+    expect([kept.plan.move, kept.plan.record, kept.again, kept.plan.notes]).toEqual(['continue', 'continue', undefined, ['attend recorded continue, not compact: a relay wrap is pending.']])
+    // No instructions: with the operator away the compact stops, and the
+    // stop is recorded again; in the operator's turn it continues, and the
+    // continue is recorded again, which arms nothing.
+    const away = followRecord(compact, rec({ instructions: null }), false)
+    expect([away.plan.move, away.plan.record, away.again]).toEqual(['stop', 'stop', 'stop'])
+    expect(followRecord(compact, undefined, false).again).toBe('stop')
+    const here = followRecord(compact, rec({ instructions: null }), true)
+    expect([here.plan.move, here.plan.record, here.again, here.plan.todo]).toEqual(['continue', 'continue', 'continue', 'Go back to work at DO NEXT. The handoff stands as the checkpoint for an exit that cannot run a wrap.'])
     // A doubt with no instructions stops; its doubt record has armed already.
-    const doubt = settle('stop', 'doubt', QUIET, true, true)
-    const bare = followRecord(doubt, rec({ move: 'doubt', armed: true, instructions: null, resume: null }))
-    expect([bare.plan.move, bare.plan.record, bare.plan.isHandoffSent, bare.isStopDue]).toEqual(['stop', 'doubt', true, false])
-    expect(followRecord(doubt, rec({ move: 'doubt', armed: true, resume: null })).plan.move).toBe('doubt')
+    const doubt = settle('stop', 'doubt', QUIET, true)
+    const bare = followRecord(doubt, rec({ move: 'doubt', armed: true, instructions: null, resume: null }), false)
+    expect([bare.plan.move, bare.plan.record, bare.plan.isHandoffSent, bare.again]).toEqual(['stop', 'doubt', true, undefined])
+    expect(followRecord(doubt, rec({ move: 'doubt', armed: true, resume: null }), false).plan.move).toBe('doubt')
     // A stop or a continue is carried out as planned.
     const stop = settle('stop', 'stop', QUIET, true)
-    expect(followRecord(stop, rec({ move: 'stop', armed: true, instructions: null, resume: null })).plan).toBe(stop)
+    expect(followRecord(stop, rec({ move: 'stop', armed: true, instructions: null, resume: null }), false).plan).toBe(stop)
+  })
+
+  test('the compact outcome names what follows: the resume as relay n of max, or none and why, and where the operator waits', () => {
+    const j = verdictOf({ ...V, verdict: 'compact' })!
+    const ok = { exitCode: 0, stdout: '', stderr: '' }
+    const outcome = (plan: ReturnType<typeof settle>, after: Parameters<typeof boundaryResult>[0]['after'], hasFocus = true) =>
+      boundaryResult({ judged: j, plan, relay: true, recorded: ok, isArmed: false, after, hasFocus }).result.split('\n').slice(-2)
+    expect(outcome(settle('compact', 'compact', QUIET, true), { resume: true, relays: { n: 1, max: 5 } })).toEqual([
+      'Outcome: compact. Nothing is armed. Once this turn ends, the mod compacts with your focus and the handoff as relay 2 of 5, then submits the resume while tasks remain, or arms the exit when none do. A turn that starts first defers the compaction, and an operator prompt cancels it.',
+      'End the turn now and start nothing new: the mod compacts once it ends.',
+    ])
+    expect(outcome(settle('compact', 'compact', OPERATOR, true), { resume: false, why: 'the operator is in this turn', isOperatorTurn: true })[0]).toBe(
+      'Outcome: compact. Nothing is armed. Once this turn ends, the mod compacts with your focus and the handoff, and no resume follows, since the operator is in this turn: the session waits for their next prompt. A turn that starts first defers the compaction, and an operator prompt cancels it.',
+    )
+    expect(outcome(settle('stop', 'continue', DRAINING, true), { resume: false, why: 'max_relays reached', isOperatorTurn: false }, false)[0]).toBe(
+      'Outcome: compact. Nothing is armed. Once this turn ends, the mod compacts with the handoff, and no resume follows, since max_relays reached: the mod then arms the exit, and the session waits for the operator. A turn that starts first defers the compaction, and an operator prompt cancels it.',
+    )
   })
 
   test('with keepwarm off the result says the exit is recorded but does nothing', () => {
@@ -276,17 +274,26 @@ describe('the verdict', () => {
 })
 
 describe('the inputs', () => {
-  test('the tool\'s input, the handoff\'s first line, and a typed /wrap\'s mode', () => {
+  test('the tool\'s input: a compact carries a focus, and a call with no wrap behind it asks whether the session was wrapped first', () => {
     expect(boundaryInput({ wrap_id: ' 20261127T0900Z-3f9a1c2e ', own_call: 'stop' })).toEqual({ wrapId: '20261127T0900Z-3f9a1c2e', own: 'stop' })
-    expect('error' in boundaryInput({ wrap_id: 'short', own_call: 'stop' })).toBe(true)
-    expect('error' in boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'doubt' })).toBe(true)
+    expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus: ' keep the plan ' })).toEqual({ wrapId: '20261127T0900Z-3f9a1c2e', own: 'compact', focus: 'keep the plan' })
+    const steps = "Run the wrap skill: it writes .claude/handoff.wrap.md with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed."
+    for (const focus of [undefined, '', '   ', 3]) {
+      expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus })).toEqual({ error: `Did you wrap the session first? A compact call carries focus, and this one has none. ${steps}` })
+    }
+    expect(boundaryInput({ wrap_id: 'short', own_call: 'stop' })).toEqual({ error: `Did you wrap the session first? wrap_id "short" is no wrap id. ${steps}` })
+    // A focus is one line, held to the 2,000 characters a compaction keeps.
+    expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus: 'f'.repeat(2_000) })).toMatchObject({ own: 'compact' })
+    // Counted in code points, as attend counts: 2,000 emoji are 4,000 UTF-16 units.
+    expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus: '🙂'.repeat(2_000) })).toMatchObject({ own: 'compact' })
+    expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus: 'f'.repeat(2_001) })).toEqual({ error: "focus is 2001 characters, past the 2,000 a compaction keeps: pass the one line of the wrap's closing /compact" })
+    expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'doubt' })).toEqual({ error: 'own_call "doubt" is not stop, compact or continue' })
     expect(handoffCarries('2026-11-27 e6bbfbdd wrap=20261127T0900Z-3f9a1c2e\nbody', '20261127T0900Z-3f9a1c2e')).toBe(true)
     expect(handoffCarries('2026-11-27 e6bbfbdd wrap=20261127T0900Z-3f9a1c2e-x\nbody', '20261127T0900Z-3f9a1c2e')).toBe(false)
     expect(handoffCarries('2026-11-27 e6bbfbdd\nwrap=20261127T0900Z-3f9a1c2e', '20261127T0900Z-3f9a1c2e')).toBe(false)
-    expect([isBoundaryWrap(''), isBoundaryWrap('stay'), isBoundaryWrap('boundary')]).toEqual([false, false, true])
   })
 
-  test('the brief\'s input carries the mod\'s lists and the prompt time, and what is in flight reads the mod\'s agents first', () => {
+  test('the brief\'s input carries the mod\'s lists, the prompt time, the operator, the compaction count and the focus, and what is in flight reads the mod\'s agents first', () => {
     const agents = agentLines([
       { status: 'running', type: 'general-purpose', description: 'review the card' },
       { status: 'waiting', type: 'Explore', name: 'scout', description: 'find the hook' },
@@ -299,6 +306,12 @@ describe('the inputs', () => {
     expect(taskLines(undefined)).toBeUndefined()
     expect(JSON.parse(briefInput({ agents, tasks, window: 200_000, operatorPromptAtMs: 1_800_000_000_999 }))).toEqual({
       agents_in_flight: agents, tasks_open: ['#1 a'], tasks_in_progress: ['#2 b'], window: 200_000, operator_prompt_at: 1_800_000_000,
+    })
+    expect(JSON.parse(briefInput({ operatorInTurn: false, compactedThisSession: true, turnsSinceCompaction: 0, compactedAtMs: 1_800_000_000_999, focus: 'keep the plan' }))).toEqual({
+      operator_in_turn: false, compacted_this_session: true, turns_since_compaction: 0, compacted_at: 1_800_000_000, focus: 'keep the plan',
+    })
+    expect(JSON.parse(briefInput({ compactedThisSession: false, turnsSinceCompaction: 3, compactedAtMs: 1_800_000_000_000 }))).toEqual({
+      compacted_this_session: false, turns_since_compaction: 3, compacted_at: 1_800_000_000,
     })
     expect(briefInput({})).toBe('{}')
     const brief = { agents_in_flight: ['stale agent'], shells_in_flight: ['cargo test'], watchers_in_flight: 'unknown' }

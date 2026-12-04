@@ -86,7 +86,7 @@ pub(super) fn respond(raw: &str, attend: &OsStr, today: &dyn Fn() -> String) -> 
     let by_head = || handoff::head_short(&root).is_some_and(|head| handoff::is_fresh_by_head(&text, &head, &today()));
     let fresh = wrap_id(attend).is_some_and(|id| handoff::is_fresh_for(&text, &id)) || by_head();
     if fresh {
-        handoff::instructions(&text, &path)
+        handoff::instructions(&text, &path, None)
     } else {
         fallback()
     }
@@ -201,7 +201,7 @@ mod tests {
         let attend = stub_attend(&top, &format!("{ID}\n"), 0);
         let out = respond(&payload(&root, None), attend.as_os_str(), &today);
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(out, handoff::instructions(&text, &path));
+        assert_eq!(out, handoff::instructions(&text, &path, None));
     }
 
     #[test]
@@ -221,7 +221,7 @@ mod tests {
         let path = write_handoff(&root, &format!("{TODAY} {head} wrap=20261126T2210Z-3f9a1c2e"));
         let attend = stub_attend(&top, ID, 0);
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(respond(&payload(&root, None), attend.as_os_str(), &today), handoff::instructions(&text, &path));
+        assert_eq!(respond(&payload(&root, None), attend.as_os_str(), &today), handoff::instructions(&text, &path, None));
     }
 
     #[test]
@@ -230,12 +230,12 @@ mod tests {
         let path = write_handoff(&root, &format!("{TODAY} {head} wrap={ID}"));
         let text = std::fs::read_to_string(&path).unwrap();
         let missing = top.join("no-such-attend");
-        assert_eq!(respond(&payload(&root, None), missing.as_os_str(), &today), handoff::instructions(&text, &path));
+        assert_eq!(respond(&payload(&root, None), missing.as_os_str(), &today), handoff::instructions(&text, &path, None));
         // attend present but with no recorded wrap: the same fallback.
         let none = stub_attend(&top, "", 1);
-        assert_eq!(respond(&payload(&root, None), none.as_os_str(), &today), handoff::instructions(&text, &path));
+        assert_eq!(respond(&payload(&root, None), none.as_os_str(), &today), handoff::instructions(&text, &path, None));
         let empty = stub_attend(&top, "", 0);
-        assert_eq!(respond(&payload(&root, None), empty.as_os_str(), &today), handoff::instructions(&text, &path));
+        assert_eq!(respond(&payload(&root, None), empty.as_os_str(), &today), handoff::instructions(&text, &path, None));
         // Another day fails the fallback.
         let tomorrow = || "2026-11-27".to_string();
         assert_eq!(respond(&payload(&root, None), missing.as_os_str(), &tomorrow), outline(SESSION));
@@ -288,6 +288,6 @@ mod tests {
         let start = std::time::Instant::now();
         let out = respond(&payload(&root, None), bin.as_os_str(), &today);
         assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
-        assert_eq!(out, handoff::instructions(&std::fs::read_to_string(&path).unwrap(), &path));
+        assert_eq!(out, handoff::instructions(&std::fs::read_to_string(&path).unwrap(), &path, None));
     }
 }

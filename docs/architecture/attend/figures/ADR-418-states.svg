@@ -23,10 +23,9 @@
 <text x="415" y="204" font-size="11.5" fill="#555" text-anchor="middle">wraps at the next boundary</text>
 <rect x="320" y="290" width="190" height="104" fill="#ffffff" stroke="#0d7a6b" stroke-width="2" rx="8"/>
 <text x="415" y="312" font-size="14" fill="#222" text-anchor="middle" font-weight="bold">attend_boundary</text>
-<text x="415" y="331" font-size="11.5" fill="#555" text-anchor="middle">the mod refuses first:</text>
-<text x="415" y="347" font-size="11.5" fill="#555" text-anchor="middle">stop, with work in flight</text>
-<text x="415" y="363" font-size="11.5" fill="#555" text-anchor="middle">continue, in the drain</text>
-<text x="415" y="379" font-size="11.5" fill="#555" text-anchor="middle">compact, in an operator turn</text>
+<text x="415" y="336" font-size="11.5" fill="#555" text-anchor="middle">the mod refuses first:</text>
+<text x="415" y="354" font-size="11.5" fill="#555" text-anchor="middle">stop, with work in flight</text>
+<text x="415" y="372" font-size="11.5" fill="#555" text-anchor="middle">continue, in the drain</text>
 <rect x="600" y="300" width="190" height="84" fill="#ffffff" stroke="#0d7a6b" stroke-width="2" rx="8"/>
 <text x="695" y="323" font-size="14" fill="#222" text-anchor="middle" font-weight="bold">Judge</text>
 <text x="695" y="342" font-size="11.5" fill="#555" text-anchor="middle">a clean model call; the</text>
@@ -34,10 +33,10 @@
 <text x="695" y="372" font-size="11.5" fill="#555" text-anchor="middle">and the move carried out</text>
 <rect x="870" y="140" width="210" height="104" fill="#ffffff" stroke="#222" stroke-width="1.4" rx="8"/>
 <text x="975" y="162" font-size="14" fill="#222" text-anchor="middle" font-weight="bold">Compacting</text>
-<text x="975" y="181" font-size="11.5" fill="#555" text-anchor="middle">with the handoff, once</text>
-<text x="975" y="196" font-size="11.5" fill="#555" text-anchor="middle">the turn ends; another</text>
-<text x="975" y="211" font-size="11.5" fill="#555" text-anchor="middle">turn defers it, and an</text>
-<text x="975" y="226" font-size="11.5" fill="#555" text-anchor="middle">operator prompt cancels it</text>
+<text x="975" y="181" font-size="11.5" fill="#555" text-anchor="middle">with the focus and the</text>
+<text x="975" y="196" font-size="11.5" fill="#555" text-anchor="middle">handoff, once the turn ends;</text>
+<text x="975" y="211" font-size="11.5" fill="#555" text-anchor="middle">another turn defers it, and</text>
+<text x="975" y="226" font-size="11.5" fill="#555" text-anchor="middle">an operator prompt cancels it</text>
 <rect x="870" y="466" width="210" height="104" fill="#ffffff" stroke="#0d7a6b" stroke-width="2" rx="8"/>
 <text x="975" y="488" font-size="14" fill="#222" text-anchor="middle" font-weight="bold">Armed exit</text>
 <text x="975" y="507" font-size="11.5" fill="#555" text-anchor="middle">each tick pings while</text>
@@ -53,12 +52,12 @@
 <!-- relay off inset -->
 <rect x="1130" y="140" width="200" height="132" fill="#ffffff" stroke="#555" stroke-width="1.2" stroke-dasharray="3 3" rx="4"/>
 <text x="1144" y="161" font-size="12.5" fill="#222" font-weight="bold">With relay off</text>
-<text x="1144" y="180" font-size="11.5" fill="#555">a compact verdict is</text>
-<text x="1144" y="195" font-size="11.5" fill="#555">carried out as stop;</text>
+<text x="1144" y="180" font-size="11.5" fill="#555">a compact still compacts,</text>
+<text x="1144" y="195" font-size="11.5" fill="#555">and no resume follows;</text>
 <text x="1144" y="210" font-size="11.5" fill="#555">a doubt stops and sends</text>
 <text x="1144" y="225" font-size="11.5" fill="#555">the handoff, uncompacted;</text>
 <text x="1144" y="240" font-size="11.5" fill="#555">no drain, no mid-work wrap.</text>
-<text x="1144" y="259" font-size="11.5" fill="#222">The mod compacts nothing.</text>
+<text x="1144" y="259" font-size="11.5" fill="#222">Only the resume needs relay.</text>
 <!-- the fill path -->
 <path d="M 150 310 V 184 H 316" fill="none" stroke="#0d7a6b" stroke-width="2" marker-end="url(#ahn)"/>
 <text x="235" y="160" font-size="12" fill="#222" text-anchor="middle">fill reaches</text>
@@ -81,20 +80,24 @@
 <text x="410" y="478" font-size="12" fill="#222" text-anchor="middle">continue, or a stop or doubt that work in flight holds back:</text>
 <text x="410" y="494" font-size="12" fill="#222" text-anchor="middle">back to work, and the wrap stands as a checkpoint</text>
 <path d="M 760 300 L 866 216" fill="none" stroke="#0d7a6b" stroke-width="2" marker-end="url(#ahn)"/>
-<text x="788" y="236" font-size="12" fill="#222" text-anchor="end">compact under max_relays;</text>
-<text x="788" y="252" font-size="12" fill="#222" text-anchor="end">continue in the drain, too;</text>
-<text x="788" y="268" font-size="12" fill="#222" text-anchor="end">doubt, the operator away</text>
+<text x="800" y="234" font-size="12" fill="#222" text-anchor="end">compact, in any turn;</text>
+<text x="790" y="250" font-size="12" fill="#222" text-anchor="end">continue in the drain, too;</text>
+<text x="778" y="266" font-size="12" fill="#222" text-anchor="end">doubt, the operator away</text>
 <path d="M 740 384 V 518 H 866" fill="none" stroke="#0d7a6b" stroke-width="2" marker-end="url(#ahn)"/>
-<text x="858" y="538" font-size="12" fill="#222" text-anchor="end">stop; doubt in an operator turn;</text>
-<text x="858" y="554" font-size="12" fill="#222" text-anchor="end">compact at max_relays or</text>
-<text x="858" y="570" font-size="12" fill="#222" text-anchor="end">with the count unknown</text>
+<text x="858" y="534" font-size="12" fill="#222" text-anchor="end">stop; doubt in an operator turn;</text>
+<text x="858" y="549" font-size="12" fill="#222" text-anchor="end">with the operator away, a compact</text>
+<text x="858" y="564" font-size="12" fill="#222" text-anchor="end">that a relay a doubt stopped, or</text>
+<text x="858" y="579" font-size="12" fill="#222" text-anchor="end">a pending relay wrap, refuses</text>
 <!-- after the compaction -->
-<path d="M 900 140 V 122 H 70 V 306" fill="none" stroke="#222" stroke-width="1.4" marker-end="url(#ah)"/>
-<text x="690" y="138" font-size="12" fill="#222" text-anchor="middle">resume while tasks remain: one relay toward max_relays</text>
+<path d="M 900 140 V 118 H 70 V 306" fill="none" stroke="#222" stroke-width="1.4" marker-end="url(#ah)"/>
+<text x="610" y="112" font-size="12" fill="#222" text-anchor="middle">resume, the operator away, while work remains and max_relays has room: one relay</text>
+<path d="M 880 140 V 130 H 95 V 306" fill="none" stroke="#0d7a6b" stroke-width="2" marker-end="url(#ahn)"/>
+<text x="700" y="147" font-size="12" fill="#222" text-anchor="middle">in the operator's turn: no resume, nothing armed</text>
 <path d="M 975 244 V 462" fill="none" stroke="#0d7a6b" stroke-width="2" marker-end="url(#ahn)"/>
-<text x="985" y="332" font-size="12" fill="#222">after a boundary: no tasks</text>
-<text x="985" y="348" font-size="12" fill="#222">left, a failure, or a doubt;</text>
-<text x="985" y="364" font-size="12" fill="#222">no resume</text>
+<text x="985" y="332" font-size="12" fill="#222">the operator away, after a boundary</text>
+<text x="985" y="348" font-size="12" fill="#222">with no resume: no tasks left,</text>
+<text x="985" y="364" font-size="12" fill="#222">max_relays reached, a failure,</text>
+<text x="985" y="380" font-size="12" fill="#222">or a doubt</text>
 <!-- the exit -->
 <path d="M 1080 518 H 1136" fill="none" stroke="#0d7a6b" stroke-width="2" marker-end="url(#ahn)"/>
 <text x="1110" y="434" font-size="12" fill="#222" text-anchor="middle">a tick with no reason to stay,</text>

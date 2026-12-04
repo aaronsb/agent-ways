@@ -32,7 +32,7 @@ Attend gives the session the awareness an employee would otherwise have ambientl
 
 **Without the mod there is no awareness.** When `attend_listen` is not listed, the mod is not loaded, and nothing reaches this session on its own: no message wakes it, nothing is delivered at a turn's end, no sensor reports, and keepwarm does not wake it. Say so plainly to the user. The mod needs Claude Code 2.1.296 or later and a session that loads plugins; a `claude -p` run without plugins, an SDK host, or a policy that blocks user plugins leaves it out. `ways manage mod check attend` says why it is missing, and `ways manage mod install attend --commit` installs it; the next session loads it. Until then the CLI verbs below still send, read and list by hand.
 
-**The boundary tool.** `attend_boundary` is listed in every interactive session with the mod, listening or not. Call it only at the end of `/wrap boundary`, as the wrap skill says, and act on the outcome its result names.
+**The boundary tool.** `attend_boundary` is listed in every interactive session with the mod, listening or not. Call it at the end of a wrap, in any turn, as the wrap skill says; a `compact` call passes `focus`. Act on the outcome its result names.
 
 **Starting active is the operator's setting.** A project starts its sessions listening with `mods.attend.listening: active` in its `.claude/ways.yaml`. The operator sets it, in that file or with `ways settings set mods.attend.listening active --project <dir>` from their own shell: under auto mode Claude Code refuses an agent's write to its own project's config. When asked to make a project listen, call `attend_listen` for this session and give the operator that line.
 
