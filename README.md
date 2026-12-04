@@ -219,7 +219,7 @@ For the complete system guide — trigger flow, state machines, the pipeline fro
 
 On the gate tab, Enter on a profile's model opens a picker of the models the provider serves, once `ways agent models` has fetched them:
 
-<img src="docs/images/ways/settings-model-picker.png" alt="The gate tab of ways settings in the Tokyo Night theme: the anthropic profile's keys in a tree on the left, a picker over it listing claude-haiku-4-5 (current), claude-3-5-haiku-latest, claude-opus-4-5 and claude-sonnet-4-5, and the detail pane on the right giving the key's default and the file it writes, agent.yaml" width="800" />
+<img src="docs/images/ways/settings-model-picker.png" alt="The gate tab of ways settings in the Tokyo Night theme: the anthropic profile's keys in a tree on the left, with its model claude-haiku-5-5 and effort low, a picker over it listing claude-haiku-5-5 (current), claude-3-5-haiku-latest, claude-haiku-4-5, claude-opus-4-5 and claude-sonnet-4-5, and the detail pane on the right giving the key's value, its choices and the file it writes, agent.yaml" width="800" />
 
 Every screen, attend-chat included, draws in the theme you pick. Thirteen ship, light and dark, and the theme tab copies one into a theme of your own. The same session timeline in paper, nord, tampa and miami-nights:
 

@@ -145,7 +145,7 @@ A review answers two questions, separately.
 | Fix an owned finding in this change when any of these holds | It leaves the change only this way |
 |---|---|
 | The change introduced it: a regression against main | The fix is far larger than the change: its own card and a design look |
-| It makes a statement false, in the change or in a doc or comment that describes what the change altered | The fix needs a call above the waterline: ask the operator; it stays open until they answer |
+| It makes a statement false, in the change or in a doc or comment that describes what the change altered | The fix needs a call that commits the project: ask the operator; it stays open until they answer |
 | Its cause is traced and the named fix stays inside the change's files | The fix lands in another in-flight change's files: its owner fixes it before integration |
 | Users would feel it | The fix needs verification this change cannot run: ask the operator whether it waits |
 

@@ -11,6 +11,7 @@ import type { Timer } from 'claude-code'
 import type { AttendStatus, KeepaliveRow, MoveRecord } from '../types/index.d.ts'
 import type { HostChild, HostSpec } from './host.ts'
 import type { Move } from './move.ts'
+import type { Ended } from './boundary.ts'
 
 export const ATTEND = 'attend'
 /** This mod's version, equal to .claude-plugin/plugin.json's. A mod cannot read
@@ -18,7 +19,7 @@ export const ATTEND = 'attend'
  *  scripts/release.sh bump moves both. The beat sends it to attend, which
  *  tells the operator when the session runs an older mod than the installed
  *  one. */
-export const MOD_VERSION = '1.0.0'
+export const MOD_VERSION = '1.0.1'
 export const WAYS = 'ways'
 
 // ── argv ─────────────────────────────────────────────────────────────────
@@ -389,6 +390,12 @@ export type Mod = {
    *  - ADR-418 §14 item 2(b): a `/wrap` the operator types is not judged. */
   nextTurn: TurnStart
   turnStart: TurnStart
+  /** The background tasks a task notification reported ended, with when
+   *  the mod heard each, newest last. The boundary tool's brief takes those
+   *  heard after the last Stop out of that Stop's record, which a boundary
+   *  inside a turn precedes. An id can end more than once, since Claude
+   *  Code keeps it when it resumes an agent. */
+  ended: Ended[]
 }
 
 /** What started a main-loop turn ([`Mod.turnStart`]). */

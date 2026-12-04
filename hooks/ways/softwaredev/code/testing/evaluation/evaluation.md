@@ -8,7 +8,7 @@ refire: 0.15
 <!-- epistemic: heuristic -->
 # Evaluation Loops
 
-An evaluation loop is the run that decides whether a fix or a test is done. It has four moves: reproduce the failure where it was reported, drive the path the real program takes, re-review each fix on the scenario that found it, and count what ran. A fifth move, planting the defect to prove the test can see it, is in the gates way.
+An evaluation loop is the run that decides whether a fix or a test is done. It has four moves: reproduce the failure where it was reported, drive the path the real program takes, re-review each fix on the scenario that found it, and count what ran. A fifth move, planting the defect to prove the test can see it, is in the gates way. A change to something people look at also runs the visual loop in code/testing/evaluation/visual.
 
 ## Reproduce the failure as reported
 
@@ -53,10 +53,10 @@ Report each evaluation with three facts: the command that ran, how many times, a
 
 ## See Also
 
-- code/testing/evaluation/screens(softwaredev) — child: the visual loop for terminal screens
+- code/testing/evaluation/visual(softwaredev) — child: the visual loop for screens, pages, windows and figures
 - code/testing/gates(softwaredev) — plant the defect so a gate is seen red; read state through the client's path
 - code/testing/gates/attention(softwaredev) — focal checks on the branch, breadth once at integration
-- code/testing/gates/assertions(softwaredev) — golden baselines and the enumerated-delta review
+- code/testing/gates/assertions(softwaredev) — goldens, the enumerated-delta review, and the rapid iteration phase
 - environment/recovery(softwaredev) — classifying a flaky failure and the evidence that confirms an intermittent fix
 - environment/hostparity(softwaredev) — a result on one host is evidence about that host
 - environment/debugging(softwaredev) — finding the root cause once the failure reproduces

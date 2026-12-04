@@ -230,7 +230,7 @@ fn pending_parses_the_mod_s_counts() {
 /// Stop's record; a count the host gives wins, zero included.
 #[test]
 fn the_stop_s_record_fills_the_shells_and_watchers_the_host_left_out() {
-    let bg = Background { shells: vec!["cargo test".into()], watchers: vec!["watch CI".into(), "watch logs".into()], agents: vec!["workflow: wave3".into()], at: 1 };
+    let bg = Background { shells: vec!["cargo test".into()], watchers: vec!["watch CI".into(), "watch logs".into()], agents: vec!["workflow: wave3".into()], at: 1, ..Background::default() };
     let g = Given::parse("agents=2").unwrap();
     assert_eq!(g.with(Some(&bg)), Pending { awaiting: 0, agents: 2, shells: 1, watchers: 2 }, "the host's agents win over the recorded ones");
     assert_eq!(g.with(None), Pending { agents: 2, ..Pending::default() });
@@ -245,7 +245,7 @@ fn the_stop_s_record_fills_the_shells_and_watchers_the_host_left_out() {
 fn a_recorded_workflow_keeps_an_armed_exit_pinging() {
     let mut c = cfg();
     let payload = r#"{"background_tasks":[{"id":"w1","type":"workflow","status":"running","description":"build","name":"wave3"}]}"#;
-    c.pending = Given::default().with(crate::background::from_stop_payload(payload, MONDAY).as_ref());
+    c.pending = Given::default().with(crate::background::from_stop_payload(payload, MONDAY * 1000).as_ref());
     let mut s = judged_session(350_000, Verdict::Stop, Sufficiency::Sufficient);
     let d = s.check_at(&c, Gate::Off, &carrying(Some(WRAP)), MONDAY + 50 * MIN);
     assert_eq!(d.action, Action::Keepalive, "{d:?}");
@@ -261,7 +261,7 @@ fn recorded_subagents_teammates_and_cloud_sessions_count_where_the_host_names_no
         {"type":"subagent","status":"running","description":"review"},
         {"type":"teammate","status":"running","description":"scout@crew"},
         {"type":"cloud session","status":"running","description":"port"}]}"#;
-    let bg = crate::background::from_stop_payload(payload, MONDAY);
+    let bg = crate::background::from_stop_payload(payload, MONDAY * 1000);
     assert_eq!(Given::default().with(bg.as_ref()).agents, 3);
     assert_eq!(Given::parse("agents=0").unwrap().with(bg.as_ref()).agents, 0, "the host's count wins");
     let mut c = cfg();
@@ -278,7 +278,7 @@ fn recorded_subagents_teammates_and_cloud_sessions_count_where_the_host_names_no
 fn a_recorded_shell_pings_and_an_empty_record_finishes() {
     let stop = |payload: &str| {
         let mut c = cfg();
-        c.pending = Given::default().with(crate::background::from_stop_payload(payload, MONDAY).as_ref());
+        c.pending = Given::default().with(crate::background::from_stop_payload(payload, MONDAY * 1000).as_ref());
         c
     };
     let shell = stop(r#"{"background_tasks":[{"id":"b1","type":"shell","status":"running","description":"suite","command":"cargo test"}]}"#);

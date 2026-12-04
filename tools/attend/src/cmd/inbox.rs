@@ -475,9 +475,12 @@ pub(crate) fn cmd_inbox_drain(format: &str, wake: bool) {
     // - ADR-418 item 5: shells and watchers in flight are pending.
     let payload = if hook_mode { read_stdin() } else { String::new() };
     #[cfg(feature = "sensor-keepwarm")]
-    if let Some(b) = sensor_keepwarm::background::from_stop_payload(&payload, sensor_trait::epoch_secs()) {
-        if let Err(e) = sensor_keepwarm::background::record(&crate::util::keepwarm_dir(), &session_id, &b) {
-            eprintln!("(could not record the background work in flight: {e})");
+    {
+        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        if let Some(b) = sensor_keepwarm::background::from_stop_payload(&payload, now_ms) {
+            if let Err(e) = sensor_keepwarm::background::record(&crate::util::keepwarm_dir(), &session_id, &b) {
+                eprintln!("(could not record the background work in flight: {e})");
+            }
         }
     }
     // Listening gate (#720, ADR-406): a session that is not listening (it

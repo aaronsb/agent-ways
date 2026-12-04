@@ -35,7 +35,7 @@ Don't stop at the first measurement. A single design often rests on a stack of u
 
 ## When this does NOT apply
 
-- The decision is about **your own code** — read it; that's `groundtruth(softwaredev)`, not a new prototype.
+- The decision is about **your own code** — read it; that's `freshness/groundtruth(softwaredev)`, not a new prototype.
 - The claim is **already verified** by an existing benchmark, a prior probe, or measured production data — cite it, don't re-spike.
 - The decision is **cheap to reverse** — if being wrong costs an afternoon, just build it. This discipline is for decisions that will be *built on*.
 

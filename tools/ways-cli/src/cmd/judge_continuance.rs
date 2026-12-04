@@ -156,6 +156,9 @@ pub fn judge(
             prompt: continuance::render_prompt(&text, &conditions),
             max_tokens: c.max_tokens as usize,
             timeout_ms: c.timeout_ms,
+            // The continuance judgement sets no effort of its own: its
+            // model thinks at its default, which its budget leaves room for.
+            effort: None,
         });
     }
     let req = ContinuanceRequest { session: session.to_string(), engine: c.engine.clone(), handoff: text, conditions, deadline_ms: Some(c.timeout_ms) };
@@ -390,6 +393,12 @@ mod tests {
         let Outcome::Job(job) = &out else { panic!("not a job: {out:?}") };
         assert_eq!((job.model.as_str(), job.max_tokens, job.timeout_ms), ("claude-haiku-5-5", 4096, 30_000));
         assert_eq!(job.system, continuance::SYSTEM);
+        // The continuance judgement sends no effort: its model thinks at
+        // its default.
+        //
+        // References:
+        // - ADR-713 §5: the continuance judge's jobs send no effort.
+        assert_eq!(job.effort, None);
         assert!(job.prompt.contains("```handoff\n<!-- wrap=w1 head=abc -->\nContinue work on the judge.\nDO NEXT: write the verb\n```"), "{}", job.prompt);
         assert!(!job.prompt.contains("record_judgements"));
         let line: serde_json::Value = serde_json::from_str(&out.line()).unwrap();

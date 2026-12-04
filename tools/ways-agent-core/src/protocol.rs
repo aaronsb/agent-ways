@@ -205,6 +205,14 @@ pub struct JudgeJob {
     /// What remains of the profile's deadline when the job is written; the
     /// module abandons the call past it.
     pub timeout_ms: u64,
+    /// The profile's effort, which `$.model.complete` sends where the
+    /// model takes one and drops where it does not. Unset: the model's own
+    /// default.
+    ///
+    /// References:
+    /// - ADR-713 §5: the job carries the effort.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<crate::profile::Effort>,
 }
 
 /// The module's answer to a [`JudgeJob`]: `$.model.complete`'s result,
@@ -408,10 +416,18 @@ mod tests {
             prompt: crate::judge::render_json_prompt("p"),
             max_tokens: crate::judge::max_tokens(2),
             timeout_ms: 1800,
+            effort: Some(crate::profile::Effort::Low),
         };
         let line = serde_json::to_string(&job).unwrap();
-        assert!(line.contains(r#""model":"claude-haiku-4-5""#) && line.contains(r#""max_tokens":224"#) && line.contains(r#""timeout_ms":1800"#));
+        assert!(line.contains(r#""model":"claude-haiku-4-5""#) && line.contains(r#""max_tokens":1024"#) && line.contains(r#""timeout_ms":1800"#));
+        assert!(line.contains(r#""effort":"low""#), "{line}");
         assert_eq!(serde_json::from_str::<JudgeJob>(&line).unwrap(), job);
+        // A job with no effort carries no field, and one written before the
+        // field existed still reads.
+        let bare = JudgeJob { effort: None, ..job.clone() };
+        assert!(!serde_json::to_string(&bare).unwrap().contains("effort"));
+        let old = r#"{"model":"m","system":"s","prompt":"p","max_tokens":96,"timeout_ms":1900}"#;
+        assert_eq!(serde_json::from_str::<JudgeJob>(old).unwrap().effort, None);
 
         // `$.model.complete`'s answered result, its usage as Claude Code
         // names it.

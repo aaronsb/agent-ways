@@ -17,7 +17,7 @@ Before telling someone the work is done, or asking them to test or review it, ru
 
 ## Render static output and look
 
-A passing build says nothing about how a page looks. Render each changed page of a PDF, document or slide deck to an image and read it for overflow, overlap, clipping and leftover placeholder text. Check it in the viewer the recipient will use. Interactive programs follow evaluative/perceptual.
+A passing build says nothing about how a page looks. Capture each changed page of a PDF, document or slide deck as an image, and run the visual loop (code/testing/evaluation/visual) on the pages. Look for overflow, overlap, clipping and leftover placeholder text. Check it in the viewer the recipient will use. Interactive programs follow evaluative/perceptual.
 
 ## Done is in the artifact they run
 
@@ -51,6 +51,7 @@ Open the artifact for them when they ask, or when it is on a display they are us
 ## See Also
 
 - code/testing/evaluation(softwaredev) — parent: reproduce the failure and drive the real path
+- code/testing/evaluation/visual(softwaredev) — the visual loop for rendered pages
 - code/testing/gates(softwaredev) — automated gates that run before the handoff
 - delivery/groundwork/claims(softwaredev) — a done report is a claim to check
 - environment/hostparity(softwaredev) — verified here is not verified on the target

@@ -36,7 +36,7 @@ Gates come in two kinds. A focal gate checks what one change can reach, and the 
 
 ### Focal gates
 
-Before the push, run each row below that the change reaches. Leave a row the change does not reach unrun, and record it in the gates way's discovered state with the reason "the change does not reach it".
+Before the push, run each row below that the change reaches. Leave a row the change does not reach unrun, and record it in the gates way's deselected state with the reason "the change does not reach it".
 
 | Command | Checks |
 |---|---|

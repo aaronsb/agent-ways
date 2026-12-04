@@ -45,7 +45,7 @@ precision  | ways session replay --project $P               | 6
 projects   | ways projects                                  | / text:shop
 settings   | ways settings --project $PS                    |
 matching   | ways settings matching --project $PS           | Down Down e C-u text:0.2 Enter
-picker     | ways settings gate --project $PS               | Down Down Down Right Down Right Down Down Enter
+picker     | ways settings gate --project $PS               | Down Down Down Down Right Down Right Down Down Enter
 engine-picker | ways settings gate --project $PS            | Down Enter
 judge      | ways settings gate --project $PS               | End
 judge-readiness | ways settings gate --project $PS          | End Up Up Up Up

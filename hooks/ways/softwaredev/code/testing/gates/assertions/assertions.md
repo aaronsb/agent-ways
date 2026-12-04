@@ -1,5 +1,5 @@
 ---
-description: the shape of a test assertion, composition versus a bare count, expected values independent of the subject, failure messages that name what drifted, mock assertions and change-detector tests that echo hardcoded arguments, snapshot and golden baselines, a named known-bug marker that expires when the bug is fixed
+description: the shape of a test assertion, composition versus a bare count, expected values independent of the subject, failure messages that name what drifted, mock assertions and change-detector tests that echo hardcoded arguments, snapshot and golden assertions, a named known-bug marker that expires when the bug is fixed
 vocabulary: assert assertion expect expected mock called toHaveBeenCalled toHaveBeenCalledWith change-detector hardcoded arguments prune snapshot golden baseline known bug xfail known_bug marker tautological witness drift composition count vacuous volatile self-expiring serialized expectation echo
 scope: agent, subagent
 refire: 0.15
@@ -42,18 +42,20 @@ The assertion passes while the bug lives and flips red the moment the bug is fix
 
 ## Golden and snapshot assertions
 
-A snapshot is an assertion whose expected side was captured from the subject. It becomes a witness once a person has reviewed the baseline and the review is on record. Capture it before the change, with volatile leaves masked (timestamps, ids, tokens). After the change, allow only an enumerated list of intended deltas, each with its reason. An unexplained diff is a red to explain before the gate is green. Re-recording the snapshot to make it pass turns the baseline back into an echo.
+A snapshot is an assertion whose expected side was captured from the subject. A golden is a snapshot that the operator has accepted as the frozen reference output, with the acceptance on record. From then on it is a witness. Capture it before the change, with volatile leaves masked (timestamps, ids, tokens). An unexplained diff is a red to explain before the gate is green.
+
+A golden moves in the same change that alters the behaviour it pins. That change lists every difference, each with its reason, and the operator sees the before and after and approves the pair before the merge. A file regenerated from goldens is not a golden itself, because the review happens at the goldens it comes from. A golden re-recorded only to make the gate pass, without that list and that approval, is an echo again.
 
 ## Rapid iteration phase
 
-Recording a golden asserts that its layout is settled. While the operator is still deciding the flow or layout, that claim is false. Each round of polish feedback would then re-record dozens of frames, which misstates what is settled and costs effort every round.
+Recording a golden asserts that its layout is settled. While the operator is still deciding the flow or layout, that claim is false. Each round of polish feedback would then re-record dozens of goldens, which misstates what is settled and costs effort every round.
 
 - Keep a handful of anchor states as settled goldens.
 - List the rest as provisional in a committed, reviewed file. A provisional golden is never asserted or re-recorded, in any run. A drift in one is noted and does not fail.
 - Cover behaviour with state and transition tests, such as table tests of a pure step function.
 - Promote the provisional goldens to settled once the operator accepts the layout. That acceptance ends the phase.
 
-A provisional golden is not yet a judge, so changing one during the phase does not touch the judge. Adding a frame to the provisional list weakens the gate, and promoting one creates a judge. Each is a reviewed change. A refactor with no change in behaviour still leaves every settled golden byte-identical.
+A provisional golden is not yet a judge, so changing one during the phase does not touch the judge. Adding a golden to the provisional list weakens the gate, and promoting one creates a judge. Each is a reviewed change. A refactor with no change in behaviour still leaves every settled golden byte-identical.
 
 ## See Also
 
@@ -61,4 +63,5 @@ A provisional golden is not yet a judge, so changing one during the phase does n
 - code/testing/mocking(softwaredev) — the rule on when a call count may be asserted
 - code/testing/gates/attention(softwaredev) — the ambient pass that prunes change-detector tests
 - freshness/groundtruth(softwaredev) — the golden-master oracle captured before a refactor or migration
+- code/testing/evaluation/visual(softwaredev) — the visual loop that produces and judges golden images
 - code/testing/tdd(softwaredev) — a test must be seen red before its green means anything

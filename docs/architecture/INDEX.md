@@ -221,6 +221,7 @@ _The ways method, way authoring, the development loop_
 | [ADR-613](./practice/ADR-613-work-in-progress-is-held-per-stage-by-what-the-stage-consumes-and-a-card-is-done-when-it-is-on-main-with-its-in-card-findings-fixed.md) | Work in progress is held per stage by what the stage consumes, and a card is done when it is on main with its in-card findings fixed | accepted |
 | [ADR-614](./practice/ADR-614-findings-are-fixed-in-the-change-that-surfaced-them.md) | Findings are fixed in the change that surfaced them | accepted |
 | [ADR-615](./practice/ADR-615-changes-land-on-integration-a-release-candidate-is-evaluated-on-stage-and-main-moves-only-by-promotion.md) | Changes land on integration, a release candidate is evaluated on stage, and main moves only by promotion | accepted |
+| [ADR-616](./practice/ADR-616-way-terms-link-to-formal-sources-in-a-sidecar-read-on-request.md) | A way's terms link to their formal sources in a sidecar that a session reads only on request | accepted |
 
 ## Ways engine
 _The ways engine, continued after the full 100-199 band: matching, disclosure and the corpus_
@@ -240,6 +241,7 @@ _The ways engine, continued after the full 100-199 band: matching, disclosure an
 | [ADR-710](./engine/ADR-710-toggle-patterns-over-way-ids-and-a-switched-off-way-discarded-at-the-last-step-with-a-logged-event.md) | Toggle patterns over way ids, and a switched-off way discarded at the last step with a logged event | accepted |
 | [ADR-711](./engine/ADR-711-refire-backs-off-geometrically-per-agent-thread-with-one-fire-granted-after-compaction.md) | Refire backs off geometrically per agent thread, with one fire granted after compaction | accepted |
 | [ADR-712](./engine/ADR-712-every-injection-candidate-in-every-lane-and-agent-thread-is-judged-after-the-refire-check-and-before-the-fire.md) | Every injection candidate in every lane and agent thread is judged, after the refire check and before the fire | accepted |
+| [ADR-713](./engine/ADR-713-the-relevance-judge-runs-on-claude-haiku-5-5-with-structured-output-and-low-effort.md) | The relevance judge runs on Claude Haiku 5.5 with structured output and low effort | accepted |
 
 ## Archived
 

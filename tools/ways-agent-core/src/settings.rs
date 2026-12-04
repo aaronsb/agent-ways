@@ -39,6 +39,10 @@ const PROFILES: &[&str] = &["anthropic", "openrouter", "claude-code"];
 /// account's own usage, so it has neither.
 const KEYED: &[&str] = &["anthropic", "openrouter"];
 
+/// The profiles whose engine sends an effort: the Anthropic API and
+/// Claude Code's `$.model.complete`. The agent sends none to OpenRouter.
+const EFFORTED: &[&str] = &["anthropic", "claude-code"];
+
 const BASE: KeySpec = KeySpec {
     name: "",
     section: "gate.profiles",
@@ -101,7 +105,17 @@ const KEYS: &[KeySpec] = &[
         default: DefaultValue::Fn(|b| shipped_field(b, "model")),
         check: Some(check_model),
         doc: "The model a profile calls.",
-        long: "The shipped profiles are tuned for Claude Haiku 4.5 (Haiku 5.5 ranked worse); another model scores on its own scale. `ways agent models` lists what a provider serves and keeps the list this key offers; until it has run for the profile's provider the key takes any model id, and a list that has aged is still offered.",
+        long: "The anthropic and claude-code profiles judge on Claude Haiku 5.5 and openrouter on Claude Haiku 4.5; the threshold of 0.3 holds for both, and another model scores on its own scale. `ways agent models` lists what a provider serves and keeps the list this key offers; until it has run for the profile's provider the key takes any model id, and a list that has aged is still offered.",
+        ..BASE
+    },
+    KeySpec {
+        name: "gate.profiles.*.effort",
+        path: &["profiles", "*", "effort"],
+        kind: Kind::Choice(&profile::Effort::ALL),
+        default: DefaultValue::Fn(|b| shipped_field(b, "effort")),
+        doc: "How hard the judge's model thinks before it answers: low, medium, high, xhigh or max.",
+        long: "The shipped anthropic and claude-code profiles set low: Claude Haiku 5.5 thinks at its default, medium, and a reply that thinks can run past the deadline. The anthropic engine sends it only to a model that takes it, and not to Claude Haiku 4.5; the claude-code engine hands it to Claude Code, which drops it for such a model. OpenRouter is not sent it. Removing the setting restores the shipped level; for a model's own default, set that level: medium on Claude Haiku 5.5 and Claude Opus 5.5, high on the other current models.",
+        instances: EFFORTED,
         ..BASE
     },
     KeySpec {
@@ -418,7 +432,7 @@ mod tests {
     #[test]
     fn the_claude_code_profile_lists_its_tuning_and_no_key_or_price() {
         let listed = |name: &str| KEYS.iter().find(|k| k.name == name).unwrap().instances.contains(&"claude-code");
-        for k in ["provider", "model", "threshold", "timeout_ms", "turns", "max_turn_chars", "max_candidates", "tool_timeout_ms", "tool_candidates"] {
+        for k in ["provider", "model", "effort", "threshold", "timeout_ms", "turns", "max_turn_chars", "max_candidates", "tool_timeout_ms", "tool_candidates"] {
             assert!(listed(&format!("gate.profiles.*.{k}")), "{k}");
         }
         for k in ["gate.profiles.*.concurrency", "gate.profiles.*.price_in_per_mtok", "gate.profiles.*.price_out_per_mtok", "gate.keys.*"] {
@@ -442,7 +456,7 @@ mod tests {
         // The disclosure model's default is its own.
         let m = KEYS.iter().find(|k| k.name == "gate.profiles.*.model").unwrap();
         let DefaultValue::Fn(model) = m.default else { panic!() };
-        assert_eq!(model(&["claude-code".to_string()]).and_then(|v| v.as_str().map(str::to_string)).as_deref(), Some("claude-haiku-4-5"));
+        assert_eq!(model(&["claude-code".to_string()]).and_then(|v| v.as_str().map(str::to_string)).as_deref(), Some("claude-haiku-5-5"));
         // Its name binds the continuance key, not the disclosure model of a
         // profile named `claude-code.judgements.continuance`.
         let r = agent_settings::Registry::new(vec![&SCHEMA]);

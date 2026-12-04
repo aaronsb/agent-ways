@@ -536,7 +536,7 @@ impl Prepared<'_> {
         let p = &self.settings.profile;
         let n = self.req.candidates.len();
         let priced = |usage| JudgeCall::priced(&self.settings.engine, p, n, usage);
-        let (p_yes, usage) = net::judge(&state.http, p.provider, &self.key, &p.model, &self.prompt, n, self.remaining)
+        let (p_yes, usage) = net::judge(&state.http, p, &self.key, &self.prompt, n, self.remaining)
             .map_err(|f| (f.reason, Some(Box::new(priced(f.usage)))))?;
         Ok(Judged {
             engine: self.settings.engine.clone(),

@@ -581,7 +581,7 @@ judged_prompt() {  # session relevant -> the hook's additionalContext
     wait
 }
 check "a host's pass verdict admits the way" "# Frob way body" "$(judged_prompt sess-host-pass true)"
-check "the host took the JSON-only job" "claude-haiku-4-5" "$(jq -r .model "$WORK/sess-host-pass.job")"
+check "the host took the JSON-only job" "claude-haiku-5-5 low" "$(jq -r '"\(.model) \(.effort)"' "$WORK/sess-host-pass.job")"
 check "a host's block verdict keeps the way out" "" "$(judged_prompt sess-host-block false)"
 check "the judge call names claude-code, with usage and no price" "claude-code 900 none" \
     "$(jq -r 'select(.event=="judge_call" and .session=="sess-host-block") | "\(.engine) \(.input_tokens) \(.cost_usd // "none")"' "$XDG_STATE_HOME/agent-ways/events.jsonl")"

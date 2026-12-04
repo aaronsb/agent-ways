@@ -1,13 +1,16 @@
 # Engine profiles the ways agent ships (ADR-196 §5).
 #
-# The profiles are tuned on Claude Haiku 4.5 (ADR-195): the judge reads the
-# way's path and description against the last turn, capped at 1,200
-# characters, with a threshold of 0.3 on P(yes). Haiku 4.5 stays the shipped
-# judge. Haiku 5.5 was measured on 2026-10-08 (332 golden groups, via
-# OpenRouter; experiments/content-corpus/results-judge-haiku-5-5.md) and not
-# adopted: its ranking is worse (AUC down 0.02 to 0.04, interval excludes 0),
-# at 0.3 it passes more than twice the irrelevant candidates, and its p95 latency
-# is over 3 s. It remains selectable per profile.
+# The anthropic and claude-code profiles judge on Claude Haiku 5.5 at effort
+# low. The judge reads the way's path and description against the last
+# turn, capped at 1,200 characters, with a threshold of 0.3 on P(yes), the
+# operating point measured on Haiku 4.5. On 160 operator-labelled
+# candidates Haiku 5.5 cut misfires from 11.9 to 8.2 per 100 at about the same
+# recall (#1420). The key engine asks for the verdicts through structured
+# output, under which none of 120 replayed requests thought: p50 997 ms, p95
+# 1,390 ms. The openrouter profile stays on Haiku 4.5 until OpenRouter's id
+# and structured-output support for Haiku 5.5 are checked. It sets no effort,
+# since the agent sends none to OpenRouter.
+#
 # Thresholds are per engine because each model's confidence sits on its own
 # scale. A judge call takes about 0.6 s plus 0.1 s per candidate (ADR-195,
 # second addendum), so a request carries at most a capped number, in the
@@ -32,11 +35,11 @@
 #
 # `claude-code` judges inside Claude Code, through a ways mod module on the
 # session's own account (ADR-708). It holds no key and keeps the others'
-# settings until measured. Its model is pinned to Haiku 4.5, the key engines'
-# model: under Claude Code the `haiku` alias resolves to Haiku 5.5, which
-# thinks; in the spike its median was 1,938 ms and 23 of 50 calls ran past
-# 2,000 ms, against 1,162 ms and 2 of 20 for Haiku 4.5. An unset engine never
-# picks it: it is chosen only by name.
+# settings until measured. `$.model.complete` takes the effort but no output
+# format, so Haiku 5.5 still thinks on some calls there: in the bench at
+# effort low its p95 was 2.5 s, and 1.7% of calls ran past the deadline and
+# passed unjudged (#1420). An unset engine never picks it: it is chosen only
+# by name.
 #
 # A profile judges for two purposes, and each names its own model. Disclosure
 # is the relevance judge above, and the profile's top-level fields set it.
@@ -49,11 +52,16 @@
 #
 # The user layer, $XDG_CONFIG_HOME/agent-ways/agent.yaml, overrides any field
 # of any profile and survives updates. `ways settings set gate.…` writes it.
+#
+# References:
+# - ADR-195: the threshold's operating point on Haiku 4.5.
+# - ADR-713: Haiku 5.5 at effort low, and structured output on the key engine.
 
 anthropic:
   display_name: Anthropic API key
   provider: anthropic
-  model: claude-haiku-4-5
+  model: claude-haiku-5-5
+  effort: low
   threshold: 0.3
   timeout_ms: 2800
   turns: 1
@@ -89,7 +97,8 @@ openrouter:
 claude-code:
   display_name: Claude Code internal
   provider: claude-code
-  model: claude-haiku-4-5
+  model: claude-haiku-5-5
+  effort: low
   threshold: 0.3
   timeout_ms: 2800
   turns: 1

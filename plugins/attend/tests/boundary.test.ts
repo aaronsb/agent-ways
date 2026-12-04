@@ -22,6 +22,7 @@ import {
   boundaryResult,
   briefInput,
   doubtOf,
+  finishedTaskIds,
   followRecord,
   handoffCarries,
   hasRoom,
@@ -38,6 +39,7 @@ import {
   taskLines,
   verdictOf,
   verdictText,
+  withEnded,
 } from '../hooks/boundary.ts'
 import type { Facts, InFlight, Recorded } from '../hooks/boundary.ts'
 
@@ -46,6 +48,7 @@ const QUIET: Facts = { inFlight: NONE, draining: false, operatorTurn: false }
 const BUSY: Facts = { ...QUIET, inFlight: { agents: ['general-purpose: review (running)'], shells: [], watchers: [] } }
 const DRAINING: Facts = { ...QUIET, draining: true }
 const OPERATOR: Facts = { ...QUIET, operatorTurn: true }
+const COMPACT_LINE = '/compact keep the continuation prompt in .claude/handoff.wrap.md and the TaskList state; the next step is the handoff\'s DO NEXT; drop the exploratory back-and-forth'
 const V = { verdict: 'stop', handoff: 'sufficient', reason: 'nothing remains', turns_left: 0, next_step: 'pick the next card' }
 
 describe('the refusals', () => {
@@ -64,6 +67,24 @@ describe('the refusals', () => {
     expect(['stop', 'compact', 'doubt'].map(c => refusalOf(c as never, DRAINING))).toEqual([undefined, undefined, undefined])
     expect(refusalOf('compact', OPERATOR)?.why).toBe('the operator prompted this turn, and the agent does not compact itself while the operator is talking')
     expect(['stop', 'continue', 'doubt'].map(c => refusalOf(c as never, OPERATOR))).toEqual([undefined, undefined, undefined])
+  })
+
+  test('an operator\'s turn refuses compact and hands the agent a directed /compact line to relay, which says so when the session drains', () => {
+    expect(refusalOf('compact', OPERATOR)?.todo.split('\n')).toEqual([
+      'Only the operator can run /compact in a turn they started. Answer them, and end your reply with this line for them to run; until they do, the handoff stands as a checkpoint.',
+      COMPACT_LINE,
+    ])
+    expect(refusalOf('compact', { ...OPERATOR, draining: true })?.todo.split('\n')).toEqual([
+      'The work has landed and the session is at its drain point, so compacting now is the expected move. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.',
+      COMPACT_LINE,
+    ])
+  })
+
+  test('at the drain point with work in flight, the refusal names what still runs and claims nothing has landed', () => {
+    const shell = { ...OPERATOR, draining: true, inFlight: { agents: [], shells: ['cargo test'], watchers: [] } }
+    expect(refusalOf('compact', shell)?.todo.split('\n')[0]).toBe('The session is at its drain point, so compacting now is the expected move; 1 shell is still running, and a compaction leaves it running. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.')
+    const two = { ...shell, inFlight: { agents: ['general-purpose: review (running)'], shells: ['cargo test'], watchers: [] } }
+    expect(refusalOf('compact', two)?.todo.split('\n')[0]).toBe('The session is at its drain point, so compacting now is the expected move; 1 agent and 1 shell are still running, and a compaction leaves them running. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.')
   })
 })
 
@@ -132,6 +153,21 @@ describe('the move', () => {
     expect([p.move, p.refused?.call]).toEqual(['continue', 'stop'])
     const d = settle('stop', 'continue', DRAINING, true)
     expect([d.move, d.notes[0]]).toEqual(['stop', 'The session drains, so the continue verdict goes on as a compaction.'])
+  })
+
+  test('a judged move to compact in the operator\'s turn is refused, and the result ends with the /compact line', () => {
+    // The agent's stop, the judge's continue, the drain: the move is a
+    // compaction, which the operator's turn refuses.
+    const p = settle('stop', 'continue', { ...OPERATOR, draining: true }, true, true, { n: 0, max: 5 })
+    expect([p.move, p.refused?.call]).toEqual(['continue', 'compact'])
+    const j = verdictOf({ ...V, verdict: 'continue' })!
+    const r = boundaryResult({ judged: j, plan: p, relay: true, recorded: { exitCode: 0, stdout: '', stderr: '' }, isArmed: false })
+    expect(r.result.split('\n').slice(-4)).toEqual([
+      'The session drains, so the continue verdict goes on as a compaction.',
+      'Outcome: nothing is armed, because the operator prompted this turn, and the agent does not compact itself while the operator is talking.',
+      'The work has landed and the session is at its drain point, so compacting now is the expected move. Only the operator can run /compact in a turn they started: end your reply with this line for them to run.',
+      COMPACT_LINE,
+    ])
   })
 
   test('attend records the judge\'s verdict and the move apart, with the judge\'s own reason', () => {
@@ -268,5 +304,39 @@ describe('the inputs', () => {
     const brief = { agents_in_flight: ['stale agent'], shells_in_flight: ['cargo test'], watchers_in_flight: 'unknown' }
     expect(inFlightOf(brief, [])).toEqual({ agents: [], shells: ['cargo test'], watchers: [] })
     expect(inFlightOf(brief, undefined)).toEqual({ agents: ['stale agent'], shells: ['cargo test'], watchers: [] })
+  })
+
+  // The forms Claude Code 2.1.334 delivers, as seen in a headless run: a
+  // shell's end, a monitor's event (its body escaped there), and its end.
+  const SHELL_ENDED = '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>/tmp/b1.output</output-file>\n<status>completed</status>\n<summary>Background command "cargo test" completed (exit code 0)</summary>\n</task-notification>'
+  const MONITOR_EVENT = '<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "watch CI"</summary>\n<event>check passed</event>\n</task-notification>'
+  const MONITOR_KILLED = '<task-notification>\n<task-id>m2</task-id>\n<status>killed</status>\n<summary>Monitor "watch logs" was stopped</summary>\n</task-notification>'
+
+  test('a task notification names the background tasks it reports ended, from its header', () => {
+    // A monitor's event names no ending: the monitor runs on.
+    expect(finishedTaskIds([SHELL_ENDED, MONITOR_EVENT, MONITOR_KILLED].join('\n'))).toEqual(['b1', 'm2'])
+    expect(finishedTaskIds('a plain prompt <task-id>x</task-id> <status>completed</status>')).toEqual([])
+  })
+
+  test('a status that is not an end, or one in the body, names nothing', () => {
+    const running = '<task-notification>\n<task-id>a1</task-id>\n<status>running</status>\n<summary>Agent "review" is running</summary>\n</task-notification>'
+    expect(finishedTaskIds(running)).toEqual([])
+    // A monitor tailing a log that holds the tag, unescaped and escaped.
+    const tailed = (line: string) => `<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "tail the hook log"</summary>\n<event>\n${line}\n</event>\n</task-notification>`
+    expect(finishedTaskIds(tailed('<status>completed</status>'))).toEqual([])
+    expect(finishedTaskIds(tailed('&lt;status&gt;completed&lt;/status&gt;'))).toEqual([])
+    // An agent whose result quotes two notifications ended itself; the
+    // quoted ones are not read.
+    const quoting = `<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent "triage" finished</summary>\n<result>Two came in:\n${SHELL_ENDED}\n${MONITOR_KILLED}\n</result>\n</task-notification>`
+    expect(finishedTaskIds(quoting)).toEqual(['a1'])
+  })
+
+  test('the mod keeps each id\'s latest end with when it heard it, and the brief gets them with the time', () => {
+    const seen = withEnded([], ['b1', 'a1'], 1_000)
+    // a1 was resumed and ended again: its later end replaces the first.
+    expect(withEnded(seen, ['a1'], 5_000)).toEqual([{ id: 'b1', atMs: 1_000 }, { id: 'a1', atMs: 5_000 }])
+    expect(withEnded([{ id: 'a', atMs: 1 }, { id: 'b', atMs: 2 }, { id: 'c', atMs: 3 }], ['d'], 4, 3).map(e => e.id)).toEqual(['b', 'c', 'd'])
+    expect(JSON.parse(briefInput({ ended: [{ id: 'b1', atMs: 1_800_000_000_500.7 }] }))).toEqual({ background_finished: [{ id: 'b1', at_ms: 1_800_000_000_500 }] })
+    expect(briefInput({ ended: [] })).toBe('{}')
   })
 })

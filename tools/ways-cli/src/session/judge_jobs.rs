@@ -347,7 +347,7 @@ mod tests {
     }
 
     fn job(timeout_ms: u64) -> JudgeJob {
-        JudgeJob { model: "claude-haiku-4-5".into(), system: "s".into(), prompt: "p".into(), max_tokens: 160, timeout_ms }
+        JudgeJob { model: "claude-haiku-4-5".into(), system: "s".into(), prompt: "p".into(), max_tokens: 160, timeout_ms, effort: None }
     }
 
     #[test]

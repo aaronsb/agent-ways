@@ -63,20 +63,23 @@ impl Provider {
         self.key_env().is_none()
     }
 
-    /// The model the shipped profile is tuned for, and the one the picker recommends.
+    /// The model the shipped profile is tuned for, and the one the picker
+    /// recommends: Haiku 5.5 on Anthropic and Claude Code. OpenRouter keeps
+    /// Haiku 4.5 until its id and structured-output support for Haiku 5.5
+    /// are checked.
+    ///
+    /// References:
+    /// - ADR-713 §1: the model.
     pub fn recommended_model(self) -> &'static str {
         match self {
-            Provider::Anthropic => "claude-haiku-4-5",
+            Provider::Anthropic => "claude-haiku-5-5",
             Provider::Openrouter => "anthropic/claude-haiku-4.5",
-            // The key engines' model, pinned: under Claude Code the `haiku`
-            // alias resolves to Haiku 5.5, which thinks and runs past the
-            // 2 s deadline about half the time (ADR-708 spike).
-            Provider::ClaudeCode => "claude-haiku-4-5",
+            Provider::ClaudeCode => "claude-haiku-5-5",
         }
     }
 
     /// True for the recommended model's id, alias or dated snapshot
-    /// (`claude-haiku-4-5` and `claude-haiku-4-5-20251001`).
+    /// (`claude-haiku-5-5` and `claude-haiku-5-5-20260101`).
     pub fn is_recommended(self, model: &str) -> bool {
         let rec = self.recommended_model();
         model == rec
@@ -102,52 +105,7 @@ impl std::fmt::Display for Provider {
     }
 }
 
-/// Whether a request to `model` may carry `temperature: 0`.
-///
-/// True only for ids known to accept it: Claude 3.x, 4.0 and 4.1 through 4.6
-/// (including dated snapshots and the OpenRouter `anthropic/` forms). Opus 4.7
-/// and later, and every Claude 5.x model, return HTTP 400 to any non-default
-/// sampling parameter, so those, and any Claude id this function does not
-/// recognise, get none. A non-Anthropic model reached through OpenRouter keeps
-/// `temperature: 0`: those providers accept it, and the judge wants
-/// deterministic verdicts from them.
-pub fn accepts_sampling(model: &str) -> bool {
-    let id = model.split(':').next().unwrap_or(model);
-    let claude = match id.split_once('/') {
-        Some(("anthropic", rest)) => rest,
-        Some(_) => return true,
-        None => id,
-    };
-    let Some(rest) = claude.strip_prefix("claude-") else { return false };
-    // Version numbers are the short all-digit segments; the dotted OpenRouter
-    // form (`4.5`) splits on '.' as well. An 8-digit date is not a minor.
-    let mut nums = rest
-        .split(['-', '.'])
-        .filter(|seg| !seg.is_empty() && seg.len() <= 2 && seg.bytes().all(|b| b.is_ascii_digit()));
-    match (nums.next(), nums.next()) {
-        (Some("3"), _) => true,
-        (Some("4"), None) => true,
-        (Some("4"), Some(minor)) => minor.parse::<u8>().is_ok_and(|m| m <= 6),
-        _ => false,
-    }
-}
-
-/// Whether `model` accepts the forced `tool_choice` the judge sends.
-///
-/// Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1 return HTTP 400 to a forced
-/// tool call; every other model accepts it. Matches both the dashed and the
-/// dotted id forms, with or without a date or `:variant` suffix.
-pub fn accepts_forced_tool(model: &str) -> bool {
-    let id = model.split(':').next().unwrap_or(model).replace('.', "-");
-    let rejecting = ["opus-5-5", "sonnet-5-5", "fable-5-1", "mythos-5-1"];
-    !rejecting.iter().any(|needle| {
-        id.match_indices(needle).any(|(i, _)| {
-            let before = id[..i].chars().next_back();
-            let after = id[i + needle.len()..].chars().next();
-            before.is_none_or(|c| c == '-' || c == '/') && after.is_none_or(|c| c == '-')
-        })
-    })
-}
+pub use crate::model_caps::{accepts_effort, accepts_forced_tool, accepts_output_format, accepts_sampling};
 
 /// What the gate does with a verdict (ADR-196 §6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -182,6 +140,41 @@ impl Mode {
     }
 }
 
+/// How hard a model thinks before it answers: the request's
+/// `output_config.effort`.
+///
+/// References:
+/// - ADR-713 §2: the profile's effort.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    pub const ALL: [&'static str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Xhigh => "xhigh",
+            Effort::Max => "max",
+        }
+    }
+}
+
+impl std::fmt::Display for Effort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// The longest judge deadline a profile may set. The prompt lane's hooks
 /// (check-prompt.sh, check-queued.sh) run under a 30 s bound in settings.json,
 /// and a judged hook waits up to the deadline plus the agent's start and the
@@ -200,6 +193,12 @@ pub struct Profile {
     pub display_name: Option<String>,
     pub provider: Provider,
     pub model: String,
+    /// The judge's effort. The key engine sends it only to a model that
+    /// takes the parameter ([`accepts_effort`]); the claude-code engine
+    /// hands it to `$.model.complete`, which drops it for a model that
+    /// does not. Unset: the model's own default. OpenRouter is not sent it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
     /// P(yes) below this blocks a candidate in enforce mode.
     pub threshold: f64,
     /// The judge's deadline on the prompt and state lanes, which send one
@@ -344,6 +343,8 @@ pub struct ProfilePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub threshold: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
@@ -403,6 +404,7 @@ impl ProfilePatch {
             display_name: base.display_name.clone(),
             provider: self.provider.unwrap_or(base.provider),
             model: self.model.clone().unwrap_or_else(|| base.model.clone()),
+            effort: self.effort.or(base.effort),
             threshold: self.threshold.unwrap_or(base.threshold),
             timeout_ms: self.timeout_ms.unwrap_or(base.timeout_ms),
             turns: self.turns.unwrap_or(base.turns),
@@ -755,7 +757,7 @@ mod tests {
     #[test]
     fn claude_code_is_keyless_outside_all_and_chosen_only_by_name() {
         let p = &shipped()["claude-code"];
-        assert_eq!((p.provider, p.model.as_str()), (Provider::ClaudeCode, "claude-haiku-4-5"));
+        assert_eq!((p.provider, p.model.as_str(), p.effort), (Provider::ClaudeCode, "claude-haiku-5-5", Some(Effort::Low)));
         assert_eq!(p.display_name.as_deref(), Some("Claude Code internal"));
         assert_eq!((p.threshold, p.timeout_ms, p.max_candidates), (0.3, 2800, 14));
         assert!(Provider::ClaudeCode.keyless());
@@ -785,79 +787,31 @@ mod tests {
 
     #[test]
     fn the_recommended_model_matches_its_dated_snapshot_only() {
-        assert!(Provider::Anthropic.is_recommended("claude-haiku-4-5"));
-        assert!(Provider::Anthropic.is_recommended("claude-haiku-4-5-20251001"));
-        assert!(!Provider::Anthropic.is_recommended("claude-haiku-5-5"));
-        assert!(!Provider::Anthropic.is_recommended("claude-haiku-4-5-beta"));
+        assert!(Provider::Anthropic.is_recommended("claude-haiku-5-5"));
+        assert!(Provider::Anthropic.is_recommended("claude-haiku-5-5-20260101"));
+        assert!(!Provider::Anthropic.is_recommended("claude-haiku-4-5"));
+        assert!(!Provider::Anthropic.is_recommended("claude-haiku-5-5-beta"));
+        assert!(Provider::ClaudeCode.is_recommended("claude-haiku-5-5"));
         assert!(Provider::Openrouter.is_recommended("anthropic/claude-haiku-4.5"));
         assert!(!Provider::Openrouter.is_recommended("anthropic/claude-haiku-4.5:batch"));
     }
 
     #[test]
-    fn only_legacy_models_accept_sampling() {
-        for yes in [
-            "claude-haiku-4-5",
-            "claude-haiku-4-5-20251001",
-            "claude-3-5-haiku-latest",
-            "claude-3-haiku-20240307",
-            "claude-sonnet-4-20250514",
-            "anthropic/claude-haiku-4.5",
-            "anthropic/claude-3.5-haiku",
-            "anthropic/claude-haiku-4.5:batch",
-            "claude-opus-4-6",
-            "claude-sonnet-4-6",
-            "claude-opus-4-1-20250805",
-            "anthropic/claude-sonnet-4.6",
-            "openai/gpt-5",
-            "google/gemini-2.5-flash",
-        ] {
-            assert!(accepts_sampling(yes), "{yes}");
-        }
-        for no in [
-            "claude-haiku-5-5",
-            "claude-haiku-5-5-20260101",
-            "claude-sonnet-5-5",
-            "claude-opus-4-7",
-            "claude-opus-4-8-20260301",
-            "anthropic/claude-opus-4.7",
-            "anthropic/claude-opus-4.8:batch",
-            "anthropic/claude-haiku-5.5",
-            "anthropic/claude-haiku-5.5:batch",
-            "some-new-model",
-            "claude-future",
-        ] {
-            assert!(!accepts_sampling(no), "{no}");
-        }
-    }
-
-    #[test]
-    fn forced_tool_is_rejected_only_by_four_models() {
-        for no in [
-            "claude-opus-5-5",
-            "claude-sonnet-5-5",
-            "claude-sonnet-5-5-20260101",
-            "claude-fable-5-1",
-            "claude-mythos-5-1",
-            "anthropic/claude-opus-5.5",
-            "anthropic/claude-sonnet-5.5:batch",
-            "anthropic/claude-fable-5.1",
-            "anthropic/claude-mythos-5.1",
-        ] {
-            assert!(!accepts_forced_tool(no), "{no}");
-        }
-        for yes in [
-            "claude-haiku-5-5",
-            "anthropic/claude-haiku-5.5",
-            "claude-opus-5",
-            "claude-sonnet-5",
-            "claude-fable-5",
-            "claude-opus-4-7",
-            "claude-sonnet-4-20250514",
-            "claude-haiku-4-5",
-            "openai/gpt-5",
-        ] {
-            assert!(accepts_forced_tool(yes), "{yes}");
-        }
+    fn effort_is_a_profile_field_patched_like_the_others() {
+        let all = shipped();
+        assert_eq!(all["anthropic"].effort, Some(Effort::Low));
+        assert_eq!(all["claude-code"].effort, Some(Effort::Low));
+        assert_eq!(all["openrouter"].effort, None);
+        let user: UserLayer = serde_yaml::from_str("profiles:\n  anthropic:\n    effort: medium\n  openrouter:\n    effort: high\n").unwrap();
+        let p = profiles(&user);
+        assert_eq!((p["anthropic"].effort, p["openrouter"].effort, p["claude-code"].effort), (Some(Effort::Medium), Some(Effort::High), Some(Effort::Low)));
+        // A profile of your own takes its provider's shipped effort.
+        let mine: UserLayer = serde_yaml::from_str("profiles:\n  mine:\n    provider: anthropic\n    model: claude-sonnet-5-5\n").unwrap();
+        assert_eq!(profiles(&mine)["mine"].effort, Some(Effort::Low));
+        // A value outside the five levels fails the schema and falls back.
+        let (user, findings) = UserLayer::parse("profiles:\n  anthropic:\n    effort: lowest\n", None).unwrap();
+        assert!(user.profiles.is_empty() && findings.len() == 1, "{findings:?}");
+        assert_eq!(Effort::ALL.map(|e| serde_yaml::from_str::<Effort>(e).unwrap().as_str()), Effort::ALL);
     }
 
     #[test]
@@ -891,7 +845,7 @@ mod tests {
         let s = resolve(&user, |_| true).unwrap().unwrap();
         assert_eq!(s.mode, Mode::Shadow);
         assert_eq!(s.profile.threshold, 0.5);
-        assert_eq!(s.profile.model, "claude-haiku-4-5");
+        assert_eq!(s.profile.model, "claude-haiku-5-5");
     }
 
     #[test]
