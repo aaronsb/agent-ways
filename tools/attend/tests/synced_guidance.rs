@@ -4,17 +4,22 @@
 
 //! The synchronized copies of attend's messaging guidance say alike what
 //! each copy must carry: the `/attend` primer (`skills/attend/SKILL.md`)
-//! and the attend way (`hooks/ways/softwaredev/environment/attend/attend.md`).
-//! Both are read at test time from the repository; neither is part of
-//! attend's binary.
+//! and the attend way tree (`hooks/ways/softwaredev/environment/attend/`,
+//! the parent way and its children read as one text). Both are read at
+//! test time from the repository; neither is part of attend's binary.
 
 use std::path::Path;
+
+/// The attend way and its children, which together carry what the way
+/// once held in one file.
+const WAY_TREE: [&str; 4] = ["attend.md", "inbound/inbound.md", "keepwarm/keepwarm.md", "channels/channels.md"];
 
 /// The two synchronized sources, by name, with their text.
 fn sources() -> [(&'static str, String); 2] {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |rel: &str| std::fs::read_to_string(repo.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
-    [("SKILL.md", read("skills/attend/SKILL.md")), ("attend.md", read("hooks/ways/softwaredev/environment/attend/attend.md"))]
+    let way = WAY_TREE.iter().map(|f| read(&format!("hooks/ways/softwaredev/environment/attend/{f}"))).collect::<Vec<_>>().join("\n\n");
+    [("SKILL.md", read("skills/attend/SKILL.md")), ("attend way", way)]
 }
 
 /// The synchronized sources say alike that the operator sets
