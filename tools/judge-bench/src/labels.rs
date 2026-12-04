@@ -266,7 +266,7 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
     // Precision first (#1420): a misfire costs every reader
     // context; a random miss gets another chance on a later turn, a
     // systematic one does not, so recall is a floor check.
-    println!("Precision: the share of an arm's passes labelled y. Misfires: the arm's passes labelled n, per 100 candidates. TNR: the share of n items it blocks. Recall: the share of y items it passes, a floor check. In brackets, the 95% bootstrap interval over {BOOTSTRAP_REPS} resamples of the labelled items within each label stratum.\n");
+    println!("Precision: the share of an arm's passes labelled y. Misfires: the arm's passes labelled n, per 100 candidates. TNR: the share of n items it blocks. Recall: the share of y items it passes, a floor check. In brackets, the 95% bootstrap interval over {BOOTSTRAP_REPS} resamples that draw whole ways within each label stratum; it leaves out the variance of the request draw.\n");
     println!("Split: labelled items whose trials did not all agree (2–1 over three), the near-threshold ones. Fallback: the share of the scored trials whose reply failed to parse, scored as the live gate's fallback verdict.\n");
     println!("| Arm | precision | misfires per 100 | TNR | recall (floor) | items scored | split | fallback |");
     println!("|---|---|---|---|---|---|---|---|");
@@ -288,7 +288,7 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
             split += usize::from(n > 1 && passed != 0 && passed != n);
             fallback += trials.iter().filter(|x| x.fallback).count();
             ran += trials.len();
-            items.push(score::Item { truth: *truth, pass, weight: weights[item], group: k.stratum.clone() });
+            items.push(score::Item { truth: *truth, pass, weight: weights[item], group: k.stratum.clone(), cluster: k.way.clone() });
         }
         (items, split, score::share(fallback, ran))
     };

@@ -18,7 +18,7 @@
 //! `pool / taken × size / labelled`, so the rates estimate the window's
 //! traffic, not the quotas or the label strata.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::results::Call;
 use crate::request::Request;
@@ -184,14 +184,16 @@ pub fn request_weights(strata_tsv: &str) -> HashMap<(String, String), f64> {
 }
 
 /// One labelled item as an arm scored it: the operator's label, the arm's
-/// verdict, the item's weight, and its label stratum, within which the
-/// bootstrap resamples.
+/// verdict, the item's weight, its label stratum, within which the
+/// bootstrap resamples, and its cluster, the way, which the bootstrap
+/// draws whole.
 #[derive(Debug, Clone)]
 pub struct Item {
     pub truth: bool,
     pub pass: bool,
     pub weight: f64,
     pub group: String,
+    pub cluster: String,
 }
 
 /// Weighted counts: true and false passes, and the weight labelled y and n.
@@ -260,24 +262,31 @@ impl SplitMix {
 }
 
 /// The 95% percentile interval of each of [`Rates::all`] over `reps`
-/// bootstrap resamples. Each resample draws, within each label stratum,
-/// as many items as the stratum has, with replacement, so the labelling
-/// design is kept. A rate a resample cannot compute is left out of that
-/// rate's interval.
+/// bootstrap resamples. A resample draws whole clusters: within each label
+/// stratum, as many ways as the stratum has, with replacement, each with
+/// all of its items. A way's items are correlated (the same guidance,
+/// judged the same way), and the dev and test halves are samples of whole
+/// ways, so resampling single items would give intervals that are too
+/// narrow. Scans are not resampled as a second stage: a scan holds several
+/// ways and a way appears in many scans, so the two are crossed, not
+/// nested, and have no clean two-stage resample. The intervals leave out
+/// the variance of the request draw. A rate a resample cannot compute is
+/// left out of that rate's interval.
 pub fn bootstrap(items: &[Item], reps: usize, seed: u64) -> [Option<(f64, f64)>; 4] {
-    let mut groups: HashMap<&str, Vec<&Item>> = HashMap::new();
+    let mut groups: BTreeMap<&str, BTreeMap<&str, Vec<&Item>>> = BTreeMap::new();
     for i in items {
-        groups.entry(i.group.as_str()).or_default().push(i);
+        groups.entry(i.group.as_str()).or_default().entry(i.cluster.as_str()).or_default().push(i);
     }
-    let mut groups: Vec<Vec<&Item>> = groups.into_values().collect();
-    groups.sort_by_key(|g| g[0].group.clone());
+    let groups: Vec<Vec<Vec<&Item>>> = groups.into_values().map(|clusters| clusters.into_values().collect()).collect();
     let mut rng = SplitMix(seed);
     let mut draws: [Vec<f64>; 4] = Default::default();
-    let mut sample = Vec::with_capacity(items.len());
+    let mut sample: Vec<Item> = Vec::with_capacity(items.len());
     for _ in 0..reps {
         sample.clear();
-        for g in &groups {
-            sample.extend((0..g.len()).map(|_| g[rng.below(g.len())].clone()));
+        for clusters in &groups {
+            for _ in 0..clusters.len() {
+                sample.extend(clusters[rng.below(clusters.len())].iter().map(|i| (*i).clone()));
+            }
         }
         for (k, v) in rates(&sample).all().into_iter().enumerate() {
             draws[k].extend(v);
@@ -386,8 +395,32 @@ mod tests {
         assert_eq!(warm(&old.iter().collect::<Vec<_>>()).len(), 1);
     }
 
+    /// An item in its own cluster, as single-item resampling treats it.
     fn item(truth: bool, pass: bool, weight: f64, group: &str) -> Item {
-        Item { truth, pass, weight, group: group.into() }
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        Item { truth, pass, weight, group: group.into(), cluster: format!("c{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) }
+    }
+
+    #[test]
+    fn whole_ways_resampled_give_a_wider_interval_than_single_items() {
+        // Twelve ways of eight items each, all passed. In four ways every
+        // item is labelled n, in the rest every item y: the items of a way
+        // move together, as a way's verdicts do.
+        let clustered: Vec<Item> = (0..96)
+            .map(|i| {
+                let way = i / 8;
+                Item { truth: way % 3 != 0, pass: true, weight: 1.0, group: "g".into(), cluster: format!("way{way}") }
+            })
+            .collect();
+        // The same items, each its own cluster: the old, single-item method.
+        let single: Vec<Item> = clustered.iter().enumerate().map(|(i, it)| Item { cluster: format!("item{i}"), ..it.clone() }).collect();
+        let width = |set: &[Item]| {
+            let (lo, hi) = bootstrap(set, 2000, 3)[0].unwrap();
+            assert!(lo <= 8.0 / 12.0 && 8.0 / 12.0 <= hi, "{lo} {hi}");
+            hi - lo
+        };
+        let (wide, narrow) = (width(&clustered), width(&single));
+        assert!(wide > 1.5 * narrow, "clustered {wide}, single items {narrow}");
     }
 
     #[test]
