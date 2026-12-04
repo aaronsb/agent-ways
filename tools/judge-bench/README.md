@@ -15,7 +15,7 @@ B=$CARGO_TARGET_DIR/debug/judge-bench
 RUN=$HOME/.cache/judge-bench/<run-id>
 
 $B ping                      # one call per key-engine model
-$B select --out $RUN         # requests.jsonl, selection.tsv, skipped.tsv
+$B select --out $RUN         # requests.jsonl, selection.tsv, skipped.tsv, strata.tsv
 $B run --dir $RUN --mod tools/judge-bench/mod --chunk 20 --gap-ms 300
 $B report --dir $RUN         # prints the tables and writes report.md
 $B labels --dir $RUN         # labels.md, labels.answers.txt, labels.key.jsonl, labels.strata.json
@@ -28,6 +28,6 @@ $B verdicts --dir $CONTROL --arms A,D2,I1,I2,I3                    # P(yes) per 
 
 The input variants I1–I3 (`src/variants.rs`) send D2's request with the question rearranged around the call, an effect line from the command describer (`src/effect.rs`), and wider context. `select` records the parts they read beside each rebuilt request.
 
-`labels` builds the operator's labelling set: every candidate on which arms A, C, D2 and E2 disagree at threshold 0.3, plus 40 on which they agree. `score` reads one `<item> y|n|?` line per item and prints each arm's true-positive rate, true-negative rate and accuracy, weighted by stratum size (`src/labels.rs`).
+`labels` builds the operator's labelling set: every candidate on which arms A, C, D2 and E2 disagree at threshold 0.3, plus 40 on which they agree. `score` reads one `<item> y|n|?` line per item and prints each arm's precision, misfires per 100 candidates, true-negative rate and recall, each with a 95% bootstrap interval. It weights each item by the inverse of its chance of being labelled: the label stratum's size over the items labelled in it, times the request stratum's pool over its take from `strata.tsv`, so the rates estimate the window's traffic (`src/score.rs`). A run selected with `--ids` has no `strata.tsv`, and its rates describe the listed requests only. The dev and test halves split by way, so every item of one way is in the same half.
 
 `run` skips a chunk whose results already exist, so a stopped run resumes where it stopped. `--arms A,C` runs only those arms.

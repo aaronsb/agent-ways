@@ -5,8 +5,18 @@
 //! The arithmetic behind the bench's numbers, kept apart from the file
 //! reading and the printing so each piece has its own tests: verdicts per
 //! trial with the gate's fallback for a reply that fails to parse, the
-//! majority over trials, the pass/block tally of two arms, and
-//! nearest-rank percentiles.
+//! majority over trials, the pass/block tally of two arms, nearest-rank
+//! percentiles, the dev/test split, and the weighted rates against the
+//! operator's labels with their bootstrap intervals.
+//!
+//! ## Weights
+//!
+//! A labelled item stands for every candidate that could have been in its
+//! place. Two samples put it there: `select` took `taken` of a stratum's
+//! `pool` requests, and `labels` took `labelled` of a label stratum's `size`
+//! candidates. Its weight is the inverse of the chance of being picked,
+//! `pool / taken × size / labelled`, so the rates estimate the window's
+//! traffic, not the quotas or the label strata.
 
 use std::collections::HashMap;
 
@@ -133,6 +143,131 @@ pub fn split_by_way(items: &[(usize, &str)]) -> HashMap<usize, &'static str> {
     half
 }
 
+/// Each request stratum's weight, `pool / taken`, from `strata.tsv`
+/// (`lane`, `stratum`, `pool`, `taken`); a stratum that took nothing has
+/// no weight.
+pub fn request_weights(strata_tsv: &str) -> HashMap<(String, String), f64> {
+    strata_tsv
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            let (pool, taken): (f64, f64) = (f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?);
+            (taken > 0.0).then(|| ((f[0].to_string(), f[1].to_string()), pool / taken))
+        })
+        .collect()
+}
+
+/// One labelled item as an arm scored it: the operator's label, the arm's
+/// verdict, the item's weight, and its label stratum, within which the
+/// bootstrap resamples.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub truth: bool,
+    pub pass: bool,
+    pub weight: f64,
+    pub group: String,
+}
+
+/// Weighted counts: true and false passes, and the weight labelled y and n.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Rates {
+    pub tp: f64,
+    pub fp: f64,
+    pub pos: f64,
+    pub neg: f64,
+}
+
+impl Rates {
+    /// The share of passes labelled y.
+    pub fn precision(&self) -> Option<f64> {
+        (self.tp + self.fp > 0.0).then(|| self.tp / (self.tp + self.fp))
+    }
+    /// Passes labelled n, per 100 candidates.
+    pub fn misfires(&self) -> Option<f64> {
+        (self.pos + self.neg > 0.0).then(|| 100.0 * self.fp / (self.pos + self.neg))
+    }
+    /// The share of n items blocked.
+    pub fn tnr(&self) -> Option<f64> {
+        (self.neg > 0.0).then(|| (self.neg - self.fp) / self.neg)
+    }
+    /// The share of y items passed.
+    pub fn recall(&self) -> Option<f64> {
+        (self.pos > 0.0).then(|| self.tp / self.pos)
+    }
+    /// Precision, misfires per 100, TNR and recall, in that order.
+    pub fn all(&self) -> [Option<f64>; 4] {
+        [self.precision(), self.misfires(), self.tnr(), self.recall()]
+    }
+}
+
+/// The weighted counts over `items`.
+pub fn rates(items: &[Item]) -> Rates {
+    items.iter().fold(Rates::default(), |mut r, i| {
+        match (i.truth, i.pass) {
+            (true, true) => {
+                r.tp += i.weight;
+                r.pos += i.weight;
+            }
+            (true, false) => r.pos += i.weight,
+            (false, true) => {
+                r.fp += i.weight;
+                r.neg += i.weight;
+            }
+            (false, false) => r.neg += i.weight,
+        }
+        r
+    })
+}
+
+/// SplitMix64, so the bootstrap gives the same interval on every run
+/// without a random-number crate.
+struct SplitMix(u64);
+
+impl SplitMix {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % n as u64) as usize
+    }
+}
+
+/// The 95% percentile interval of each of [`Rates::all`] over `reps`
+/// bootstrap resamples. Each resample draws, within each label stratum,
+/// as many items as the stratum has, with replacement, so the labelling
+/// design is kept. A rate a resample cannot compute is left out of that
+/// rate's interval.
+pub fn bootstrap(items: &[Item], reps: usize, seed: u64) -> [Option<(f64, f64)>; 4] {
+    let mut groups: HashMap<&str, Vec<&Item>> = HashMap::new();
+    for i in items {
+        groups.entry(i.group.as_str()).or_default().push(i);
+    }
+    let mut groups: Vec<Vec<&Item>> = groups.into_values().collect();
+    groups.sort_by_key(|g| g[0].group.clone());
+    let mut rng = SplitMix(seed);
+    let mut draws: [Vec<f64>; 4] = Default::default();
+    let mut sample = Vec::with_capacity(items.len());
+    for _ in 0..reps {
+        sample.clear();
+        for g in &groups {
+            sample.extend((0..g.len()).map(|_| g[rng.below(g.len())].clone()));
+        }
+        for (k, v) in rates(&sample).all().into_iter().enumerate() {
+            draws[k].extend(v);
+        }
+    }
+    draws.map(|mut d| {
+        if d.is_empty() {
+            return None;
+        }
+        d.sort_by(f64::total_cmp);
+        let at = |p: f64| d[((p * d.len() as f64).ceil() as usize).clamp(1, d.len()) - 1];
+        Some((at(0.025), at(0.975)))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +333,45 @@ mod tests {
         let dev = half.values().filter(|h| **h == "dev").count();
         assert!((dev as i64 - 30).abs() <= 5, "dev {dev} of 60");
         assert_eq!(split_by_way(&refs), half, "the split is the same on every run");
+    }
+
+    fn item(truth: bool, pass: bool, weight: f64, group: &str) -> Item {
+        Item { truth, pass, weight, group: group.into() }
+    }
+
+    #[test]
+    fn the_rates_weigh_each_item() {
+        // Two y items passed (weights 1 and 3), one n item passed (2), one
+        // n item blocked (4), one y item blocked (2).
+        let items = [item(true, true, 1.0, "a"), item(true, true, 3.0, "b"), item(false, true, 2.0, "a"), item(false, false, 4.0, "b"), item(true, false, 2.0, "a")];
+        let r = rates(&items);
+        assert_eq!(r, Rates { tp: 4.0, fp: 2.0, pos: 6.0, neg: 6.0 });
+        assert_eq!(r.precision(), Some(4.0 / 6.0));
+        assert_eq!(r.misfires(), Some(100.0 * 2.0 / 12.0));
+        assert_eq!(r.tnr(), Some(4.0 / 6.0));
+        assert_eq!(r.recall(), Some(4.0 / 6.0));
+        assert_eq!(rates(&[item(false, false, 1.0, "a")]).precision(), None, "no passes, no precision");
+    }
+
+    #[test]
+    fn a_request_stratum_weighs_its_pool_over_its_take() {
+        let w = request_weights("lane\tstratum\tpool\ttaken\ncommand\tpass\t180\t18\ncommand\tblocked\t40\t18\nfile\tpass\t0\t0\n");
+        assert_eq!(w[&("command".to_string(), "pass".to_string())], 10.0);
+        assert!((w[&("command".to_string(), "blocked".to_string())] - 40.0 / 18.0).abs() < 1e-12);
+        assert!(!w.contains_key(&("file".to_string(), "pass".to_string())));
+    }
+
+    #[test]
+    fn the_bootstrap_brackets_the_rate_and_narrows_with_more_items() {
+        let set = |n: usize| -> Vec<Item> { (0..n).map(|i| item(i % 4 != 0, true, 1.0, if i % 2 == 0 { "a" } else { "b" })).collect() };
+        let small = bootstrap(&set(20), 400, 7)[0].unwrap();
+        let large = bootstrap(&set(400), 400, 7)[0].unwrap();
+        assert!(small.0 <= 0.75 && 0.75 <= small.1, "{small:?}");
+        assert!(large.0 <= 0.75 && 0.75 <= large.1, "{large:?}");
+        assert!(large.1 - large.0 < small.1 - small.0, "{small:?} {large:?}");
+        assert_eq!(bootstrap(&set(20), 400, 7), bootstrap(&set(20), 400, 7), "the same seed gives the same interval");
+        // A set where every item agrees has a zero-width interval.
+        assert_eq!(bootstrap(&vec![item(true, true, 1.0, "a"); 5], 50, 1)[0], Some((1.0, 1.0)));
     }
 
     #[test]

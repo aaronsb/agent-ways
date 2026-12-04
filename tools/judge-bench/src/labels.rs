@@ -11,8 +11,9 @@
 //! stratum, taken in ascending FNV-1a-64 of `<scan_id>#<candidate>` (a
 //! short stratum gives its remainder to the other). Items are numbered in
 //! the order of FNV-1a-64 of `order:<scan_id>#<candidate>`, which hides
-//! the strata. The scorer weights each labelled item by its stratum's size
-//! over the number labelled in it, so its rates estimate the whole set.
+//! the strata. The scorer weights each labelled item by the inverse of its
+//! chance of being labelled, across both samples, and prints each rate with
+//! a bootstrap interval ([`crate::score`]).
 //!
 //! Files, in the run directory: `labels.md` (the items, as the judge saw
 //! them), `labels.answers.txt` (one `<item> ` line each, to fill with `y`,
@@ -38,6 +39,8 @@ use crate::select::{fnv1a, Request, THRESHOLD};
 
 pub const PANEL: &[&str] = &["A", "C", "D2", "E2"];
 pub const AGREE_SAMPLE: usize = 40;
+/// Bootstrap resamples behind each interval `score` prints.
+const BOOTSTRAP_REPS: usize = 2000;
 
 #[derive(Serialize, Deserialize)]
 struct Key {
@@ -210,84 +213,83 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
         let halves = split(dir, &keys)?;
         label.retain(|item, _| halves.get(item).map(String::as_str) == Some(half));
     }
-    // Each stratum's labelled items stand for the whole stratum.
+    // A labelled item stands for its label stratum and its request stratum
+    // (`score`'s module documentation has the weights).
     let mut labelled: BTreeMap<&str, usize> = BTreeMap::new();
     for item in label.keys() {
         *labelled.entry(keys[item].stratum.as_str()).or_default() += 1;
     }
-    let weight = |s: &str| labelled.get(s).map_or(0.0, |l| sizes.get(s).copied().unwrap_or(0) as f64 / *l as f64);
+    let label_weight = |s: &str| labelled.get(s).map_or(0.0, |l| sizes.get(s).copied().unwrap_or(0) as f64 / *l as f64);
+    let request_weights = match std::fs::read_to_string(dir.join("strata.tsv")) {
+        Ok(text) => Some(score::request_weights(&text)),
+        Err(_) => None,
+    };
+    let request_weight = |id: &str| -> Result<f64> {
+        let Some(w) = &request_weights else { return Ok(1.0) };
+        let r = &requests[id];
+        w.get(&(r.lane.clone(), r.stratum.clone())).copied().with_context(|| format!("strata.tsv has no weight for {} {}", r.lane, r.stratum))
+    };
+    let weights: HashMap<usize, f64> = label.keys().map(|i| Ok((*i, request_weight(&keys[i].scan_id)? * label_weight(&keys[i].stratum)))).collect::<Result<_>>()?;
     println!("split {half}: labelled y/n: {} ({:?}); `?`: {unsure}; blank: {blank}; stratum sizes: {sizes:?}", label.len(), labelled);
+    match &request_weights {
+        Some(_) => println!("requests weighted by their stratum's pool over its take (strata.tsv), so the rates estimate the window's traffic"),
+        None => println!("no strata.tsv: requests are unweighted, so the rates describe the sampled requests, not live traffic"),
+    }
     for s in sizes.keys().filter(|s| !labelled.contains_key(s.as_str())) {
         println!("warning: no labelled item in stratum {s}; it is left out of the rates");
     }
-    let yes: f64 = label.iter().filter(|(_, y)| **y).map(|(i, _)| weight(&keys[i].stratum)).sum();
-    let no: f64 = label.iter().filter(|(_, y)| !**y).map(|(i, _)| weight(&keys[i].stratum)).sum();
+    let yes: f64 = label.iter().filter(|(_, y)| **y).map(|(i, _)| weights[i]).sum();
+    let no: f64 = label.iter().filter(|(_, y)| !**y).map(|(i, _)| weights[i]).sum();
     println!("weighted relevant share: {:.1}%\n", 100.0 * yes / (yes + no).max(f64::MIN_POSITIVE));
     // Precision first (#1420): a misfire costs every reader
     // context; a random miss gets another chance on a later turn, a
     // systematic one does not, so recall is a floor check.
-    println!("Precision: the share of an arm's passes labelled y. Misfires: the arm's passes labelled n, per 100 candidates. TNR: the share of n items it blocks. Recall: the share of y items it passes, a floor check.\n");
+    println!("Precision: the share of an arm's passes labelled y. Misfires: the arm's passes labelled n, per 100 candidates. TNR: the share of n items it blocks. Recall: the share of y items it passes, a floor check. In brackets, the 95% bootstrap interval over {BOOTSTRAP_REPS} resamples of the labelled items within each label stratum.\n");
     println!("Split: labelled items whose trials did not all agree (2–1 over three), the near-threshold ones. Fallback: the share of the scored trials whose reply failed to parse, scored as the live gate's fallback verdict.\n");
     println!("| Arm | precision | misfires per 100 | TNR | recall (floor) | items scored | split | fallback |");
     println!("|---|---|---|---|---|---|---|---|");
     // An arm's verdict is the majority over its trials; `which` picks one
     // trial instead.
-    let rates = |arm: &str, which: Option<u32>| {
-        let (mut tp, mut fp, mut pos, mut neg, mut scored, mut split) = (0.0, 0.0, 0.0, 0.0, 0, 0);
-        let (mut fallback, mut ran) = (0usize, 0usize);
+    let scored = |arm: &str, which: Option<u32>| {
+        let (mut items, mut split, mut fallback, mut ran) = (Vec::new(), 0usize, 0usize, 0usize);
         for (item, truth) in &label {
             let k = &keys[item];
             let Some(list) = verdicts.get(&(arm.to_string(), k.scan_id.clone())) else { continue };
             let i = k.candidate - 1;
-            let pass = match which {
-                Some(t) => match list.iter().find(|x| x.trial == t) {
-                    Some(x) => {
-                        fallback += usize::from(x.fallback);
-                        ran += 1;
-                        x.p[i] >= THRESHOLD
-                    }
-                    None => continue,
-                },
-                None => {
-                    fallback += list.iter().filter(|x| x.fallback).count();
-                    ran += list.len();
-                    score::majority(list, i)
-                }
+            let trials: Vec<&score::Trial> = match which {
+                Some(t) => list.iter().filter(|x| x.trial == t).collect(),
+                None => list.iter().collect(),
             };
+            let Some(first) = trials.first() else { continue };
+            let pass = if which.is_some() { first.p[i] >= THRESHOLD } else { score::majority(list, i) };
             let (passed, n) = score::passes(list, i);
             split += usize::from(n > 1 && passed != 0 && passed != n);
-            let w = weight(&k.stratum);
-            scored += 1;
-            match (*truth, pass) {
-                (true, true) => {
-                    tp += w;
-                    pos += w;
-                }
-                (true, false) => pos += w,
-                (false, true) => {
-                    fp += w;
-                    neg += w;
-                }
-                (false, false) => neg += w,
-            }
+            fallback += trials.iter().filter(|x| x.fallback).count();
+            ran += trials.len();
+            items.push(score::Item { truth: *truth, pass, weight: weights[item], group: k.stratum.clone() });
         }
-        (tp, fp, pos, neg, scored, split, score::share(fallback, ran))
+        (items, split, score::share(fallback, ran))
     };
-    let row = |name: String, (tp, fp, pos, neg, scored, split, fallback): (f64, f64, f64, f64, usize, usize, String)| {
-        let rate = |a: f64, b: f64| if b > 0.0 { format!("{:.1}%", 100.0 * a / b) } else { "–".into() };
-        let per100 = if pos + neg > 0.0 { format!("{:.1}", 100.0 * fp / (pos + neg)) } else { "–".into() };
-        println!("| {name} | {} | {per100} | {} | {} | {scored} | {split} | {fallback} |", rate(tp, tp + fp), rate(neg - fp, neg), rate(tp, pos));
+    let row = |name: String, (items, split, fallback): (Vec<score::Item>, usize, String)| {
+        let r = score::rates(&items);
+        let ci = score::bootstrap(&items, BOOTSTRAP_REPS, 0x1420);
+        let cell = |k: usize, pct: bool| match (r.all()[k], ci[k]) {
+            (Some(v), Some((lo, hi))) if pct => format!("{:.1}% [{:.1}–{:.1}]", 100.0 * v, 100.0 * lo, 100.0 * hi),
+            (Some(v), Some((lo, hi))) => format!("{v:.1} [{lo:.1}–{hi:.1}]"),
+            _ => "–".into(),
+        };
+        println!("| {name} | {} | {} | {} | {} | {} | {split} | {fallback} |", cell(0, true), cell(1, false), cell(2, true), cell(3, true), items.len());
     };
     for arm in ORDER {
-        let r = rates(arm, None);
-        if r.4 == 0 {
+        let r = scored(arm, None);
+        if r.0.is_empty() {
             continue;
         }
         let ntrials = label.keys().filter_map(|i| verdicts.get(&(arm.to_string(), keys[i].scan_id.clone()))).map(Vec::len).max().unwrap_or(0);
         row(if ntrials > 1 { format!("{arm} (majority of {ntrials})") } else { arm.to_string() }, r);
         if per_trial && ntrials > 1 {
             for t in 1..=ntrials as u32 {
-                row(format!("{arm} trial {t}"), rates(arm, Some(t)));
+                row(format!("{arm} trial {t}"), scored(arm, Some(t)));
             }
         }
     }

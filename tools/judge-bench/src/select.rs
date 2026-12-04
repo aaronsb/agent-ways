@@ -20,7 +20,10 @@
 //! 4. Within a stratum, scans in ascending FNV-1a-64 of `scan_id`; the
 //!    first that rebuild are taken. A stratum short of its half passes the
 //!    rest to the other half of its lane. Every scan tried and not taken is
-//!    listed in `skipped.tsv` with the reason.
+//!    listed in `skipped.tsv` with the reason. `strata.tsv` gives each
+//!    stratum's pool (its scans in the window) and how many were taken;
+//!    `score` weights a request by pool over taken, so its rates estimate
+//!    the window's traffic rather than the quotas.
 //! 5. A rebuild counts as one only when the request the live engine sent,
 //!    rebuilt and counted on the recorded model, has exactly the input
 //!    tokens the live call reported. The claude-code engine has one shape;
@@ -368,13 +371,15 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
                 Err(why) => skipped.push_str(&format!("{}\t{}\t{}\t{why}\n", scan.id, scan.lane, scan.stratum())),
             }
         }
-        return write(out, &requests, &skipped);
+        return write(out, &requests, &skipped, None);
     }
+    let mut strata_tsv = String::from("lane\tstratum\tpool\ttaken\n");
     for (lane, _, quota) in QUOTA {
         let mut want = quota / 2;
         for stratum in ["pass", "blocked"] {
             let mut taken = 0;
             let pool = strata.remove(&(lane.to_string(), stratum)).unwrap_or_default();
+            let size = pool.len();
             for scan in pool {
                 if taken == want {
                     break;
@@ -387,12 +392,13 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
                     Err(why) => skipped.push_str(&format!("{}\t{lane}\t{stratum}\t{why}\n", scan.id)),
                 }
             }
+            strata_tsv.push_str(&format!("{lane}\t{stratum}\t{size}\t{taken}\n"));
             // A short first half passes its remainder to the second.
             want = quota - taken;
         }
         transcripts.clear();
     }
-    write(out, &requests, &skipped)
+    write(out, &requests, &skipped, Some(&strata_tsv))
 }
 
 /// The skips in `skipped.tsv` by reason, the text before the first `:`.
@@ -407,7 +413,10 @@ fn skip_counts(skipped: &str) -> Vec<(String, usize)> {
     v
 }
 
-fn write(out: &Path, requests: &[Request], skipped: &str) -> Result<()> {
+fn write(out: &Path, requests: &[Request], skipped: &str, strata: Option<&str>) -> Result<()> {
+    if let Some(strata) = strata {
+        std::fs::write(out.join("strata.tsv"), strata)?;
+    }
     let mut f = std::fs::File::create(out.join("requests.jsonl"))?;
     let mut sel = String::from("scan_id\tlane\tstratum\tn\tts\tfnv1a\n");
     for r in requests {
