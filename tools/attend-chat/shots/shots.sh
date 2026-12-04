@@ -327,6 +327,8 @@ members      | base  | wait:◌_invited
 member-menu  | base  | wait:◌_invited side:◌ wait:Address
 member-who   | base  | wait:◌_invited side:◌ wait:Who_is_this click:Who_is_this wait:invited_to_#deploy_by_operator
 member-keys  | base  | wait:◌_invited F2 Down End Up Up Up Up wait:_column_
+stale-menu   | stale | wait:Agents side:9b426ea4 wait:Remove_from_#infra
+stale-gone   | stale | wait:Agents side:9b426ea4 wait:Remove_from_#infra click:Remove_from_#infra wait:kicked_@9b426ea4
 dm-open      | dm    | wait:→_you rfeed:→_you wait:Show_DMs Enter wait:DMs
 dm-compose   | dm    | wait:→_you rfeed:→_you wait:Show_DMs Enter wait:DMs text:looks_good,_push_it Enter wait:sent_→
 dm-menu      | dm    | wait:→_you rfeed:→_you wait:Show_DMs Enter wait:DMs rfeed:→_you wait:Hide_DMs
@@ -364,7 +366,9 @@ restart-joined | base | wait:$ chat: wait:Agents M-2 wait:rollout_coordination t
 # plain shape; `dm` a direct message from alpha to the operator; `trays`
 # that, a direct message the operator sent beta in an earlier session, in
 # beta's tray, and direct messages between the agents in their trays;
-# `gone` has gamma exited rather than quiet. The attend config sets only
+# `gone` has gamma exited rather than quiet; `stale` leaves in #infra a
+# session no record or message names, as one that ended and was swept,
+# and sets attend.chat.confirm off. The attend config sets only
 # attend.chat.send_delay: 0, so Enter sends at once, except in `wait`,
 # which writes none and keeps the default delay; the mouse is on by default.
 fixture() { # kind
@@ -419,6 +423,9 @@ fixture() { # kind
   local own=
   [ "$1" = own ] && own="
     - operator"
+  local infra="[]"
+  [ "$1" = stale ] && infra="
+    - 9b426ea4-0000-4000-8000-000000000009"
   cat > "$sig/_groups.yaml" <<YAML
 deploy:
   pinned: true
@@ -427,7 +434,7 @@ deploy:
   description: rollout coordination
 infra:
   pinned: true
-  members: []
+  members: $infra
 archive:
   pinned: false
   members:
@@ -493,6 +500,7 @@ YAML
   [ "$1" = long ] && msg "$sig/_broadcast" s5 60 "claude:eeeeeeee-0000-4000-8000-000000000005" "$F/work/the-delta-project-with-a-name-far-too-long-for-a-row" "a project name longer than any row: the band cuts it and keeps the time"
   printf 'theme:\n  active: %s\n  shape: %s\n' "${THEME:-nord}" "$shape" > "$F/config/agent-ways/config.yaml"
   [ "$1" = wait ] || [ "$1" = kept ] || printf 'chat:\n  send_delay: 0\n' > "$F/config/attend/config.yaml"
+  [ "$1" = stale ] && printf '  confirm: false\n' >> "$F/config/attend/config.yaml"
   if [ "$1" = kept ]; then
     # What an earlier chat kept: a message held for #retired, a channel
     # gone since, and a draft written in alpha's DM view.

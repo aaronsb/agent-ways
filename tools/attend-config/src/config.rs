@@ -30,8 +30,8 @@ pub struct Config {
 /// bounds it.
 pub const MAX_SEND_DELAY: Duration = Duration::from_secs(60);
 
-/// attend-chat's own keys: how its tabs are reached, the mouse, and how
-/// long a message waits before it is sent.
+/// attend-chat's own keys: how its tabs are reached, the mouse, how long
+/// a message waits before it is sent, and whether a removal asks first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatConfig {
     /// `auto`, `ctrl`, `alt`, `both` or `none`.
@@ -45,6 +45,8 @@ pub struct ChatConfig {
     /// How long a message waits after Enter before it is sent, while it can
     /// be recalled; zero sends at once.
     pub send_delay: Duration,
+    /// Whether a leave, remove, hide, delete or tombstone asks first.
+    pub confirm: bool,
 }
 
 /// Background signal-file cleanup inside the sensor host. Reaping is by
@@ -124,6 +126,7 @@ impl Config {
             // The resolver already refuses a value outside the schema's
             // 0..60, so the bound here holds only if the two ever part.
             send_delay: secs(get("attend.chat.send_delay", layers), 5).min(MAX_SEND_DELAY),
+            confirm: get("attend.chat.confirm", layers).and_then(|v| v.as_bool()).unwrap_or(true),
         };
         let project_sensors = list(get("attend.project_sensors", layers)).unwrap_or_default();
         Config { governor, engagement, cleanup, chat, project_sensors }

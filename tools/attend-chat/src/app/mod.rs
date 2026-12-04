@@ -1460,6 +1460,13 @@ impl Chat {
         self
     }
 
+    /// `attend.chat.confirm` for this chat, whatever the settings file
+    /// says.
+    pub fn confirm(mut self, on: bool) -> Chat {
+        self.pane_mut().config.confirm = on;
+        self
+    }
+
     /// `attend.chat.tabs.jump` and `attend.chat.tabs.focus_key` for this
     /// chat, whatever the settings file says.
     pub fn tab_keys(mut self, jump: &str, focus_key: &str) -> Chat {

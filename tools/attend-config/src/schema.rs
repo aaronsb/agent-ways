@@ -65,7 +65,7 @@ const SECTIONS: &[SectionSpec] = &[
         entry: None,
         repair: None,
         columns: None,
-        doc: "attend-chat, the operator's screen: how its tabs are reached, whether it starts with the mouse, and how long a message waits before it is sent.",
+        doc: "attend-chat, the operator's screen: how its tabs are reached, whether it starts with the mouse, how long a message waits before it is sent, and whether it asks before it removes something.",
     },
     SectionSpec {
         name: "attend.project_sensors",
@@ -321,6 +321,17 @@ const KEYS: &[KeySpec] = &[
         scope: Scope::User,
         doc: "Seconds a message waits in the feed after Enter before attend-chat sends it; 0 sends at once.",
         long: "While it waits, Esc in the compose box recalls it into the box to edit, and a click on it does the same. Another Enter to the same destination joins it on a new line and starts the wait again. Slash commands run at once.",
+        ..BASE
+    },
+    KeySpec {
+        name: "attend.chat.confirm",
+        section: "attend.chat",
+        path: &["chat", "confirm"],
+        kind: Kind::Bool,
+        default: DefaultValue::Yaml("true"),
+        scope: Scope::User,
+        doc: "Whether attend-chat asks before it leaves, removes, hides, deletes or tombstones.",
+        long: "Off, a pick of Leave, Remove from, Delete, Tombstone, Hide messages here or Delete read messages runs at once, and the status line says what it did. Undo delete and Undo tombstone still reverse theirs; a member removed, a channel left or a channel deleted is not undone.",
         ..BASE
     },
     KeySpec {

@@ -486,6 +486,7 @@ mod tests {
                 "attend.chat.mouse = true (default)",
                 "attend.chat.sidebar_key = f3 (default)",
                 "attend.chat.send_delay = 5 (default)",
+                "attend.chat.confirm = true (default)",
             ]
         );
         assert_eq!(name_of(&lines[0]), "mods.attend.listening");

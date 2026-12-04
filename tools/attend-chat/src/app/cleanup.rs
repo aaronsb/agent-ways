@@ -606,7 +606,8 @@ impl ChatPane {
     /// A dry run's report, into the question `ask` that its pick opened,
     /// in place: what it found to delete, that there is nothing, or why
     /// attend did not count. Only that question: a count never touches
-    /// another, and one whose question is gone is let go.
+    /// another, and one whose question is gone is let go. With
+    /// `attend.chat.confirm` off the count answers for the operator.
     fn dry_ran(&mut self, ask: &str, answer: Result<serde_json::Value, Failure>) {
         let Some((id, Step::DeleteRead(d))) = &mut self.asked else { return };
         if id != ask {
@@ -617,7 +618,14 @@ impl ChatPane {
             Ok(r) => Count::Found(r),
             Err(e) => Count::Refused(e.to_string()),
         };
-        self.to_open = Some(Open::Ask(d.question(id.clone(), self.delete_question_life)));
+        if self.config.confirm {
+            self.to_open = Some(Open::Ask(d.question(id.clone(), self.delete_question_life)));
+            return;
+        }
+        // Asking nothing, a count that found messages deletes them, and one
+        // that found none, or was refused, is said as a no says it.
+        let (id, found) = (id.clone(), matches!(d.count, Count::Found(_)));
+        self.answered(&id, found);
     }
 
     /// A delete's report: said, and its batch kept for Undo delete.
@@ -687,6 +695,31 @@ mod tests {
         assert_eq!(q.id, id, "the same question");
         assert_eq!(q.question, "delete 3 read messages in #slow for everyone?");
         assert!(!q.pending && q.expiry.as_ref().is_some_and(|e| e.after == DELETE_QUESTION_LIFE && !e.answers_yes()), "{q:?}");
+    }
+
+    /// With `attend.chat.confirm` off no question opens: a count that
+    /// finds messages deletes them, and one of nothing, or a refusal, is
+    /// said on the status line.
+    #[test]
+    fn with_confirm_off_the_count_answers_the_delete() {
+        let quiet = || {
+            let mut c = ChatPane::new(None, Default::default());
+            c.config.confirm = false;
+            c.dry_run = true;
+            let id = c.ask(Step::DeleteRead(DeleteAsk { scope: Scope::Channel("slow".into()), older: "all".into(), label: "#slow".into(), count: Count::Counting }));
+            assert!(c.to_open.is_none(), "nothing asked while counting");
+            (c, id)
+        };
+        let (mut c, id) = quiet();
+        c.dry_ran(&id, count(3));
+        assert!(c.to_open.is_none() && c.asked.is_none(), "answered, nothing left open");
+        assert_eq!(c.status, "dry run: attend message delete not run", "the delete runs");
+        let (mut c, id) = quiet();
+        c.dry_ran(&id, count(0));
+        assert_eq!((c.status.as_str(), c.status_is_error), ("no read messages in #slow", false));
+        let (mut c, id) = quiet();
+        c.dry_ran(&id, Err(Failure::TooOld { verb: "message delete".into() }));
+        assert!(c.status_is_error && c.status.contains("needs a newer attend"), "{}", c.status);
     }
 
     /// A count of nothing, or attend's refusal, leaves only no.
