@@ -9,8 +9,9 @@
 //! A reply parses as the live engine would read it: a claude-code or
 //! structured-output text with [`judge::parse_reply`], a tool input with
 //! [`judge::parse_judgements`]. Latencies are client wall-clock. "First"
-//! is the arm's first call of the run; every other call is warm. Percentiles
-//! are nearest-rank. Cost prices cache reads and writes as input.
+//! is the arm's first call of the run. A warm call is any but the first of
+//! its process for that arm ([`score::warm`]). Percentiles are
+//! nearest-rank. Cost prices cache reads and writes as input.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -20,7 +21,7 @@ use anyhow::Result;
 use serde_json::Value;
 use ways_agent_core::judge;
 
-use crate::score::{majority, passes, pct, share, tally, trials, Trials};
+use crate::score::{self, majority, passes, pct, share, tally, trials, Trials};
 use crate::select::{Request, THRESHOLD};
 
 pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-low-nd", "B-med", "C", "D", "E", "D2", "E2", "D-free", "D-free-nd", "I1", "I2", "I3", "I4", "I5", "I6", "I7"];
@@ -41,9 +42,12 @@ pub struct Call {
     /// 1 for the first run; a `t<n>-` file prefix marks trial n.
     pub trial: u32,
     lane: String,
-    chunk: u64,
-    seq: u64,
-    ms: u64,
+    /// The `run` process that sent a key-arm call; empty for a claude-code
+    /// call and for a key-arm line written before it was recorded.
+    pub run: String,
+    pub chunk: u64,
+    pub seq: u64,
+    pub ms: u64,
     input: u64,
     output: u64,
     stop: Option<String>,
@@ -65,6 +69,7 @@ impl Call {
             id: id.into(),
             trial,
             lane: "command".into(),
+            run: String::new(),
             chunk: 0,
             seq: 0,
             ms: 0,
@@ -113,6 +118,7 @@ pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>
                 arm: s("arm").unwrap_or_default(),
                 trial,
                 lane: r.lane.clone(),
+                run: s("run").unwrap_or_default(),
                 chunk: num(&v, "chunk"),
                 seq: num(&v, "seq"),
                 ms: num(&v, "ms"),
@@ -247,7 +253,7 @@ pub fn run(dir: &Path) -> Result<()> {
             continue;
         }
         let f = first(arm);
-        let warm: Vec<&Call> = all.iter().copied().filter(|c| f.is_none_or(|f| !std::ptr::eq(*c, f))).collect();
+        let warm = score::warm(&all);
         let n = all.len() as f64;
         let (mean_in, mean_out) = (all.iter().map(|c| c.input).sum::<u64>() as f64 / n, all.iter().map(|c| c.output).sum::<u64>() as f64 / n);
         let (pin, pout) = price(arm);
@@ -271,7 +277,7 @@ pub fn run(dir: &Path) -> Result<()> {
             cells[3]
         )?;
     }
-    writeln!(out, "\nn, parse ok and the latency columns count warm calls (all but the arm's first). Mean tokens and cost count every call.\n")?;
+    writeln!(out, "\nn, parse ok and the latency columns count warm calls: a claude-code arm's calls after its first in each chunk, since each chunk is a new `claude -p` process, and a key arm's after its first in each `run` process. Mean tokens and cost count every call.\n")?;
 
     // Cold calls. A claude-code chunk is a fresh `claude -p` process. A
     // strict schema compiles on its first use: A-key's schema changes with
@@ -319,9 +325,8 @@ pub fn run(dir: &Path) -> Result<()> {
     writeln!(out, "| Arm | Lane | n | parse ok | p50 ms | p95 ms | max ms | past deadline |")?;
     writeln!(out, "|---|---|---|---|---|---|---|---|")?;
     for arm in ORDER {
-        let f = first(arm);
         let mut lanes: BTreeMap<&str, Vec<&Call>> = BTreeMap::new();
-        for c in by_arm(arm).into_iter().filter(|c| f.is_none_or(|f| !std::ptr::eq(*c, f))) {
+        for c in score::warm(&by_arm(arm)) {
             lanes.entry(c.lane.as_str()).or_default().push(c);
         }
         for (lane, list) in lanes {
@@ -466,7 +471,7 @@ pub const THOUGHT_MARGIN: u64 = 40;
 /// claude-code engine returns the text alone, so "thought (tokens)" infers
 /// it for every arm from output tokens past [`bare_answer_tokens`] by more
 /// than [`THOUGHT_MARGIN`]; the key arms show both, so the inference can be
-/// checked. Warm calls are all but the arm's first in each trial.
+/// checked. Warm calls are as [`score::warm`] has them.
 pub fn shape(dir: &Path, arms: &str) -> Result<()> {
     let requests = requests(dir)?;
     let all = load(dir, &requests)?;
@@ -477,11 +482,7 @@ pub fn shape(dir: &Path, arms: &str) -> Result<()> {
         let mut trials: Vec<u32> = mine.iter().map(|c| c.trial).collect();
         trials.sort_unstable();
         trials.dedup();
-        let warm_of = |t: u32| -> Vec<&Call> {
-            let of: Vec<&Call> = mine.iter().copied().filter(|c| c.trial == t).collect();
-            let first = of.iter().copied().min_by_key(|c| (c.chunk, c.seq));
-            of.into_iter().filter(|c| first.is_none_or(|f| !std::ptr::eq(*c, f))).collect()
-        };
+        let warm_of = |t: u32| -> Vec<&Call> { score::warm(&mine.iter().copied().filter(|c| c.trial == t).collect::<Vec<_>>()) };
         let mut rows: Vec<(String, Vec<&Call>)> = trials.iter().map(|t| (t.to_string(), warm_of(*t))).collect();
         if trials.len() > 1 {
             rows.push(("all".into(), trials.iter().flat_map(|t| warm_of(*t)).collect()));

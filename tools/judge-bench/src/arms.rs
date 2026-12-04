@@ -180,11 +180,13 @@ fn post(http: &ureq::Agent, key: &str, body: &Value) -> (u64, std::result::Resul
     (begun.elapsed().as_millis() as u64, res)
 }
 
-/// The result line of one key-arm call. The answer is the tool's input as
-/// JSON text, or the reply's text blocks joined; an error keeps the
-/// provider's error type and message, never the request.
-fn key_line(arm: &str, r: &Request, chunk: usize, seq: usize, ms: u64, res: std::result::Result<(u16, Value), String>) -> Value {
-    let mut line = json!({"arm": arm, "id": r.id, "lane": r.lane, "n": r.n, "chunk": chunk, "seq": seq, "ms": ms});
+/// The result line of one key-arm call. `run` names the `run` process that
+/// sent it, whose first call opens a new connection. The answer is the
+/// tool's input as JSON text, or the reply's text blocks joined; an error
+/// keeps the provider's error type and message, never the request.
+#[allow(clippy::too_many_arguments)]
+fn key_line(arm: &str, r: &Request, run: &str, chunk: usize, seq: usize, ms: u64, res: std::result::Result<(u16, Value), String>) -> Value {
+    let mut line = json!({"arm": arm, "id": r.id, "lane": r.lane, "n": r.n, "run": run, "chunk": chunk, "seq": seq, "ms": ms});
     match res {
         Err(e) => line["error"] = json!(format!("transport: {e}")),
         Ok((status, reply)) => {
@@ -341,6 +343,7 @@ pub fn run(dir: &Path, mod_dir: &Path, chunk: usize, gap_ms: u64, only: Option<&
     let dir = std::fs::canonicalize(dir)?;
     std::fs::create_dir_all(dir.join("jobs"))?;
     let mut seq = std::collections::HashMap::<&str, usize>::new();
+    let run_id = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
     for (k, part) in requests.chunks(chunk.max(1)).enumerate() {
         if !cc.is_empty() {
             let out = dir.join(format!("{prefix}cc-{}.chunk{k:02}.jsonl", cc.join("-")));
@@ -363,7 +366,7 @@ pub fn run(dir: &Path, mod_dir: &Path, chunk: usize, gap_ms: u64, only: Option<&
             for arm in &keyed {
                 let s = seq.entry(arm).or_default();
                 let (ms, res) = post(&http, &key, &key_body(arm, r));
-                lines.push(key_line(arm, r, k, *s, ms, res));
+                lines.push(key_line(arm, r, &run_id, k, *s, ms, res));
                 *s += 1;
                 std::thread::sleep(gap);
             }

@@ -18,7 +18,7 @@
 //! `pool / taken × size / labelled`, so the rates estimate the window's
 //! traffic, not the quotas or the label strata.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::report::Call;
 use crate::select::{fnv1a, Request, THRESHOLD};
@@ -141,6 +141,30 @@ pub fn split_by_way(items: &[(usize, &str)]) -> HashMap<usize, &'static str> {
         half.extend(list.into_iter().map(|i| (i, h)));
     }
     half
+}
+
+/// The warm calls among `calls`: every call but the first, by chunk and
+/// sequence, of each process for its arm and trial. A claude-code arm's
+/// process is its chunk, since each chunk starts a new `claude -p`. A key
+/// arm's process is the `run` that sent it, whose first call opens a new
+/// connection; key lines written before the run was recorded count as one
+/// process per trial.
+pub fn warm<'a>(calls: &[&'a Call]) -> Vec<&'a Call> {
+    let process = |c: &Call| if crate::arms::CC_ARMS.contains(&c.arm.as_str()) { format!("chunk {}", c.chunk) } else { format!("run {}", c.run) };
+    let mut first: HashMap<(String, u32, String), (u64, u64)> = HashMap::new();
+    for c in calls {
+        let e = first.entry((c.arm.clone(), c.trial, process(c))).or_insert((c.chunk, c.seq));
+        *e = (*e).min((c.chunk, c.seq));
+    }
+    let mut seen: HashSet<(String, u32, String)> = HashSet::new();
+    calls
+        .iter()
+        .copied()
+        .filter(|c| {
+            let k = (c.arm.clone(), c.trial, process(c));
+            !(first[&k] == (c.chunk, c.seq) && seen.insert(k))
+        })
+        .collect()
 }
 
 /// Each request stratum's weight, `pool / taken`, from `strata.tsv`
@@ -333,6 +357,32 @@ mod tests {
         let dev = half.values().filter(|h| **h == "dev").count();
         assert!((dev as i64 - 30).abs() <= 5, "dev {dev} of 60");
         assert_eq!(split_by_way(&refs), half, "the split is the same on every run");
+    }
+
+    fn call(arm: &str, run: &str, chunk: u64, seq: u64, ms: u64) -> Call {
+        let mut c = Call::sample(arm, "s", 1, Ok(vec![]));
+        (c.run, c.chunk, c.seq, c.ms) = (run.into(), chunk, seq, ms);
+        c
+    }
+
+    #[test]
+    fn each_claude_code_chunk_and_each_key_process_has_a_cold_first_call() {
+        let calls = [
+            call("A", "", 0, 0, 9000),
+            call("A", "", 0, 1, 900),
+            call("A", "", 1, 2, 8000),
+            call("A", "", 1, 3, 800),
+            call("D2", "p1", 0, 0, 1500),
+            call("D2", "p1", 1, 1, 500),
+            call("D2", "p2", 2, 2, 1400),
+            call("D2", "p2", 3, 3, 400),
+        ];
+        let refs: Vec<&Call> = calls.iter().collect();
+        let ms: Vec<u64> = warm(&refs).iter().map(|c| c.ms).collect();
+        assert_eq!(ms, vec![900, 800, 500, 400]);
+        // Key lines with no run id: one process per trial.
+        let old = [call("D2", "", 0, 0, 1500), call("D2", "", 1, 1, 500)];
+        assert_eq!(warm(&old.iter().collect::<Vec<_>>()).len(), 1);
     }
 
     fn item(truth: bool, pass: bool, weight: f64, group: &str) -> Item {
