@@ -543,10 +543,22 @@ const REPLY_PROBE = 16
  *  an assistant message among the newest few. A new conversation holds
  *  none; one resumed holds its history, loaded by the first prompt. A
  *  read that fails or is denied counts as a reply, the side that leaves
- *  the count unknown. */
+ *  the count unknown.
+ *
+ *  Claude Code before `last` existed (2.1.312 takes `{ agentId, as }` or
+ *  nothing) rejects the option before any read, so a rejected read is
+ *  tried again with no option and the newest rows taken from its end. */
 async function hasEarlierReply($: $): Promise<boolean> {
+  const read = async () => {
+    try {
+      return await $.session.messages({ last: REPLY_PROBE })
+    } catch {
+      const r = await $.session.messages()
+      return 'deny' in r ? r : r.slice(-REPLY_PROBE)
+    }
+  }
   try {
-    const r = await $.session.messages({ last: REPLY_PROBE })
+    const r = await read()
     return 'deny' in r || r.some(m => m.role === 'assistant')
   } catch {
     return true

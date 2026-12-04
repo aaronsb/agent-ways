@@ -144,6 +144,9 @@ type World = {
    *  in turn: a resumed one has some, a new one none; negative makes the
    *  read throw. A read with `last` gets the newest that many. */
   transcript?: number
+  /** The read takes no `last`, as on Claude Code 2.1.312, which takes
+   *  `{ agentId, as }` or nothing: a read with it rejects. */
+  noLast?: boolean
   /** What `attend keepwarm check --policy --json` answers, in order; the
    *  last answer repeats. Absent: the policy does not run. */
   policy?: string[]
@@ -364,6 +367,7 @@ function host(on: On, world: World) {
     if ((world.transcript ?? 0) < 0) throw new Error('messages unavailable')
     const rows = Array.from({ length: world.transcript ?? 0 }, (_, i) => ({ role: i % 2 === 0 ? 'user' : 'assistant', text: '', toolUses: [] }))
     const last = (e as { last?: number } | undefined)?.last
+    if (world.noLast && last !== undefined) throw new Error('$.session.messages takes { agentId, as } or nothing (not last)')
     return { value: last === undefined ? rows : rows.slice(-last) } as never
   })
   const clearState = () => {
@@ -4598,6 +4602,23 @@ describe('the compaction count', () => {
     h.world.contextTokens = undefined
     await $.command.run({ command: 'compact', args: '' } as never)
     expect(since(h)).toEqual({ turns: 0, atMs: T0 + MIN })
+  })
+
+  test('where the read takes no last, as on 2.1.312, the first turn reads without it, and a new conversation counts from its start', async ($, on) => {
+    mock.clock(on, { now: T0 })
+    const fresh = host(on, { config: { keepwarm: 'off' }, noLast: true })
+    await $.session.start(INTERACTIVE)
+    await turn($, 't1')
+    expect(since(fresh)).toEqual({ turns: 1, atMs: T0 })
+  })
+
+  test('where the read takes no last, a resumed transcript stays unknown', async ($, on) => {
+    mock.clock(on, { now: T0 })
+    const resumed = host(on, { config: { keepwarm: 'off' }, noLast: true, transcript: 40 })
+    await $.session.start(INTERACTIVE)
+    await turn($, 't1')
+    expect(since(resumed)).toBeNull()
+    expect(resumed.status()?.startedAtMs).toBeNull()
   })
 
   test('a reload keeps the count in $.state, over a transcript', async ($, on) => {
