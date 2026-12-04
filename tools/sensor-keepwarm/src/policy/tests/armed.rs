@@ -567,7 +567,7 @@ fn an_old_doubt_record_without_a_move_arms_nothing() {
 /// through [`exit::record`] under `c`.
 fn record_move(p: &mut Policy, verdict: Verdict, moved: Verdict, c: &Config, operator_turn: bool) -> exit::Recorded {
     let j = Judgement { moved, ..judgement(verdict, Sufficiency::Sufficient) };
-    exit::record(p, j, Some(&handoff(WRAP)), c, operator_turn, MONDAY).unwrap()
+    exit::record(p, j, Some(&handoff(WRAP)), c, operator_turn, false, MONDAY).unwrap()
 }
 
 /// With room for a resume, a compact is recorded as asked, arms nothing,
@@ -620,6 +620,11 @@ fn a_compact_without_a_resume_still_compacts_and_says_why() {
     assert_eq!(compacts(&mut Policy::default(), &cfg(), false), "relay is off");
     let unread = Config { settings_ok: false, ..relay() };
     assert_eq!(compacts(&mut Policy::default(), &unread, false), "the mods.attend settings could not be read");
+    // Relay on with keepwarm off: no tick carries a relay out.
+    let mut p = Policy::default();
+    let j = Judgement { moved: Verdict::Compact, ..judgement(Verdict::Compact, Sufficiency::Sufficient) };
+    let r = exit::record(&mut p, j, Some(&handoff(WRAP)), &relay(), false, true, MONDAY).unwrap();
+    assert_eq!((r.moved, r.no_resume.as_deref()), (Verdict::Compact, Some("keepwarm is off, so no tick carries a relay out")));
 }
 
 /// A relay a doubt stopped refuses a compaction while the operator is
@@ -696,7 +701,7 @@ fn a_doubt_with_relay_on_stops_the_relay_and_a_later_compact_is_refused() {
     );
     let j = Judgement { wrap_id: "20261127T1000Z-3f9a1c2e".into(), ..judgement(Verdict::Compact, Sufficiency::Sufficient) };
     let later = Handoff { wrap_id: Some(j.wrap_id.clone()), ..handoff(WRAP) };
-    let r = exit::record(&mut s.state.policy, j, Some(&later), &relay(), false, MONDAY + 2 * MIN).unwrap();
+    let r = exit::record(&mut s.state.policy, j, Some(&later), &relay(), false, false, MONDAY + 2 * MIN).unwrap();
     assert_eq!(r, exit::Recorded { moved: Verdict::Stop, compact_refused: Some("the relay stopped: doubt".into()), no_resume: None });
     assert!(s.state.policy.exit.as_ref().unwrap().armed(), "the stop arms");
     let mut p = Policy::default();

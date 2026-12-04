@@ -167,7 +167,8 @@ pub struct Recorded {
 
 /// Why no resume follows a boundary compaction, or `None` where one may:
 /// the operator is in the turn, the settings could not be read, relay is
-/// off, the relay stopped, or `max_relays` resumes have run since the
+/// off, keepwarm is off (`keepwarm_off`, so no tick carries a relay out),
+/// the relay stopped, or `max_relays` resumes have run since the
 /// operator's last prompt. The mod resumes only while tasks are open or
 /// work is in flight. Only a compaction followed by a resume counts as a
 /// relay, so the cap drops the resume and keeps the compaction.
@@ -178,7 +179,7 @@ pub struct Recorded {
 ///   on, the operator not in the turn, tasks open and room under
 ///   `max_relays`; otherwise the session compacts and waits for the
 ///   operator.
-pub fn resume_refusal(p: &Policy, cfg: &Config, operator_turn: bool) -> Option<String> {
+pub fn resume_refusal(p: &Policy, cfg: &Config, operator_turn: bool, keepwarm_off: bool) -> Option<String> {
     if operator_turn {
         return Some("the operator is in this turn".into());
     }
@@ -187,6 +188,9 @@ pub fn resume_refusal(p: &Policy, cfg: &Config, operator_turn: bool) -> Option<S
     }
     if !cfg.relay {
         return Some("relay is off".into());
+    }
+    if keepwarm_off {
+        return Some("keepwarm is off, so no tick carries a relay out".into());
     }
     if let Some(short) = &p.relay_stop {
         return Some(format!("the relay stopped: {short}"));
@@ -214,7 +218,8 @@ pub fn compact_refusal(p: &Policy, operator_turn: bool) -> Option<String> {
     (!operator_turn && p.relay_stop.as_deref() == Some("doubt")).then(|| "the relay stopped: doubt".into())
 }
 
-/// `attend keepwarm judged` under the settings `cfg`: a `compact` that
+/// `attend keepwarm judged` under the settings `cfg`, with `keepwarm_off`
+/// where `mods.attend.keepwarm` is off: a `compact` that
 /// cannot run ([`compact_refusal`]) is recorded as `stop`, which arms, or
 /// in the operator's turn as `continue`, which does not. A `compact` that
 /// runs says why no resume follows it ([`resume_refusal`]). Then the
@@ -228,12 +233,12 @@ pub fn compact_refusal(p: &Policy, operator_turn: bool) -> Option<String> {
 ///   and the handoff goes to the operator over attend.
 /// - ADR-418 §13 (amended 2026-12-03): self-compaction is judged in any
 ///   turn; the exit is not armed in the operator's turn.
-pub fn record(p: &mut Policy, mut j: Judgement, handoff: Option<&Handoff>, cfg: &Config, operator_turn: bool, now: u64) -> Result<Recorded, String> {
+pub fn record(p: &mut Policy, mut j: Judgement, handoff: Option<&Handoff>, cfg: &Config, operator_turn: bool, keepwarm_off: bool, now: u64) -> Result<Recorded, String> {
     let compact_refused = (j.moved == Verdict::Compact).then(|| compact_refusal(p, operator_turn)).flatten();
     if compact_refused.is_some() {
         j.moved = if operator_turn { Verdict::Continue } else { Verdict::Stop };
     }
-    let no_resume = (j.moved == Verdict::Compact).then(|| resume_refusal(p, cfg, operator_turn)).flatten();
+    let no_resume = (j.moved == Verdict::Compact).then(|| resume_refusal(p, cfg, operator_turn, keepwarm_off)).flatten();
     let (moved, reason) = (j.moved, j.reason.clone());
     judged(p, j, handoff, now)?;
     if moved == Verdict::Doubt && cfg.relay && p.relay_stop.is_none() {

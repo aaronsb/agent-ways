@@ -1394,6 +1394,11 @@ fn a_compact_without_a_resume_still_compacts_with_the_reason() {
     assert!(w.run(&["keepwarm", "compacted", "--trigger", "boundary"]).status.success());
     assert!(w.run(&["keepwarm", "resumed", "--trigger", "boundary"]).status.success());
     assert_eq!(no_resume(&w, &[]), "max_relays reached");
+    // Relay on with keepwarm off: no tick carries a relay out.
+    let w = Warm::new("kw-judged-keepwarm-off");
+    w.settings(r#"{"mods.attend.keepwarm":{"value":"off"},"mods.attend.continuity.relay":{"value":"on"}}"#);
+    handoff_for(&w, Some(WRAP));
+    assert_eq!(no_resume(&w, &[]), "keepwarm is off, so no tick carries a relay out");
     // The operator's prompt started this turn.
     let w = Warm::new("kw-judged-operator");
     w.settings(RELAY_ON);

@@ -126,9 +126,12 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             // settings and the ledger.
             let settings = policy_settings(&dir, sid, &ident.origin_path, now, SETTINGS_TIMEOUT);
             let cfg = Config::from_settings(settings.as_deref());
+            // With keepwarm off the check judges nothing, so no tick runs
+            // the exit, and none carries a relay out.
+            let keepwarm_off = keepwarm_setting_off(settings.as_deref());
             let _lock = lock_session(&dir, sid).ok();
             let mut ledger = read_ledger(&dir, sid).unwrap_or_default();
-            let rec = match armed::record(&mut ledger.policy, j, file.as_ref(), &cfg, operator_turn, now) {
+            let rec = match armed::record(&mut ledger.policy, j, file.as_ref(), &cfg, operator_turn, keepwarm_off, now) {
                 Ok(rec) => rec,
                 Err(why) => {
                     eprintln!("keepwarm judged refused: {why}; nothing recorded");
@@ -143,9 +146,6 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             let id = wrap.trim();
             let moved = rec.moved;
             let arms = matches!(moved, Verdict::Stop | Verdict::Doubt);
-            // With keepwarm off the check judges nothing, so no tick runs
-            // the exit.
-            let keepwarm_off = keepwarm_setting_off(settings.as_deref());
             // A doubt sends the handoff to the operator over attend, on the
             // route a relay stop's handoff takes; attend owns that route.
             // A compact, and a doubt with relay on and the operator away,
