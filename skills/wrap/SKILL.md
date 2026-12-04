@@ -1,6 +1,6 @@
 ---
 name: wrap
-description: Wrap up a session at a natural seam — land in-flight work, square the TaskList honestly, write a copy-paste continuation prompt, then hand off to a directed /compact, or in relay mode end with the marker the attend mod compacts and resumes on. In boundary mode the agent runs it when a piece of work lands and ends by calling the attend mod's boundary tool, or, where the tool is not listed, goes back to work with the handoff as a checkpoint. Use when the user says "wrap up", "wrap this up", "let's wrap", "end of session", "checkpoint and compact", "hand off", or invokes /wrap.
+description: Wrap up a session at a natural seam — land in-flight work, square the TaskList honestly, write a copy-paste continuation prompt, then hand off to a directed compaction (the attend mod's boundary tool where it is listed, else a /compact line), or in relay mode end with the marker the attend mod compacts and resumes on. In boundary mode the agent runs it when a piece of work lands and ends by calling the attend mod's boundary tool, or, where the tool is not listed, goes back to work with the handoff as a checkpoint. Use when the user says "wrap up", "wrap this up", "let's wrap", "end of session", "checkpoint and compact", "hand off", or invokes /wrap.
 allowed-tools: Bash, Read, Grep, Glob, TaskList, TaskCreate, TaskUpdate, TaskGet, AskUserQuestion, Agent, mcp__attend__attend_boundary
 ---
 
@@ -10,14 +10,14 @@ Close out a session at its end. This is the on-demand sibling of the `meta/compa
 
 **Wrap is not merge.** Landing is *iterative* — many merges happen across a session as each piece of work lands. Wrap is *terminal* — it runs once, at the end of the session, or in boundary mode at the end of a piece of work. By the time you wrap, the session's work should already be merged. So `/wrap` does **not** land work; it confirms nothing got stranded, then produces the artifacts that outlive the session.
 
-The deliverable is two things that survive a reset: a **TaskList that honestly mirrors reality**, and a **copy-paste continuation prompt**. A skill cannot run `/compact`, so in handoff mode the skill ends by handing you a ready-to-run `/compact` line. In relay mode it ends with a relay marker line instead, and the attend mod compacts the conversation with the handoff and starts a turn that resumes the work (Step 4). In boundary mode it ends by calling the attend mod's `attend_boundary` tool, and a judge decides whether the session stops, compacts or continues (Step 4).
+The deliverable is two things that survive a reset: a **TaskList that honestly mirrors reality**, and a **copy-paste continuation prompt**. A skill cannot run `/compact`. In handoff mode, when compaction is the move, the skill asks the attend mod to compact through its `attend_boundary` tool, and a judge decides; where the tool is not listed, or the judge does not compact, the skill ends by handing you a ready-to-run `/compact` line. In relay mode it ends with a relay marker line instead, and the attend mod compacts the conversation with the handoff and starts a turn that resumes the work (Step 4). In boundary mode it ends by calling the attend mod's `attend_boundary` tool, and a judge decides whether the session stops, compacts or continues (Step 4).
 
 ## Arguments
 
-- `/wrap` — full flow: land work (offer; relay mode lands nothing), square the TaskList, write the handoff, then end with a `/compact` line in handoff mode or the relay marker in relay mode (Step 4).
+- `/wrap` — full flow: land work (offer; relay mode lands nothing), square the TaskList, write the handoff, then end with a compaction through the boundary tool or a `/compact` line in handoff mode, or the relay marker in relay mode (Step 4).
 - `/wrap stay` — wrapping mid-work on purpose: **skip** the land/merge step. Don't land anything; just capture state accurately and produce the handoff. Use when the seam is "I'm pausing", not "I'm done".
 - `/wrap handoff` — forces handoff mode for this run, whatever the relay setting says. The wrap ends with a `/compact` line and no relay marker, so the operator can stop a relay-mode session by hand.
-- `/wrap boundary` — the agent runs this itself when a piece of work lands: a merge, a release, or a closed task with nothing in flight behind it. It runs with `stay` semantics: it lands nothing and asks nothing, so it does not call AskUserQuestion. It writes the handoff, records the wrap id with attend, and ends by calling `attend_boundary` with the wrap id and the agent's own call (Step 4). Where the tool is not listed, the handoff stands as a checkpoint and the agent goes back to DO NEXT. A `/wrap` without `boundary` never calls the tool, so a wrap the operator types is not judged.
+- `/wrap boundary` — the agent runs this itself when a piece of work lands: a merge, a release, or a closed task with nothing in flight behind it. It runs with `stay` semantics: it lands nothing and asks nothing, so it does not call AskUserQuestion. It writes the handoff, records the wrap id with attend, and ends by calling `attend_boundary` with the wrap id and the agent's own call (Step 4). Where the tool is not listed, the handoff stands as a checkpoint and the agent goes back to DO NEXT.
 
 ## Step 0 — Read the context gauge and the mode first
 
@@ -177,7 +177,7 @@ Walk four categories. Each item lands in an issue, a design note, or a way edit,
 
 ## Step 4 — Hand off
 
-Step 0's mode picks the ending. Handoff mode ends with a `/compact` line for the user, and relay mode ends with the relay marker. A `/wrap boundary` ends with a call to the boundary tool instead, and goes back to work where the tool is not listed (Boundary mode, below).
+Step 0's mode picks the ending. Handoff mode ends with a compaction through the boundary tool, or a `/compact` line for the user, and relay mode ends with the relay marker. A `/wrap boundary` ends with a call to the boundary tool, and goes back to work where the tool is not listed (Boundary mode, below).
 
 ### Handoff mode (compaction is gauge-dependent)
 
@@ -186,7 +186,15 @@ First, let Step 0 decide whether compaction even applies:
 - **Early wrap** → `/compact` is *optional*; it reclaims little and ends the live thread. Lead with the lighter paths: checkpoint-and-continue (keep working in the same session — the TaskList and handoff are already saved), or `/clear`+paste later for a clean switch. Mention `/compact` as available, not as the default.
 - **Late wrap** → compaction is the point. Make the directed `/compact` the headline action.
 
-A skill cannot run `/compact`, because Claude Code does not let a hook or a skill invoke a slash command. So when compaction is the move, end by handing the user a one-keystroke directed compaction, and explain why directed beats generic:
+A skill cannot run `/compact`, because Claude Code does not let a hook or a skill invoke a slash command. The attend mod can. When compaction is the move (a late wrap, or the user asked for it) and the session lists `attend_boundary` (`mcp__attend__attend_boundary`; load it as Boundary mode says), call it with three inputs:
+
+- `wrap_id`: the wrap id on the handoff's first line (Step 3).
+- `own_call`: `compact`.
+- `focus`: the focus you would put on the `/compact` line below, tailored to what should survive.
+
+A judge reads the handoff, the focus, how full the context is, the turns and minutes since the last compaction, and whether the user is in the turn, and decides. Act on the result. On a `compact`, finish your answer and end the turn: once the turn ends, the mod compacts with the focus and the handoff, unless the user prompts first. Print no `/compact` line, and do not claim the session is compacted. On any other outcome, or a refusal, do what the result says, and where compaction is still the user's move, end with the `/compact` line as below.
+
+Where the tool is not listed, end by handing the user a one-keystroke directed compaction, and explain why directed beats generic:
 
 > The synthesis above is now the freshest content in context. Run `/compact` with these
 > focus instructions and it'll preserve the synthesis as the anchor instead of the system
@@ -233,18 +241,19 @@ After a `continue`, the attend mod compacts the conversation with the handoff as
 
 A `/wrap boundary` ends with a call to the attend mod's boundary tool, `attend_boundary`, in place of the `/compact` line or the relay marker. The session lists the tool as `mcp__attend__attend_boundary`. Where it appears only as a deferred tool's name, load it the way this session loads deferred tools. Where the tool is not listed at all, because the attend mod is absent, is older than the tool, or does not register it in this session, do not call it. The handoff stands as a checkpoint, and the wrap ends as the `continue` outcome does: print no relay marker and no `/compact` line, and go back to work at DO NEXT.
 
-Write the handoff before the call, because the mod refuses to arm an exit until the file with the wrap's id exists. Call the tool with two inputs:
+Write the handoff before the call, because the mod refuses the call until the file with the wrap's id exists. Call the tool with these inputs:
 
 - `wrap_id` is the wrap id on the handoff's first line (Step 3).
 - `own_call` is your own call. `stop` means no open work remains, or every open task waits on a decision whose lean is one-way. `compact` means open work remains and the next step needs little of what the context window holds. `continue` means open work remains and the next step draws on what the window holds.
+- `focus`, with `own_call` `compact`: the focus a directed `/compact` line would carry, saying what the compaction keeps (Handoff mode, above). A `compact` call without it is refused.
 
-The mod records your call. A judge, a separate model call that reads only the handoff and the conditions the mod measures, makes the decision. The reply names the outcome. Act on the outcome, not on your own call:
+The mod records your call. A judge, a separate model call that reads only the handoff, the focus and the conditions the mod measures, makes the decision. The reply names the outcome. Act on the outcome, not on your own call:
 
 - `continue`: go back to work at DO NEXT. The handoff stands as the checkpoint for an exit that cannot run a wrap. When the reply says the handoff lacks what you see, add what is missing to the handoff, then go back to work.
 - `stop`: the mod arms the exit. End the turn and start nothing new. An operator prompt disarms the exit.
-- `compact`: end the turn. After the reply ends, the mod compacts with the handoff and then resumes the work or stops.
+- `compact`: end the turn. After the reply ends, the mod compacts with the focus and the handoff. The reply says what follows: a resume (relay on, the operator away, tasks open, room under `max_relays`), an armed exit with the operator away, or a wait for the operator's next prompt.
 - `doubt`: end the turn. The mod arms the exit and sends the handoff to the operator over attend; in relay mode, in a turn the operator did not start, it also compacts with the handoff after the reply ends and submits no resume.
-- A refusal: the reply names the call the mod refused and why, such as a stop while agents are in flight, a `continue` while the session drains, or a `compact` in a turn the operator started. Do what the reply says. A `compact` the mod cannot carry out, because relay is off or `max_relays` relays have run, comes back as `stop`.
+- A refusal: the reply names the call the mod refused and why, such as a stop while agents are in flight, or a `continue` while the session drains. Do what the reply says. A refusal that opens with "Did you wrap the session first?" means the handoff, the wrap id or the focus is missing: write what it names, then call the tool again.
 
 Do not claim the session is stopped, compacted or resumed: the mod does each after the reply ends.
 
@@ -252,7 +261,7 @@ Do not claim the session is stopped, compacted or resumed: the mod does each aft
 
 - **The TaskList must be honest** — done is done, stale is gone, real work is captured with resume-detail. That's the load-bearing deliverable.
 - **Print the list you squared** — an unenumerated honesty pass is unreviewable; the user should see every task and description without asking.
-- **Prepare, don't pretend** — a skill cannot run `/compact`. In handoff mode it hands off a ready `/compact` line; in relay mode the attend mod compacts after the wrap's reply. Never report compaction as done.
+- **Prepare, don't pretend** — a skill cannot run `/compact`. In handoff mode the attend mod compacts after the reply on a judged `compact`, or the skill hands off a ready `/compact` line; in relay mode the attend mod compacts after the wrap's reply. Never report compaction as done.
 - **Directed > generic** — a synthesis-anchored `/compact` keeps what matters; an unanchored one keeps what the system guesses.
 - **On-demand** — that's the whole reason this exists alongside the `compaction-checkpoint` way. You choose the seam with `/wrap`, the agent runs `/wrap boundary` when a piece of work lands, or the attend mod asks for a wrap at its idle bound or, in relay mode, for `/wrap boundary` at the next boundary once the drain starts and for a mid-work wrap at the hard line.
 - **The agent's call is recorded, and the judge makes the call** — in boundary mode the agent passes its own call to `attend_boundary`, the mod records it, and the judge decides from the handoff and the measured conditions. The agent acts on the reply.
@@ -262,8 +271,8 @@ Do not claim the session is stopped, compacted or resumed: the mod does each aft
 
 - Authoring the code being wrapped — `/wrap` closes out work, it doesn't write it.
 - Replacing the `compaction-checkpoint` way — that fires passively near the limit; this is the on-demand version. They share DNA on purpose.
-- Running `/compact` itself — a skill cannot run a slash command. In handoff mode it prepares everything and hands you `/compact`; in relay mode the attend mod compacts after the wrap and starts the resume turn.
-- Deciding whether the session stops, compacts or continues after a boundary wrap — the judge decides; the wrap records the agent's own call.
+- Running `/compact` itself — a skill cannot run a slash command. In handoff mode the attend mod compacts after a judged `compact`, or the skill hands you `/compact`; in relay mode the attend mod compacts after the wrap and starts the resume turn.
+- Deciding whether the session stops, compacts or continues after a call to the boundary tool — the judge decides; the wrap records the agent's own call.
 
 ## See Also
 

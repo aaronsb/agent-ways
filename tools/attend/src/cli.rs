@@ -825,13 +825,17 @@ pub enum KeepwarmCmd {
     /// something is pending or the handoff holds detail, up to the price of
     /// what replaces the session, and otherwise lets the cache lapse and
     /// marks the session finished. Compact and continue arm nothing. A
-    /// compact is recorded as stop, which arms, when it has no room: relay
-    /// off, the relay stopped, a relay wrap on record, max_relays resumes
-    /// since the operator's prompt, or --operator-turn. A doubt with relay
-    /// on stops the relay until the operator's next prompt. Recording the
-    /// same wrap again replaces its record. Refused, changing nothing, when
-    /// .claude/handoff.wrap.md is missing or its first line does not carry
-    /// wrap=<ID>
+    /// compact runs whatever the relay setting says. While a relay wrap is
+    /// on record its compaction is the relay's, and without
+    /// --operator-turn a relay a doubt stopped refuses it too; the compact
+    /// is then recorded as stop, which arms, or with --operator-turn as
+    /// continue. A resume
+    /// follows a compact only with relay on, the relay not stopped, fewer
+    /// than max_relays resumes since the operator's prompt, and no
+    /// --operator-turn. A doubt with relay on stops the relay until the
+    /// operator's next prompt. Recording the same wrap again replaces its
+    /// record. Refused, changing nothing, when .claude/handoff.wrap.md is
+    /// missing or its first line does not carry wrap=<ID>
     Judged {
         /// The boundary wrap's id, as the handoff's first line carries it
         #[arg(long, value_name = "ID")]
@@ -853,18 +857,24 @@ pub enum KeepwarmCmd {
         /// The judge's one line of reason
         #[arg(long)]
         reason: Option<String>,
-        /// An operator's prompt started this turn: a compact is recorded
-        /// as stop, and a doubt does not compact
+        /// An operator's prompt started this turn, or waits to start the
+        /// next: no resume follows a compact, and a doubt does not compact
         #[arg(long)]
         operator_turn: bool,
+        /// The compact message the agent gave the boundary tool: the
+        /// compaction's instructions open with it, then a blank line, then
+        /// the instructions built from the handoff
+        #[arg(long)]
+        focus: Option<String>,
         /// Print one JSON object, every field present: recorded; armed;
         /// acted_on, false where mods.attend.keepwarm is off and otherwise
         /// armed; the move recorded; compact_refused, why a compact was
-        /// recorded as stop, or null; wrap, the route the handoff takes
+        /// recorded as another move, or null; no_resume, why no resume
+        /// follows a compact, or null; wrap, the route the handoff takes
         /// for a doubt (where it goes and the handoff: line it opens
         /// with), or null; instructions, the compaction's, for a compact
         /// or a doubt the mod compacts on, or null; and resume, the turn
-        /// after a compact, or null. A refusal prints none
+        /// after a compact that may resume, or null. A refusal prints none
         #[arg(long)]
         json: bool,
     },

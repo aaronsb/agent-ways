@@ -457,6 +457,38 @@ mod measured {
         assert_eq!(v["minutes_since_operator_prompt"], 3);
     }
 
+    /// The compaction's measures come from the mod alone: whether the
+    /// operator is in the turn, whether the session compacted, the turns
+    /// since the last compaction, the minutes from when it saw that
+    /// compaction, and the focus the agent gave. Without them each is
+    /// unknown.
+    ///
+    /// References:
+    /// - ADR-418 §13 (amended 2026-12-03): the judge reads the focus, the
+    ///   turns and minutes since the last compaction, and whether the
+    ///   operator is in the turn.
+    #[test]
+    fn the_mods_turn_compaction_and_focus_are_merged() {
+        let r = Repo::new("kw-brief-compaction");
+        let stdin = format!(
+            r#"{{"operator_in_turn":true,"compacted_this_session":true,"turns_since_compaction":14,"compacted_at":{},"focus":"keep the parser plan; drop the log reading"}}"#,
+            now() - 25 * 60 - 10
+        );
+        let (out, took) = r.brief_with(&[], Some(&stdin));
+        let (v, c, _) = parsed(out, took);
+        assert_eq!(v["operator_in_turn"], true);
+        assert_eq!(v["compacted_this_session"], true);
+        assert_eq!(c.compacted_this_session, Measured::Known(true));
+        assert_eq!(v["turns_since_compaction"], 14);
+        assert_eq!(v["minutes_since_compaction"], 25);
+        assert_eq!(v["focus"], "keep the parser plan; drop the log reading");
+        assert_eq!(c.focus, Measured::Known("keep the parser plan; drop the log reading".to_string()));
+        let (v, _, _) = r.brief(&[]);
+        for key in ["operator_in_turn", "compacted_this_session", "turns_since_compaction", "minutes_since_compaction", "focus"] {
+            assert_eq!(v[key], "unknown", "{key}: {v}");
+        }
+    }
+
     /// The two counts come from one read of `attend message awaiting`: a
     /// question to the operator counts there, and not as a peer thread.
     #[test]

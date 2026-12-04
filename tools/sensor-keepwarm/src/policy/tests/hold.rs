@@ -41,7 +41,7 @@ fn known(c: Config) -> Config {
 fn doubted(ctx: u64, stop: u64, c: &Config) -> Session {
     let mut s = Session::on(OPUS, stop, ctx);
     let j = Judgement { moved: Verdict::Doubt, ..judgement(Verdict::Doubt, Sufficiency::Sufficient) };
-    exit::record(&mut s.state.policy, j, Some(&handoff(WRAP)), c, false, stop).unwrap();
+    exit::record(&mut s.state.policy, j, Some(&handoff(WRAP)), c, false, false, stop).unwrap();
     s
 }
 
@@ -314,13 +314,13 @@ fn a_stop_with_a_one_way_decision_waits_on_the_operator() {
     for (reversible, waits) in [("no", true), ("yes", false)] {
         let mut s = Session::on(OPUS, at(13, 0), 300_000);
         let h = Handoff { text: text(reversible), ..handoff(WRAP) };
-        exit::record(&mut s.state.policy, judgement(Verdict::Stop, Sufficiency::Sufficient), Some(&h), &c, false, at(13, 0)).unwrap();
+        exit::record(&mut s.state.policy, judgement(Verdict::Stop, Sufficiency::Sufficient), Some(&h), &c, false, false, at(13, 0)).unwrap();
         assert_eq!(s.state.policy.wait.as_ref().map(|w| w.cause), waits.then_some(Cause::Decisions), "{reversible}");
     }
     // A later boundary that arms nothing clears the wait.
     let mut s = doubted(300_000, at(13, 0), &c);
     let j = Judgement { wrap_id: WRAP.into(), ..judgement(Verdict::Continue, Sufficiency::Sufficient) };
-    exit::record(&mut s.state.policy, j, Some(&handoff(WRAP)), &c, false, at(13, 5)).unwrap();
+    exit::record(&mut s.state.policy, j, Some(&handoff(WRAP)), &c, false, false, at(13, 5)).unwrap();
     assert_eq!(s.state.policy.wait, None);
 }
 
@@ -474,7 +474,7 @@ fn a_boundary_that_arms_nothing_keeps_a_relay_stops_wait() {
     s.state.policy.relays = 1;
     assert!(stopped_by_agent(&mut s.state.policy, "decision", "which db", &c, at(21, 0)));
     let j = Judgement { wrap_id: WRAP.into(), ..judgement(Verdict::Continue, Sufficiency::Sufficient) };
-    exit::record(&mut s.state.policy, j, Some(&handoff(WRAP)), &c, false, at(21, 5)).unwrap();
+    exit::record(&mut s.state.policy, j, Some(&handoff(WRAP)), &c, false, false, at(21, 5)).unwrap();
     assert_eq!(s.state.policy.wait.as_ref().map(|w| (w.cause, w.until)), Some((Cause::Decision, at(33, 0))));
 }
 

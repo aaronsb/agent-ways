@@ -124,13 +124,11 @@ import {
   BRIEF_ARGV,
   HANDOFF_FILE,
   ROOT_ARGV,
-  TYPED_WRAP_REFUSAL,
   agentLines,
   answerOf,
   boundaryInput,
   boundaryResult,
   followRecord,
-  hasRoom,
   hasTasks,
   isBusy,
   briefInput,
@@ -138,7 +136,6 @@ import {
   finishedTaskIds,
   handoffCarries,
   inFlightOf,
-  isBoundaryWrap,
   judgeArgv,
   judgedArgv,
   parseArgv,
@@ -152,8 +149,9 @@ import {
   settle,
   taskLines,
   withEnded,
+  wrapFirst,
 } from './boundary.ts'
-import type { HandoffSent, InFlight, Judged } from './boundary.ts'
+import type { AfterCompact, HandoffSent, InFlight, Judged } from './boundary.ts'
 import { claudePid, cuesIn, hostArgv, hostEndText, hostOfRecord, hostRecord, hostSpecFor, isHostRefused, respawnAfterExit, HOST_EXIT_WAIT_MS, HOST_RESPAWN_MS, HOST_RESPAWNS } from './host.ts'
 import type { HostChild, HostEnd, HostSpec } from './host.ts'
 
@@ -169,6 +167,8 @@ const DEFAULTS = {
   deliveries: 0,
   afterCompaction: false,
   turnsSinceFull: 0,
+  sinceCompaction: null,
+  startedAtMs: null,
   heldNote: null,
   cacheLapsed: false,
   keepalive: null,
@@ -457,8 +457,19 @@ async function holdMove($: $, mod: Mod, m: MoveRecord) {
   const s = await readStatus($)
   const isKept = s.move !== null && s.move.ended.join(' ') === m.ended.join(' ')
   if (isKept && (!m.wasOn || isActive(s))) return
+  // The count since the last compaction: a /clear starts the conversation
+  // again, so the count starts now, as from a session's start and not a
+  // compaction; a /resume loads a transcript the mod
+  // did not see, so the count is unknown until the mod sees a compaction.
+  //
+  // References:
+  // - ADR-418 §13 (amended 2026-12-03): the judge reads the turns and
+  //   minutes since the last compaction.
+  const now = await $.clock.now()
+  const since = isKept ? {} : { sinceCompaction: m.reason === 'clear' ? { turns: 0, atMs: now, isCompaction: false } : null, startedAtMs: null }
   await updateStatus($, t => ({
     ...t,
+    ...since,
     move: m,
     hostFor: hostRecord(mod.hostFor),
     hostStopped: mod.isHostStopped,
@@ -525,11 +536,48 @@ async function isFillCleared($: $): Promise<boolean> {
   }
 }
 
+/** How many of the newest messages the first turn reads to tell a new
+ *  conversation from a resumed one. */
+const REPLY_PROBE = 16
+
+/** Whether the transcript holds a reply from before the turn that starts:
+ *  an assistant message among the newest few. A new conversation holds
+ *  none; one resumed holds its history, loaded by the first prompt. A
+ *  read that fails or is denied counts as a reply, the side that leaves
+ *  the count unknown.
+ *
+ *  Claude Code before `last` existed (2.1.312 takes `{ agentId, as }` or
+ *  nothing) rejects the option before any read, so a rejected read is
+ *  tried again with no option and the newest rows taken from its end. */
+async function hasEarlierReply($: $): Promise<boolean> {
+  const read = async () => {
+    try {
+      return await $.session.messages({ last: REPLY_PROBE })
+    } catch {
+      const r = await $.session.messages()
+      return 'deny' in r ? r : r.slice(-REPLY_PROBE)
+    }
+  }
+  try {
+    const r = await read()
+    return 'deny' in r || r.some(m => m.role === 'assistant')
+  } catch {
+    return true
+  }
+}
+
 /** The next delivery shows the preamble in full, and the notices that
  *  queued before the compaction lapse unread: they describe a context the
- *  model no longer holds. A peer's message stays queued. */
+ *  model no longer holds. A peer's message stays queued. The count of
+ *  turns and minutes since the last compaction, which the boundary tool's
+ *  brief gives the judge, starts again here.
+ *
+ *  References:
+ *  - ADR-418 §13 (amended 2026-12-03): the judge reads the turns and
+ *    minutes since the last compaction. */
 async function markCompacted($: $) {
-  await updateStatus($, s => ({ ...s, afterCompaction: true }))
+  const now = await $.clock.now()
+  await updateStatus($, s => ({ ...s, afterCompaction: true, sinceCompaction: { turns: 0, atMs: now, isCompaction: true }, startedAtMs: null }))
   await lapseEvents($)
 }
 
@@ -1265,6 +1313,18 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
     await serialize(ka, () => run($, argv))
     return true
   }
+  // The wrap's route decides what follows its turn. A boundary compaction
+  // from an earlier turn that still waits (deferred into this turn) is
+  // cancelled, and attend records its wrap as continue: it would compact
+  // with the earlier wrap's handoff in place of this one's.
+  //
+  // References:
+  // - ADR-414 item 6: what follows the policy's wrap is its route.
+  const stale = ka.boundary
+  if (stale) {
+    ka.boundary = undefined
+    await serialize(ka, () => cancelBoundary($, stale, "the policy's wrap ended, and its route decides what follows"))
+  }
   // An unfinished wrap wrote no handoff, so it records no focus and
   // nothing compacts after it.
   if (plan.kind === 'unfinished') {
@@ -1293,9 +1353,11 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
   // due point instead, with the focus reported above.
   if (w.route.after === 'compact' && w.route.afterKeepalives === 0) {
     const instructions = compactFocus(reply)
+    ka.isAfterWrapDue = true
     // Between turns: a compaction rejects while a turn runs. A prompt or a
     // turn since the wrap answered (the epoch moved) cancels it.
     $.clock.after(1_000, () => {
+      ka.isAfterWrapDue = false
       if (ka.epoch === epoch) void serialize(ka, () => compactAfterWrap($, instructions))
     })
   }
@@ -1481,15 +1543,16 @@ async function reportUnrouted($: $, ka: Keepalive, why: string) {
 
 // ── the boundary tool ───────────────────────────────────────────────────
 //
-// The agent's `/wrap boundary` ends with attend_boundary. The handler checks
-// the handoff, gathers the brief, applies the mod's refusals, and only then
-// asks the judge; it settles the judge's verdict with the agent's call and
-// records the move with attend, which decides whether a compaction may run
-// and arms the exit on stop and doubt. The mod carries out the move attend
-// recorded. A doubt sends the handoff to the operator at once; a compact,
-// and a doubt with relay on, compact once the tool's turn has ended, with
-// attend's instructions, through the relay's compaction path. boundary.ts
-// holds the rules.
+// The agent's wrap ends with attend_boundary, in any turn. The handler
+// checks the handoff, gathers the brief, applies the mod's refusals, and
+// only then asks the judge; it settles the judge's verdict with the agent's
+// call and records the move with attend, which decides whether a
+// compaction may run and whether a resume follows it, and arms the exit on
+// stop and doubt. The mod carries out the move attend recorded. A doubt
+// sends the handoff to the operator at once; a compact, and a doubt with
+// relay on and the operator away, compact once the tool's turn has ended,
+// with attend's instructions, the focus first, through the relay's
+// compaction path. boundary.ts holds the rules.
 
 /** One boundary call: a refusal, or the verdict and the move.
  *
@@ -1498,13 +1561,14 @@ async function reportUnrouted($: $, ka: Keepalive, why: string) {
  *  - ADR-418 §11: doubt sends the handoff to the operator over attend.
  *  - ADR-418 §12: the stop, compact and continue rows.
  *  - ADR-418 §13: the mod refuses to arm the exit until the handoff with
- *    the wrap's id exists; self-relays count toward `max_relays`. */
+ *    the wrap's id exists; self-relays count toward `max_relays`. Amended
+ *    2026-12-03: a compact call carries a focus and is judged in any turn,
+ *    one the operator started or a typed `/wrap` ran included. */
 async function boundary($: $, mod: Mod, e: unknown) {
   const input = boundaryInput(e)
   if ('error' in input) return { result: input.error, isError: true as const }
-  if (mod.turnStart.isTypedWrap) return TYPED_WRAP_REFUSAL
   // The relay setting as it stands now, as a wrap reads it; ways that
-  // cannot answer reads relay off, the side that never compacts. Relay
+  // cannot answer reads relay off, the side that never resumes. Relay
   // runs only where keepwarm does: with keepwarm off no tick carries a
   // relay out, so the boundary runs as relay off.
   //
@@ -1514,6 +1578,10 @@ async function boundary($: $, mod: Mod, e: unknown) {
   const relay = isRelayOn(mod, config)
   const handoff = await readHandoff($, input.wrapId)
   if ('refusal' in handoff) return { result: handoff.refusal, isError: true as const }
+  // An operator prompt that started this turn, or one queued while it
+  // runs, which starts the next.
+  const operatorTurn = mod.turnStart.isOperator || mod.nextTurn.isOperator
+  const status = await readStatus($)
   const agents = await inFlightAgents($)
   const r = await run($, BRIEF_ARGV, BRIEF_TIMEOUT_MS, briefInput({
     agents,
@@ -1521,35 +1589,37 @@ async function boundary($: $, mod: Mod, e: unknown) {
     window: mod.contextWindow,
     operatorPromptAtMs: mod.ka.operatorPromptAtMs,
     ended: mod.ended,
+    operatorInTurn: operatorTurn,
+    compactedThisSession: status.sinceCompaction?.isCompaction,
+    turnsSinceCompaction: status.sinceCompaction?.turns,
+    compactedAtMs: status.sinceCompaction?.atMs,
+    focus: input.focus,
   }))
   const brief = r.exitCode === 0 ? parseBrief(r.stdout) : undefined
-  // An operator prompt that started this turn, or one queued while it
-  // runs, which starts the next.
-  const operatorTurn = mod.turnStart.isOperator || mod.nextTurn.isOperator
-  const facts = { inFlight: inFlightOf(brief, agents), draining: relay && mod.ka.isDraining, operatorTurn }
+  // The wrap the mod asked for owns what follows it.
+  const w = mod.ka.wrap
+  const isModWrap = w?.turnId !== undefined && mod.running.has(w.turnId)
+  const facts = { inFlight: inFlightOf(brief, agents), draining: relay && mod.ka.isDraining, operatorTurn, isModWrap }
   const refused = refusalOf(input.own, facts)
   if (refused) return refusedResult(refused, relay)
   const { judged, isFallback } = brief
     ? await judgeBoundary($, handoff.path, r.stdout)
     : { judged: doubtOf(`the brief could not be gathered (attend keepwarm brief exited ${r.exitCode})`), isFallback: true }
-  // The relay count before this boundary: a compaction is refused once it
-  // reaches max_relays, or where the brief could not read it.
-  const relays = relaysOf(brief)
-  const settled = settle(input.own, judged.verdict, facts, relay, hasRoom(relays), relays, isFallback)
+  const settled = settle(input.own, judged.verdict, facts, relay, isFallback)
   if (config.relay && !relay) settled.notes.unshift('Relay is on, but keepwarm is off, so no tick carries a relay out: this boundary runs as relay off.')
-  const argvOf = (move: Parameters<typeof judgedArgv>[1]) => judgedArgv(input.wrapId, move, judged, input.own, operatorTurn)
+  const argvOf = (move: Parameters<typeof judgedArgv>[1]) => judgedArgv(input.wrapId, move, judged, input.own, operatorTurn, input.focus)
   const recorded = await serialize(mod.ka, () => run($, argvOf(settled.record)))
   if (recorded.exitCode !== 0) return boundaryResult({ judged, plan: settled, relay, recorded, isArmed: false })
   const rec = parseRecorded(recorded.stdout)
   // attend's recorded move wins, and its instructions and resume are the
   // only ones the mod compacts and resumes with.
-  const { plan, isStopDue } = followRecord(settled, rec)
+  const { plan, again } = followRecord(settled, rec, operatorTurn)
   let isArmed = rec?.isArmed ?? (plan.record === 'stop' || plan.record === 'doubt')
   let isActedOn = rec?.isActedOn ?? true
-  if (isStopDue) {
-    const again = await serialize(mod.ka, () => run($, argvOf('stop')))
-    const rec2 = again.exitCode === 0 ? parseRecorded(again.stdout) : undefined
-    isArmed = again.exitCode === 0 && (rec2?.isArmed ?? true)
+  if (again !== undefined) {
+    const r2 = await serialize(mod.ka, () => run($, argvOf(again)))
+    const rec2 = r2.exitCode === 0 ? parseRecorded(r2.stdout) : undefined
+    isArmed = again === 'stop' && r2.exitCode === 0 && (rec2?.isArmed ?? true)
     isActedOn = rec2?.isActedOn ?? isActedOn
   }
   // With keepwarm off no tick acts on the exit, and the mod runs no check.
@@ -1557,19 +1627,28 @@ async function boundary($: $, mod: Mod, e: unknown) {
   // attend resolves where the doubt's handoff goes and its handoff line.
   let sent: HandoffSent | undefined
   if (plan.isHandoffSent) sent = rec?.route ? await sendRelayHandoff($, mod.ka, rec.route, null, handoff.text) : { kind: 'no-route' }
+  const relays = relaysOf(brief)
   if ((plan.move === 'compact' || plan.move === 'doubt') && rec?.instructions) {
     mod.ka.boundary = {
       move: plan.move,
       instructions: rec.instructions,
-      resume: plan.move === 'compact' ? rec.resume : null,
+      // Relay runs only where keepwarm does: elsewhere no resume follows.
+      resume: plan.move === 'compact' && relay ? rec.resume : null,
       relayCount: relays?.n ?? 0,
       maxRelays: relays?.max ?? 0,
-      stopArgv: plan.move === 'compact' ? argvOf('stop') : null,
+      // With the operator in the turn, nothing the compaction leads to
+      // arms the exit.
+      stopArgv: plan.move === 'compact' && !operatorTurn ? argvOf('stop') : null,
       continueArgv: judgedArgv(input.wrapId, 'continue', judged, input.own),
+      operatorThen: mod.ka.turnOperatorEpoch,
     }
   }
   if (plan.move === 'doubt') await setKeepaliveRow($, rowAfterDoubt)
-  return boundaryResult({ judged, plan, relay, recorded, isArmed, isActedOn, relays: plan.move === 'compact' ? relays : undefined, sent })
+  const after: AfterCompact =
+    rec?.resume && relay
+      ? { resume: true, relays }
+      : { resume: false, why: rec?.noResume ?? (relay ? 'attend gave no resume' : 'relay does not run in this session'), isOperatorTurn: operatorTurn }
+  return boundaryResult({ judged, plan, relay, recorded, isArmed, isActedOn, after, hasFocus: input.focus !== undefined, sent })
 }
 
 /** Whether relay runs for the boundary tool: the relay setting, where
@@ -1589,25 +1668,30 @@ async function armJudged($: $, mod: Mod) {
 
 /** A main-loop turn ended with a boundary compaction waiting: it runs
  *  between turns, unless a turn starts first, which defers it to that
- *  turn's end. An operator prompt clears it (prompt.submit). It stands down
- *  while a relay wrap is pending or running, since that relay compacts and
- *  resumes at the same turn's end.
+ *  turn's end. An operator prompt that comes first cancels it: one that
+ *  arrives once it waits clears it (prompt.submit), and one typed in the
+ *  tool's own turn, before the call or after it, has moved the operator
+ *  epoch since that turn started, which the compaction checks
+ *  ([`compactBoundary`]). It stands down while a relay wrap is pending or
+ *  running, since that relay compacts and resumes at the same turn's end,
+ *  and while the compaction after the policy's wrap is due, since that
+ *  wrap's route decides what follows it.
  *
  *  References:
  *  - ADR-417 item 4: the mod compacts and resumes only between turns.
- *  - ADR-418 §13: no self-compaction while the operator is talking. */
+ *  - ADR-418 §13 (amended 2026-12-03): the compaction runs after the turn
+ *    ends, and an operator prompt that comes first cancels it. */
 function scheduleBoundary($: $, mod: Mod) {
   const b = mod.ka.boundary
   if (!b || mod.running.size > 0) return
   // The relay's own check runs at this turn's end too: it is the one that
-  // compacts.
-  if (isRelayBusy(mod.ka)) {
+  // compacts. So does the compaction after the policy's wrap.
+  if (isCompactionOwned(mod.ka)) {
     mod.ka.boundary = undefined
-    standDown($)
+    standDown($, mod.ka)
     return
   }
   const epoch = mod.ka.epoch
-  const operatorThen = mod.ka.operatorEpoch
   $.clock.after(RELAY_CHECK_MS, () => {
     if (mod.ka.boundary !== b) return
     if (mod.running.size > 0 || mod.ka.epoch !== epoch) {
@@ -1615,11 +1699,11 @@ function scheduleBoundary($: $, mod: Mod) {
       return
     }
     mod.ka.boundary = undefined
-    if (isRelayBusy(mod.ka)) {
-      standDown($)
+    if (isCompactionOwned(mod.ka)) {
+      standDown($, mod.ka)
       return
     }
-    void serialize(mod.ka, () => compactBoundary($, mod, b, operatorThen))
+    void serialize(mod.ka, () => compactBoundary($, mod, b))
   })
 }
 
@@ -1628,33 +1712,49 @@ function isRelayBusy(ka: Keepalive): boolean {
   return ka.isRelayPending || ka.isRelayRunning
 }
 
-function standDown($: $) {
-  $.ui.log("attend: a relay wrap is pending, so the boundary's compaction stands down; the relay compacts and resumes")
+/** A relay wrap, or the compaction after the policy's wrap, owns this turn
+ *  end's one compaction. */
+function isCompactionOwned(ka: Keepalive): boolean {
+  return isRelayBusy(ka) || ka.isAfterWrapDue
+}
+
+function standDown($: $, ka: Keepalive) {
+  $.ui.log(
+    isRelayBusy(ka)
+      ? "attend: a relay wrap is pending, so the boundary's compaction stands down; the relay compacts and resumes"
+      : "attend: the compaction after the wrap is due, so the boundary's compaction stands down",
+  )
 }
 
 /** The boundary's compaction through the relay's path, with attend's
  *  instructions and resume. It runs only where nothing changed since its
  *  turn ended: an operator prompt meanwhile cancels it and records the same
- *  wrap as continue; a relay wrap that became pending takes it over; and
- *  relay, read again, must still run. After a compact the resume goes in
- *  while tasks remain or anything is in flight; with no work left, or
- *  where the compaction or the resume failed, attend records the same wrap
- *  as a stop, which arms the exit. A doubt submits no resume: its exit is
- *  armed and its handoff sent already. The caller holds the keepalive
- *  chain.
+ *  wrap as continue, and a relay wrap that became pending takes it over. It
+ *  runs whatever the relay setting says. After a compact the resume goes
+ *  in where attend gave one, relay, read again, still runs, and tasks
+ *  remain or anything is in flight. With no resume, or where the
+ *  compaction or the resume failed, attend records the same wrap as a
+ *  stop, which arms the exit, with the operator away; in the operator's
+ *  turn the session waits for their next prompt, armed with nothing, and a
+ *  compaction that failed records the wrap as continue. A doubt submits no
+ *  resume: its exit is armed and its handoff sent already. The caller
+ *  holds the keepalive chain.
  *
  *  References:
  *  - ADR-418 §12: the compact row: the mod compacts with the handoff, then
  *    resumes when tasks remain or stops when none do.
- *  - ADR-418 §13: no self-compaction while the operator is talking. */
-async function compactBoundary($: $, mod: Mod, b: BoundaryCompaction, operatorThen: number) {
+ *  - ADR-418 §13 (amended 2026-12-03): a compaction runs whatever the
+ *    relay setting says; a resume follows only with relay on, the operator
+ *    away, tasks open and room under `max_relays`; otherwise the session
+ *    compacts and waits for the operator. */
+async function compactBoundary($: $, mod: Mod, b: BoundaryCompaction) {
   const ka = mod.ka
-  if (ka.operatorEpoch !== operatorThen) {
-    await cancelBoundary($, b)
+  if (ka.operatorEpoch !== b.operatorThen) {
+    await cancelBoundary($, b, 'the operator prompted')
     return
   }
-  if (isRelayBusy(ka)) {
-    standDown($)
+  if (isCompactionOwned(ka)) {
+    standDown($, ka)
     return
   }
   const stop = async () => {
@@ -1663,14 +1763,15 @@ async function compactBoundary($: $, mod: Mod, b: BoundaryCompaction, operatorTh
     const rec = r.exitCode === 0 ? parseRecorded(r.stdout) : undefined
     if (r.exitCode === 0 && (rec?.isArmed ?? true) && (rec?.isActedOn ?? true)) await armJudged($, mod)
   }
-  if (!isRelayOn(mod, await readConfig($, mod.cwd))) {
-    $.ui.log("attend: relay no longer runs in this session, so the boundary's compaction does not run")
-    await stop()
-    return
+  const fail = async () => {
+    if (b.stopArgv !== null) await stop()
+    else if (b.move === 'compact') await run($, b.continueArgv)
   }
+  const isRelay = isRelayOn(mod, await readConfig($, mod.cwd))
+  if (b.resume !== null && !isRelay) $.ui.log("attend: relay no longer runs in this session, so no resume follows the boundary's compaction")
   await relayCompact($, mod, {
     instructions: b.instructions,
-    resume: async () => (b.resume !== null && (hasTasks(await taskList($)) || isBusy(await inFlightNow($, mod))) ? b.resume : null),
+    resume: async () => (isRelay && b.resume !== null && (hasTasks(await taskList($)) || isBusy(await inFlightNow($, mod))) ? b.resume : null),
     relayCount: b.relayCount,
     maxRelays: b.maxRelays,
     trigger: 'boundary',
@@ -1678,16 +1779,17 @@ async function compactBoundary($: $, mod: Mod, b: BoundaryCompaction, operatorTh
       ka.boundary = b
       $.ui.log(`attend: the boundary's compaction waits for the turn that started: ${why}; it runs once that turn ends`)
     },
-    onFail: stop,
+    onFail: fail,
     onNoResume: stop,
   })
 }
 
-/** An operator prompt cancelled a boundary compaction that had not run:
- *  attend records the same wrap again as continue, so its ledger and the
- *  status card claim no compaction. */
-async function cancelBoundary($: $, b: BoundaryCompaction) {
-  $.ui.log("attend: the operator prompted, so the boundary's compaction does not run; the handoff stands as a checkpoint")
+/** A boundary compaction that had not run is cancelled, `why`: an
+ *  operator prompt came first, or the policy's wrap ended and its route
+ *  decides what follows. attend records the same wrap again as continue,
+ *  so its ledger and the status card claim no compaction. */
+async function cancelBoundary($: $, b: BoundaryCompaction, why: string) {
+  $.ui.log(`attend: ${why}, so the boundary's compaction does not run; the handoff stands as a checkpoint`)
   await run($, b.continueArgv)
 }
 
@@ -1700,19 +1802,24 @@ async function inFlightNow($: $, mod: Mod): Promise<InFlight> {
 }
 
 /** The handoff at the repository root, with its text, when its first line
- *  carries the wrap's id; otherwise the refusal. */
+ *  carries the wrap's id; otherwise the refusal, which asks whether the
+ *  session was wrapped first.
+ *
+ *  References:
+ *  - ADR-418 §13 (amended 2026-12-03): a refusal for a missing handoff, or
+ *    one whose first line lacks the wrap id, asks whether the session was
+ *    wrapped first. */
 async function readHandoff($: $, wrapId: string): Promise<{ path: string; text: string } | { refusal: string }> {
-  const again = `Write the handoff with wrap=${wrapId} on its first line (the wrap skill's Step 3), then call attend_boundary again. Nothing was judged and nothing is armed.`
   const root = await run($, ROOT_ARGV, 5_000)
-  if (root.exitCode !== 0 || root.stdout.trim() === '') return { refusal: `Refused: this session is not in a git repository, so it has no ${HANDOFF_FILE}. ${again}` }
+  if (root.exitCode !== 0 || root.stdout.trim() === '') return { refusal: wrapFirst(`This session is not in a git repository, so it has no ${HANDOFF_FILE}`) }
   const path = `${root.stdout.trim()}/${HANDOFF_FILE}`
   let text: string
   try {
     text = await $.fs.read(path)
   } catch {
-    return { refusal: `Refused: ${path} is missing. ${again}` }
+    return { refusal: wrapFirst(`${path} is missing`) }
   }
-  return handoffCarries(text, wrapId) ? { path, text } : { refusal: `Refused: the first line of ${path} does not carry wrap=${wrapId}. ${again}` }
+  return handoffCarries(text, wrapId) ? { path, text } : { refusal: wrapFirst(`The first line of ${path} does not carry wrap=${wrapId}`) }
 }
 
 /** The agent loops in flight, one line each; undefined where the list
@@ -1820,14 +1927,16 @@ export const register: Register = on => {
       isRelayRunning: false,
       relayReply: undefined,
       operatorEpoch: 0,
+      turnOperatorEpoch: 0,
       operatorPromptAtMs: undefined,
       relay: false,
       exit: undefined,
       boundary: undefined,
+      isAfterWrapDue: false,
     },
     contextWindow: undefined,
-    nextTurn: { isOperator: false, isTypedWrap: false },
-    turnStart: { isOperator: false, isTypedWrap: false },
+    nextTurn: { isOperator: false },
+    turnStart: { isOperator: false },
     ended: [],
   }
 
@@ -1853,13 +1962,19 @@ export const register: Register = on => {
     // may be warm) and records the gate for the status card.
     if (mod.ka.applies) await armKeepalive($, mod, (await $.clock.now()) + POLICY_START_MS)
     await registerListen($)
-    // The boundary tool, whatever the relay setting: with relay off it
-    // offers stop and continue only. A -p run or an SDK session runs no
-    // policy check, so no exit could be carried out there.
+    // The boundary tool, whatever the relay setting: relay decides only
+    // whether a resume follows a compaction. A -p run or an SDK session
+    // runs no policy check, so no exit could be carried out there.
     //
     // References:
     // - ADR-418 §12: the tool the agent calls.
     if (e.isInteractive) await $.tool.register(BOUNDARY_TOOL)
+    // The count of turns and minutes since the last compaction may run
+    // from here, the session's start. The first main-loop turn decides,
+    // once a resumed transcript has surely loaded (turn.start); a reload
+    // keeps the count it had.
+    const startedAt = await $.clock.now()
+    await updateStatus($, s => (s.sinceCompaction === null && s.startedAtMs === null ? { ...s, startedAtMs: startedAt } : s))
     mod.isStarted = true
     // The move's watch runs on this hook's `$`: session.end's bound aborts
     // the waits of its own.
@@ -1983,15 +2098,15 @@ export const register: Register = on => {
     return done
   })
 
-  // A `/wrap` the operator types stays the operator's own: the boundary
-  // tool refuses in its turn, unless it asked for the boundary mode.
+  // A `/wrap` the operator types starts an operator's turn: the wrap's
+  // call to the boundary tool is judged with the operator in the turn, so
+  // no resume follows its compaction and no exit is armed.
   //
   // References:
-  // - ADR-418 §14 item 2(b): a `/wrap` the operator types is not judged.
+  // - ADR-418 §13 (amended 2026-12-03): a typed `/wrap` calls the tool to
+  //   compact, and is judged.
   on('command.run', { command: 'wrap' }, async ($, e, next) => {
-    if (OPERATOR_ORIGINS.has(e.origin?.kind ?? '') && !isBoundaryWrap(e.args ?? '')) {
-      mod.nextTurn = { isOperator: true, isTypedWrap: true }
-    }
+    if (OPERATOR_ORIGINS.has(e.origin?.kind ?? '')) mod.nextTurn = { isOperator: true }
     return next(e)
   })
 
@@ -2042,17 +2157,17 @@ export const register: Register = on => {
     // submits no resume after it, and one waiting on the chain stands down.
     mod.ka.operatorEpoch += 1
     mod.ka.operatorPromptAtMs = await $.clock.now()
-    // The operator is back: a boundary compaction still waiting does not
-    // run, since the agent does not compact while the operator is talking,
-    // and attend records the wrap as continue. Never awaited: the prompt
-    // must not wait on the chain a check holds.
+    // The operator came first: a boundary compaction still waiting does
+    // not run, and attend records the wrap as continue. Never awaited: the
+    // prompt must not wait on the chain a check holds.
     //
     // References:
-    // - ADR-418 §13: no self-compaction while the operator is talking.
+    // - ADR-418 §13 (amended 2026-12-03): an operator prompt that comes
+    //   before the compaction cancels it.
     const b = mod.ka.boundary
     if (b) {
       mod.ka.boundary = undefined
-      void serialize(mod.ka, () => cancelBoundary($, b))
+      void serialize(mod.ka, () => cancelBoundary($, b, 'the operator prompted'))
     }
     await keepaliveOperator($, mod)
     const isHeldCold = (await readStatus($)).cacheLapsed || mod.isPendingCold
@@ -2069,7 +2184,8 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return next(e)
     mod.running.add(e.turnId)
     mod.turnStart = mod.nextTurn
-    mod.nextTurn = { isOperator: false, isTypedWrap: false }
+    mod.nextTurn = { isOperator: false }
+    mod.ka.turnOperatorEpoch = mod.ka.operatorEpoch
     // Nothing is due while a main-loop turn runs, and a check in flight
     // submits nothing. The turn the wrap's own text started is the wrap's.
     mod.ka.epoch += 1
@@ -2084,7 +2200,28 @@ export const register: Register = on => {
     // A turn under the id that goes on, before the watch has read it; a
     // turn while the id still reads as one that ended leaves the watch on.
     if (mod.move || mod.gaveUp) await settleIfMoved($, mod)
-    if (await isOn($, mod)) await updateStatus($, s => ({ ...s, turnsSinceFull: s.turnsSinceFull + 1 }))
+    // The count since the last compaction runs listening or not, where it
+    // is known. The first turn after session.start decides it: from the
+    // session's start in a new conversation, unknown over a resumed
+    // transcript until the mod sees a compaction. Keepwarm's ping turns
+    // count too: the mod does not mark them.
+    //
+    // References:
+    // - ADR-418 §13 (amended 2026-12-03): the judge reads the turns and
+    //   minutes since the last compaction.
+    const isListening = await isOn($, mod)
+    const kept = await readStatus($)
+    const startedAt = kept.sinceCompaction === null ? kept.startedAtMs : null
+    const decided = startedAt === null ? undefined : (await hasEarlierReply($)) ? null : { turns: 0, atMs: startedAt, isCompaction: false }
+    await updateStatus($, s => {
+      const since = decided !== undefined && s.sinceCompaction === null ? decided : s.sinceCompaction
+      return {
+        ...s,
+        sinceCompaction: since && { ...since, turns: since.turns + 1 },
+        ...(decided !== undefined ? { startedAtMs: null } : {}),
+        ...(isListening ? { turnsSinceFull: s.turnsSinceFull + 1 } : {}),
+      }
+    })
     return next(e)
   })
 

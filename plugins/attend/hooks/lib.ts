@@ -382,12 +382,14 @@ export type Mod = {
    *  which the boundary tool's brief takes for the fill. */
   contextWindow: number | undefined
   /** What will have started the next main-loop turn, and what started the
-   *  one running: an operator's prompt, or a `/wrap` the operator typed
-   *  without `boundary`. The boundary tool reads `turnStart`.
+   *  one running: an operator's prompt, or a `/wrap` the operator typed.
+   *  The boundary tool reads both: with the operator in the turn no resume
+   *  follows a compaction, and the exit is not armed.
    *
    *  References:
-   *  - ADR-418 §13: no self-compaction while the operator is talking.
-   *  - ADR-418 §14 item 2(b): a `/wrap` the operator types is not judged. */
+   *  - ADR-418 §13 (amended 2026-12-03): the judge reads whether the
+   *    operator is in the turn; a resume follows a compaction only with
+   *    the operator away. */
   nextTurn: TurnStart
   turnStart: TurnStart
   /** The background tasks a task notification reported ended, with when
@@ -399,7 +401,7 @@ export type Mod = {
 }
 
 /** What started a main-loop turn ([`Mod.turnStart`]). */
-export type TurnStart = { isOperator: boolean; isTypedWrap: boolean }
+export type TurnStart = { isOperator: boolean }
 
 export type Keepalive = {
   /** keepaliveApplies: an interactive session, keepwarm on, the policy
@@ -457,6 +459,11 @@ export type Keepalive = {
    *  resume whose compaction an operator prompt followed is not submitted,
    *  and a boundary compaction waiting on the chain does not run. */
   operatorEpoch: number
+  /** `operatorEpoch` as the running main-loop turn started. A boundary
+   *  compaction asked for in that turn runs only while the epoch still
+   *  reads this, so an operator prompt typed during the turn cancels it,
+   *  before the tool's call as after it. */
+  turnOperatorEpoch: number
   /** When the operator last prompted, in epoch ms, whatever the policy and
    *  the gate: the mod sees every prompt, where attend's ledger hears of one
    *  only while the gate reads off. The brief takes it as
@@ -488,16 +495,27 @@ export type Keepalive = {
    *
    *  References:
    *  - ADR-418 §12: the compact row.
+   *  - ADR-418 §13 (amended 2026-12-03): the compaction runs after the
+   *    turn ends, and an operator prompt that comes first cancels it.
    *  - ADR-417 item 4: the mod compacts and resumes only between turns. */
   boundary: BoundaryCompaction | undefined
+  /** The compaction after the policy's wrap (`after: compact` with no
+   *  keepalives) is scheduled for the wrap turn's end. A boundary
+   *  compaction stands down while it is, and while a boundary compaction
+   *  waits none is scheduled, so one turn's end compacts once. */
+  isAfterWrapDue: boolean
 }
 
 /** A boundary compaction ([`Keepalive.boundary`]): attend's compaction
- *  instructions from `judged --json`. For a compact, attend's resume turn,
- *  the relay count it is relay `relayCount + 1` of, and attend's record of
- *  the same wrap as a stop, for a compaction that leaves no work or fails.
- *  A doubt has neither. `continueArgv` records the same wrap as continue,
- *  for an operator prompt that cancels the compaction. */
+ *  instructions from `judged --json`, the focus first. For a compact a
+ *  resume may follow, attend's resume turn and the relay count it is relay
+ *  `relayCount + 1` of; null where none may. `stopArgv`: attend's record of
+ *  the same wrap as a stop, for a compaction that leaves no resume or
+ *  fails with the operator away; null for a doubt, which armed already,
+ *  and in the operator's turn, which arms nothing. `continueArgv` records
+ *  the same wrap as continue, for an operator prompt that cancels the
+ *  compaction, and for a compaction that fails in the operator's turn.
+ *  `operatorThen`: [`Keepalive.turnOperatorEpoch`] of the tool's turn. */
 export type BoundaryCompaction = {
   move: 'compact' | 'doubt'
   instructions: string
@@ -506,6 +524,7 @@ export type BoundaryCompaction = {
   maxRelays: number
   stopArgv: string[] | null
   continueArgv: string[]
+  operatorThen: number
 }
 
 /** A stop exit as the mod knows it ([`Keepalive.exit`]). */
