@@ -22,6 +22,7 @@ mod corpus;
 mod count;
 mod effect;
 mod labels;
+mod lanes;
 mod rebuild;
 mod report;
 mod request;

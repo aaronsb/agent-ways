@@ -37,11 +37,11 @@ use std::path::Path;
 
 use anyhow::Result;
 use serde_json::Value;
-use ways_agent_core::judge::{self, Turn};
+use ways_agent_core::judge;
 
-use crate::request::{Parts, Request};
+use crate::request::Request;
 use crate::rebuild::{self, Line};
-use crate::{corpus, effect, time};
+use crate::{corpus, time};
 
 pub const FROM: &str = "2026-11-28T00:00:00Z";
 pub const TO: &str = "2026-12-01T00:00:00Z";
@@ -59,24 +59,44 @@ pub const QUOTA: &[(&str, &str, usize)] = &[
 ];
 
 /// A judged scan from the decision log.
-struct Scan {
-    id: String,
-    ts: String,
-    secs: i64,
-    session: String,
-    agent: String,
-    project: String,
-    lane: String,
-    ways: Vec<String>,
-    p_yes: Vec<f64>,
+pub(crate) struct Scan {
+    pub(crate) id: String,
+    pub(crate) ts: String,
+    pub(crate) secs: i64,
+    pub(crate) session: String,
+    pub(crate) agent: String,
+    pub(crate) project: String,
+    pub(crate) lane: String,
+    pub(crate) ways: Vec<String>,
+    pub(crate) p_yes: Vec<f64>,
     /// Each judged candidate's channel and whether it carries a matcher
     /// score, which tell its trigger apart ([`crate::triggers`]).
-    channels: Vec<(String, bool)>,
-    command: Option<String>,
-    judge_ms: u64,
+    pub(crate) channels: Vec<(String, bool)>,
+    pub(crate) command: Option<String>,
+    pub(crate) judge_ms: u64,
     /// The engine and model of the scan's `judge` block.
-    engine: String,
-    model: String,
+    pub(crate) engine: String,
+    pub(crate) model: String,
+    /// The gate's mode, as far as the outcomes show it ([`infer_mode`]).
+    pub(crate) mode: &'static str,
+}
+
+/// The gate's mode on a scan, from its outcomes, since the record keeps no
+/// mode of its own. A judge block or an unjudged block happens only in
+/// enforce mode. A candidate judged below [`THRESHOLD`] and still not
+/// blocked happens only in shadow mode, given the shipped threshold of 0.3.
+/// A scan where every candidate passed shows neither: `unknown`.
+pub fn infer_mode(outcomes: &[Value]) -> &'static str {
+    let result = |o: &Value| o.get("result").and_then(Value::as_str).unwrap_or_default().to_string();
+    if outcomes.iter().any(|o| matches!(result(o).as_str(), "judge_block" | "unjudged_block")) {
+        return "enforce";
+    }
+    let passed_below = outcomes.iter().any(|o| o.get("p_yes").and_then(Value::as_f64).is_some_and(|p| p < THRESHOLD) && result(o) != "ancestor_block");
+    if passed_below {
+        "shadow"
+    } else {
+        "unknown"
+    }
 }
 
 impl Scan {
@@ -111,6 +131,7 @@ impl Scan {
             judge_ms: v.pointer("/judge/judge_ms").and_then(Value::as_u64).unwrap_or(0),
             engine: v.pointer("/judge/engine")?.as_str()?.to_string(),
             model: v.pointer("/judge/model")?.as_str()?.to_string(),
+            mode: infer_mode(v.get("outcomes")?.as_array()?),
         })
     }
 
@@ -139,20 +160,26 @@ pub fn fnv1a(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 
-/// Fills the channels of requests selected before they were kept, from
-/// the decision log and its archives, by scan id. Returns how many
-/// requests still have none.
-pub fn backfill_channels(requests: &mut HashMap<String, Request>) -> usize {
-    let missing = |r: &Request| r.channels.len() != r.n;
-    if requests.values().any(missing) {
-        jsonl(&ways_core::paths::decisions_log_sources(), |v| {
-            let Some(r) = v.get("scan_id").and_then(Value::as_str).and_then(|id| requests.get_mut(id)) else { return };
-            if let Some(scan) = Scan::of(&v).filter(|s| s.ways == r.ways) {
-                r.channels = scan.channels.into_iter().map(|(c, _)| c).collect();
-            }
-        });
+/// Fills the channels and live mode of requests selected before they were
+/// kept, from the decision log and its archives, by scan id. Returns how
+/// many requests it filled; a request with nothing missing is not looked up.
+pub fn backfill(requests: &mut [Request]) -> usize {
+    let missing = |r: &Request| r.channels.len() != r.n || r.live_mode.is_empty();
+    let at: HashMap<String, usize> = requests.iter().enumerate().filter(|(_, r)| missing(r)).map(|(i, r)| (r.id.clone(), i)).collect();
+    if at.is_empty() {
+        return 0;
     }
-    requests.values().filter(|r| missing(r)).count()
+    let mut filled = 0;
+    jsonl(&ways_core::paths::decisions_log_sources(), |v| {
+        let Some(&i) = v.get("scan_id").and_then(Value::as_str).and_then(|id| at.get(id)) else { return };
+        let r = &mut requests[i];
+        if let Some(scan) = Scan::of(&v).filter(|s| s.ways == r.ways) {
+            r.channels = scan.channels.into_iter().map(|(c, _)| c).collect();
+            r.live_mode = scan.mode.to_string();
+            filled += 1;
+        }
+    });
+    filled
 }
 
 /// Every JSON line of a log and its archives, oldest first
@@ -330,7 +357,7 @@ fn build(
         transcripts.insert(path.clone(), lines);
     }
     let lines = &transcripts[&path];
-    let (turns, mut parts) = turns(scan, lines)?;
+    let (turns, mut parts) = crate::lanes::turns(scan, lines)?;
     parts.digests = scan.ways.iter().map(|w| corpus::digest(&scan.project, w).unwrap_or_default()).collect();
     parts.reasons = crate::triggers::reasons(&scan.project, &scan.ways, &scan.channels, &parts);
     let candidates = corpus::candidates(&scan.project, &scan.ways)?;
@@ -358,6 +385,7 @@ fn build(
         rebuilt_input_tokens: None,
         ways: scan.ways.clone(),
         channels: scan.channels.iter().map(|(c, _)| c.clone()).collect(),
+        live_mode: scan.mode.to_string(),
         n,
         deadline_ms: if tool_lane { profile.tool_timeout_ms } else { profile.timeout_ms },
         recorded_p_yes: scan.p_yes.clone(),
@@ -372,123 +400,21 @@ fn build(
     })
 }
 
-/// The tools each lane's settings.json matcher sends it.
-const FILE_TOOLS: &[&str] = &["Edit", "Write"];
-const TOOL_TOOLS: &[&str] = &["EnterPlanMode", "ExitPlanMode", "Workflow", "WebFetch"];
-const POST_TOOLS: &[&str] = &["Edit", "Write", "Bash", "Agent", "Task"];
-const TASK_TOOLS: &[&str] = &["Agent", "Task"];
-
-/// The first `max` characters of `text`, `…` after when cut.
-fn head(text: &str, max: usize) -> String {
-    match text.char_indices().nth(max) {
-        Some((at, _)) => format!("{}…", &text[..at]),
-        None => text.to_string(),
-    }
-}
-
-/// Variant I6's account of what a post-tool call did, from its input.
-fn post_detail(name: &str, input: &Value, kind: Option<&str>) -> Option<String> {
-    let s = |k: &str| input.get(k).and_then(Value::as_str);
-    match name {
-        "Write" => {
-            let how = if kind == Some("update") { "Overwrote" } else { "Created" };
-            Some(format!("{how} {}. Content begins: {}", s("file_path")?, head(s("content").unwrap_or(""), 400)))
-        }
-        "Edit" => Some(format!("Edited {}. New text begins: {}", s("file_path")?, head(s("new_string").unwrap_or(""), 400))),
-        "Bash" => Some(format!("Ran: {}", head(s("command")?, 300))),
-        "Agent" | "Task" => Some(format!("Started a subagent: {}", head(s("description").or(s("prompt"))?, 300))),
-        _ => None,
-    }
-}
-
-/// The turns `scan`'s lane sent, from the transcript cut at its second,
-/// and the parts the input variants read.
-fn turns(scan: &Scan, lines: &[Line]) -> Result<(Vec<Turn>, Parts), String> {
-    use rebuild::{assistant, user};
-    let end = rebuild::cut(lines, scan.secs);
-    let requests = rebuild::requests(lines, end, 2);
-    // `tool_turns`: the request, if any, then the call.
-    let with_call = |call: String, effect: String| {
-        let mut t: Vec<Turn> = requests.first().cloned().map(user).into_iter().collect();
-        t.push(assistant(call.clone()));
-        (t, Parts { requests: requests.clone(), call: Some(call), effect: Some(effect), ..Parts::default() })
-    };
-    let input_str = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-    match scan.lane.as_str() {
-        "command" => {
-            let recorded = scan.command.as_deref().ok_or("no recorded command")?;
-            let head = recorded.split('…').next().unwrap_or(recorded);
-            let (_, input) = rebuild::tool_use(lines, end, |name, input| {
-                name == "Bash" && input.get("command").and_then(Value::as_str).is_some_and(|c| c.starts_with(head))
-            })
-            .ok_or("no matching Bash call")?;
-            let command = input_str(&input, "command").unwrap_or_default();
-            let description = input_str(&input, "description").map(|d| d.to_lowercase());
-            let (turns, mut parts) = with_call(rebuild::bash_call(&command, description.as_deref()), effect::bash(&command));
-            parts.command = Some(command);
-            parts.tool = Some("Bash".into());
-            Ok((turns, parts))
-        }
-        "file" => {
-            let (name, input) = rebuild::tool_use(lines, end, |name, input| FILE_TOOLS.contains(&name) && input.get("file_path").is_some()).ok_or("no Edit or Write call")?;
-            let path = input_str(&input, "file_path").unwrap_or_default();
-            let (turns, mut parts) = with_call(format!("About to edit: {path}"), effect::tool(&name));
-            parts.path = Some(path);
-            parts.tool = Some(name);
-            Ok((turns, parts))
-        }
-        "tool" => {
-            let patterns: Vec<regex::Regex> =
-                scan.ways.iter().filter_map(|w| corpus::field(&scan.project, w, "tool_name")).filter_map(|p| regex::Regex::new(&format!("^(?:{p})$")).ok()).collect();
-            let (name, _) = rebuild::tool_use(lines, end, |name, _| TOOL_TOOLS.contains(&name) && (patterns.is_empty() || patterns.iter().any(|r| r.is_match(name))))
-                .ok_or("no tool-lane call")?;
-            let (turns, mut parts) = with_call(format!("About to use the {name} tool."), effect::tool(&name));
-            parts.tool = Some(name);
-            Ok((turns, parts))
-        }
-        "post_tool" => {
-            let (name, input, kind) = rebuild::last_result(lines, end, |name| POST_TOOLS.contains(&name)).ok_or("no post-tool call")?;
-            let effect = match input_str(&input, "command") {
-                Some(command) if name == "Bash" => effect::bash(&command),
-                _ => effect::tool(&name),
-            };
-            let (turns, mut parts) = with_call(format!("Used the {name} tool."), effect);
-            parts.detail = post_detail(&name, &input, kind.as_deref());
-            parts.path = input_str(&input, "file_path");
-            parts.command = input_str(&input, "command");
-            parts.written_lines = (name == "Write").then(|| input_str(&input, "content").map(|c| c.matches('\n').count())).flatten();
-            parts.tool = Some(name);
-            Ok((turns, parts))
-        }
-        "task" => {
-            // The live lane sends the brief alone. The variants put the
-            // dispatching agent's requests in <request> and the dispatch,
-            // with its brief, in <action>.
-            let (name, input) = rebuild::tool_use(lines, end, |name, input| TASK_TOOLS.contains(&name) && input.get("prompt").is_some()).ok_or("no Agent call")?;
-            let brief = input_str(&input, "prompt").unwrap_or_default().to_lowercase();
-            let parts = Parts { requests, call: Some(format!("About to start a subagent with this brief: {brief}")), effect: Some(effect::tool(&name)), ..Parts::default() };
-            Ok((vec![user(brief)], parts))
-        }
-        "state" | "prompt" => {
-            let at = rebuild::prompt_at(lines, scan.secs, scan.lane == "prompt");
-            let (turn, before) = match (scan.lane.as_str(), at) {
-                ("prompt", None) => return Err("no prompt near the scan".into()),
-                ("prompt", Some((i, p))) => (Some(p.to_lowercase()), i),
-                (_, Some((i, p))) if !rebuild::is_system_envelope(&p) => (Some(p), i),
-                (_, at) => (requests.first().cloned(), at.map_or(end, |(i, _)| i)),
-            };
-            let mut asked: Vec<String> = turn.clone().into_iter().collect();
-            asked.extend(rebuild::requests(lines, before, 1).into_iter().filter(|e| Some(e) != turn.as_ref()));
-            let parts = Parts { requests: asked, reply: rebuild::reply_before(lines, before), ..Parts::default() };
-            Ok((turn.map(user).into_iter().collect(), parts))
-        }
-        other => Err(format!("lane {other} not rebuilt")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_mode_shows_in_what_the_gate_did_below_the_threshold() {
+        let o = |result: &str, p: f64| json!({"way": "w", "result": result, "p_yes": p});
+        assert_eq!(infer_mode(&[o("fired", 0.9), o("judge_block", 0.1)]), "enforce");
+        assert_eq!(infer_mode(&[o("unjudged_block", 0.0)]), "enforce");
+        assert_eq!(infer_mode(&[o("fired", 0.9), o("fired", 0.1)]), "shadow");
+        assert_eq!(infer_mode(&[o("fired", 0.9), o("held_refire", 0.8)]), "unknown");
+        // A way the judge never saw, under a blocked ancestor, shows nothing.
+        assert_eq!(infer_mode(&[o("ancestor_block", 0.05)]), "unknown");
+    }
 
     #[test]
     fn skips_count_by_kind_and_a_count_failure_keeps_its_message() {

@@ -42,9 +42,16 @@ pub struct Request {
     pub ways: Vec<String>,
     /// Each candidate's channel in the decision record, which tells the
     /// gate's fallback verdict ([`crate::score::fallback_pass`]). Empty in a
-    /// run selected before it was kept; [`crate::select::backfill_channels`] fills it.
+    /// run selected before it was kept; [`crate::select::backfill`] fills it.
     #[serde(default)]
     pub channels: Vec<String>,
+    /// The gate's mode on the live scan as its record shows it
+    /// ([`crate::select::infer_mode`]): `enforce`, `shadow` or `unknown`.
+    /// The bench scores every arm as an enforcing gate whatever this says;
+    /// `score` counts the items from shadow and unknown scans. Empty in a
+    /// run selected before it was kept, until the backfill fills it.
+    #[serde(default)]
+    pub live_mode: String,
     pub n: usize,
     /// The lane's deadline: the profile's `timeout_ms` on the prompt and
     /// state lanes, `tool_timeout_ms` on the others.
@@ -83,6 +90,7 @@ impl Request {
             project: String::new(),
             ways: (1..=n).map(|i| format!("w/{i}")).collect(),
             channels: vec!["semantic:embedding:en".into(); n],
+            live_mode: "enforce".into(),
             n,
             deadline_ms: 3000,
             recorded_p_yes: vec![0.5; n],

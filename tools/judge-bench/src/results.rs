@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::Value;
 use ways_agent_core::cost::Usage;
 use ways_agent_core::judge;
@@ -132,18 +132,41 @@ pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>
     Ok(calls)
 }
 
-/// The requests in `dir`, by scan id, with their candidates' channels
-/// filled from the decision log where the run predates them.
-pub fn requests(dir: &Path) -> Result<HashMap<String, Request>> {
-    let mut requests: HashMap<String, Request> = std::fs::read_to_string(dir.join("requests.jsonl"))?
-        .lines()
-        .map(|l| serde_json::from_str::<Request>(l).map(|r| (r.id.clone(), r)))
-        .collect::<Result<_, _>>()?;
-    let missing = crate::select::backfill_channels(&mut requests);
-    if missing > 0 {
-        eprintln!("warning: {missing} requests have no candidate channels in requests.jsonl or the decision log; a reply of theirs that fails to parse is left out of scoring");
+/// The requests in `dir`, in file order.
+pub fn request_list(dir: &Path) -> Result<Vec<Request>> {
+    std::fs::read_to_string(dir.join("requests.jsonl"))?.lines().map(|l| serde_json::from_str(l).context("a request line")).collect()
+}
+
+/// Writes `requests` to `dir/requests.jsonl` beside the old file and
+/// renames it over, so a failed write leaves the old requests whole.
+pub fn write_requests(dir: &Path, requests: &[Request]) -> Result<()> {
+    let mut text = String::new();
+    for r in requests {
+        text.push_str(&serde_json::to_string(r)?);
+        text.push('\n');
     }
-    Ok(requests)
+    let tmp = dir.join("requests.jsonl.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, dir.join("requests.jsonl"))?;
+    Ok(())
+}
+
+/// The requests in `dir`, by scan id. A run selected before the requests
+/// kept their candidates' channels and live mode has them filled from the
+/// decision log once ([`crate::select::backfill`]) and written back, so a
+/// later report does not scan the log again.
+pub fn requests(dir: &Path) -> Result<HashMap<String, Request>> {
+    let mut list = request_list(dir)?;
+    let filled = crate::select::backfill(&mut list);
+    if filled > 0 {
+        write_requests(dir, &list)?;
+        eprintln!("filled the channels and live mode of {filled} requests from the decision log, and wrote them to requests.jsonl");
+    }
+    let missing = list.iter().filter(|r| r.channels.len() != r.n).count();
+    if missing > 0 {
+        eprintln!("warning: {missing} requests have no candidate channels in requests.jsonl or the decision log; a reply of theirs that fails or comes late is left out of scoring");
+    }
+    Ok(list.into_iter().map(|r| (r.id.clone(), r)).collect())
 }
 
 #[cfg(test)]
@@ -169,6 +192,17 @@ mod tests {
         let mut trials: Vec<u32> = load(&dir, &reqs).unwrap().iter().map(|c| c.trial).collect();
         trials.sort();
         assert_eq!(trials, vec![1, 2]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn written_requests_read_back_in_order_and_leave_no_temp_file() {
+        let dir = dir_with("write", &[]);
+        let list = vec![Request { id: "b".into(), live_mode: "shadow".into(), ..Request::sample(2) }, Request { id: "a".into(), ..Request::sample(1) }];
+        write_requests(&dir, &list).unwrap();
+        let back = request_list(&dir).unwrap();
+        assert_eq!(back.iter().map(|r| (r.id.as_str(), r.live_mode.as_str(), r.channels.len())).collect::<Vec<_>>(), vec![("b", "shadow", 2), ("a", "enforce", 1)]);
+        assert!(!dir.join("requests.jsonl.tmp").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

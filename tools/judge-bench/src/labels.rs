@@ -260,6 +260,14 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
     for s in sizes.keys().filter(|s| !labelled.contains_key(s.as_str())) {
         println!("warning: no labelled item in stratum {s}; it is left out of the rates");
     }
+    let mut modes: BTreeMap<&str, usize> = BTreeMap::new();
+    for item in label.keys() {
+        *modes.entry(requests[&keys[item].scan_id].live_mode.as_str()).or_default() += 1;
+    }
+    let off_enforce: usize = modes.iter().filter(|(m, _)| **m != "enforce").map(|(_, k)| k).sum();
+    if off_enforce > 0 {
+        println!("live gate mode of the labelled items' scans: {modes:?}. Every arm is scored as an enforcing gate; in shadow mode the live gate blocked nothing, and a scan where every candidate passed shows no mode");
+    }
     let yes: f64 = label.iter().filter(|(_, y)| **y).map(|(i, _)| weights[i]).sum();
     let no: f64 = label.iter().filter(|(_, y)| !**y).map(|(i, _)| weights[i]).sum();
     println!("weighted relevant share: {:.1}%\n", 100.0 * yes / (yes + no).max(f64::MIN_POSITIVE));
@@ -267,7 +275,7 @@ pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_tr
     // context; a random miss gets another chance on a later turn, a
     // systematic one does not, so recall is a floor check.
     println!("Precision: the share of an arm's passes labelled y. Misfires: the arm's passes labelled n, per 100 candidates. TNR: the share of n items it blocks. Recall: the share of y items it passes, a floor check. In brackets, the 95% bootstrap interval over {BOOTSTRAP_REPS} resamples that draw whole ways within each label stratum; it leaves out the variance of the request draw.\n");
-    println!("Split: labelled items whose trials did not all agree (2–1 over three), the near-threshold ones. Fallback: the share of the scored trials whose reply failed to parse, scored as the live gate's fallback verdict.\n");
+    println!("Split: labelled items whose trials did not all agree (2–1 over three), the near-threshold ones. Fallback: the share of the scored trials whose reply failed to parse or came after the lane's deadline, scored as the live gate's enforce-mode fallback verdict.\n");
     println!("| Arm | precision | misfires per 100 | TNR | recall (floor) | items scored | split | fallback |");
     println!("|---|---|---|---|---|---|---|---|");
     // An arm's verdict is the majority over its trials; `which` picks one

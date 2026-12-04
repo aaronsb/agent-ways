@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::corpus;
-use crate::request::Request;
+use crate::results::{request_list, write_requests};
 
 pub const MODEL: &str = "claude-opus-5-5";
 
@@ -45,10 +45,6 @@ struct Summary {
     stop_reason: String,
     input_tokens: u64,
     output_tokens: u64,
-}
-
-fn requests(dir: &Path) -> Result<Vec<Request>> {
-    std::fs::read_to_string(dir.join("requests.jsonl"))?.lines().map(|l| serde_json::from_str(l).context("a request line")).collect()
 }
 
 /// `git rev-parse --short HEAD` of the repository holding `file`, with
@@ -78,7 +74,7 @@ pub fn run(dirs: &[PathBuf]) -> Result<()> {
     // Every way file the requests judge, with an id it is judged under.
     let mut files: BTreeMap<String, String> = BTreeMap::new();
     for dir in dirs {
-        for r in requests(dir)? {
+        for r in request_list(dir)? {
             for w in &r.ways {
                 let path = corpus::file(&r.project, w).with_context(|| format!("no way file for {w} in {}", r.project))?;
                 files.entry(path.to_string_lossy().into_owned()).or_insert_with(|| w.clone());
@@ -142,20 +138,15 @@ pub fn run(dirs: &[PathBuf]) -> Result<()> {
     }
     // Fill each request's summaries, in candidate order.
     for dir in dirs {
-        let mut lines = Vec::new();
-        for mut r in requests(dir)? {
+        let mut list = request_list(dir)?;
+        for r in &mut list {
             r.parts.summaries = r
                 .ways
                 .iter()
                 .map(|w| corpus::file(&r.project, w).and_then(|p| done.get(p.to_string_lossy().as_ref())).map(|s| s.summary.clone()).unwrap_or_default())
                 .collect();
-            lines.push(serde_json::to_string(&r)?);
         }
-        // Written beside it and renamed over it, so a failed write leaves
-        // the old requests whole.
-        let tmp = dir.join("requests.jsonl.tmp");
-        std::fs::write(&tmp, lines.join("\n") + "\n")?;
-        std::fs::rename(&tmp, dir.join("requests.jsonl"))?;
+        write_requests(dir, &list)?;
     }
     let (input, output): (u64, u64) = done.values().fold((0, 0), |(i, o), s| (i + s.input_tokens, o + s.output_tokens));
     println!("{} summaries in {}; {input} input and {output} output tokens", done.len(), out.display());
