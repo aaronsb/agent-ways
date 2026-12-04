@@ -106,7 +106,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
                 }
             }
         }
-        KeepwarmCmd::Judged { wrap, verdict, handoff, own, moved, reason, operator_turn, json } => {
+        KeepwarmCmd::Judged { wrap, verdict, handoff, own, moved, reason, operator_turn, focus, json } => {
             let parsed = (
                 Verdict::parse(&verdict),
                 Sufficiency::parse(&handoff),
@@ -149,7 +149,8 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             // A doubt sends the handoff to the operator over attend, on the
             // route a relay stop's handoff takes; attend owns that route.
             // A compact, and a doubt with relay on and the operator away,
-            // compact with the instructions the relay builds; a compact
+            // compact with the focus the agent gave, then the instructions
+            // the relay builds from the handoff; a compact that may resume
             // then resumes with the relay's resume and its escape.
             //
             // References:
@@ -157,13 +158,15 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             //   from the handoff.
             // - ADR-418 item 11: in relay mode, `doubt` becomes `relay: stop
             //   doubt`, and the handoff goes to the operator over attend.
+            // - ADR-418 §13 (amended 2026-12-03): the compaction's
+            //   instructions are the focus, then attend's from the handoff.
             if json {
                 let route = (moved == Verdict::Doubt).then(|| policy::doubt_route(&cfg, &site(&ident), reason.as_deref(), operator_turn, now));
                 let compacts = moved == Verdict::Compact || (moved == Verdict::Doubt && cfg.relay && !operator_turn);
-                let instructions = file.as_ref().filter(|_| compacts).map(|h| h.instructions.clone());
+                let instructions = file.as_ref().filter(|_| compacts).map(|h| ways_core::handoff::instructions(&h.text, &h.path, focus.as_deref()));
                 let resume = file
                     .as_ref()
-                    .filter(|_| moved == Verdict::Compact)
+                    .filter(|_| moved == Verdict::Compact && rec.no_resume.is_none())
                     .map(|h| policy::boundary_resume_text(&h.path, ledger.policy.relays + 1, cfg.max_relays));
                 crate::cmd::print_json(&serde_json::json!({
                     "recorded": true,
@@ -171,6 +174,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
                     "acted_on": arms && !keepwarm_off,
                     "move": moved.as_str(),
                     "compact_refused": rec.compact_refused,
+                    "no_resume": rec.no_resume,
                     "wrap": route,
                     "instructions": instructions,
                     "resume": resume,
@@ -178,7 +182,10 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
                 return;
             }
             if let Some(why) = &rec.compact_refused {
-                println!("compact refused for wrap {id}: {why}; recorded as stop");
+                println!("compact refused for wrap {id}: {why}; recorded as {}", moved.as_str());
+            }
+            if let Some(why) = &rec.no_resume {
+                println!("compact for wrap {id}: no resume follows it, since {why}");
             }
             if arms && keepwarm_off {
                 println!("exit armed for wrap {id}, but mods.attend.keepwarm is off: no tick runs, so the exit does nothing while it is off");
@@ -604,7 +611,7 @@ fn read_handoff_at(path: PathBuf) -> Option<Handoff> {
     let text = std::fs::read_to_string(&path).ok()?;
     Some(Handoff {
         wrap_id: handoff::wrap_id_of(&text).map(str::to_string),
-        instructions: handoff::instructions(&text, &path),
+        instructions: handoff::instructions(&text, &path, None),
         text: text.trim_end().to_string(),
         path,
     })

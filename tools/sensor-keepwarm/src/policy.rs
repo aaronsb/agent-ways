@@ -399,15 +399,15 @@ pub fn compacted(p: &mut Policy, failed: Option<String>, now: u64) {
 
 /// `attend keepwarm compacted --trigger boundary`: a compaction the
 /// boundary tool started ran, or why it failed. It ends the drain as any
-/// compaction does, and waits for its resume, which counts a relay
-/// ([`boundary_resumed`]). While a relay wrap is on record
+/// compaction does. It counts no relay by itself: a resume that follows it
+/// does ([`boundary_resumed`]). While a relay wrap is on record
 /// ([`relay_wrap_on_record`]), its compaction is the relay's to judge, so
 /// the report is refused and records nothing: [`judge_relay`] would read
 /// the compaction as a lost resume. False then.
 ///
 /// References:
 /// - ADR-418 item 13: a compaction the agent starts through the tool
-///   counts toward `max_relays` like any other relay.
+///   counts toward `max_relays` when a resume follows it.
 pub fn boundary_compacted(p: &mut Policy, failed: Option<String>, now: u64) -> bool {
     if relay_wrap_on_record(p).is_some() {
         return false;

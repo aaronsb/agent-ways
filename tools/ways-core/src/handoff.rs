@@ -18,6 +18,8 @@
 //! - ADR-165: the wrap writes its handoff to `.claude/handoff.wrap.md`.
 //! - ADR-417 items 3 and 4: a native compaction and a relay compaction both
 //!   take their instructions from the handoff.
+//! - ADR-418 §13 (amended 2026-12-03): a boundary compaction's instructions
+//!   are the agent's focus, then the instructions built from the handoff.
 
 use crate::proc::Outcome;
 use std::ffi::OsStr;
@@ -33,6 +35,11 @@ pub const LEAD: &str = "Summarize this session as the handoff below; keep its TA
 /// The most instructions a PreCompact hook may print, in characters, and
 /// what the relay's instructions are held to as well.
 pub const CAP: usize = 10_000;
+
+/// The most of a focus the instructions keep, in characters: a focus is
+/// the one line of a wrap's closing `/compact`, and the handoff keeps the
+/// rest of the cap.
+pub const FOCUS_CAP: usize = 2_000;
 
 /// How long one git call may run before it is killed and taken as no
 /// answer. The PreCompact hook makes two of them within its 9 seconds,
@@ -159,22 +166,28 @@ fn parts(text: &str) -> Vec<(Part, String)> {
 }
 
 /// The compaction instructions for the handoff `text` read from `file`:
-/// [`LEAD`], then the handoff, within [`CAP`] characters, with a closing
-/// line saying the file holds the rest. A handoff over the cap keeps its
-/// opening, TASKS and DO NEXT: the other sections go first, the last of
-/// them first, then TASKS is cut after a whole task, with a line naming the
-/// tasks the file still holds. A handoff with neither section is cut at the
-/// last section, else the last line, that fits.
-pub fn instructions(text: &str, file: &Path) -> String {
+/// `focus` where one is given, the compact message the agent passed the
+/// boundary tool, held to [`FOCUS_CAP`] characters, and a blank line; then
+/// [`LEAD`], then the handoff, all within [`CAP`] characters, with a
+/// closing line saying the file holds the rest. A handoff over the cap
+/// keeps its opening, TASKS and DO NEXT: the other sections go first, the
+/// last of them first, then TASKS is cut after a whole task, with a line
+/// naming the tasks the file still holds. A handoff with neither section
+/// is cut at the last section, else the last line, that fits.
+pub fn instructions(text: &str, file: &Path, focus: Option<&str>) -> String {
+    let lead = match focus.map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => format!("{}\n\n{LEAD}", f.chars().take(FOCUS_CAP).collect::<String>()),
+        None => LEAD.to_string(),
+    };
     let text = text.trim_end();
-    let whole = format!("{LEAD}\n\n{text}");
+    let whole = format!("{lead}\n\n{text}");
     if whole.chars().count() <= CAP {
         return whole;
     }
     let tail = format!("\n\n(The handoff continues in {}; read it there.)", file.display());
-    let budget = CAP.saturating_sub(LEAD.chars().count() + 2 + tail.chars().count());
+    let budget = CAP.saturating_sub(lead.chars().count() + 2 + tail.chars().count());
     let body = cut_by_part(text, budget, file).unwrap_or_else(|| cut_prefix(text, budget));
-    format!("{LEAD}\n\n{}{tail}", body.trim_end())
+    format!("{lead}\n\n{}{tail}", body.trim_end())
 }
 
 /// `text` within `budget`, keeping its opening, TASKS and DO NEXT; `None`
@@ -302,16 +315,43 @@ mod tests {
 
     #[test]
     fn a_short_handoff_is_given_whole_after_the_lead() {
-        let s = instructions(HANDOFF, Path::new("/r/.claude/handoff.wrap.md"));
+        let s = instructions(HANDOFF, Path::new("/r/.claude/handoff.wrap.md"), None);
         assert!(s.starts_with(&format!("{LEAD}\n\n2026-11-26")), "{s}");
         assert!(s.ends_with("DO NEXT — start #1."), "{s}");
+        // A blank focus is none.
+        assert_eq!(instructions(HANDOFF, Path::new("/r/.claude/handoff.wrap.md"), Some("  ")), s);
+    }
+
+    /// A focus opens the instructions, then a blank line and the lead. It
+    /// counts within the cap, so a long handoff is cut to make room for it,
+    /// and a focus past its own cap is held to it.
+    ///
+    /// References:
+    /// - ADR-418 §13 (amended 2026-12-03): the compaction's instructions
+    ///   are the focus, then the instructions built from the handoff.
+    #[test]
+    fn a_focus_opens_the_instructions_within_the_cap() {
+        let file = Path::new("/r/.claude/handoff.wrap.md");
+        let s = instructions(HANDOFF, file, Some(" keep the parser plan; drop the log reading "));
+        assert!(s.starts_with(&format!("keep the parser plan; drop the log reading\n\n{LEAD}\n\n2026-11-26")), "{s}");
+        assert!(s.ends_with("DO NEXT — start #1."), "{s}");
+        let filler = "x".repeat(99) + "\n";
+        let text = format!("2026-11-26 e6bbfbdd wrap=abcdefgh\n\nTASKS — keep.\n{}\nDO NEXT — first.\n\nKEY FILES / BRANCHES — tail.\n{}", filler.repeat(40), filler.repeat(55));
+        let s = instructions(&text, file, Some(&"f".repeat(FOCUS_CAP + 500)));
+        assert!(s.chars().count() <= CAP, "{}", s.chars().count());
+        assert!(s.starts_with(&format!("{}\n\n{LEAD}", "f".repeat(FOCUS_CAP))), "the focus is held to its cap");
+        assert!(s.contains("DO NEXT — first."), "DO NEXT stays");
+        assert!(!s.contains("KEY FILES"), "the section that no longer fits beside the focus is cut");
+        assert!(s.ends_with("(The handoff continues in /r/.claude/handoff.wrap.md; read it there.)"));
+        // Without the focus the same handoff fits whole.
+        assert!(instructions(&text, file, None).contains("KEY FILES"));
     }
 
     #[test]
     fn a_long_handoff_is_cut_at_a_section_boundary_within_the_cap() {
         let filler = "x".repeat(99) + "\n";
         let text = format!("2026-11-26 e6bbfbdd wrap=abcdefgh\n\nTASKS — keep.\n{}\nDO NEXT — first.\n{}\nKEY FILES / BRANCHES — tail.\n{}", filler.repeat(40), filler.repeat(40), filler.repeat(40));
-        let s = instructions(&text, Path::new("/r/.claude/handoff.wrap.md"));
+        let s = instructions(&text, Path::new("/r/.claude/handoff.wrap.md"), None);
         assert!(s.chars().count() <= CAP, "{}", s.chars().count());
         assert!(s.contains("DO NEXT — first."), "the sections that fit stay");
         assert!(!s.contains("KEY FILES"), "the section that does not fit is cut whole");
@@ -327,7 +367,7 @@ mod tests {
         let tasks: String = (1..=100).map(task).collect();
         assert!(tasks.len() > 9_700, "{}", tasks.len());
         let text = format!("2026-11-26 e6bbfbdd wrap=abcdefgh\nContinue work on demo.\n\nTASKS — recreate these.\n{tasks}\nDO NEXT — start #1.\n");
-        let s = instructions(&text, Path::new("/r/.claude/handoff.wrap.md"));
+        let s = instructions(&text, Path::new("/r/.claude/handoff.wrap.md"), None);
         assert!(s.chars().count() <= CAP, "{}", s.chars().count());
         assert!(s.starts_with(&format!("{LEAD}\n\n2026-11-26 e6bbfbdd wrap=abcdefgh\nContinue work on demo.\n\nTASKS — recreate these.\n#1 [OPEN] task 1\n")), "{}", &s[..300]);
         assert!(s.contains("DO NEXT — start #1."), "DO NEXT stays whole");
@@ -352,7 +392,7 @@ mod tests {
             filler.repeat(20),
             filler.repeat(10)
         );
-        let s = instructions(&text, Path::new("/r/.claude/handoff.wrap.md"));
+        let s = instructions(&text, Path::new("/r/.claude/handoff.wrap.md"), None);
         assert!(s.chars().count() <= CAP, "{}", s.chars().count());
         assert!(s.contains(&format!("TASKS — keep.\n#1 [OPEN] one\n{}", filler.repeat(20))) && s.contains("DO NEXT — first."), "{s}");
         assert!(!s.contains("Tasks #"), "TASKS is whole");
@@ -364,7 +404,7 @@ mod tests {
     #[test]
     fn a_handoff_with_no_sections_is_cut_at_a_line() {
         let text = "y".repeat(50) + "\n";
-        let s = instructions(&text.repeat(400), Path::new("/f"));
+        let s = instructions(&text.repeat(400), Path::new("/f"), None);
         assert!(s.chars().count() <= CAP);
         assert!(s.contains("yyyy"));
     }

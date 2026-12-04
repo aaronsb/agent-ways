@@ -155,24 +155,33 @@ impl Exit {
     }
 }
 
-/// What [`record`] recorded: the move, and why a requested `compact` was
-/// recorded as `stop`.
+/// What [`record`] recorded: the move; why a requested `compact` was
+/// recorded as another move; and, for a `compact` recorded as one, why no
+/// resume follows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recorded {
     pub moved: Verdict,
     pub compact_refused: Option<String>,
+    pub no_resume: Option<String>,
 }
 
-/// Why a boundary compaction has no room, or `None` where it may run:
-/// relay is off or its settings unread, the relay stopped, a relay wrap is
-/// on record, `max_relays` resumes have run since the operator's last
-/// prompt, or the operator's prompt started this turn.
+/// Why no resume follows a boundary compaction, or `None` where one may:
+/// the operator is in the turn, the settings could not be read, relay is
+/// off, the relay stopped, or `max_relays` resumes have run since the
+/// operator's last prompt. The mod resumes only while tasks are open or
+/// work is in flight. Only a compaction followed by a resume counts as a
+/// relay, so the cap drops the resume and keeps the compaction.
 ///
 /// References:
-/// - ADR-418 item 10: the `max_relays` cap ends the chain.
-/// - ADR-418 item 12: with relay off, compaction stays with the operator.
-/// - ADR-418 item 13: no self-compaction while the operator is talking.
-pub fn compact_refusal(p: &Policy, cfg: &Config, operator_turn: bool) -> Option<String> {
+/// - ADR-418 §10: the `max_relays` cap ends the chain.
+/// - ADR-418 §13 (amended 2026-12-03): a resume follows only with relay
+///   on, the operator not in the turn, tasks open and room under
+///   `max_relays`; otherwise the session compacts and waits for the
+///   operator.
+pub fn resume_refusal(p: &Policy, cfg: &Config, operator_turn: bool) -> Option<String> {
+    if operator_turn {
+        return Some("the operator is in this turn".into());
+    }
     if !cfg.settings_ok {
         return Some("the mods.attend settings could not be read".into());
     }
@@ -182,30 +191,32 @@ pub fn compact_refusal(p: &Policy, cfg: &Config, operator_turn: bool) -> Option<
     if let Some(short) = &p.relay_stop {
         return Some(format!("the relay stopped: {short}"));
     }
-    if let Some(why) = super::relay_wrap_on_record(p) {
-        return Some(why);
-    }
-    if p.relays >= cfg.max_relays {
-        return Some("max_relays reached".into());
-    }
-    operator_turn.then(|| "the operator is in this turn".into())
+    (p.relays >= cfg.max_relays).then(|| "max_relays reached".into())
 }
 
-/// `attend keepwarm judged` under the settings `cfg`: a `compact` with no
-/// room ([`compact_refusal`]) is recorded as `stop`, which arms; then the
-/// judgment is recorded ([`judged`]). A `doubt` with relay on stops the
-/// relay as `relay: stop doubt` does, so a later boundary in the same
-/// absence cannot compact. The mod sends the doubt's handoff itself, so
-/// the stop is marked handed. A relay already stopped keeps its stop.
+/// `attend keepwarm judged` under the settings `cfg`: a `compact` while a
+/// relay wrap is on record ([`super::relay_wrap_on_record`]) cannot run,
+/// since one turn's end compacts once and that compaction is the relay's.
+/// It is recorded as `stop`, which arms, or in the operator's turn as
+/// `continue`, which does not. The relay setting, the relay count and the
+/// operator refuse no compaction: a `compact` that runs says why no resume
+/// follows it ([`resume_refusal`]). Then the judgment is recorded
+/// ([`judged`]). A `doubt` with relay on stops the relay as `relay: stop
+/// doubt` does, so a later boundary in the same absence resumes nothing.
+/// The mod sends the doubt's handoff itself, so the stop is marked handed.
+/// A relay already stopped keeps its stop.
 ///
 /// References:
 /// - ADR-418 item 11: in relay mode, `doubt` becomes `relay: stop doubt`,
 ///   and the handoff goes to the operator over attend.
+/// - ADR-418 §13 (amended 2026-12-03): self-compaction is judged in any
+///   turn; the exit is not armed in the operator's turn.
 pub fn record(p: &mut Policy, mut j: Judgement, handoff: Option<&Handoff>, cfg: &Config, operator_turn: bool, now: u64) -> Result<Recorded, String> {
-    let compact_refused = (j.moved == Verdict::Compact).then(|| compact_refusal(p, cfg, operator_turn)).flatten();
+    let compact_refused = (j.moved == Verdict::Compact).then(|| super::relay_wrap_on_record(p)).flatten();
     if compact_refused.is_some() {
-        j.moved = Verdict::Stop;
+        j.moved = if operator_turn { Verdict::Continue } else { Verdict::Stop };
     }
+    let no_resume = (j.moved == Verdict::Compact).then(|| resume_refusal(p, cfg, operator_turn)).flatten();
     let (moved, reason) = (j.moved, j.reason.clone());
     judged(p, j, handoff, now)?;
     if moved == Verdict::Doubt && cfg.relay && p.relay_stop.is_none() {
@@ -226,7 +237,7 @@ pub fn record(p: &mut Policy, mut j: Judgement, handoff: Option<&Handoff>, cfg: 
         Verdict::Stop if one_way() => Some(hold::begin(hold::Cause::Decisions, cfg, now)),
         _ => p.wait.take().filter(|w| w.cause.is_relay()),
     };
-    Ok(Recorded { moved, compact_refused })
+    Ok(Recorded { moved, compact_refused, no_resume })
 }
 
 /// Records the boundary's judgment, and with a move of `stop` or `doubt`
