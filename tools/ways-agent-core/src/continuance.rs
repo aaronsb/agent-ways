@@ -66,6 +66,10 @@ operator in the turn, compact only when fill_pct, turns_since_compaction and min
 compacting pays, and only when the focus keeps what the handoff's DO NEXT needs. A focus that drops the handoff \
 or work in flight leans toward continue.
 
+compacted_this_session says where turns_since_compaction and minutes_since_compaction run from. When it is true, \
+they run from the session's last compaction. When it is false, the session has not compacted: they run from the \
+session's start, and no compaction has happened. When it is unknown, so are both counts.
+
 No tools are available in this request. Answer with ONLY this JSON object, with no other text and no code fence:
 {\"verdict\":\"stop|compact|continue|doubt\",\"handoff\":\"sufficient|holds-detail\",\"reason\":\"<one line>\",\"turns_left\":0,\"next_step\":\"<one line>\"}";
 
@@ -161,6 +165,16 @@ pub struct Conditions {
     /// start the next.
     #[serde(default = "Measured::unknown")]
     pub operator_in_turn: Measured<bool>,
+    /// Whether the session has compacted: true when the two counts below
+    /// run from a compaction, false when they run from the session's
+    /// start, or a `/clear`, with no compaction since. Unknown exactly when
+    /// the counts are, as after a resume.
+    ///
+    /// References:
+    /// - ADR-418 §13 (amended 2026-12-03): the judge reads the turns and
+    ///   minutes since the last compaction.
+    #[serde(default = "Measured::unknown")]
+    pub compacted_this_session: Measured<bool>,
     /// Main-loop turns since the last compaction, or since the session
     /// started where it has not compacted.
     #[serde(default = "Measured::unknown")]
@@ -486,6 +500,27 @@ mod tests {
         assert!(render_prompt("plain", &conditions()).contains("```handoff\nplain\n```\n"));
     }
 
+    /// A session that never compacted counts from its start; the judge is
+    /// told so, and reads `compacted_this_session` false beside the counts
+    /// rather than a compaction minutes ago.
+    ///
+    /// References:
+    /// - ADR-418 §13 (amended 2026-12-03): the judge reads the turns and
+    ///   minutes since the last compaction.
+    #[test]
+    fn the_judge_is_told_the_counts_run_from_the_start_where_the_session_never_compacted() {
+        let c = Conditions { compacted_this_session: Measured::Known(false), turns_since_compaction: Measured::Known(1), minutes_since_compaction: Measured::Known(1), ..conditions() };
+        let p = render_prompt("plain", &c);
+        let json_at = p.find("```json\n").expect("the conditions fence");
+        for key in ["\"compacted_this_session\": false", "\"turns_since_compaction\": 1", "\"minutes_since_compaction\": 1"] {
+            assert!(p[json_at..].contains(key), "{key}");
+        }
+        let said = p.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(said.contains("When it is false, the session has not compacted: they run from the session's start, and no compaction has happened."), "{p}");
+        let unknown = render_prompt("plain", &Conditions { compacted_this_session: Measured::UNKNOWN, ..conditions() });
+        assert!(unknown.contains("\"compacted_this_session\": \"unknown\""));
+    }
+
     /// The focus is the working agent's text: it sits in a fence of its own
     /// after the handoff's, which it cannot close, and nowhere else, so the
     /// conditions' JSON does not carry it. With none, one line says so.
@@ -512,7 +547,7 @@ mod tests {
         let json_at = p.find("```json\n").expect("the conditions fence");
         assert!(json_at > end);
         assert!(!p[json_at..].contains("\"focus\""));
-        for key in ["\"operator_in_turn\": true", "\"turns_since_compaction\": 37", "\"minutes_since_compaction\": 95"] {
+        for key in ["\"operator_in_turn\": true", "\"compacted_this_session\": true", "\"turns_since_compaction\": 37", "\"minutes_since_compaction\": 95"] {
             assert!(p[json_at..].contains(key), "{key}");
         }
         assert!(p.contains(&format!("{FOCUS}\n\n`````focus\n")));
@@ -556,14 +591,16 @@ mod tests {
         // minutes since the last compaction, and the focus. A brief from an
         // attend before them reads each as unknown.
         assert_eq!(c.operator_in_turn, Measured::Known(true));
+        assert_eq!(c.compacted_this_session, Measured::Known(true));
         assert_eq!((c.turns_since_compaction.clone(), c.minutes_since_compaction.clone()), (Measured::Known(37), Measured::Known(95)));
         assert!(matches!(&c.focus, Measured::Known(f) if f.starts_with("keep the continuation prompt")));
         let mut older = fixture.clone();
-        for key in ["operator_in_turn", "turns_since_compaction", "minutes_since_compaction", "focus"] {
+        for key in ["operator_in_turn", "compacted_this_session", "turns_since_compaction", "minutes_since_compaction", "focus"] {
             older.as_object_mut().unwrap().remove(key);
         }
         let older: Conditions = serde_json::from_value(older).unwrap();
         assert_eq!(older.operator_in_turn, Measured::UNKNOWN);
+        assert_eq!(older.compacted_this_session, Measured::UNKNOWN);
         assert_eq!((older.turns_since_compaction, older.minutes_since_compaction, older.focus), (Measured::UNKNOWN, Measured::UNKNOWN, Measured::UNKNOWN));
         let mut extra = fixture.clone();
         extra["later_probe"] = 1.into();

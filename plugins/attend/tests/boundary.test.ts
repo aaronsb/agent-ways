@@ -307,8 +307,11 @@ describe('the inputs', () => {
     expect(JSON.parse(briefInput({ agents, tasks, window: 200_000, operatorPromptAtMs: 1_800_000_000_999 }))).toEqual({
       agents_in_flight: agents, tasks_open: ['#1 a'], tasks_in_progress: ['#2 b'], window: 200_000, operator_prompt_at: 1_800_000_000,
     })
-    expect(JSON.parse(briefInput({ operatorInTurn: false, turnsSinceCompaction: 0, compactedAtMs: 1_800_000_000_999, focus: 'keep the plan' }))).toEqual({
-      operator_in_turn: false, turns_since_compaction: 0, compacted_at: 1_800_000_000, focus: 'keep the plan',
+    expect(JSON.parse(briefInput({ operatorInTurn: false, compactedThisSession: true, turnsSinceCompaction: 0, compactedAtMs: 1_800_000_000_999, focus: 'keep the plan' }))).toEqual({
+      operator_in_turn: false, compacted_this_session: true, turns_since_compaction: 0, compacted_at: 1_800_000_000, focus: 'keep the plan',
+    })
+    expect(JSON.parse(briefInput({ compactedThisSession: false, turnsSinceCompaction: 3, compactedAtMs: 1_800_000_000_000 }))).toEqual({
+      compacted_this_session: false, turns_since_compaction: 3, compacted_at: 1_800_000_000,
     })
     expect(briefInput({})).toBe('{}')
     const brief = { agents_in_flight: ['stale agent'], shells_in_flight: ['cargo test'], watchers_in_flight: 'unknown' }

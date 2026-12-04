@@ -3786,7 +3786,7 @@ describe('the boundary tool', () => {
     await typed($, 'compact now, keep the card')
     const r = await boundary($, 'compact', { end: false })
     const brief = JSON.parse(stdinOf(h, a => a.slice(1).join(' ') === 'keepwarm brief')!)
-    expect([brief.operator_in_turn, brief.focus, brief.turns_since_compaction]).toEqual([true, FOCUS, 1])
+    expect([brief.operator_in_turn, brief.focus, brief.compacted_this_session, brief.turns_since_compaction]).toEqual([true, FOCUS, false, 1])
     expect(h.models.length).toBe(1)
     expect(judgedRuns(h)).toEqual([
       ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'two tasks remain', '--operator-turn', `--focus=${FOCUS}`],
@@ -4218,7 +4218,8 @@ describe('the boundary tool', () => {
     await clock.advance(MIN)
     await boundary($, 'continue')
     // The turns and minutes since the session's start, where it has not
-    // compacted: the boundary's own turn is the first.
+    // compacted, and the brief says so: the boundary's own turn is the
+    // first.
     expect(JSON.parse(stdinOf(h, a => a.slice(1).join(' ') === 'keepwarm brief')!)).toEqual({
       agents_in_flight: ['general-purpose: task (running)'],
       tasks_open: ['#1 write the tool'],
@@ -4226,6 +4227,7 @@ describe('the boundary tool', () => {
       window: 200_000,
       operator_prompt_at: T0 / 1000 + 60,
       operator_in_turn: true,
+      compacted_this_session: false,
       turns_since_compaction: 1,
       compacted_at: T0 / 1000,
     })
@@ -4510,10 +4512,10 @@ describe('the compaction count', () => {
     await clock.advance(MIN)
     await turn($, 't1')
     // The minutes run from the session's start, not the first turn.
-    expect(since(h)).toEqual({ turns: 1, atMs: T0 })
+    expect(since(h)).toEqual({ turns: 1, atMs: T0, isCompaction: false })
     expect(h.status()?.startedAtMs).toBeNull()
     await turn($, 't2')
-    expect(since(h)).toEqual({ turns: 2, atMs: T0 })
+    expect(since(h)).toEqual({ turns: 2, atMs: T0, isCompaction: false })
   })
 
   test('an operator /compact, a fill that drops by half, and the compaction after a wrap each start it again', async ($, on) => {
@@ -4524,12 +4526,12 @@ describe('the compaction count', () => {
     await clock.advance(MIN)
     h.world.contextTokens = undefined
     await $.command.run({ command: 'compact', args: '' } as never)
-    expect(since(h)).toEqual({ turns: 0, atMs: T0 + MIN })
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + MIN, isCompaction: true })
     await turn($, 't2')
     await measured($, 150_000)
     await clock.advance(MIN)
     await measured($, 40_000)
-    expect(since(h)).toEqual({ turns: 0, atMs: T0 + 2 * MIN })
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + 2 * MIN, isCompaction: true })
   })
 
   test('the compaction after the policy\'s wrap starts it again', async ($, on) => {
@@ -4544,7 +4546,7 @@ describe('the compaction count', () => {
     expect(since(h)?.turns).toBe(1)
     await clock.advance(2_000)
     expect(h.compacts).toEqual(['keep the plan'])
-    expect(since(h)).toEqual({ turns: 0, atMs: T0 + 6_000 })
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + 6_000, isCompaction: true })
   })
 
   test('a boundary compaction starts it again', async ($, on) => {
@@ -4557,11 +4559,11 @@ describe('the compaction count', () => {
     await turn($, 't1')
     await $.turn.start({ text: 'the card landed; run /wrap boundary', turnId: 'tb' } as never)
     await $.tool.call({ tool: 'mcp__attend__attend_boundary', wrap_id: wrapId, own_call: 'compact', focus: 'keep the plan' } as never)
-    expect(JSON.parse(h.stdins.find(x => x.argv.slice(1).join(' ') === 'keepwarm brief')!.stdin!)).toMatchObject({ turns_since_compaction: 2, compacted_at: T0 / 1000 })
+    expect(JSON.parse(h.stdins.find(x => x.argv.slice(1).join(' ') === 'keepwarm brief')!.stdin!)).toMatchObject({ compacted_this_session: false, turns_since_compaction: 2, compacted_at: T0 / 1000 })
     await $.turn.complete({ turnId: 'tb', reason: 'answer', answer: 'wrapped', durationMs: 1, isAborted: false } as never)
     await clock.advance(2_000)
     expect(h.compacts.length).toBe(1)
-    expect(since(h)).toEqual({ turns: 0, atMs: T0 + 6_000 })
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + 6_000, isCompaction: true })
   })
 
   test('a /clear starts it again; an in-session /resume leaves it unknown, and the brief says so', async ($, on) => {
@@ -4572,7 +4574,7 @@ describe('the compaction count', () => {
     await clock.advance(MIN)
     await clear($, h, 's2', 'clear')
     await clock.advance(5_000)
-    expect(since(h)).toEqual({ turns: 0, atMs: T0 + MIN })
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + MIN, isCompaction: false })
     await turn($, 't2')
     expect(since(h)?.turns).toBe(1)
     await clear($, h, 's3', 'resume')
@@ -4594,14 +4596,14 @@ describe('the compaction count', () => {
     expect(h.status()?.startedAtMs).toBeNull()
     await $.tool.call({ tool: 'mcp__attend__attend_boundary', wrap_id: wrapId, own_call: 'continue' } as never)
     const brief = JSON.parse(h.stdins.find(x => x.argv.slice(1).join(' ') === 'keepwarm brief')!.stdin!) as Record<string, unknown>
-    expect(['turns_since_compaction', 'compacted_at'].filter(k => k in brief)).toEqual([])
+    expect(['compacted_this_session', 'turns_since_compaction', 'compacted_at'].filter(k => k in brief)).toEqual([])
     await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false } as never)
     await turn($, 't2')
     expect(since(h)).toBeNull()
     await clock.advance(MIN)
     h.world.contextTokens = undefined
     await $.command.run({ command: 'compact', args: '' } as never)
-    expect(since(h)).toEqual({ turns: 0, atMs: T0 + MIN })
+    expect(since(h)).toEqual({ turns: 0, atMs: T0 + MIN, isCompaction: true })
   })
 
   test('where the read takes no last, as on 2.1.312, the first turn reads without it, and a new conversation counts from its start', async ($, on) => {
@@ -4609,7 +4611,7 @@ describe('the compaction count', () => {
     const fresh = host(on, { config: { keepwarm: 'off' }, noLast: true })
     await $.session.start(INTERACTIVE)
     await turn($, 't1')
-    expect(since(fresh)).toEqual({ turns: 1, atMs: T0 })
+    expect(since(fresh)).toEqual({ turns: 1, atMs: T0, isCompaction: false })
   })
 
   test('where the read takes no last, a resumed transcript stays unknown', async ($, on) => {
@@ -4623,9 +4625,9 @@ describe('the compaction count', () => {
 
   test('a reload keeps the count in $.state, over a transcript', async ($, on) => {
     mock.clock(on, { now: T0 })
-    const h = host(on, { config: { keepwarm: 'off' }, transcript: 6, status: { sinceCompaction: { turns: 5, atMs: T0 - 30 * MIN } } })
+    const h = host(on, { config: { keepwarm: 'off' }, transcript: 6, status: { sinceCompaction: { turns: 5, atMs: T0 - 30 * MIN, isCompaction: true } } })
     await $.session.start(INTERACTIVE)
-    expect(since(h)).toEqual({ turns: 5, atMs: T0 - 30 * MIN })
+    expect(since(h)).toEqual({ turns: 5, atMs: T0 - 30 * MIN, isCompaction: true })
   })
 })
 

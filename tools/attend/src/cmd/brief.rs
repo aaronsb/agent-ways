@@ -97,6 +97,7 @@ struct Conditions {
     /// - ADR-418 item 6: waiting on the operator is pending.
     waiting_on_operator: M<Vec<String>>,
     operator_in_turn: M<bool>,
+    compacted_this_session: M<bool>,
     turns_since_compaction: M<u64>,
     minutes_since_compaction: M<u64>,
     focus: M<String>,
@@ -113,13 +114,15 @@ struct Conditions {
 /// operator's prompt started the turn or waits to start the next, whose
 /// `turns_since_compaction` counts the main-loop turns since the last
 /// compaction the mod saw, whose `compacted_at` is that compaction in epoch
-/// seconds, or the session's start, and whose `focus` is the compact
-/// message the agent gave the boundary tool. The mod alone sees the turns
-/// and every compaction, a `/compact` typed and an automatic one included.
-/// Over a transcript it did not see start, as after a resume, it gives
-/// neither count, and both are unknown until it sees a compaction or a
-/// session's start. A key attend measures itself is not read from it, and a key
-/// missing or of another shape is not given.
+/// seconds, or the session's start, whose `compacted_this_session` says
+/// which of the two the counts run from (false for the session's start or
+/// a `/clear`), and whose `focus` is the compact message the agent gave
+/// the boundary tool. The mod alone sees the turns and every compaction, a
+/// `/compact` typed and an automatic one included. Over a transcript it
+/// did not see start, as after a resume, it gives neither count nor
+/// `compacted_this_session`, and all three are unknown until it sees a
+/// compaction or a session's start. A key attend measures itself is not
+/// read from it, and a key missing or of another shape is not given.
 #[derive(Default)]
 struct FromMod {
     doc: Value,
@@ -150,6 +153,10 @@ impl FromMod {
 
     fn operator_in_turn(&self) -> M<bool> {
         M(self.doc.get("operator_in_turn").and_then(Value::as_bool))
+    }
+
+    fn compacted_this_session(&self) -> M<bool> {
+        M(self.doc.get("compacted_this_session").and_then(Value::as_bool))
     }
 
     fn turns_since_compaction(&self) -> M<u64> {
@@ -239,6 +246,7 @@ pub(crate) fn cmd_brief(ident: &attend_presence::session::SessionIdentity, args:
         tasks_closed_since_wrap: from_mod.lines("tasks_closed_since_wrap"),
         waiting_on_operator: M(handoff.as_deref().map(|text| waiting_on_operator(text, wait))),
         operator_in_turn: from_mod.operator_in_turn(),
+        compacted_this_session: from_mod.compacted_this_session(),
         turns_since_compaction: from_mod.turns_since_compaction(),
         minutes_since_compaction: from_mod.minutes_since_compaction(now),
         focus: from_mod.focus(),
@@ -538,25 +546,28 @@ mod tests {
     }
 
     /// The compaction's measures come from the mod alone: whether the
-    /// operator is in the turn, the turns since the last compaction, the
-    /// minutes from when it saw that compaction, and the focus. One it does
-    /// not give, or gives blank or in another shape, is unknown.
+    /// operator is in the turn, whether the session compacted, the turns
+    /// since the last compaction, the minutes from when it saw that
+    /// compaction, and the focus. One it does not give, or gives blank or in
+    /// another shape, is unknown.
     #[test]
     fn the_mod_gives_the_turn_the_compaction_and_the_focus() {
         fn json<T: Serialize>(m: &M<T>) -> Value {
             serde_json::to_value(m).unwrap()
         }
-        let from_mod = FromMod { doc: serde_json::json!({"operator_in_turn": true, "turns_since_compaction": 12, "compacted_at": 1_000, "focus": "keep the plan"}) };
+        let from_mod = FromMod { doc: serde_json::json!({"operator_in_turn": true, "compacted_this_session": false, "turns_since_compaction": 12, "compacted_at": 1_000, "focus": "keep the plan"}) };
         assert_eq!(json(&from_mod.operator_in_turn()), serde_json::json!(true));
+        assert_eq!(json(&from_mod.compacted_this_session()), serde_json::json!(false));
         assert_eq!(json(&from_mod.turns_since_compaction()), serde_json::json!(12));
         assert_eq!(json(&from_mod.minutes_since_compaction(1_000 + 42 * 60 + 59)), serde_json::json!(42));
         assert_eq!(json(&from_mod.focus()), serde_json::json!("keep the plan"));
-        let odd = FromMod { doc: serde_json::json!({"operator_in_turn": "yes", "turns_since_compaction": -1, "compacted_at": "then", "focus": "  "}) };
-        for v in [json(&odd.operator_in_turn()), json(&odd.turns_since_compaction()), json(&odd.minutes_since_compaction(5_000)), json(&odd.focus())] {
+        let odd = FromMod { doc: serde_json::json!({"operator_in_turn": "yes", "compacted_this_session": "no", "turns_since_compaction": -1, "compacted_at": "then", "focus": "  "}) };
+        for v in [json(&odd.operator_in_turn()), json(&odd.compacted_this_session()), json(&odd.turns_since_compaction()), json(&odd.minutes_since_compaction(5_000)), json(&odd.focus())] {
             assert_eq!(v, serde_json::json!("unknown"));
         }
         let none = FromMod::default();
         assert_eq!((json(&none.operator_in_turn()), json(&none.focus())), (serde_json::json!("unknown"), serde_json::json!("unknown")));
+        assert_eq!(json(&none.compacted_this_session()), serde_json::json!("unknown"));
     }
 
     #[test]

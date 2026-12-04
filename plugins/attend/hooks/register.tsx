@@ -458,14 +458,15 @@ async function holdMove($: $, mod: Mod, m: MoveRecord) {
   const isKept = s.move !== null && s.move.ended.join(' ') === m.ended.join(' ')
   if (isKept && (!m.wasOn || isActive(s))) return
   // The count since the last compaction: a /clear starts the conversation
-  // again, so the count starts now; a /resume loads a transcript the mod
+  // again, so the count starts now, as from a session's start and not a
+  // compaction; a /resume loads a transcript the mod
   // did not see, so the count is unknown until the mod sees a compaction.
   //
   // References:
   // - ADR-418 §13 (amended 2026-12-03): the judge reads the turns and
   //   minutes since the last compaction.
   const now = await $.clock.now()
-  const since = isKept ? {} : { sinceCompaction: m.reason === 'clear' ? { turns: 0, atMs: now } : null, startedAtMs: null }
+  const since = isKept ? {} : { sinceCompaction: m.reason === 'clear' ? { turns: 0, atMs: now, isCompaction: false } : null, startedAtMs: null }
   await updateStatus($, t => ({
     ...t,
     ...since,
@@ -576,7 +577,7 @@ async function hasEarlierReply($: $): Promise<boolean> {
  *    minutes since the last compaction. */
 async function markCompacted($: $) {
   const now = await $.clock.now()
-  await updateStatus($, s => ({ ...s, afterCompaction: true, sinceCompaction: { turns: 0, atMs: now }, startedAtMs: null }))
+  await updateStatus($, s => ({ ...s, afterCompaction: true, sinceCompaction: { turns: 0, atMs: now, isCompaction: true }, startedAtMs: null }))
   await lapseEvents($)
 }
 
@@ -1589,6 +1590,7 @@ async function boundary($: $, mod: Mod, e: unknown) {
     operatorPromptAtMs: mod.ka.operatorPromptAtMs,
     ended: mod.ended,
     operatorInTurn: operatorTurn,
+    compactedThisSession: status.sinceCompaction?.isCompaction,
     turnsSinceCompaction: status.sinceCompaction?.turns,
     compactedAtMs: status.sinceCompaction?.atMs,
     focus: input.focus,
@@ -2210,7 +2212,7 @@ export const register: Register = on => {
     const isListening = await isOn($, mod)
     const kept = await readStatus($)
     const startedAt = kept.sinceCompaction === null ? kept.startedAtMs : null
-    const decided = startedAt === null ? undefined : (await hasEarlierReply($)) ? null : { turns: 0, atMs: startedAt }
+    const decided = startedAt === null ? undefined : (await hasEarlierReply($)) ? null : { turns: 0, atMs: startedAt, isCompaction: false }
     await updateStatus($, s => {
       const since = decided !== undefined && s.sinceCompaction === null ? decided : s.sinceCompaction
       return {

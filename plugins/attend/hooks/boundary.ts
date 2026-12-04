@@ -204,10 +204,12 @@ export function withEnded(seen: readonly Ended[], ids: readonly string[], atMs: 
  *  before the turn's own Stop. `operatorInTurn`: an operator's prompt
  *  started the turn or waits to start the next. `turnsSinceCompaction`
  *  and `compactedAtMs`: the main-loop turns since the last compaction the
- *  mod saw, and when it saw it, or the session's start; both left out
- *  while the mod has seen neither, as after a resume, so the brief reports
- *  them unknown. `focus`: the compact message the agent gave. The working agent's own
- *  call is never in it.
+ *  mod saw, and when it saw it, or the session's start.
+ *  `compactedThisSession`: whether those run from a compaction, false
+ *  when they run from the session's start or a /clear. All three are left
+ *  out while the mod has seen neither, as after a resume, so the brief
+ *  reports them unknown. `focus`: the compact message the agent gave. The
+ *  working agent's own call is never in it.
  *
  *  References:
  *  - ADR-418 §10: the conditions row of the brief table.
@@ -221,6 +223,7 @@ export function briefInput(o: {
   operatorPromptAtMs?: number
   ended?: readonly Ended[]
   operatorInTurn?: boolean
+  compactedThisSession?: boolean
   turnsSinceCompaction?: number
   compactedAtMs?: number
   focus?: string
@@ -235,6 +238,7 @@ export function briefInput(o: {
   if (o.window !== undefined && o.window > 0) doc.window = o.window
   if (o.operatorPromptAtMs !== undefined) doc.operator_prompt_at = Math.floor(o.operatorPromptAtMs / 1000)
   if (o.operatorInTurn !== undefined) doc.operator_in_turn = o.operatorInTurn
+  if (o.compactedThisSession !== undefined) doc.compacted_this_session = o.compactedThisSession
   if (o.turnsSinceCompaction !== undefined) doc.turns_since_compaction = o.turnsSinceCompaction
   if (o.compactedAtMs !== undefined) doc.compacted_at = Math.floor(o.compactedAtMs / 1000)
   if (o.focus !== undefined) doc.focus = o.focus
