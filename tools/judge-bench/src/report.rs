@@ -1,0 +1,340 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! The run's tables: per arm, per arm and lane, verdict agreement with arm
+//! A, and the rebuild check (the rebuilt request's input tokens against the
+//! recorded call's).
+//!
+//! Replies are read and parsed by [`crate::results`]. Latencies are client
+//! wall-clock. "First"
+//! is the arm's first call of the run. A warm call is any but the first of
+//! its process for that arm ([`score::warm`]). Percentiles are
+//! nearest-rank. Cost is the list price from `ways_agent_core::cost`, with
+//! cache reads and writes at its cache factors; a model that has no list
+//! price there (Sonnet 5.5) shows none.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
+use std::path::Path;
+
+use anyhow::Result;
+use ways_agent_core::cost::account_estimate;
+
+use crate::request::Request;
+use crate::results::{load, requests, Call};
+use crate::score::{self, majority, passes, pct, share, tally, trials, Trials};
+use crate::select::THRESHOLD;
+
+pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-low-nd", "B-med", "C", "D", "E", "D2", "E2", "D-free", "D-free-nd", "I1", "I2", "I3", "I4", "I5", "I6", "I7"];
+
+/// The model an arm calls (`crate::arms` and the bench mod set them).
+fn model(arm: &str) -> &'static str {
+    match arm {
+        "A" | "A-key" => "claude-haiku-4-5",
+        "E" | "E2" => "claude-sonnet-5-5",
+        _ => "claude-haiku-5-5",
+    }
+}
+
+/// The arms the repeat trials ran (#1420).
+pub const TRIAL_ARMS: &[&str] = &["A", "B-low", "B-low-nd", "D-free", "D-free-nd", "D2", "I3", "I5", "I6", "I7"];
+
+/// The trials section: per arm, the flip rate, mean and majority passes,
+/// and how many candidates pass in 0..n trials (all, and the live passes);
+/// then each pair of arms compared on majority verdicts.
+fn trials_section(out: &mut String, requests: &HashMap<String, Request>, t: &Trials) -> Result<()> {
+    let mut ids: Vec<&String> = requests.keys().collect();
+    ids.sort();
+    let mut flip: HashMap<&str, f64> = HashMap::new();
+    writeln!(out, "\n## Repeat trials (verdicts at {THRESHOLD})\n")?;
+    writeln!(out, "| Arm | trials | candidates | flip rate | mean passes | majority passes | passing in 0 / 1 / 2 / 3 trials | live passes: passing in 0 / 1 / 2 / 3 trials |")?;
+    writeln!(out, "|---|---|---|---|---|---|---|---|")?;
+    for arm in TRIAL_ARMS {
+        let (mut cands, mut flips, mut maj) = (0usize, 0usize, 0usize);
+        let mut sum_pass = 0usize;
+        let mut ntrials = 0usize;
+        let (mut hist, mut live) = ([0usize; 4], [0usize; 4]);
+        for id in &ids {
+            let Some(list) = t.get(&(arm.to_string(), (*id).clone())) else { continue };
+            ntrials = ntrials.max(list.len());
+            for (i, live_p) in requests[*id].recorded_p_yes.iter().enumerate() {
+                let (k, n) = passes(list, i);
+                cands += 1;
+                sum_pass += k;
+                flips += usize::from(k != 0 && k != n);
+                maj += usize::from(majority(list, i));
+                hist[k.min(3)] += 1;
+                if *live_p >= THRESHOLD {
+                    live[k.min(3)] += 1;
+                }
+            }
+        }
+        if cands == 0 {
+            continue;
+        }
+        let rate = flips as f64 / cands as f64;
+        flip.insert(arm, rate);
+        let h = |a: [usize; 4]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" / ");
+        writeln!(
+            out,
+            "| {arm} | {ntrials} | {cands} | {:.1}% | {:.1} | {maj} | {} | {} |",
+            100.0 * rate,
+            sum_pass as f64 / ntrials.max(1) as f64,
+            h(hist),
+            h(live)
+        )?;
+    }
+    writeln!(out, "\nFlip rate: the share of candidates whose verdict is not the same in every trial. A pair's majority verdicts differ beyond noise when their disagreement exceeds the two arms' flip rates added together.\n")?;
+    writeln!(out, "| X | Y | majority disagree | X only / Y only | flip X + flip Y | beyond noise |")?;
+    writeln!(out, "|---|---|---|---|---|---|")?;
+    for (a, x) in TRIAL_ARMS.iter().enumerate() {
+        for y in &TRIAL_ARMS[a + 1..] {
+            let (mut n, mut xo, mut yo) = (0usize, 0usize, 0usize);
+            for id in &ids {
+                let (Some(lx), Some(ly)) = (t.get(&(x.to_string(), (*id).clone())), t.get(&(y.to_string(), (*id).clone()))) else { continue };
+                for i in 0..requests[*id].n {
+                    n += 1;
+                    match (majority(lx, i), majority(ly, i)) {
+                        (true, false) => xo += 1,
+                        (false, true) => yo += 1,
+                        _ => {}
+                    }
+                }
+            }
+            if n == 0 {
+                continue;
+            }
+            let d = (xo + yo) as f64 / n as f64;
+            let noise = flip.get(x).copied().unwrap_or(0.0) + flip.get(y).copied().unwrap_or(0.0);
+            writeln!(out, "| {x} | {y} | {:.1}% | {xo} / {yo} | {:.1}% | {} |", 100.0 * d, 100.0 * noise, if d > noise { "yes" } else { "no" })?;
+        }
+    }
+    Ok(())
+}
+
+/// The latency columns over `calls`: n, parse-ok, p50, p95, max, past deadline.
+fn latency_row(calls: &[&Call], requests: &HashMap<String, Request>) -> String {
+    let mut ms: Vec<u64> = calls.iter().map(|c| c.ms).collect();
+    ms.sort_unstable();
+    let ok = calls.iter().filter(|c| c.parsed.is_ok()).count();
+    let late = calls.iter().filter(|c| c.ms > requests[&c.id].deadline_ms).count();
+    format!("{} | {} | {} | {} | {} | {}", calls.len(), share(ok, calls.len()), pct(&ms, 0.5), pct(&ms, 0.95), ms.last().copied().unwrap_or(0), share(late, calls.len()))
+}
+
+pub fn run(dir: &Path) -> Result<()> {
+    let requests = requests(dir)?;
+    // Every section but the trials reads trial 1 alone.
+    let (calls, later): (Vec<Call>, Vec<Call>) = load(dir, &requests)?.into_iter().partition(|c| c.trial == 1);
+    let by_arm = |arm: &str| calls.iter().filter(|c| c.arm == arm).collect::<Vec<_>>();
+    let first = |arm: &str| by_arm(arm).into_iter().min_by_key(|c| (c.chunk, c.seq));
+    let a_of: HashMap<&str, &Call> = calls.iter().filter(|c| c.arm == "A").map(|c| (c.id.as_str(), c)).collect();
+    let mut out = String::new();
+
+    writeln!(out, "## Per arm ({} requests)\n", requests.len())?;
+    writeln!(out, "| Arm | n | parse ok | p50 ms | p95 ms | max ms | past deadline | first-call ms | mean in | mean out | $/1000 calls | passes | vs A: both pass / A only / arm only / both block |")?;
+    writeln!(out, "|---|---|---|---|---|---|---|---|---|---|---|---|---|")?;
+    for arm in ORDER {
+        let all = by_arm(arm);
+        if all.is_empty() {
+            continue;
+        }
+        let f = first(arm);
+        let warm = score::warm(&all);
+        let n = all.len() as f64;
+        let (mean_in, mean_out) = (all.iter().map(|c| c.input).sum::<u64>() as f64 / n, all.iter().map(|c| c.output).sum::<u64>() as f64 / n);
+        let cost = all.iter().map(|c| account_estimate(model(arm), &c.usage)).sum::<Option<f64>>().map_or("–".into(), |sum| format!("${:.3}", sum / n * 1000.0));
+        let mut cells = [0usize; 4];
+        for c in &all {
+            let (Ok(p), Some(Ok(pa))) = (&c.parsed, a_of.get(c.id.as_str()).map(|a| &a.parsed)) else { continue };
+            tally(&mut cells, pa, p);
+        }
+        writeln!(
+            out,
+            "| {arm} | {} | {} | {:.0} | {:.0} | {cost} | {} | {} / {} / {} / {} |",
+            latency_row(&warm, &requests),
+            f.map_or("–".into(), |f| f.ms.to_string()),
+            mean_in,
+            mean_out,
+            all.iter().filter_map(|c| c.parsed.as_ref().ok()).flatten().filter(|p| **p >= THRESHOLD).count(),
+            cells[0],
+            cells[1],
+            cells[2],
+            cells[3]
+        )?;
+    }
+    writeln!(out, "\nn, parse ok and the latency columns count warm calls: a claude-code arm's calls after its first in each chunk, since each chunk is a new `claude -p` process, and a key arm's after its first in each `run` process. Mean tokens and cost count every call.\n")?;
+
+    // Cold calls. A claude-code chunk is a fresh `claude -p` process. A
+    // strict schema compiles on its first use: A-key's schema changes with
+    // the candidate count, so each count has a first call of its own.
+    writeln!(out, "## Cold calls\n")?;
+    writeln!(out, "| Arm | first call of each chunk: median ms (n) | first call of each candidate count: median ms (n) | every other call: median ms |")?;
+    writeln!(out, "|---|---|---|---|")?;
+    for arm in ORDER {
+        let all = by_arm(arm);
+        if all.is_empty() {
+            continue;
+        }
+        let mut chunk_first: BTreeMap<u64, &Call> = BTreeMap::new();
+        let mut n_first: BTreeMap<usize, &Call> = BTreeMap::new();
+        for c in &all {
+            let e = chunk_first.entry(c.chunk).or_insert(c);
+            if c.seq < e.seq {
+                *e = c;
+            }
+            let n = requests[&c.id].n;
+            let e = n_first.entry(n).or_insert(c);
+            if (c.chunk, c.seq) < (e.chunk, e.seq) {
+                *e = c;
+            }
+        }
+        let median = |mut v: Vec<u64>| {
+            v.sort_unstable();
+            pct(&v, 0.5)
+        };
+        let cold: Vec<*const Call> = chunk_first.values().chain(n_first.values()).map(|c| *c as *const Call).collect();
+        let rest: Vec<u64> = all.iter().filter(|c| !cold.contains(&(**c as *const Call))).map(|c| c.ms).collect();
+        writeln!(
+            out,
+            "| {arm} | {} ({}) | {} ({}) | {} |",
+            median(chunk_first.values().map(|c| c.ms).collect()),
+            chunk_first.len(),
+            median(n_first.values().map(|c| c.ms).collect()),
+            n_first.len(),
+            median(rest)
+        )?;
+    }
+    writeln!(out)?;
+
+    writeln!(out, "## Per arm and lane (warm calls)\n")?;
+    writeln!(out, "| Arm | Lane | n | parse ok | p50 ms | p95 ms | max ms | past deadline |")?;
+    writeln!(out, "|---|---|---|---|---|---|---|---|")?;
+    for arm in ORDER {
+        let mut lanes: BTreeMap<&str, Vec<&Call>> = BTreeMap::new();
+        for c in score::warm(&by_arm(arm)) {
+            lanes.entry(c.lane.as_str()).or_default().push(c);
+        }
+        for (lane, list) in lanes {
+            writeln!(out, "| {arm} | {lane} | {} |", latency_row(&list, &requests))?;
+        }
+    }
+
+    writeln!(out, "\n## Failures\n")?;
+    let mut fails: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for c in calls.iter().filter(|c| c.parsed.is_err()) {
+        let why = c.parsed.as_ref().err().cloned().unwrap_or_default();
+        let why: String = why.chars().take(140).collect();
+        *fails.entry((c.arm.clone(), format!("{why} [stop {}]", c.stop.as_deref().unwrap_or("–")))).or_default() += 1;
+    }
+    for ((arm, why), k) in &fails {
+        writeln!(out, "- {arm}: {k} × {why}")?;
+    }
+    let stops: BTreeMap<(String, String), usize> = calls.iter().filter(|c| c.error.is_none()).fold(BTreeMap::new(), |mut m, c| {
+        *m.entry((c.arm.clone(), c.stop.clone().unwrap_or_else(|| "–".into()))).or_default() += 1;
+        m
+    });
+    writeln!(out, "\nStop reasons (key arms report one): {}", stops.iter().map(|((a, s), k)| format!("{a} {s} {k}")).collect::<Vec<_>>().join(", "))?;
+
+    writeln!(out, "\n## Pairwise agreement at {THRESHOLD}\n")?;
+    writeln!(out, "| X | Y | both pass | X only | Y only | both block | agree |")?;
+    writeln!(out, "|---|---|---|---|---|---|---|")?;
+    let parsed: HashMap<(&str, &str), &Vec<f64>> = calls.iter().filter_map(|c| Some(((c.arm.as_str(), c.id.as_str()), c.parsed.as_ref().ok()?))).collect();
+    for (x, y) in [("A", "D2"), ("A", "E2"), ("D", "D2"), ("E", "E2"), ("D2", "E2"), ("C", "D2"), ("A", "D-free"), ("D2", "D-free"), ("D", "D-free"), ("B-low", "D-free"), ("B-low", "B-low-nd"), ("D-free", "D-free-nd"), ("B-low-nd", "D-free-nd"), ("D2", "I1"), ("D2", "I2"), ("D2", "I3"), ("A", "I1"), ("A", "I2"), ("A", "I3"), ("I1", "I2"), ("I2", "I3"), ("D2", "I4"), ("I3", "I4"), ("A", "I4"), ("A", "I5"), ("D2", "I5"), ("I3", "I5"), ("I4", "I5"), ("A", "I6"), ("I5", "I6"), ("A", "I7"), ("I6", "I7")] {
+        let mut cells = [0usize; 4];
+        for id in requests.keys() {
+            if let (Some(a), Some(b)) = (parsed.get(&(x, id.as_str())), parsed.get(&(y, id.as_str()))) {
+                tally(&mut cells, a, b);
+            }
+        }
+        let total: usize = cells.iter().sum();
+        if total > 0 {
+            writeln!(out, "| {x} | {y} | {} | {} | {} | {} | {} |", cells[0], cells[1], cells[2], cells[3], share(cells[0] + cells[3], total))?;
+        }
+    }
+
+    trials_section(&mut out, &requests, &trials(calls.iter().chain(&later), &requests))?;
+
+    rebuild_section(&mut out, &requests, &a_of)?;
+
+    writeln!(out, "\n## Arm A against the recorded verdicts (repeat of the same request)\n")?;
+    let mut cells = [0usize; 4];
+    for (id, a) in &a_of {
+        let Ok(p) = &a.parsed else { continue };
+        tally(&mut cells, &requests[*id].recorded_p_yes, p);
+    }
+    writeln!(out, "both pass {} / recorded only {} / A only {} / both block {}", cells[0], cells[1], cells[2], cells[3])?;
+    let recorded: Vec<u64> = {
+        let mut v: Vec<u64> = requests.values().map(|r| r.recorded_judge_ms).collect();
+        v.sort_unstable();
+        v
+    };
+    writeln!(out, "Recorded live judge_ms over the sample (gate-side, job file to answer): p50 {} p95 {} max {}", pct(&recorded, 0.5), pct(&recorded, 0.95), recorded.last().unwrap_or(&0))?;
+
+    print!("{out}");
+    std::fs::write(dir.join("report.md"), out)?;
+    Ok(())
+}
+
+/// The rebuild check: per lane and matched shape, the rebuilt request's
+/// token count against the live call's. `select` stores the count of the
+/// shape it matched. A run selected before the shape was stored has no
+/// count, and arm A's input tokens stand in for it, which checks only the
+/// claude-code engine on Haiku 4.5.
+fn rebuild_section(out: &mut String, requests: &HashMap<String, Request>, a_of: &HashMap<&str, &Call>) -> Result<()> {
+    writeln!(out, "\n## Rebuild check: the rebuilt request's input tokens against the recorded call's\n")?;
+    let mut rows: BTreeMap<(&str, &str), (usize, usize, Vec<i64>)> = BTreeMap::new();
+    for r in requests.values() {
+        let (shape, tokens) = match r.rebuilt_input_tokens {
+            Some(t) => (r.live_shape.as_str(), Some(t)),
+            None => ("arm A (not stored)", a_of.get(r.id.as_str()).map(|a| a.input)),
+        };
+        let Some(tokens) = tokens else { continue };
+        let e = rows.entry((r.lane.as_str(), shape)).or_default();
+        e.0 += 1;
+        let d = tokens as i64 - r.recorded_input_tokens as i64;
+        e.1 += usize::from(d == 0);
+        e.2.push(d);
+    }
+    writeln!(out, "| Lane | shape | n | exact | deltas (rebuilt − recorded), sorted |")?;
+    writeln!(out, "|---|---|---|---|---|")?;
+    for ((lane, shape), (n, exact, mut d)) in rows {
+        d.sort_unstable();
+        let shown: Vec<String> = d.iter().filter(|x| **x != 0).map(|x| x.to_string()).collect();
+        writeln!(out, "| {lane} | {shape} | {n} | {exact} | {} |", if shown.is_empty() { "–".into() } else { shown.join(" ") })?;
+    }
+    Ok(())
+}
+
+/// Each candidate's verdict under `arms`, beside the live one: with one
+/// trial its P(yes), with several the majority and how many trials passed.
+pub fn verdicts(dir: &Path, arms: &str) -> Result<()> {
+    let requests = requests(dir)?;
+    let all = load(dir, &requests)?;
+    let t = trials(&all, &requests);
+    let arms: Vec<&str> = arms.split(',').collect();
+    let mut ids: Vec<&Request> = requests.values().collect();
+    ids.sort_by(|a, b| a.ts.cmp(&b.ts));
+    println!("| scan | way | live | {} |", arms.join(" | "));
+    println!("|---|---|---|{}", "---|".repeat(arms.len()));
+    for r in ids {
+        for (i, way) in r.ways.iter().enumerate() {
+            let verdict = |pass: bool| if pass { "pass" } else { "block" };
+            let cols: Vec<String> = arms
+                .iter()
+                .map(|a| match t.get(&(a.to_string(), r.id.clone())) {
+                    Some(list) if list.len() == 1 && list[0].fallback => format!("fallback {}", verdict(list[0].p[i] >= THRESHOLD)),
+                    Some(list) if list.len() == 1 => format!("{:.2} {}", list[0].p[i], verdict(list[0].p[i] >= THRESHOLD)),
+                    Some(list) => {
+                        let (k, n) = passes(list, i);
+                        format!("{} {k}/{n}", verdict(majority(list, i)))
+                    }
+                    None => "–".into(),
+                })
+                .collect();
+            let live = r.recorded_p_yes[i];
+            println!("| {} | {way} | {live:.2} {} | {} |", r.id, verdict(live >= THRESHOLD), cols.join(" | "));
+        }
+    }
+    Ok(())
+}

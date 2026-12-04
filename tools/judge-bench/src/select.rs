@@ -1,0 +1,431 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! The sample, and each request rebuilt.
+//!
+//! ## Selection rule
+//!
+//! 1. Scans in the decision log stamped in `[FROM, TO)`, the days after the
+//!    v1.59.0 release whose prompt builder this crate links, with
+//!    `judge.status` `judged` on the lanes and hook events in [`QUOTA`]. The
+//!    prompt lane's PostToolUse scans (queued prompts) are left out.
+//! 2. Each scan's judged candidates are its outcomes that carry a `p_yes`,
+//!    in rank order. A scan whose `judge_call` event cannot be found (same
+//!    session, agent and lane, same engine and model as the scan's
+//!    `judge` block, same candidate count, within 3 s) is left out: that
+//!    event's input tokens are the check on the rebuild.
+//! 3. Strata: lane × outcome, `pass` when any candidate's recorded p_yes is
+//!    at or over 0.3, else `blocked`. Each lane's quota is split in half.
+//! 4. Within a stratum, scans in ascending FNV-1a-64 of `scan_id`; the
+//!    first that rebuild are taken. A stratum short of its half passes the
+//!    rest to the other half of its lane. Every scan tried and not taken is
+//!    listed in `skipped.tsv` with the reason. `strata.tsv` gives each
+//!    stratum's pool (its scans in the window) and how many were taken;
+//!    `score` weights a request by pool over taken, so its rates estimate
+//!    the window's traffic rather than the quotas.
+//! 5. A rebuild counts as one only when the request the live engine sent,
+//!    rebuilt and counted on the recorded model, has exactly the input
+//!    tokens the live call reported. The claude-code engine has one shape;
+//!    the key engine has two, structured output and the forced tool, and
+//!    the one that matches is kept with the request ([`crate::count::match_shape`]).
+//!    `select` prints the skips by reason.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::Path;
+
+use anyhow::Result;
+use serde_json::Value;
+use ways_agent_core::judge;
+
+use crate::request::Request;
+use crate::rebuild::{self, Line};
+use crate::{corpus, time};
+
+pub const FROM: &str = "2026-11-28T00:00:00Z";
+pub const TO: &str = "2026-12-01T00:00:00Z";
+pub const THRESHOLD: f64 = 0.3;
+
+/// Requests per lane, with the hook event the lane's scans carry.
+pub const QUOTA: &[(&str, &str, usize)] = &[
+    ("command", "PreToolUse", 36),
+    ("file", "PreToolUse", 18),
+    ("prompt", "UserPromptSubmit", 16),
+    ("state", "UserPromptSubmit", 14),
+    ("post_tool", "PostToolUse", 12),
+    ("tool", "PreToolUse", 12),
+    ("task", "PreToolUse", 12),
+];
+
+/// A judged scan from the decision log.
+pub(crate) struct Scan {
+    pub(crate) id: String,
+    pub(crate) ts: String,
+    pub(crate) secs: i64,
+    pub(crate) session: String,
+    pub(crate) agent: String,
+    pub(crate) project: String,
+    pub(crate) lane: String,
+    pub(crate) ways: Vec<String>,
+    pub(crate) p_yes: Vec<f64>,
+    /// Each judged candidate's channel and whether it carries a matcher
+    /// score, which tell its trigger apart ([`crate::triggers`]).
+    pub(crate) channels: Vec<(String, bool)>,
+    pub(crate) command: Option<String>,
+    pub(crate) judge_ms: u64,
+    /// The engine and model of the scan's `judge` block.
+    pub(crate) engine: String,
+    pub(crate) model: String,
+    /// The gate's mode, as far as the outcomes show it ([`infer_mode`]).
+    pub(crate) mode: &'static str,
+}
+
+/// The gate's mode on a scan, from its outcomes, since the record keeps no
+/// mode of its own. A judge block or an unjudged block happens only in
+/// enforce mode. A candidate judged below [`THRESHOLD`] and still not
+/// blocked happens only in shadow mode, given the shipped threshold of 0.3.
+/// A scan where every candidate passed shows neither: `unknown`.
+pub fn infer_mode(outcomes: &[Value]) -> &'static str {
+    let result = |o: &Value| o.get("result").and_then(Value::as_str).unwrap_or_default().to_string();
+    if outcomes.iter().any(|o| matches!(result(o).as_str(), "judge_block" | "unjudged_block")) {
+        return "enforce";
+    }
+    let passed_below = outcomes.iter().any(|o| o.get("p_yes").and_then(Value::as_f64).is_some_and(|p| p < THRESHOLD) && result(o) != "ancestor_block");
+    if passed_below {
+        "shadow"
+    } else {
+        "unknown"
+    }
+}
+
+impl Scan {
+    fn of(v: &Value) -> Option<Scan> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let mut judged: Vec<(u64, String, f64, (String, bool))> = v
+            .get("outcomes")?
+            .as_array()?
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| {
+                let p = o.get("p_yes")?.as_f64()?;
+                let rank = o.get("rank").and_then(Value::as_u64).unwrap_or(1000 + i as u64);
+                let channel = (o.get("channel").and_then(Value::as_str).unwrap_or_default().to_string(), o.get("p").is_some());
+                Some((rank, o.get("way")?.as_str()?.to_string(), p, channel))
+            })
+            .collect();
+        judged.sort_by_key(|(rank, _, _, _)| *rank);
+        let ts = s("ts")?;
+        Some(Scan {
+            id: s("scan_id")?,
+            secs: time::secs(&ts)?,
+            ts,
+            session: s("session")?,
+            agent: s("agent").unwrap_or_else(|| "main".into()),
+            project: s("project")?,
+            lane: s("surface")?,
+            ways: judged.iter().map(|(_, w, _, _)| w.clone()).collect(),
+            p_yes: judged.iter().map(|(_, _, p, _)| *p).collect(),
+            channels: judged.iter().map(|(_, _, _, c)| c.clone()).collect(),
+            command: v.pointer("/outcomes/0/command").and_then(Value::as_str).map(str::to_string),
+            judge_ms: v.pointer("/judge/judge_ms").and_then(Value::as_u64).unwrap_or(0),
+            engine: v.pointer("/judge/engine")?.as_str()?.to_string(),
+            model: v.pointer("/judge/model")?.as_str()?.to_string(),
+            mode: infer_mode(v.get("outcomes")?.as_array()?),
+        })
+    }
+
+    fn stratum(&self) -> &'static str {
+        if self.p_yes.iter().any(|p| *p >= THRESHOLD) {
+            "pass"
+        } else {
+            "blocked"
+        }
+    }
+}
+
+/// A `judge_call` event: when, on which engine, provider and model, how
+/// many candidates, the tokens it reported.
+struct Call {
+    secs: i64,
+    engine: String,
+    provider: String,
+    model: String,
+    n: usize,
+    input: u64,
+    output: u64,
+}
+
+pub fn fnv1a(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+/// Fills the channels and live mode of requests selected before they were
+/// kept, from the decision log and its archives, by scan id. Returns how
+/// many requests it filled; a request with nothing missing is not looked up.
+pub fn backfill(requests: &mut [Request]) -> usize {
+    let missing = |r: &Request| r.channels.len() != r.n || r.live_mode.is_empty();
+    let at: HashMap<String, usize> = requests.iter().enumerate().filter(|(_, r)| missing(r)).map(|(i, r)| (r.id.clone(), i)).collect();
+    if at.is_empty() {
+        return 0;
+    }
+    let mut filled = 0;
+    jsonl(&ways_core::paths::decisions_log_sources(), |v| {
+        let Some(&i) = v.get("scan_id").and_then(Value::as_str).and_then(|id| at.get(id)) else { return };
+        let r = &mut requests[i];
+        if let Some(scan) = Scan::of(&v).filter(|s| s.ways == r.ways) {
+            r.channels = scan.channels.into_iter().map(|(c, _)| c).collect();
+            r.live_mode = scan.mode.to_string();
+            filled += 1;
+        }
+    });
+    filled
+}
+
+/// Every JSON line of a log and its archives, oldest first
+/// (`ways_core::paths::*_log_sources`), so a scan from before the last
+/// rotation is still found. An archive that cannot be read is skipped.
+fn jsonl(sources: &[std::path::PathBuf], mut each: impl FnMut(Value)) {
+    for path in sources {
+        let Some(text) = ways_core::event_archive::read_source(path) else { continue };
+        for v in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+            each(v);
+        }
+    }
+}
+
+/// The sample by the rule above, or with `ids` the scans a file lists, one
+/// id per line, from any time, rebuilt and checked the same way.
+pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
+    std::fs::create_dir_all(out)?;
+    let wanted: Option<Vec<String>> = match ids {
+        Some(p) => Some(std::fs::read_to_string(p)?.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect()),
+        None => None,
+    };
+    let (from, to) = (time::secs(FROM).unwrap(), time::secs(TO).unwrap());
+    let in_window = |v: &Value| wanted.is_some() || v.get("ts").and_then(Value::as_str).and_then(time::secs).is_some_and(|s| (from..to).contains(&s));
+
+    // The judge_call events, by session, agent and lane.
+    let mut calls: HashMap<(String, String, String), Vec<Call>> = HashMap::new();
+    jsonl(&ways_core::paths::events_log_sources(), |v| {
+        if v.get("event").and_then(Value::as_str) != Some("judge_call") || v.get("outcome").and_then(Value::as_str) != Some("judged") || !in_window(&v) {
+            return;
+        }
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let num = |k: &str| s(k).parse::<u64>().ok();
+        let (Some(secs), Some(n), Some(input), Some(output)) = (time::secs(&s("ts")), num("candidates"), num("input_tokens"), num("output_tokens")) else {
+            return;
+        };
+        let agent = Some(s("agent_id")).filter(|a| !a.is_empty()).unwrap_or_else(|| "main".into());
+        calls.entry((s("session"), agent, s("lane"))).or_default().push(Call { secs, engine: s("engine"), provider: s("provider"), model: s("model"), n: n as usize, input, output });
+    });
+
+    // The judged scans, by stratum.
+    let mut strata: HashMap<(String, &'static str), Vec<Scan>> = HashMap::new();
+    jsonl(&ways_core::paths::decisions_log_sources(), |v| {
+        if v.get("kind").and_then(Value::as_str) != Some("scan") || v.pointer("/judge/status").and_then(Value::as_str) != Some("judged") || !in_window(&v) {
+            return;
+        }
+        let (Some(lane), Some(event)) = (v.get("surface").and_then(Value::as_str), v.get("hook_event").and_then(Value::as_str)) else { return };
+        if !QUOTA.iter().any(|(l, e, _)| *l == lane && *e == event) {
+            return;
+        }
+        if wanted.as_ref().is_some_and(|w| !w.iter().any(|id| Some(id.as_str()) == v.get("scan_id").and_then(Value::as_str))) {
+            return;
+        }
+        if let Some(scan) = Scan::of(&v).filter(|s| !s.ways.is_empty()) {
+            strata.entry((scan.lane.clone(), scan.stratum())).or_default().push(scan);
+        }
+    });
+    for list in strata.values_mut() {
+        list.sort_by_key(|s| fnv1a(&s.id));
+    }
+
+    let profiles = ways_agent_core::continuance::layer_profiles(&ways_agent_core::profile::user_layer_path()).map_err(anyhow::Error::msg)?;
+
+    let mut requests = Vec::new();
+    let mut skipped = String::from("scan_id\tlane\tstratum\treason\n");
+    let mut transcripts: HashMap<std::path::PathBuf, Vec<Line>> = HashMap::new();
+    let counter = crate::count::Counter::new()?;
+    if let Err(e) = counter.probe() {
+        eprintln!("warning: count_tokens refused a structured-output body ({e}); key-engine scans whose live request was structured cannot be checked and will be skipped as count_tokens failed");
+    }
+    let check = |mut r: Request| {
+        let (shape, tokens) = crate::count::match_shape(&r, |body| counter.count(body))?;
+        r.live_shape = shape;
+        r.rebuilt_input_tokens = Some(tokens);
+        Ok(r)
+    };
+    if let Some(wanted) = &wanted {
+        let mut scans: Vec<Scan> = strata.into_values().flatten().collect();
+        scans.sort_by_key(|s| wanted.iter().position(|id| *id == s.id));
+        for id in wanted.iter().filter(|id| !scans.iter().any(|s| s.id == **id)) {
+            skipped.push_str(&format!("{id}\t-\t-\tnot a judged scan in the decision log\n"));
+        }
+        for scan in scans {
+            match build(&scan, &calls, &profiles, &mut transcripts).and_then(check) {
+                Ok(r) => requests.push(r),
+                Err(why) => skipped.push_str(&format!("{}\t{}\t{}\t{why}\n", scan.id, scan.lane, scan.stratum())),
+            }
+        }
+        return write(out, &requests, &skipped, None);
+    }
+    let mut strata_tsv = String::from("lane\tstratum\tpool\ttaken\n");
+    for (lane, _, quota) in QUOTA {
+        let mut want = quota / 2;
+        for stratum in ["pass", "blocked"] {
+            let mut taken = 0;
+            let pool = strata.remove(&(lane.to_string(), stratum)).unwrap_or_default();
+            let size = pool.len();
+            for scan in pool {
+                if taken == want {
+                    break;
+                }
+                match build(&scan, &calls, &profiles, &mut transcripts).and_then(check) {
+                    Ok(r) => {
+                        requests.push(r);
+                        taken += 1;
+                    }
+                    Err(why) => skipped.push_str(&format!("{}\t{lane}\t{stratum}\t{why}\n", scan.id)),
+                }
+            }
+            strata_tsv.push_str(&format!("{lane}\t{stratum}\t{size}\t{taken}\n"));
+            // A short first half passes its remainder to the second.
+            want = quota - taken;
+        }
+        transcripts.clear();
+    }
+    write(out, &requests, &skipped, Some(&strata_tsv))
+}
+
+/// The skips in `skipped.tsv` by kind: the text before the first `;`
+/// where the reason has one ([`crate::count::match_shape`]), so a count
+/// failure keeps the provider's message, else the text before the first
+/// `:`.
+fn skip_counts(skipped: &str) -> Vec<(String, usize)> {
+    let mut by: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for line in skipped.lines().skip(1) {
+        let reason = line.splitn(4, '\t').nth(3).unwrap_or("");
+        let kind = match reason.split_once(';') {
+            Some((kind, _)) => kind,
+            None => reason.split(':').next().unwrap_or(reason),
+        };
+        *by.entry(kind.to_string()).or_default() += 1;
+    }
+    let mut v: Vec<(String, usize)> = by.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    v
+}
+
+fn write(out: &Path, requests: &[Request], skipped: &str, strata: Option<&str>) -> Result<()> {
+    if let Some(strata) = strata {
+        std::fs::write(out.join("strata.tsv"), strata)?;
+    }
+    let mut f = std::fs::File::create(out.join("requests.jsonl"))?;
+    let mut sel = String::from("scan_id\tlane\tstratum\tn\tts\tfnv1a\n");
+    for r in requests {
+        writeln!(f, "{}", serde_json::to_string(r)?)?;
+        sel.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{:016x}\n", r.id, r.lane, r.stratum, r.n, r.ts, fnv1a(&r.id)));
+    }
+    std::fs::write(out.join("selection.tsv"), sel)?;
+    std::fs::write(out.join("skipped.tsv"), skipped)?;
+    eprintln!("{} requests in {}", requests.len(), out.display());
+    for (reason, k) in skip_counts(skipped) {
+        eprintln!("skipped {k}: {reason}");
+    }
+    Ok(())
+}
+
+/// The request `scan` sent, rebuilt, or why it cannot be.
+fn build(
+    scan: &Scan,
+    calls: &HashMap<(String, String, String), Vec<Call>>,
+    profiles: &std::collections::BTreeMap<String, ways_agent_core::profile::Profile>,
+    transcripts: &mut HashMap<std::path::PathBuf, Vec<Line>>,
+) -> Result<Request, String> {
+    let n = scan.ways.len();
+    let call = calls
+        .get(&(scan.session.clone(), scan.agent.clone(), scan.lane.clone()))
+        .and_then(|list| {
+            list.iter().filter(|c| c.n == n && c.engine == scan.engine && c.model == scan.model && (c.secs - scan.secs).abs() <= 3).min_by_key(|c| (c.secs - scan.secs).abs())
+        })
+        .ok_or("no judge_call event")?;
+    let profile = profiles.get(&scan.engine).ok_or_else(|| format!("no profile for engine {}", scan.engine))?;
+    let path = rebuild::transcript_path(&scan.session, &scan.agent).ok_or("no transcript")?;
+    if !transcripts.contains_key(&path) {
+        let lines = rebuild::load(&path).map_err(|e| format!("transcript: {e}"))?;
+        transcripts.insert(path.clone(), lines);
+    }
+    let lines = &transcripts[&path];
+    let (turns, mut parts) = crate::lanes::turns(scan, lines)?;
+    parts.digests = scan.ways.iter().map(|w| corpus::digest(&scan.project, w).unwrap_or_default()).collect();
+    parts.reasons = crate::triggers::reasons(&scan.project, &scan.ways, &scan.channels, &parts);
+    let candidates = corpus::candidates(&scan.project, &scan.ways)?;
+    // A tool lane's request and call are both its input; the prompt lane
+    // reads the profile's window (gate::judge_batch).
+    //
+    // References:
+    // - ADR-712 §4: the window each lane reads.
+    let min_turns = (scan.lane != "prompt").then_some(turns.len());
+    let rendered = judge::render_turns(&turns, judge::window(profile.turns, min_turns), profile.max_turn_chars);
+    let prompt = judge::render_prompt(&rendered, &candidates);
+    let tool_lane = !matches!(scan.lane.as_str(), "prompt" | "state");
+    Ok(Request {
+        id: scan.id.clone(),
+        lane: scan.lane.clone(),
+        stratum: scan.stratum().to_string(),
+        ts: scan.ts.clone(),
+        session: scan.session.clone(),
+        project: scan.project.clone(),
+        agent: scan.agent.clone(),
+        engine: scan.engine.clone(),
+        provider: call.provider.clone(),
+        model: scan.model.clone(),
+        live_shape: String::new(),
+        rebuilt_input_tokens: None,
+        ways: scan.ways.clone(),
+        channels: scan.channels.iter().map(|(c, _)| c.clone()).collect(),
+        live_mode: scan.mode.to_string(),
+        n,
+        deadline_ms: if tool_lane { profile.tool_timeout_ms } else { profile.timeout_ms },
+        recorded_p_yes: scan.p_yes.clone(),
+        recorded_judge_ms: scan.judge_ms,
+        recorded_input_tokens: call.input,
+        recorded_output_tokens: call.output,
+        system: judge::SYSTEM.to_string(),
+        json_prompt: judge::render_json_prompt(&prompt),
+        prompt,
+        max_tokens: judge::max_tokens(n),
+        parts,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_mode_shows_in_what_the_gate_did_below_the_threshold() {
+        let o = |result: &str, p: f64| json!({"way": "w", "result": result, "p_yes": p});
+        assert_eq!(infer_mode(&[o("fired", 0.9), o("judge_block", 0.1)]), "enforce");
+        assert_eq!(infer_mode(&[o("unjudged_block", 0.0)]), "enforce");
+        assert_eq!(infer_mode(&[o("fired", 0.9), o("fired", 0.1)]), "shadow");
+        assert_eq!(infer_mode(&[o("fired", 0.9), o("held_refire", 0.8)]), "unknown");
+        // A way the judge never saw, under a blocked ancestor, shows nothing.
+        assert_eq!(infer_mode(&[o("ancestor_block", 0.05)]), "unknown");
+    }
+
+    #[test]
+    fn skips_count_by_kind_and_a_count_failure_keeps_its_message() {
+        let tsv = "scan_id\tlane\tstratum\treason\n\
+a\tcommand\tpass\tcount_tokens failed: HTTP 400: output_config: Extra inputs are not permitted; recorded 500 on m, rebuilt structured not counted, forced-tool 499\n\
+b\tcommand\tpass\tcount_tokens failed: HTTP 400: output_config: Extra inputs are not permitted; recorded 610 on m, rebuilt structured not counted, forced-tool 600\n\
+c\tfile\tblocked\ttoken mismatch; recorded 300 on m, rebuilt claude-code 301\n\
+d\tfile\tblocked\ttranscript: No such file or directory\n";
+        assert_eq!(
+            skip_counts(tsv),
+            vec![("count_tokens failed: HTTP 400: output_config: Extra inputs are not permitted".to_string(), 2), ("token mismatch".to_string(), 1), ("transcript".to_string(), 1)]
+        );
+    }
+}

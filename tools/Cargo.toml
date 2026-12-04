@@ -27,6 +27,7 @@ members = [
     "attend-config",
     "tui-harness",
     "command-describer",
+    "judge-bench",
 ]
 resolver = "2"
 

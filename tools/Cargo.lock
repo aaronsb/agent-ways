@@ -1035,6 +1035,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "judge-bench"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "command-describer",
+ "regex",
+ "serde",
+ "serde_json",
+ "ureq",
+ "ways-agent-core",
+ "ways-core",
+]
+
+[[package]]
 name = "kasuari"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
