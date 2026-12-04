@@ -6,144 +6,35 @@
 //! A, and the rebuild check (the rebuilt request's input tokens against the
 //! recorded call's).
 //!
-//! A reply parses as the live engine would read it: a claude-code or
-//! structured-output text with [`judge::parse_reply`], a tool input with
-//! [`judge::parse_judgements`]. Latencies are client wall-clock. "First"
+//! Replies are read and parsed by [`crate::results`]. Latencies are client
+//! wall-clock. "First"
 //! is the arm's first call of the run. A warm call is any but the first of
 //! its process for that arm ([`score::warm`]). Percentiles are
-//! nearest-rank. Cost prices cache reads and writes as input.
+//! nearest-rank. Cost is the list price from `ways_agent_core::cost`, with
+//! cache reads and writes at its cache factors; a model that has no list
+//! price there (Sonnet 5.5) shows none.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
 
 use anyhow::Result;
-use serde_json::Value;
-use ways_agent_core::judge;
+use ways_agent_core::cost::account_estimate;
 
-use crate::score::{self, majority, passes, pct, share, tally, trials, Trials};
 use crate::request::Request;
+use crate::results::{load, requests, Call};
+use crate::score::{self, majority, passes, pct, share, tally, trials, Trials};
 use crate::select::THRESHOLD;
 
 pub const ORDER: &[&str] = &["A", "A-key", "B-low", "B-low-nd", "B-med", "C", "D", "E", "D2", "E2", "D-free", "D-free-nd", "I1", "I2", "I3", "I4", "I5", "I6", "I7"];
 
-/// Dollars per million input and output tokens.
-fn price(arm: &str) -> (f64, f64) {
+/// The model an arm calls (`crate::arms` and the bench mod set them).
+fn model(arm: &str) -> &'static str {
     match arm {
-        "A" | "A-key" => (1.0, 5.0),
-        "E" | "E2" => (2.0, 10.0),
-        _ => (0.10, 0.50),
+        "A" | "A-key" => "claude-haiku-4-5",
+        "E" | "E2" => "claude-sonnet-5-5",
+        _ => "claude-haiku-5-5",
     }
-}
-
-/// One call's result, parsed.
-pub struct Call {
-    pub arm: String,
-    pub id: String,
-    /// 1 for the first run; a `t<n>-` file prefix marks trial n.
-    pub trial: u32,
-    pub lane: String,
-    /// The `run` process that sent a key-arm call; empty for a claude-code
-    /// call and for a key-arm line written before it was recorded.
-    pub run: String,
-    pub chunk: u64,
-    pub seq: u64,
-    pub ms: u64,
-    pub input: u64,
-    pub output: u64,
-    pub stop: Option<String>,
-    pub error: Option<String>,
-    /// The type of the reply's first content block (key arms only).
-    pub first_block: Option<String>,
-    /// The reply's text or tool input, as the line holds it.
-    pub answer: Option<String>,
-    pub parsed: Result<Vec<f64>, String>,
-}
-
-#[cfg(test)]
-impl Call {
-    /// A call of `arm` on scan `id` in `trial`, with its parsed reply or a
-    /// parse failure, for tests.
-    pub fn sample(arm: &str, id: &str, trial: u32, parsed: Result<Vec<f64>, String>) -> Call {
-        Call {
-            arm: arm.into(),
-            id: id.into(),
-            trial,
-            lane: "command".into(),
-            run: String::new(),
-            chunk: 0,
-            seq: 0,
-            ms: 0,
-            input: 0,
-            output: 0,
-            stop: None,
-            error: None,
-            first_block: None,
-            answer: None,
-            parsed,
-        }
-    }
-}
-
-fn num(v: &Value, k: &str) -> u64 {
-    v.get(k).and_then(Value::as_u64).unwrap_or(0)
-}
-
-fn parse(v: &Value, n: usize) -> Result<Vec<f64>, String> {
-    if let Some(e) = v.get("error").and_then(Value::as_str) {
-        return Err(e.to_string());
-    }
-    let answer = v.get("answer").and_then(Value::as_str).ok_or("no answer")?;
-    match v.get("answer_kind").and_then(Value::as_str) {
-        Some("tool_input") => {
-            let input: Value = serde_json::from_str(answer).map_err(|e| e.to_string())?;
-            judge::parse_judgements(&input, n).map_err(|e| format!("answer: {e}"))
-        }
-        _ => judge::parse_reply(answer, n).map_err(|e| e.reason()),
-    }
-}
-
-/// Every result line in `dir` whose request is in `requests`. A file named
-/// `t<n>-…` holds trial n, any other trial 1. The same arm, scan and trial
-/// in two files is refused: arm-set file names differ, so `run --arms D2`
-/// followed by a full run writes D2's trial 1 twice.
-pub fn load(dir: &Path, requests: &HashMap<String, Request>) -> Result<Vec<Call>> {
-    let mut calls = Vec::new();
-    let mut seen: HashMap<(String, String, u32), String> = HashMap::new();
-    let mut files: Vec<_> = std::fs::read_dir(dir)?.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains(".chunk")).collect();
-    files.sort();
-    for path in files {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let trial = name.strip_prefix('t').and_then(|r| r.split_once('-')).and_then(|(n, _)| n.parse().ok()).unwrap_or(1);
-        for line in std::fs::read_to_string(&path)?.lines().filter(|l| !l.trim().is_empty()) {
-            let v: Value = serde_json::from_str(line)?;
-            let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-            let id = s("id").unwrap_or_default();
-            let Some(r) = requests.get(&id) else { continue };
-            let arm = s("arm").unwrap_or_default();
-            if let Some(other) = seen.insert((arm.clone(), id.clone(), trial), name.clone()).filter(|o| *o != name) {
-                anyhow::bail!("{arm} on {id}, trial {trial}, is in both {other} and {name}; delete one, or rename it with a t<n>- prefix to make it another trial");
-            }
-            calls.push(Call {
-                arm,
-                trial,
-                lane: r.lane.clone(),
-                run: s("run").unwrap_or_default(),
-                chunk: num(&v, "chunk"),
-                seq: num(&v, "seq"),
-                ms: num(&v, "ms"),
-                input: num(&v, "input_tokens") + num(&v, "cache_read") + num(&v, "cache_write"),
-                output: num(&v, "output_tokens"),
-                stop: s("stop_reason"),
-                error: s("error"),
-                first_block: v.pointer("/blocks/0").and_then(Value::as_str).map(str::to_string),
-                answer: s("answer"),
-                parsed: parse(&v, r.n),
-                id,
-            });
-        }
-    }
-    Ok(calls)
 }
 
 /// The arms the repeat trials ran (#1420).
@@ -222,20 +113,6 @@ fn trials_section(out: &mut String, requests: &HashMap<String, Request>, t: &Tri
     Ok(())
 }
 
-/// The requests in `dir`, by scan id, with their candidates' channels
-/// filled from the decision log where the run predates them.
-pub fn requests(dir: &Path) -> Result<HashMap<String, Request>> {
-    let mut requests: HashMap<String, Request> = std::fs::read_to_string(dir.join("requests.jsonl"))?
-        .lines()
-        .map(|l| serde_json::from_str::<Request>(l).map(|r| (r.id.clone(), r)))
-        .collect::<Result<_, _>>()?;
-    let missing = crate::select::backfill_channels(&mut requests);
-    if missing > 0 {
-        eprintln!("warning: {missing} requests have no candidate channels in requests.jsonl or the decision log; a reply of theirs that fails to parse is left out of scoring");
-    }
-    Ok(requests)
-}
-
 /// The latency columns over `calls`: n, parse-ok, p50, p95, max, past deadline.
 fn latency_row(calls: &[&Call], requests: &HashMap<String, Request>) -> String {
     let mut ms: Vec<u64> = calls.iter().map(|c| c.ms).collect();
@@ -266,8 +143,7 @@ pub fn run(dir: &Path) -> Result<()> {
         let warm = score::warm(&all);
         let n = all.len() as f64;
         let (mean_in, mean_out) = (all.iter().map(|c| c.input).sum::<u64>() as f64 / n, all.iter().map(|c| c.output).sum::<u64>() as f64 / n);
-        let (pin, pout) = price(arm);
-        let cost = (mean_in * pin + mean_out * pout) / 1e6 * 1000.0;
+        let cost = all.iter().map(|c| account_estimate(model(arm), &c.usage)).sum::<Option<f64>>().map_or("–".into(), |sum| format!("${:.3}", sum / n * 1000.0));
         let mut cells = [0usize; 4];
         for c in &all {
             let (Ok(p), Some(Ok(pa))) = (&c.parsed, a_of.get(c.id.as_str()).map(|a| &a.parsed)) else { continue };
@@ -275,7 +151,7 @@ pub fn run(dir: &Path) -> Result<()> {
         }
         writeln!(
             out,
-            "| {arm} | {} | {} | {:.0} | {:.0} | ${cost:.3} | {} | {} / {} / {} / {} |",
+            "| {arm} | {} | {} | {:.0} | {:.0} | {cost} | {} | {} / {} / {} / {} |",
             latency_row(&warm, &requests),
             f.map_or("–".into(), |f| f.ms.to_string()),
             mean_in,
@@ -461,40 +337,4 @@ pub fn verdicts(dir: &Path, arms: &str) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn dir_with(tag: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("judge-bench-load-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for (name, text) in files {
-            std::fs::write(dir.join(name), text).unwrap();
-        }
-        dir
-    }
-
-    const D2: &str = r#"{"arm":"D2","id":"s","chunk":0,"seq":0,"ms":500,"answer":"{\"judgements\":[]}","answer_kind":"text"}"#;
-
-    #[test]
-    fn a_file_prefix_names_the_trial() {
-        let reqs = HashMap::from([("s".to_string(), Request::sample(1))]);
-        let dir = dir_with("prefix", &[("key-D2.chunk00.jsonl", D2), ("t2-key-D2.chunk00.jsonl", D2), ("t3-cc-A.chunk00.jsonl", "")]);
-        let mut trials: Vec<u32> = load(&dir, &reqs).unwrap().iter().map(|c| c.trial).collect();
-        trials.sort();
-        assert_eq!(trials, vec![1, 2]);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn the_same_trial_in_two_files_is_refused() {
-        let reqs = HashMap::from([("s".to_string(), Request::sample(1))]);
-        let dir = dir_with("dup", &[("key-D2.chunk00.jsonl", D2), ("key-A-key-D2.chunk00.jsonl", D2), ("x", "")]);
-        let err = load(&dir, &reqs).err().expect("a duplicate trial loads").to_string();
-        assert!(err.contains("key-D2.chunk00.jsonl") && err.contains("key-A-key-D2.chunk00.jsonl"), "{err}");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 }

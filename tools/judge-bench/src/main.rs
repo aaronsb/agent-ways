@@ -14,6 +14,8 @@
 //! reads the per-arm results back.
 //!
 //! Raw results hold transcript text and stay under `~/.cache/judge-bench`.
+//! Every command that writes them refuses a directory inside a git work
+//! tree ([`outside_repo`]).
 
 mod arms;
 mod corpus;
@@ -23,6 +25,7 @@ mod labels;
 mod rebuild;
 mod report;
 mod request;
+mod results;
 mod score;
 mod select;
 mod shape;
@@ -31,9 +34,9 @@ mod time;
 mod triggers;
 mod variants;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -145,15 +148,39 @@ enum Command {
     },
 }
 
+/// Refuses `dir` when it, or its nearest existing ancestor, is inside a git
+/// work tree: the run directory holds transcript text, which must not be
+/// committed. Where git is not installed, nothing can be checked.
+fn outside_repo(dir: &Path) -> Result<()> {
+    let at = dir.ancestors().find(|p| p.is_dir()).unwrap_or(Path::new("."));
+    let inside = std::process::Command::new("git")
+        .arg("-C")
+        .arg(at)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "true");
+    if inside {
+        bail!("{} is inside a git work tree; the run directory holds transcript text, so keep it outside any repository (under ~/.cache/judge-bench/)", dir.display());
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    match &cli.command {
+        Command::Select { out: dir, .. } | Command::Run { dir, .. } | Command::Labels { dir } => outside_repo(dir)?,
+        Command::Summarize { dirs } => dirs.iter().try_for_each(|d| outside_repo(d))?,
+        _ => {}
+    }
+    match cli.command {
         Command::Ping => arms::ping(),
         Command::Select { out, ids } => select::run(&out, ids.as_deref()),
         Command::Run { dir, r#mod, chunk, gap_ms, arms, trial } => arms::run(&dir, &r#mod, chunk, gap_ms, arms.as_deref(), trial),
         Command::Report { dir } => report::run(&dir),
         Command::Summarize { dirs } => summarize::run(&dirs),
         Command::Show { dir, arm, id } => {
-            let requests = report::requests(&dir)?;
+            let requests = results::requests(&dir)?;
             let r = requests.get(&id).ok_or_else(|| anyhow::anyhow!("no request {id}"))?;
             anyhow::ensure!(arms::KEY_ARMS.contains(&arm.as_str()), "{arm} is not a key arm");
             let body = arms::key_body(&arm, r);
@@ -164,5 +191,25 @@ fn main() -> Result<()> {
         Command::Score { dir, labels: file, split, misses, trials } => labels::score(&dir, &file, &split, misses.as_deref(), trials),
         Command::Verdicts { dir, arms } => report::verdicts(&dir, &arms),
         Command::Shape { dir, arms } => shape::run(&dir, &arms),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_directory_in_a_work_tree_is_refused() {
+        let repo = std::env::temp_dir().join(format!("judge-bench-repo-{}", std::process::id()));
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = std::process::Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status();
+        if !git.is_ok_and(|s| s.success()) {
+            eprintln!("git is not installed; nothing to check");
+            return;
+        }
+        assert!(outside_repo(&repo).is_err());
+        // A run directory not yet made is checked at its nearest ancestor.
+        assert!(outside_repo(&repo.join("runs/new")).unwrap_err().to_string().contains("work tree"));
+        std::fs::remove_dir_all(&repo).unwrap();
     }
 }

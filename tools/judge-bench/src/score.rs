@@ -20,7 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::report::Call;
+use crate::results::Call;
 use crate::request::Request;
 use crate::select::{fnv1a, THRESHOLD};
 

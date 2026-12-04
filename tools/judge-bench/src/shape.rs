@@ -10,7 +10,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::report::{load, requests, Call};
+use crate::results::{load, requests, Call};
 use crate::score::{self, pct, share};
 
 /// Output tokens of a bare JSON answer judging `n` candidates on Haiku 5.5:

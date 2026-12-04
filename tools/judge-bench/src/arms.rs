@@ -55,7 +55,9 @@ pub const KEY_ARMS: &[&str] = &["A-key", "C", "D", "E", "D2", "E2", "D-free", "D
 
 /// `judge::SYSTEM` for an engine whose reply format the schema enforces:
 /// the sentence that names the tool becomes one about the answer's entries.
-/// Everything else is the judge's wording.
+/// Everything else is the judge's wording. The key engine adopted this text
+/// as `judge::STRUCTURED_SYSTEM` (v1.60.0); this is a frozen copy, so the
+/// arms keep sending the text that was measured if the judge's changes.
 pub const STRUCTURED_SYSTEM: &str = "You are a relevance gate for a coding assistant's guidance system. You are given \
 several pieces of guidance and the most recent turns of a conversation. Judge each piece of guidance on its own. \
 Give exactly one judgement per piece of guidance, under its id. `relevant` is your yes/no \
@@ -73,7 +75,9 @@ pub fn nd_suffix() -> String {
 }
 
 /// The judge's tool input schema with the ids as plain strings, so one
-/// schema serves every candidate count and its grammar compiles once.
+/// schema serves every candidate count and its grammar compiles once. A
+/// frozen copy of what the key engine adopted as `judge::output_schema`,
+/// kept for the same reason as [`STRUCTURED_SYSTEM`].
 pub fn fixed_schema() -> Value {
     json!({
         "type": "object",
@@ -244,7 +248,7 @@ fn read_requests(dir: &Path) -> Result<Vec<Request>> {
 /// Every request through every selected arm, chunk by chunk. A chunk whose
 /// result file exists is skipped, so a stopped run picks up where it was.
 /// Trial 1 writes `cc-…`/`key-…` files; a later trial writes them with a
-/// `t<n>-` prefix, which [`crate::report::load`] reads as its trial.
+/// `t<n>-` prefix, which [`crate::results::load`] reads as its trial.
 pub fn run(dir: &Path, mod_dir: &Path, chunk: usize, gap_ms: u64, only: Option<&str>, trial: u32) -> Result<()> {
     let prefix = if trial > 1 { format!("t{trial}-") } else { String::new() };
     let requests = read_requests(dir)?;
@@ -312,8 +316,12 @@ fn run_mod(dir: &Path, mod_dir: &Path, name: &str, k: usize, part: &[Request], a
     let job_path = dir.join("jobs").join(format!("{name}.json"));
     std::fs::write(&job_path, serde_json::to_string(&job)?)?;
     let begun = Instant::now();
+    // No tools and no MCP servers: should the mod fail to load,
+    // `/judge-bench <job>` reaches the model as a plain prompt, and the job
+    // file holds transcript text.
     let output = std::process::Command::new("claude")
         .arg("-p")
+        .args(["--tools", "", "--strict-mcp-config"])
         .arg("--plugin-dir")
         .arg(mod_dir)
         .arg(format!("/judge-bench {}", job_path.display()))

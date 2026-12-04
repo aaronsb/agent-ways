@@ -35,7 +35,8 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::report::{self, ORDER};
+use crate::report::ORDER;
+use crate::results;
 use crate::score::{self, Trials};
 use crate::request::Request;
 use crate::select::{fnv1a, THRESHOLD};
@@ -58,7 +59,7 @@ struct Key {
 
 /// P(yes) per candidate, by arm and scan id, one list per trial.
 fn verdicts(dir: &Path, requests: &HashMap<String, Request>) -> Result<Trials> {
-    Ok(score::trials(&report::load(dir, requests)?, requests))
+    Ok(score::trials(&results::load(dir, requests)?, requests))
 }
 
 /// The text between `open` and `close` in `text`.
@@ -68,7 +69,7 @@ fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
 }
 
 pub fn build(dir: &Path) -> Result<()> {
-    let requests = report::requests(dir)?;
+    let requests = results::requests(dir)?;
     let verdicts = verdicts(dir, &requests)?;
     let mut ids: Vec<&String> = requests.keys().collect();
     ids.sort();
@@ -203,7 +204,7 @@ fn split(dir: &Path, keys: &HashMap<usize, Key>) -> Result<HashMap<usize, String
 /// labels, weighted by stratum, and with `misses` one arm's errors by way.
 pub fn score(dir: &Path, labels: &Path, half: &str, misses: Option<&str>, per_trial: bool) -> Result<()> {
     anyhow::ensure!(matches!(half, "dev" | "test" | "all"), "--split is dev, test or all");
-    let requests = report::requests(dir)?;
+    let requests = results::requests(dir)?;
     let verdicts = verdicts(dir, &requests)?;
     let keys: HashMap<usize, Key> = std::fs::read_to_string(dir.join("labels.key.jsonl"))?
         .lines()

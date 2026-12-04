@@ -151,7 +151,11 @@ pub fn run(dirs: &[PathBuf]) -> Result<()> {
                 .collect();
             lines.push(serde_json::to_string(&r)?);
         }
-        std::fs::write(dir.join("requests.jsonl"), lines.join("\n") + "\n")?;
+        // Written beside it and renamed over it, so a failed write leaves
+        // the old requests whole.
+        let tmp = dir.join("requests.jsonl.tmp");
+        std::fs::write(&tmp, lines.join("\n") + "\n")?;
+        std::fs::rename(&tmp, dir.join("requests.jsonl"))?;
     }
     let (input, output): (u64, u64) = done.values().fold((0, 0), |(i, o), s| (i + s.input_tokens, o + s.output_tokens));
     println!("{} summaries in {}; {input} input and {output} output tokens", done.len(), out.display());

@@ -32,10 +32,10 @@
 //!    `select` prints the skips by reason.
 
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 use ways_agent_core::judge::{self, Turn};
 
@@ -145,27 +145,26 @@ pub fn fnv1a(s: &str) -> u64 {
 pub fn backfill_channels(requests: &mut HashMap<String, Request>) -> usize {
     let missing = |r: &Request| r.channels.len() != r.n;
     if requests.values().any(missing) {
-        for path in ways_core::paths::decisions_log_sources() {
-            let Some(text) = ways_core::event_archive::read_source(&path) else { continue };
-            for v in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
-                let Some(r) = v.get("scan_id").and_then(Value::as_str).and_then(|id| requests.get_mut(id)) else { continue };
-                if let Some(scan) = Scan::of(&v).filter(|s| s.ways == r.ways) {
-                    r.channels = scan.channels.into_iter().map(|(c, _)| c).collect();
-                }
+        jsonl(&ways_core::paths::decisions_log_sources(), |v| {
+            let Some(r) = v.get("scan_id").and_then(Value::as_str).and_then(|id| requests.get_mut(id)) else { return };
+            if let Some(scan) = Scan::of(&v).filter(|s| s.ways == r.ways) {
+                r.channels = scan.channels.into_iter().map(|(c, _)| c).collect();
             }
-        }
+        });
     }
     requests.values().filter(|r| missing(r)).count()
 }
 
-fn jsonl(path: &Path, mut each: impl FnMut(Value)) -> Result<()> {
-    let f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    for line in std::io::BufReader::new(f).lines() {
-        if let Ok(v) = serde_json::from_str::<Value>(&line?) {
+/// Every JSON line of a log and its archives, oldest first
+/// (`ways_core::paths::*_log_sources`), so a scan from before the last
+/// rotation is still found. An archive that cannot be read is skipped.
+fn jsonl(sources: &[std::path::PathBuf], mut each: impl FnMut(Value)) {
+    for path in sources {
+        let Some(text) = ways_core::event_archive::read_source(path) else { continue };
+        for v in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
             each(v);
         }
     }
-    Ok(())
 }
 
 /// The sample by the rule above, or with `ids` the scans a file lists, one
@@ -181,7 +180,7 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
 
     // The judge_call events, by session, agent and lane.
     let mut calls: HashMap<(String, String, String), Vec<Call>> = HashMap::new();
-    jsonl(&ways_core::paths::events_log(), |v| {
+    jsonl(&ways_core::paths::events_log_sources(), |v| {
         if v.get("event").and_then(Value::as_str) != Some("judge_call") || v.get("outcome").and_then(Value::as_str) != Some("judged") || !in_window(&v) {
             return;
         }
@@ -192,11 +191,11 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
         };
         let agent = Some(s("agent_id")).filter(|a| !a.is_empty()).unwrap_or_else(|| "main".into());
         calls.entry((s("session"), agent, s("lane"))).or_default().push(Call { secs, engine: s("engine"), provider: s("provider"), model: s("model"), n: n as usize, input, output });
-    })?;
+    });
 
     // The judged scans, by stratum.
     let mut strata: HashMap<(String, &'static str), Vec<Scan>> = HashMap::new();
-    jsonl(&ways_core::paths::decisions_log(), |v| {
+    jsonl(&ways_core::paths::decisions_log_sources(), |v| {
         if v.get("kind").and_then(Value::as_str) != Some("scan") || v.pointer("/judge/status").and_then(Value::as_str) != Some("judged") || !in_window(&v) {
             return;
         }
@@ -210,7 +209,7 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
         if let Some(scan) = Scan::of(&v).filter(|s| !s.ways.is_empty()) {
             strata.entry((scan.lane.clone(), scan.stratum())).or_default().push(scan);
         }
-    })?;
+    });
     for list in strata.values_mut() {
         list.sort_by_key(|s| fnv1a(&s.id));
     }
