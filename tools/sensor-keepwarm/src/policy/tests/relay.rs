@@ -479,7 +479,7 @@ fn the_card_names_the_mode_the_count_and_a_stop() {
     reset(&mut s.state.policy, MONDAY);
     let last = |s: &Session, c: &Config| card(&s.state, &s.reading(), c, &site(), MONDAY + 5 * MIN).last().cloned().unwrap();
     s.check_at(&cfg(), Gate::Off, &site(), MONDAY + MIN);
-    assert_eq!(last(&s, &cfg()), "relay       off: a wrap ends with a /compact line for the operator (handoff mode)");
+    assert_eq!(last(&s, &cfg()), "relay       off: a handoff-mode wrap compacts through the boundary tool, where it is listed, else ends with a /compact line for the operator");
     s.state.policy.relays = 2;
     assert_eq!(last(&s, &relay()), "relay       on · 2 of 5 since your prompt at 00:00 · drains at 75% and wraps mid-work at 85% of the window");
     stop_relay(&mut s.state.policy, "decision", "the wrap reported stop decision: the next step needs a decision only the operator can make");

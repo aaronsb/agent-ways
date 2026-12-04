@@ -2323,7 +2323,7 @@ pub fn card(state: &State, reading: &Reading, cfg: &Config, site: &Site, now: u6
 /// point and the hard line, and where the relay stands or why it stopped.
 fn relay_line(p: &Policy, cfg: &Config) -> String {
     if !cfg.relay {
-        return "relay       off: a wrap ends with a /compact line for the operator (handoff mode)".into();
+        return "relay       off: a handoff-mode wrap compacts through the boundary tool, where it is listed, else ends with a /compact line for the operator".into();
     }
     if let (Some(_), Some(why)) = (relay_stopped(p), &p.stopped) {
         return format!("relay       stopped: {why}; your next prompt starts it again");
