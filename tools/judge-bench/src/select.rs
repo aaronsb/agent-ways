@@ -12,17 +12,21 @@
 //!    prompt lane's PostToolUse scans (queued prompts) are left out.
 //! 2. Each scan's judged candidates are its outcomes that carry a `p_yes`,
 //!    in rank order. A scan whose `judge_call` event cannot be found (same
-//!    session, agent and lane, same candidate count, within 3 s) is left out:
-//!    that event's input tokens are the check on the rebuild.
+//!    session, agent and lane, same engine and model as the scan's
+//!    `judge` block, same candidate count, within 3 s) is left out: that
+//!    event's input tokens are the check on the rebuild.
 //! 3. Strata: lane × outcome, `pass` when any candidate's recorded p_yes is
 //!    at or over 0.3, else `blocked`. Each lane's quota is split in half.
 //! 4. Within a stratum, scans in ascending FNV-1a-64 of `scan_id`; the
 //!    first that rebuild are taken. A stratum short of its half passes the
 //!    rest to the other half of its lane. Every scan tried and not taken is
 //!    listed in `skipped.tsv` with the reason.
-//! 5. A rebuild counts as one only when its claude-code text, counted for
-//!    Haiku 4.5, has exactly the input tokens the live call reported
-//!    ([`crate::arms::Counter`]).
+//! 5. A rebuild counts as one only when the request the live engine sent,
+//!    rebuilt and counted on the recorded model, has exactly the input
+//!    tokens the live call reported. The claude-code engine has one shape;
+//!    the key engine has two, structured output and the forced tool, and
+//!    the one that matches is kept with the request ([`crate::arms::match_shape`]).
+//!    `select` prints the skips by reason.
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -61,6 +65,22 @@ pub struct Request {
     pub ts: String,
     pub session: String,
     pub agent: String,
+    /// The engine, provider and model the live call ran on, from the
+    /// decision record and its `judge_call` event.
+    #[serde(default)]
+    pub engine: String,
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub model: String,
+    /// The live request's shape that the rebuild matched (`claude-code`,
+    /// `structured` or `forced-tool`), and its token count, which equals
+    /// `recorded_input_tokens`. Empty in a run selected before the shape
+    /// was recorded, when only the claude-code text on Haiku 4.5 was counted.
+    #[serde(default)]
+    pub live_shape: String,
+    #[serde(default)]
+    pub rebuilt_input_tokens: Option<u64>,
     /// The project the scan ran in, whose `.claude/ways/` comes first.
     #[serde(default)]
     pub project: String,
@@ -82,6 +102,39 @@ pub struct Request {
     /// What the input variants (I1–I3) read beyond the live turns.
     #[serde(default)]
     pub parts: Parts,
+}
+
+#[cfg(test)]
+impl Request {
+    /// A key-engine request on Haiku 5.5 judging `n` candidates, for tests.
+    pub fn sample(n: usize) -> Request {
+        Request {
+            id: "s".into(),
+            lane: "command".into(),
+            stratum: "pass".into(),
+            ts: String::new(),
+            session: String::new(),
+            agent: "main".into(),
+            engine: "anthropic".into(),
+            provider: "anthropic".into(),
+            model: "claude-haiku-5-5".into(),
+            live_shape: String::new(),
+            rebuilt_input_tokens: None,
+            project: String::new(),
+            ways: (1..=n).map(|i| format!("w/{i}")).collect(),
+            n,
+            deadline_ms: 3000,
+            recorded_p_yes: vec![0.5; n],
+            recorded_judge_ms: 0,
+            recorded_input_tokens: 0,
+            recorded_output_tokens: 0,
+            system: judge::SYSTEM.into(),
+            prompt: "tool prompt".into(),
+            json_prompt: "json prompt".into(),
+            max_tokens: judge::max_tokens(n),
+            parts: Parts::default(),
+        }
+    }
 }
 
 /// The pieces of a request the input variants rearrange, from the same
@@ -144,6 +197,9 @@ struct Scan {
     channels: Vec<(String, bool)>,
     command: Option<String>,
     judge_ms: u64,
+    /// The engine and model of the scan's `judge` block.
+    engine: String,
+    model: String,
 }
 
 impl Scan {
@@ -176,6 +232,8 @@ impl Scan {
             channels: judged.iter().map(|(_, _, _, c)| c.clone()).collect(),
             command: v.pointer("/outcomes/0/command").and_then(Value::as_str).map(str::to_string),
             judge_ms: v.pointer("/judge/judge_ms").and_then(Value::as_u64).unwrap_or(0),
+            engine: v.pointer("/judge/engine")?.as_str()?.to_string(),
+            model: v.pointer("/judge/model")?.as_str()?.to_string(),
         })
     }
 
@@ -188,9 +246,13 @@ impl Scan {
     }
 }
 
-/// A `judge_call` event: when, how many candidates, the tokens it reported.
+/// A `judge_call` event: when, on which engine, provider and model, how
+/// many candidates, the tokens it reported.
 struct Call {
     secs: i64,
+    engine: String,
+    provider: String,
+    model: String,
     n: usize,
     input: u64,
     output: u64,
@@ -233,7 +295,7 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
             return;
         };
         let agent = Some(s("agent_id")).filter(|a| !a.is_empty()).unwrap_or_else(|| "main".into());
-        calls.entry((s("session"), agent, s("lane"))).or_default().push(Call { secs, n: n as usize, input, output });
+        calls.entry((s("session"), agent, s("lane"))).or_default().push(Call { secs, engine: s("engine"), provider: s("provider"), model: s("model"), n: n as usize, input, output });
     })?;
 
     // The judged scans, by stratum.
@@ -258,16 +320,16 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
     }
 
     let profiles = ways_agent_core::continuance::layer_profiles(&ways_agent_core::profile::user_layer_path()).map_err(anyhow::Error::msg)?;
-    let profile = profiles.get("claude-code").context("no claude-code profile")?;
 
     let mut requests = Vec::new();
     let mut skipped = String::from("scan_id\tlane\tstratum\treason\n");
     let mut transcripts: HashMap<std::path::PathBuf, Vec<Line>> = HashMap::new();
     let counter = crate::arms::Counter::new()?;
-    let check = |r: Request| match counter.count(&r) {
-        Some(c) if c == r.recorded_input_tokens => Ok(r),
-        Some(c) => Err(format!("token mismatch: rebuilt {c}, recorded {}", r.recorded_input_tokens)),
-        None => Err("count_tokens failed".into()),
+    let check = |mut r: Request| {
+        let (shape, tokens) = crate::arms::match_shape(&r, |body| counter.count(body))?;
+        r.live_shape = shape;
+        r.rebuilt_input_tokens = Some(tokens);
+        Ok(r)
     };
     if let Some(wanted) = &wanted {
         let mut scans: Vec<Scan> = strata.into_values().flatten().collect();
@@ -276,7 +338,7 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
             skipped.push_str(&format!("{id}\t-\t-\tnot a judged scan in the decision log\n"));
         }
         for scan in scans {
-            match build(&scan, &calls, profile, &mut transcripts).and_then(check) {
+            match build(&scan, &calls, &profiles, &mut transcripts).and_then(check) {
                 Ok(r) => requests.push(r),
                 Err(why) => skipped.push_str(&format!("{}\t{}\t{}\t{why}\n", scan.id, scan.lane, scan.stratum())),
             }
@@ -292,7 +354,7 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
                 if taken == want {
                     break;
                 }
-                match build(&scan, &calls, profile, &mut transcripts).and_then(check) {
+                match build(&scan, &calls, &profiles, &mut transcripts).and_then(check) {
                     Ok(r) => {
                         requests.push(r);
                         taken += 1;
@@ -308,6 +370,18 @@ pub fn run(out: &Path, ids: Option<&Path>) -> Result<()> {
     write(out, &requests, &skipped)
 }
 
+/// The skips in `skipped.tsv` by reason, the text before the first `:`.
+fn skip_counts(skipped: &str) -> Vec<(String, usize)> {
+    let mut by: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for line in skipped.lines().skip(1) {
+        let reason = line.splitn(4, '\t').nth(3).unwrap_or("");
+        *by.entry(reason.split(':').next().unwrap_or(reason).to_string()).or_default() += 1;
+    }
+    let mut v: Vec<(String, usize)> = by.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    v
+}
+
 fn write(out: &Path, requests: &[Request], skipped: &str) -> Result<()> {
     let mut f = std::fs::File::create(out.join("requests.jsonl"))?;
     let mut sel = String::from("scan_id\tlane\tstratum\tn\tts\tfnv1a\n");
@@ -318,6 +392,9 @@ fn write(out: &Path, requests: &[Request], skipped: &str) -> Result<()> {
     std::fs::write(out.join("selection.tsv"), sel)?;
     std::fs::write(out.join("skipped.tsv"), skipped)?;
     eprintln!("{} requests in {}", requests.len(), out.display());
+    for (reason, k) in skip_counts(skipped) {
+        eprintln!("skipped {k}: {reason}");
+    }
     Ok(())
 }
 
@@ -325,14 +402,17 @@ fn write(out: &Path, requests: &[Request], skipped: &str) -> Result<()> {
 fn build(
     scan: &Scan,
     calls: &HashMap<(String, String, String), Vec<Call>>,
-    profile: &ways_agent_core::profile::Profile,
+    profiles: &std::collections::BTreeMap<String, ways_agent_core::profile::Profile>,
     transcripts: &mut HashMap<std::path::PathBuf, Vec<Line>>,
 ) -> Result<Request, String> {
     let n = scan.ways.len();
     let call = calls
         .get(&(scan.session.clone(), scan.agent.clone(), scan.lane.clone()))
-        .and_then(|list| list.iter().filter(|c| c.n == n && (c.secs - scan.secs).abs() <= 3).min_by_key(|c| (c.secs - scan.secs).abs()))
+        .and_then(|list| {
+            list.iter().filter(|c| c.n == n && c.engine == scan.engine && c.model == scan.model && (c.secs - scan.secs).abs() <= 3).min_by_key(|c| (c.secs - scan.secs).abs())
+        })
         .ok_or("no judge_call event")?;
+    let profile = profiles.get(&scan.engine).ok_or_else(|| format!("no profile for engine {}", scan.engine))?;
     let path = rebuild::transcript_path(&scan.session, &scan.agent).ok_or("no transcript")?;
     if !transcripts.contains_key(&path) {
         let lines = rebuild::load(&path).map_err(|e| format!("transcript: {e}"))?;
@@ -360,6 +440,11 @@ fn build(
         session: scan.session.clone(),
         project: scan.project.clone(),
         agent: scan.agent.clone(),
+        engine: scan.engine.clone(),
+        provider: call.provider.clone(),
+        model: scan.model.clone(),
+        live_shape: String::new(),
+        rebuilt_input_tokens: None,
         ways: scan.ways.clone(),
         n,
         deadline_ms: if tool_lane { profile.tool_timeout_ms } else { profile.timeout_ms },

@@ -163,27 +163,7 @@ mod tests {
 
     fn request(parts: Parts) -> Request {
         let prompt = "Decide.\n\n<guidance id=\"g1\">\na › b\nx\n</guidance>\n\n<conversation>\nUser: hi\n</conversation>".to_string();
-        Request {
-            id: "s".into(),
-            lane: "command".into(),
-            stratum: "pass".into(),
-            ts: String::new(),
-            session: String::new(),
-            agent: "main".into(),
-            project: String::new(),
-            ways: vec!["a/b".into()],
-            n: 1,
-            deadline_ms: 3000,
-            recorded_p_yes: vec![],
-            recorded_judge_ms: 0,
-            recorded_input_tokens: 0,
-            recorded_output_tokens: 0,
-            system: String::new(),
-            json_prompt: prompt.clone(),
-            prompt,
-            max_tokens: 160,
-            parts,
-        }
+        Request { ways: vec!["a/b".into()], system: String::new(), json_prompt: prompt.clone(), prompt, max_tokens: 160, parts, ..Request::sample(1) }
     }
 
     #[test]

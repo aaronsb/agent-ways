@@ -3,8 +3,8 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! The run's tables: per arm, per arm and lane, verdict agreement with arm
-//! A, and the rebuild check (arm A's input tokens against the recorded
-//! call's).
+//! A, and the rebuild check (the rebuilt request's input tokens against the
+//! recorded call's).
 //!
 //! A reply parses as the live engine would read it: a claude-code or
 //! structured-output text with [`judge::parse_reply`], a tool input with
@@ -334,25 +334,7 @@ pub fn run(dir: &Path) -> Result<()> {
 
     trials_section(&mut out, &requests, &trials(calls.iter().chain(&later)))?;
 
-    writeln!(out, "\n## Rebuild check: arm A's input tokens against the recorded call's\n")?;
-    let mut lanes: BTreeMap<&str, (usize, usize, Vec<i64>)> = BTreeMap::new();
-    for (id, a) in &a_of {
-        let r = &requests[*id];
-        let e = lanes.entry(r.lane.as_str()).or_default();
-        e.0 += 1;
-        let d = a.input as i64 - r.recorded_input_tokens as i64;
-        if d == 0 {
-            e.1 += 1;
-        }
-        e.2.push(d);
-    }
-    writeln!(out, "| Lane | n | exact | deltas (A − recorded), sorted |")?;
-    writeln!(out, "|---|---|---|---|")?;
-    for (lane, (n, exact, mut d)) in lanes {
-        d.sort_unstable();
-        let shown: Vec<String> = d.iter().filter(|x| **x != 0).map(|x| x.to_string()).collect();
-        writeln!(out, "| {lane} | {n} | {exact} | {} |", if shown.is_empty() { "–".into() } else { shown.join(" ") })?;
-    }
+    rebuild_section(&mut out, &requests, &a_of)?;
 
     writeln!(out, "\n## Arm A against the recorded verdicts (repeat of the same request)\n")?;
     let mut cells = [0usize; 4];
@@ -370,6 +352,36 @@ pub fn run(dir: &Path) -> Result<()> {
 
     print!("{out}");
     std::fs::write(dir.join("report.md"), out)?;
+    Ok(())
+}
+
+/// The rebuild check: per lane and matched shape, the rebuilt request's
+/// token count against the live call's. `select` stores the count of the
+/// shape it matched. A run selected before the shape was stored has no
+/// count, and arm A's input tokens stand in for it, which checks only the
+/// claude-code engine on Haiku 4.5.
+fn rebuild_section(out: &mut String, requests: &HashMap<String, Request>, a_of: &HashMap<&str, &Call>) -> Result<()> {
+    writeln!(out, "\n## Rebuild check: the rebuilt request's input tokens against the recorded call's\n")?;
+    let mut rows: BTreeMap<(&str, &str), (usize, usize, Vec<i64>)> = BTreeMap::new();
+    for r in requests.values() {
+        let (shape, tokens) = match r.rebuilt_input_tokens {
+            Some(t) => (r.live_shape.as_str(), Some(t)),
+            None => ("arm A (not stored)", a_of.get(r.id.as_str()).map(|a| a.input)),
+        };
+        let Some(tokens) = tokens else { continue };
+        let e = rows.entry((r.lane.as_str(), shape)).or_default();
+        e.0 += 1;
+        let d = tokens as i64 - r.recorded_input_tokens as i64;
+        e.1 += usize::from(d == 0);
+        e.2.push(d);
+    }
+    writeln!(out, "| Lane | shape | n | exact | deltas (rebuilt − recorded), sorted |")?;
+    writeln!(out, "|---|---|---|---|---|")?;
+    for ((lane, shape), (n, exact, mut d)) in rows {
+        d.sort_unstable();
+        let shown: Vec<String> = d.iter().filter(|x| **x != 0).map(|x| x.to_string()).collect();
+        writeln!(out, "| {lane} | {shape} | {n} | {exact} | {} |", if shown.is_empty() { "–".into() } else { shown.join(" ") })?;
+    }
     Ok(())
 }
 
