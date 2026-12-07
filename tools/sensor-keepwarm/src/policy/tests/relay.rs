@@ -518,7 +518,7 @@ fn under_the_floor_relay_wraps_compact_and_resume_up_to_the_cap() {
 #[test]
 fn a_lapsed_cache_relay_wrap_compacts_and_resumes_up_to_the_cap() {
     let reasons = relay_idle_wraps(200_000, 59 * MIN);
-    assert!(reasons.iter().all(|r| r.starts_with("the cache lapsed at ") && r.ends_with("went unchecked")), "{reasons:?}");
+    assert!(reasons.iter().all(|r| r.starts_with("the cache lapses at ") && r.ends_with("went unchecked")), "{reasons:?}");
 }
 
 #[test]

@@ -598,8 +598,9 @@ fn site(ident: &attend_presence::session::SessionIdentity) -> Site {
 /// its pid names the session or gives a start time.
 ///
 /// References:
-/// - ADR-414 item 3: a lapsed cache gets the wrap only where the process
-///   ran through the lapse.
+/// - ADR-414 item 3: a wrap at a due point (on a lapsed cache, under the
+///   floor, past the count or outside the hours) goes out only where the
+///   process ran through that due point.
 fn process_started_at(ident: &attend_presence::session::SessionIdentity) -> Option<u64> {
     let pid = ident.claude_pid?;
     attend_presence::session::sessions_dirs()

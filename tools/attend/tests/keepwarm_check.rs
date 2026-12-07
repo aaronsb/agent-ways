@@ -1635,7 +1635,7 @@ fn a_lapsed_cache_in_a_just_started_process_stops_without_a_wrap() {
     );
     let d: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
     assert_eq!((d["action"].as_str(), d["state"].as_str()), (Some("none"), Some("stopped")), "{d}");
-    assert!(d["reason"].as_str().unwrap().contains("the cache had lapsed"), "{d}");
+    assert!(d["reason"].as_str().unwrap().ends_with("no wrap goes out: the session's process started after the due point; nothing more until the operator's next prompt"), "{d}");
 }
 
 /// A session on the five-minute tier: the cache lapses five minutes after
