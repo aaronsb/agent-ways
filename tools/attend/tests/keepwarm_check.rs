@@ -84,12 +84,17 @@ impl Warm {
 
     /// The transcript's usage tail: `(seconds ago, cache read, cache write)`.
     fn reading(&self, entries: &[(u64, u64, u64)]) {
+        self.reading_on("1h", entries)
+    }
+
+    /// [`Warm::reading`], each request written at the cache `tier`.
+    fn reading_on(&self, tier: &str, entries: &[(u64, u64, u64)]) {
         let t = now();
         let tail: Vec<String> = entries
             .iter()
             .map(|(ago, read, write)| {
                 format!(
-                    r#"{{"at_epoch":{},"model":"claude-fable-5-1","input":20,"cache_read":{read},"cache_creation":{write},"output":5}}"#,
+                    r#"{{"at_epoch":{},"model":"claude-fable-5-1","input":20,"cache_read":{read},"cache_creation":{write},"output":5,"tier":"{tier}"}}"#,
                     t - ago
                 )
             })
@@ -1584,6 +1589,24 @@ fn status_json_gives_a_cold_cache_and_no_tick() {
     let s = status_json(&w, &["--full"]);
     let last = last_request(&s, 120 * MIN);
     assert_eq!(s["cache"], serde_json::json!({ "state": "cold", "last_request_at": last, "lapses_at": last + 60 * MIN, "next_tick_at": null }), "{s}");
+}
+
+/// A session on the five-minute tier: the cache lapses five minutes after
+/// the last request, and the card counts down from there, not from an hour.
+///
+/// References:
+/// - ADR-406 item 2: the cache lapses on the newest turn's own tier.
+#[test]
+fn status_counts_the_lapse_on_the_five_minute_tier() {
+    let w = Warm::new("kw-status-5m");
+    w.reading_on("5m", &[(MIN, 200_000, 500)]);
+    policy(&w, "off");
+    let s = status_json(&w, &["--full"]);
+    let last = last_request(&s, MIN);
+    assert_eq!(s["cache"]["state"], "warm", "{s}");
+    assert_eq!(s["cache"]["lapses_at"].as_u64(), Some(last + 5 * MIN), "{s}");
+    let card = String::from_utf8(w.run(&["keepwarm", "status"]).stdout).unwrap();
+    assert!(card.lines().any(|l| l == "state       warm, 4m left"), "{card}");
 }
 
 /// A resumed generation's `relay: stop decision`: the relay is on, one
