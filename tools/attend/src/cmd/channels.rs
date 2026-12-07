@@ -115,11 +115,19 @@ pub(crate) fn cmd_prune(channel: Option<&str>, dry_run: bool, json: bool) {
             std::process::exit(1);
         }
     };
+    let failed: Vec<String> = pruned.channels.iter().flat_map(|c| c.failed.iter().map(move |f| format!("#{}: {}: {}", c.name, f.member_id, f.message))).collect();
     if json {
-        return crate::cmd::print_json(&pruned);
+        crate::cmd::print_json(&pruned);
+    } else {
+        for line in pruned_lines(&pruned, channel) {
+            println!("[attend] {line}");
+        }
+        for line in &failed {
+            eprintln!("[attend] prune: could not remove {line}");
+        }
     }
-    for line in pruned_lines(&pruned, channel) {
-        println!("[attend] {line}");
+    if !failed.is_empty() {
+        std::process::exit(1);
     }
 }
 
@@ -132,6 +140,7 @@ fn pruned_lines(p: &crate::verbs::channels::Pruned, channel: Option<&str>) -> Ve
     let verb = if p.dry_run { "would remove" } else { "removed" };
     p.channels
         .iter()
+        .filter(|c| !c.members.is_empty())
         .map(|c| {
             let names: Vec<&str> = c.members.iter().map(|m| m.member.as_str()).collect();
             let n = names.len();

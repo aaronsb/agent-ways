@@ -14,6 +14,7 @@
 
 use crate::util::{current_session, groups_for};
 use crate::verbs::peers::JoinedChannel;
+use crate::verbs::send::SendError;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -174,7 +175,9 @@ pub struct Removed {
     pub not_told: Option<String>,
 }
 
-/// Why a remove or a prune did not take. Nothing was written.
+/// Why a remove or a prune did not start. Nothing was written. A prune that
+/// starts reports each member it could not remove in
+/// [`PrunedChannel::failed`].
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RemoveError {
@@ -245,8 +248,17 @@ fn member_named(me: &crate::util::Session, members: &[String], who: &str, channe
     match crate::verbs::send::resolve_session(me, who) {
         Ok((id, _, _)) if members.contains(&id) => Ok(id),
         Ok((_, name, _)) => Err(RemoveError::NoMember { message: format!("{name} is not in #{channel}") }),
+        Err(SendError::ToSelf { .. }) => Err(leave_instead(channel)),
+        Err(SendError::AmbiguousRecipient { candidates, .. }) => Err(RemoveError::NoMember {
+            message: format!("{who} names {} sessions: {}; name one by its id", candidates.len(), candidates.join(", ")),
+        }),
         Err(_) => Err(RemoveError::NoMember { message: format!("no member of #{channel} is named {who}; attend channel lists its members") }),
     }
+}
+
+/// The refusal for a session that names itself: it leaves instead.
+fn leave_instead(channel: &str) -> RemoveError {
+    RemoveError::Refused { message: format!("that is this session: leave with attend channel leave {channel}") }
 }
 
 /// The name a member is shown by, and the project root of a live session,
@@ -283,7 +295,7 @@ pub fn remove(member: &str, channel: Option<&str>) -> Result<Removed, RemoveErro
     let members = members_of(&channel)?;
     let id = member_named(&me, &members, member, &channel)?;
     if me.session_resolved && id == me.session_id {
-        return Err(RemoveError::Refused { message: format!("that is this session: leave with attend channel leave {channel}") });
+        return Err(leave_instead(&channel));
     }
     remove_member(&me, &channel, &id)
 }
@@ -299,7 +311,19 @@ pub struct Pruned {
 #[derive(Debug, Clone, Serialize)]
 pub struct PrunedChannel {
     pub name: String,
+    /// The members removed, or that a dry run would remove.
     pub members: Vec<Removed>,
+    /// The members a removal failed for, each with why. A member that left
+    /// the channel by another hand between the listing and its removal is
+    /// in neither list.
+    pub failed: Vec<PruneFailed>,
+}
+
+/// A member a prune could not remove.
+#[derive(Debug, Clone, Serialize)]
+pub struct PruneFailed {
+    pub member_id: String,
+    pub message: String,
 }
 
 /// Remove from `channel`, or from every channel when none is named, each
@@ -330,15 +354,23 @@ pub fn prune(channel: Option<&str>, dry_run: bool) -> Result<Pruned, RemoveError
             continue;
         }
         let mut out = Vec::new();
+        let mut failed = Vec::new();
         for m in ended {
             if dry_run {
                 let (member, _) = label_of(&me, &m);
                 out.push(Removed { name: name.clone(), member, member_id: m, settled: true, not_told: None });
-            } else {
-                out.push(remove_member(&me, &name, &m)?);
+                continue;
+            }
+            match remove_member(&me, &name, &m) {
+                Ok(r) => out.push(r),
+                // Another prune, or attend's own sweep, took it out first.
+                Err(_) if !members_of(&name).is_ok_and(|now| now.contains(&m)) => {}
+                Err(e) => failed.push(PruneFailed { member_id: m, message: e.to_string() }),
             }
         }
-        channels.push(PrunedChannel { name, members: out });
+        if !out.is_empty() || !failed.is_empty() {
+            channels.push(PrunedChannel { name, members: out, failed });
+        }
     }
     Ok(Pruned { dry_run, channels })
 }

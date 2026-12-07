@@ -99,3 +99,79 @@ fn prune_reports_as_json() {
     let ids: Vec<&str> = doc["channels"][0]["members"].as_array().unwrap().iter().map(|m| m["member_id"].as_str().unwrap()).collect();
     assert_eq!((doc["dry_run"].as_bool(), doc["channels"][0]["name"].as_str(), ids), (Some(false), Some("topic"), vec![ENDED_A, ENDED_B]));
 }
+
+#[test]
+fn remove_refuses_this_session_and_sends_it_to_leave() {
+    let f = topic("remove-self");
+    let sid = f.sid.clone();
+    assert!(err(&f, &["channel", "remove", &sid, "topic"]).contains("that is this session: leave with attend channel leave topic"));
+    assert!(members(&f, "topic").contains(&sid));
+}
+
+#[test]
+fn an_id_prefix_that_names_two_members_names_neither() {
+    let f = topic("remove-ambiguous");
+    const TWIN: &str = "6607d598-0000-4000-8000-000000000004";
+    attend_groups::Groups::new(&f.signals(), TWIN).join("topic", true).unwrap();
+    let says = err(&f, &["channel", "remove", "6607d598", "topic"]);
+    assert!(says.contains("6607d598 names 2 members of #topic") && says.contains(ENDED_A) && says.contains(TWIN), "{says}");
+    assert_eq!(members(&f, "topic").len(), 5, "nothing removed");
+}
+
+// Naming a live session reads the process scan, which the peers sensor
+// carries.
+#[cfg(feature = "sensor-peers")]
+mod by_name {
+    use super::*;
+    use common::Peer;
+
+    const PEER: &str = "c0ffee11-0000-4000-8000-000000000011";
+    const TWIN: &str = "c0ffee22-0000-4000-8000-000000000022";
+
+    fn nickname(cwd: &str) -> String {
+        agent_identity::Identity::for_cwd(cwd, agent_theme::ColorDepth::NoColor).nickname.to_string()
+    }
+
+    fn told(peer: &Peer, f: &Fixture) -> Vec<String> {
+        std::fs::read_dir(peer.tray(f)).map(|d| d.flatten().map(|e| std::fs::read_to_string(e.path()).unwrap()).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_live_member_is_removed_by_its_name_and_told() {
+        let f = topic("remove-live");
+        let peer = Peer::start(&f, PEER, "other");
+        attend_groups::Groups::new(&f.signals(), PEER).join("topic", true).unwrap();
+        let name = nickname(&peer.cwd);
+        let out = f.ok(&["channel", "remove", &name, "topic"]);
+        assert!(out.contains(&format!("removed {name}")) && out.trim_end().ends_with(" from #topic"), "{out}");
+        assert!(!members(&f, "topic").iter().any(|m| m == PEER));
+        let told = told(&peer, &f);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains(&format!("from_kind:agent|from_id:{}|to:{PEER}|", f.sid)), "{}", told[0]);
+        assert!(told[0].contains(" removed you from #topic. Rejoin with attend channel join topic."), "{}", told[0]);
+    }
+
+    #[test]
+    fn this_session_named_by_its_name_is_sent_to_leave() {
+        let f = topic("remove-self-name");
+        // The name peers see this session by.
+        let name = f.ok(&["peer", "whoami", "--display"]).trim().to_string();
+        let says = err(&f, &["channel", "remove", &name, "topic"]);
+        assert!(says.contains("that is this session: leave with attend channel leave topic"), "{says}");
+        assert!(members(&f, "topic").contains(&f.sid));
+    }
+
+    #[test]
+    fn a_name_two_sessions_share_names_neither() {
+        let f = topic("remove-twins");
+        let a = Peer::start(&f, PEER, "twins");
+        let _b = Peer::start(&f, TWIN, "twins");
+        for sid in [PEER, TWIN] {
+            attend_groups::Groups::new(&f.signals(), sid).join("topic", true).unwrap();
+        }
+        let name = nickname(&a.cwd);
+        let says = err(&f, &["channel", "remove", &name, "topic"]);
+        assert!(says.contains(&format!("{name} names 2 sessions")) && says.contains(PEER) && says.contains(TWIN), "{says}");
+        assert_eq!(members(&f, "topic").len(), 6, "nothing removed");
+    }
+}
