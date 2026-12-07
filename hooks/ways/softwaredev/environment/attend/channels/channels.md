@@ -1,5 +1,5 @@
 ---
-description: attend channels for work several Claude sessions coordinate on; joining, adding and removing members, pruning ended sessions, dissolving a channel when the work ends, scenes, and finding sessions with peer status and resolve
+description: channels in attend for work several Claude sessions coordinate on; joining, adding and removing members, pruning ended sessions, dissolving a channel when the work ends, scenes, and finding sessions with peer status and resolve
 vocabulary: channel channels join add-member remove-member kick prune dissolve leave scene private-channel team coordinate several-sessions group-of-agents cabal fleet swarm members ended-sessions cleanup resolve whoami
 commands: ^attend (channel|peer)
 scope: agent, subagent
