@@ -25,6 +25,8 @@ This document contains the help content for the `attend` command-line program.
 * [`attend channel list`↴](#attend-channel-list)
 * [`attend channel join`↴](#attend-channel-join)
 * [`attend channel add`↴](#attend-channel-add)
+* [`attend channel remove`↴](#attend-channel-remove)
+* [`attend channel prune`↴](#attend-channel-prune)
 * [`attend channel leave`↴](#attend-channel-leave)
 * [`attend channel create`↴](#attend-channel-create)
 * [`attend channel describe`↴](#attend-channel-describe)
@@ -372,6 +374,8 @@ Join, leave, list and manage channels and scenes (default: list)
 * `list` — List every channel, marking the ones this session is in
 * `join` — Join a channel (creates it if absent)
 * `add` — Add a session to a channel; it is told, and handed the recent history
+* `remove` — Remove a member from a channel; a live one is told
+* `prune` — Remove every ended session from a channel, or from every channel
 * `leave` — Leave a channel
 * `create` — Create a channel without joining it (pinned so it persists empty)
 * `describe` — Set or replace a channel's single-line description
@@ -433,6 +437,44 @@ The session is enrolled with no answer from it (ADR-404 D1), told by a direct me
 
 ###### **Options:**
 
+* `--json` — Print the result as one JSON document
+
+
+
+## `attend channel remove`
+
+Remove a member from a channel; a live one is told
+
+The member is named by its name, its session id, or a prefix of the id of four characters or more, so a session that ended and is still listed (`session 6607d598`) is removed by its id. Asks nothing. An agent may not remove a human member, and a session leaves with `attend channel leave` instead of removing itself.
+
+**Usage:** `attend channel remove [OPTIONS] <MEMBER> [CHANNEL]`
+
+###### **Arguments:**
+
+* `<MEMBER>` — The member to remove: its name, its session id, or an id prefix
+* `<CHANNEL>` — Channel name (with or without the # prefix); with none, the one channel this session is in
+
+###### **Options:**
+
+* `--json` — Print the result as one JSON document
+
+
+
+## `attend channel prune`
+
+Remove every ended session from a channel, or from every channel
+
+An ended session is one attend's tombstone would accept: its process exited, or no session record here names it and no recent heartbeat speaks for it. A quiet session that still runs stays, and so does every human. An unpinned channel left empty goes.
+
+**Usage:** `attend channel prune [OPTIONS] [CHANNEL]`
+
+###### **Arguments:**
+
+* `<CHANNEL>` — Channel name (with or without the # prefix); with none, every channel
+
+###### **Options:**
+
+* `--dry-run` — Say what would be removed, and remove nothing
 * `--json` — Print the result as one JSON document
 
 
@@ -626,7 +668,7 @@ Keep the prompt cache warm across idle stretches (ADR-182; default: status)
 * `wrapped` — Record where the keepalive policy's wrap reply went, for the status card. The attend mod runs it once the wrap turn ends
 * `compacted` — Record the compaction after the wrap, for the status card and so nothing more follows. The attend mod runs it once the compaction ends
 * `resumed` — Record that a relay's resume turn went in: the relay count goes up by one and the keepalive count starts again. The attend mod runs it once the compaction after a relay wrap has run
-* `judged` — Record the judge's verdict for a boundary wrap, its answer on the handoff, the agent's own call and the move the mod carries out. A move of stop or doubt arms the exit: each idle tick then pings while something is pending or the handoff holds detail, up to the price of what replaces the session, and otherwise lets the cache lapse and marks the session finished. Compact and continue arm nothing. A compact is recorded as stop, which arms, when it has no room: relay off, the relay stopped, a relay wrap on record, max_relays resumes since the operator's prompt, or --operator-turn. A doubt with relay on stops the relay until the operator's next prompt. Recording the same wrap again replaces its record. Refused, changing nothing, when .claude/handoff.wrap.md is missing or its first line does not carry wrap=<ID>
+* `judged` — Record the judge's verdict for a boundary wrap, its answer on the handoff, the agent's own call and the move the mod carries out. A move of stop or doubt arms the exit: each idle tick then pings while something is pending or the handoff holds detail, up to the price of what replaces the session, and otherwise lets the cache lapse and marks the session finished. Compact and continue arm nothing. A compact runs whatever the relay setting says. While a relay wrap is on record its compaction is the relay's, and without --operator-turn a relay a doubt stopped refuses it too; the compact is then recorded as stop, which arms, or with --operator-turn as continue. A resume follows a compact only with relay on, the relay not stopped, fewer than max_relays resumes since the operator's prompt, and no --operator-turn. A doubt with relay on stops the relay until the operator's next prompt. Recording the same wrap again replaces its record. Refused, changing nothing, when .claude/handoff.wrap.md is missing or its first line does not carry wrap=<ID>
 * `drained` — Record that relay's drain turn went in, which starts this generation's drain: no further drain turn is offered until a compaction, a resume or a fill under the drain point ends it. The attend mod runs it once the drain turn has entered
 * `goal` — Record a `/goal` the attend mod saw typed: active, or none for `/goal clear`. The relay stops once a goal that was active has ended
 * `stopped` — Record that a resumed turn ended with a `relay: stop <reason>` line, which stops the relay until the operator's next prompt
@@ -763,7 +805,7 @@ Record that a relay's resume turn went in: the relay count goes up by one and th
 
 ## `attend keepwarm judged`
 
-Record the judge's verdict for a boundary wrap, its answer on the handoff, the agent's own call and the move the mod carries out. A move of stop or doubt arms the exit: each idle tick then pings while something is pending or the handoff holds detail, up to the price of what replaces the session, and otherwise lets the cache lapse and marks the session finished. Compact and continue arm nothing. A compact is recorded as stop, which arms, when it has no room: relay off, the relay stopped, a relay wrap on record, max_relays resumes since the operator's prompt, or --operator-turn. A doubt with relay on stops the relay until the operator's next prompt. Recording the same wrap again replaces its record. Refused, changing nothing, when .claude/handoff.wrap.md is missing or its first line does not carry wrap=<ID>
+Record the judge's verdict for a boundary wrap, its answer on the handoff, the agent's own call and the move the mod carries out. A move of stop or doubt arms the exit: each idle tick then pings while something is pending or the handoff holds detail, up to the price of what replaces the session, and otherwise lets the cache lapse and marks the session finished. Compact and continue arm nothing. A compact runs whatever the relay setting says. While a relay wrap is on record its compaction is the relay's, and without --operator-turn a relay a doubt stopped refuses it too; the compact is then recorded as stop, which arms, or with --operator-turn as continue. A resume follows a compact only with relay on, the relay not stopped, fewer than max_relays resumes since the operator's prompt, and no --operator-turn. A doubt with relay on stops the relay until the operator's next prompt. Recording the same wrap again replaces its record. Refused, changing nothing, when .claude/handoff.wrap.md is missing or its first line does not carry wrap=<ID>
 
 **Usage:** `attend keepwarm judged [OPTIONS] --wrap <ID> --verdict <VERDICT> --handoff <HANDOFF> --own <OWN>`
 
@@ -787,8 +829,9 @@ Record the judge's verdict for a boundary wrap, its answer on the handoff, the a
   Possible values: `stop`, `compact`, `continue`, `doubt`
 
 * `--reason <REASON>` — The judge's one line of reason
-* `--operator-turn` — An operator's prompt started this turn: a compact is recorded as stop, and a doubt does not compact
-* `--json` — Print one JSON object, every field present: recorded; armed; acted_on, false where mods.attend.keepwarm is off and otherwise armed; the move recorded; compact_refused, why a compact was recorded as stop, or null; wrap, the route the handoff takes for a doubt (where it goes and the handoff: line it opens with), or null; instructions, the compaction's, for a compact or a doubt the mod compacts on, or null; and resume, the turn after a compact, or null. A refusal prints none
+* `--operator-turn` — An operator's prompt started this turn, or waits to start the next: no resume follows a compact, and a doubt does not compact
+* `--focus <FOCUS>` — The compact message the agent gave the boundary tool: the compaction's instructions open with it, then a blank line, then the instructions built from the handoff
+* `--json` — Print one JSON object, every field present: recorded; armed; acted_on, false where mods.attend.keepwarm is off and otherwise armed; the move recorded; compact_refused, why a compact was recorded as another move, or null; no_resume, why no resume follows a compact, or null; wrap, the route the handoff takes for a doubt (where it goes and the handoff: line it opens with), or null; instructions, the compaction's, for a compact or a doubt the mod compacts on, or null; and resume, the turn after a compact that may resume, or null. A refusal prints none
 
 
 

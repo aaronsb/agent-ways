@@ -11,7 +11,7 @@ requires: ["Bash(attend:*)", "Bash(cut:*)", "Bash(grep:*)", "Bash(head:*)", "Bas
 <!-- epistemic: tool-knowledge -->
 <!--
   Kept in step with skills/attend/SKILL.md, together with this way's
-  children (delivery, keepwarm, channels): the peer-messaging section
+  children (inbound, keepwarm, channels): the peer-messaging section
   (its tool and CLI lines), the autonomy, silence, "What wakes you",
   surfaces, keepwarm, "Your name" and "Starting active" paragraphs.
   tools/attend/tests/synced_guidance.rs checks some of them.

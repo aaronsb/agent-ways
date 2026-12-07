@@ -20,6 +20,8 @@ A send to a channel with no live member other than the sender fails with `error:
 attend channel join deploy                 # join, creating the channel if it does not exist
 attend channel join infra --pin            # join and pin, so the channel survives empty
 attend channel leave deploy                # leave; an unpinned channel left empty is removed
+attend channel remove Chaucer-beta deploy  # take a member out by name or session id; a live one is told
+attend channel prune --dry-run             # list the ended sessions a prune would take out of every channel
 attend channel scene private               # leave every channel
 
 attend channel                    # list channels with their members, joined ones marked
@@ -58,7 +60,7 @@ infra:
 
 A member is a Claude session id or a human's username. The file is written by renaming a temporary file into place, so concurrent joins and leaves from several sessions do not corrupt it.
 
-Membership is self-reported: a session adds and removes itself, and nothing verifies it. Attend assumes cooperative peers throughout.
+A session joins and leaves a channel by itself. Any session, or the operator in attend-chat, can also add an agent session to a channel or remove one from it (`attend channel add`, `attend channel remove`, `attend channel prune`, attend-chat's Add agent and `/kick`), but an agent cannot remove a person (#406). Nothing verifies a member's identity, and attend assumes cooperative peers throughout.
 
 ## Stale members
 
