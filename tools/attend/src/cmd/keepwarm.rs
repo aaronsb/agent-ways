@@ -589,7 +589,26 @@ fn site(ident: &attend_presence::session::SessionIdentity) -> Site {
         state_root: ways_core::paths::state_root(),
         home: claude_sessions::home_dir(),
         handoff: None,
+        started_at: process_started_at(ident),
     }
+}
+
+/// When the Claude Code process `ident` resolved to started, in epoch
+/// seconds, from that process's session record; `None` where no record of
+/// its pid names the session or gives a start time.
+///
+/// References:
+/// - ADR-414 item 3: a lapsed cache gets the wrap only where the process
+///   ran through the lapse.
+fn process_started_at(ident: &attend_presence::session::SessionIdentity) -> Option<u64> {
+    let pid = ident.claude_pid?;
+    attend_presence::session::sessions_dirs()
+        .iter()
+        .flat_map(|d| claude_sessions::read_session_records(d))
+        .filter(|r| r.pid == pid && r.session_id == ident.session_id)
+        .filter_map(|r| r.started_at_ms)
+        .max()
+        .map(|ms| ms / 1000)
 }
 
 /// The repository's handoff file under `project`, as the relay judges it:

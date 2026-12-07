@@ -438,14 +438,28 @@ fn the_policy_keeps_an_unarmed_session_warm_with_autocompact_off() {
     assert_eq!(policy(&w, "off")["action"], "none", "one keepalive per due point");
 }
 
-/// Under ADR-182's 50k floor the policy runs and nothing is due: the
-/// decision says why in `idle`, which the mod's row shows.
+/// Under the 50k floor the policy runs and sends no keepalive: the
+/// decision says why in `idle`, which the mod's row shows, and asks again
+/// where the first keepalive would have been due, where the wrap goes out.
+///
+/// References:
+/// - ADR-182: the 50k-token floor.
+/// - ADR-414 item 3: under the floor the stretch ends with the wrap.
 #[test]
 fn the_policy_check_says_why_it_is_idle() {
     let w = Warm::new("ka-idle");
+    w.reading(&[(30 * MIN, 20_000, 500)]);
+    let d = policy(&w, "off");
+    assert_eq!((d["action"].as_str(), d["idle"].as_str()), (Some("none"), Some("under 50k")), "{d}");
+    let next = d["next_at"].as_u64().unwrap_or_else(|| panic!("no next_at: {d}"));
+    assert!(next.abs_diff(now() + 20 * MIN) <= 5, "{d}");
+    assert_eq!(d["wraps_at"].as_u64(), Some(next), "{d}");
+    let w = Warm::new("ka-idle-wrap");
     w.reading(&[(51 * MIN, 20_000, 500)]);
     let d = policy(&w, "off");
-    assert_eq!((d["action"].as_str(), d["next_at"].as_u64(), d["idle"].as_str()), (Some("none"), None, Some("under 50k")), "{d}");
+    assert_eq!((d["action"].as_str(), d["state"].as_str()), (Some("wrap"), Some("wrapped")), "{d}");
+    assert_eq!(policy(&w, "off")["action"], "none", "one wrap per stretch");
+    let w = Warm::new("ka-idle-due");
     w.reading(&[(30 * MIN, 200_000, 500)]);
     assert!(policy(&w, "off")["idle"].is_null(), "a due point is not idle");
 }
