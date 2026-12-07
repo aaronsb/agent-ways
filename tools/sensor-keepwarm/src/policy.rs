@@ -41,7 +41,7 @@ pub mod hold;
 
 use crate::windows::Windows;
 use crate::{
-    cache_lapsed, fmt_duration, fmt_tok, fmt_usd, wake_line, ArmFile, Outcome, Reading, State, BIG_TOKENS, PING_AFTER_SECS, TTL_SECS,
+    cache_lapsed, fmt_duration, fmt_tok, fmt_usd, wake_line, ArmFile, Outcome, Reading, State, BIG_TOKENS, GATE_MARGIN_SECS, PING_AFTER_SECS, TTL_SECS,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -1469,8 +1469,9 @@ fn tick_of(last: &crate::UsageEntry, cfg: &Config) -> u64 {
 }
 
 /// The wrap's due point on a context under the floor, as [`due_point`]
-/// gives a keepalive's, whatever the process start: where the first keepalive would have been due, with
-/// that stretch's TTL and its last request. No keepalive goes out under the
+/// gives a keepalive's, whatever the process start: where the first
+/// keepalive would have been due, with that stretch's TTL and its last
+/// request. No keepalive goes out under the
 /// floor, so the stretch's one act is the wrap. `None` on any other
 /// stretch, after the wrap, or where no wrap can run.
 ///
@@ -1490,25 +1491,28 @@ fn wrap_point(state: &State, reading: &Reading, cfg: &Config, site: &Site) -> Op
     floor_point(state, reading, cfg).filter(|(due, _, _)| !site.started_after(*due))
 }
 
-/// Whether the due point `due` of a stretch over the floor sends the wrap
-/// (the count spent, or outside the hours) and the session's process
-/// started after it, which holds that wrap until the next request.
+/// Whether a check at `now` on a stretch over the floor, past its due point
+/// `due`, sends the wrap (the count spent, or outside the hours at `now`,
+/// as [`step`] judges them) and the session's process started after `due`,
+/// which holds that wrap until the next request.
 ///
 /// References:
 /// - ADR-414 item 3: no wrap in a resumed session.
-fn wrap_held(state: &State, cfg: &Config, site: &Site, due: u64) -> bool {
+fn wrap_held(state: &State, cfg: &Config, site: &Site, due: u64, now: u64) -> bool {
     let p = &state.policy;
-    site.started_after(due) && p.wrapped_at.is_none() && cfg.no_wrap().is_none() && (p.count >= cfg.max || !cfg.windows.contains(due))
+    site.started_after(due) && p.wrapped_at.is_none() && cfg.no_wrap().is_none() && (p.count >= cfg.max || !cfg.windows.contains(now))
 }
 
 /// When the next keepwarm check that can wake the session, or let its
 /// cache lapse, falls, in the order [`step`] judges them: an armed
 /// window's wake, an armed exit's tick, then the keepalive count's next due
-/// point. While a wake waits for its turn, the time it went out. `None`
-/// where no check is armed: a relay stopped until the operator's next
-/// prompt, a finished exit, a keepalive count that stopped or wrapped, or a
+/// point, or under the floor the wrap's. While a wake waits for its turn,
+/// the time it went out. `None` where no check is armed: a relay stopped
+/// until the operator's next prompt, a finished exit, a keepalive count
+/// that stopped or wrapped, a wrap held because the session's process
+/// started after its due point ([`wrap_held`], [`wrap_point`]), or a
 /// policy that does not run here and no window or exit in force. `site`
-/// carries the handoff an armed exit names.
+/// carries the handoff an armed exit names and the process start.
 ///
 /// References:
 /// - ADR-419 item 2: the supervisor reads when the next tick falls.
@@ -1547,7 +1551,7 @@ pub fn next_tick_at(state: &State, reading: &Reading, arm: Option<&ArmFile>, cfg
         return None;
     }
     match due_point(state, reading, cfg) {
-        Ok((due, _, _)) => (!wrap_held(state, cfg, site, due)).then_some(due),
+        Ok((due, _, _)) => (!wrap_held(state, cfg, site, due, now)).then_some(due),
         Err(_) => wrap_point(state, reading, cfg, site).map(|(due, _, _)| due),
     }
 }
@@ -2276,9 +2280,16 @@ fn step_mode(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, cfg: &
         let Some(held) = held else {
             return (out, last_wrap(state, cfg, site, Cause::Lapsed { due, lapsed }, &what, small, last_at, ttl, now));
         };
-        state.policy.stopped = Some(format!("{what}, and no wrap goes out: {held}"));
+        // The card reads the stop later, so what it keeps names the times
+        // and no tense; the decision's reason reads as of now.
+        state.policy.stopped = Some(format!(
+            "the cache's lapse time is {} (counted lapsed from {}), after the due point at {} went unchecked, and no wrap goes out: {held}",
+            cfg.windows.hm(lapsed),
+            cfg.windows.hm(lapsed.saturating_sub(GATE_MARGIN_SECS)),
+            cfg.windows.hm(due),
+        ));
         let p = state.policy.clone();
-        let reason = format!("stopped: {}; nothing more until the operator's next prompt", p.stopped.as_deref().unwrap_or_default());
+        let reason = format!("stopped: {what}, and no wrap goes out: {held}; nothing more until the operator's next prompt");
         let state = if p.wrapped_at.is_some() { "wrapped" } else { "stopped" };
         return (out, Decision::new(cfg, &p, true, state, reason));
     }
@@ -2555,7 +2566,7 @@ fn running_line(state: &State, reading: &Reading, cfg: &Config, site: &Site, now
                 (None, None) => {}
             }
         }
-        (Ok(_), Some((due, _))) if state.pinged_at.is_none() && wrap_held(state, cfg, site, due) => line.push_str(&held_text(cfg, due)),
+        (Ok(_), Some((due, _))) if state.pinged_at.is_none() && wrap_held(state, cfg, site, due, now) => line.push_str(&held_text(cfg, due)),
         (Ok(_), Some((due, ttl))) => {
             line.push_str(&next_text(state, due, now));
             if let Some(w) = wraps_at(cfg, p.count, due, ttl) {

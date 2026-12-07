@@ -384,7 +384,7 @@ fn a_lapsed_cache_after_the_wrap_stops() {
     assert_eq!((d.action, d.state), (Action::None, "wrapped"));
     assert_eq!(
         s.state.policy.stopped.as_deref(),
-        Some("the cache lapsed at 01:59, after the due point at 01:49 went unchecked, and no wrap goes out: the stretch has had its wrap")
+        Some("the cache's lapse time is 01:59 (counted lapsed from 01:57), after the due point at 01:49 went unchecked, and no wrap goes out: the stretch has had its wrap")
     );
 }
 
@@ -516,6 +516,23 @@ fn a_session_resumed_after_the_due_point_gets_no_wrap_until_its_next_request() {
         s.turn(MONDAY + 55 * MIN);
         assert_eq!(s.check_at(&c, Gate::Off, &site, MONDAY + 105 * MIN).action, Action::Wrap, "{ctx}");
     }
+    // The hours are judged at the check, as the step judges them: the due
+    // point at 16:55 falls inside Mon-Fri 08:00-17:00, but a process
+    // resumed at 17:01, with 2 of 8 sent, would get the hours' wrap, so it
+    // is held, and the card and the tick agree.
+    let c = windows(&["Mon-Fri 08:00-17:00"]);
+    let start = MONDAY + (16 * 60 + 5) * MIN;
+    let resumed = Site { started_at: Some(MONDAY + (17 * 60 + 1) * MIN), ..site() };
+    let mut s = Session::new(start, 200_000);
+    s.state.policy.count = 2;
+    let now = MONDAY + (17 * 60 + 1) * MIN + 1;
+    let d = s.check_at(&c, Gate::Off, &resumed, now);
+    assert_eq!((d.action, d.next_at, d.count), (Action::None, None, 2), "{}", d.reason);
+    assert!(d.reason.contains("started after the due point at 16:55"), "{}", d.reason);
+    let line = &card(&s.state, &s.reading(), &c, &resumed, now)[0];
+    assert!(line.contains("no wrap until the next request: the session's process started after the due point at 16:55"), "{line}");
+    assert_eq!(next_tick_at(&s.state, &s.reading(), None, &c, &resumed, now), None);
+
     // A process that ran through the due point wraps as before.
     let mut s = Session::new(MONDAY, 30_000);
     let site = Site { started_at: Some(MONDAY + 50 * MIN), ..site() };
@@ -730,7 +747,13 @@ fn the_card_says_why_the_policy_is_off_or_stopped() {
     assert_eq!(card(&s.state, &s.reading(), &cfg(), &site(), MONDAY)[0], "keepalive   off: autocompact is on (armed windows only)");
     // A resumed process finds the cache lapsed at the due point.
     s.check_at(&cfg(), Gate::Off, &Site { started_at: None, ..site() }, MONDAY + 59 * MIN);
-    assert!(card(&s.state, &s.reading(), &cfg(), &site(), MONDAY + 59 * MIN)[0].starts_with("keepalive   stopped: the cache lapses at 01:00"));
+    // The card, read hours later, keeps the times and no tense.
+    assert!(
+        card(&s.state, &s.reading(), &cfg(), &site(), MONDAY + 3 * 3600)[0]
+            .starts_with("keepalive   stopped: the cache's lapse time is 01:00 (counted lapsed from 00:58), after the due point at 00:50 went unchecked"),
+        "{:?}",
+        card(&s.state, &s.reading(), &cfg(), &site(), MONDAY + 3 * 3600)[0]
+    );
     let mut c = windows(&["Mon 9am-5pm"]);
     c.windows.bad_zone = Some("Mars/Base".into());
     let mut s = Session::new(MONDAY, 200_000);
