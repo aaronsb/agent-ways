@@ -36,6 +36,7 @@ const OUTLINE: &str = "Summarize this session as a continuation prompt a strange
 - RESUME: `claude --resume {session}`, and what only the transcript holds that this summary leaves out.
 - LANDED: what shipped this session, with PR numbers or commit refs.
 - STATE, IN FLIGHT: anything parked, such as a branch, uncommitted files, and why.
+- ARTIFACTS: what `git status` does not show that still matters, such as Claude artifacts, files outside this checkout, comments and pull requests in other repositories, background work and its worktrees, and scratch kept, each with its link or path; `none` when there is nothing.
 - INVARIANTS / GOTCHAS: what git does not show, such as ordering rules and environment quirks.
 - TASKS: every task with its number, status, subject and full description.
 - DO NEXT: the immediate next step, then one to three alternatives, each specific enough to start.
