@@ -133,6 +133,7 @@ import {
   isBusy,
   briefInput,
   doubtOf,
+  drainsNow,
   finishedTaskIds,
   handoffCarries,
   inFlightOf,
@@ -1384,6 +1385,7 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
  *
  *  References:
  *  - ADR-417 item 4: the compaction and the resume after a relay wrap.
+ *  - ADR-417 item 2(a): a compaction ends the drain.
  *  - ADR-418 §13: self-relays count toward `max_relays`. */
 async function relayCompact($: $, mod: Mod, r: RelayRun) {
   if (r.trigger !== undefined) return compactAndResume($, mod, r)
@@ -1422,6 +1424,11 @@ async function compactAndResume($: $, mod: Mod, r: RelayRun) {
     await r.onFail()
     return
   }
+  // The compaction ran, which ends the drain. The check that ordered it
+  // still said draining, since attend clears the drain only on the report
+  // below, and the resume's turn may reach the boundary tool before any
+  // turn's end refreshes the flag.
+  ka.isDraining = false
   await markCompacted($)
   const counted = await run($, compactedArgv(undefined, r.trigger))
   if (!isWrapRelay && counted.exitCode !== 0) {
@@ -1599,7 +1606,10 @@ async function boundary($: $, mod: Mod, e: unknown) {
   // The wrap the mod asked for owns what follows it.
   const w = mod.ka.wrap
   const isModWrap = w?.turnId !== undefined && mod.running.has(w.turnId)
-  const facts = { inFlight: inFlightOf(brief, agents), draining: relay && mod.ka.isDraining, operatorTurn, isModWrap }
+  // The drain point as the turn-end fill path reads it, the lowest attend
+  // could find the fill past.
+  const drainAt = mod.contextWindow === undefined ? undefined : drainAtTokens(mod.config, mod.contextWindow, 'on', mod.ka.nativeAt)
+  const facts = { inFlight: inFlightOf(brief, agents), draining: relay && drainsNow(mod.ka.isDraining, brief, drainAt), operatorTurn, isModWrap }
   const refused = refusalOf(input.own, facts)
   if (refused) return refusedResult(refused, relay)
   const { judged, isFallback } = brief
