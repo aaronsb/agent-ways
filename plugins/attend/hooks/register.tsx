@@ -1172,7 +1172,7 @@ async function checkKeepalive($: $, mod: Mod) {
       }
       if (plan.submit.kind === 'compact') {
         // Between turns, and nothing is due after it: attend recorded it.
-        await compactAfterWrap($, plan.submit.text)
+        await compactAfterWrap($, ka, plan.submit.text)
         return
       }
       const { text, route } = plan.submit
@@ -1359,7 +1359,7 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
     // turn since the wrap answered (the epoch moved) cancels it.
     $.clock.after(1_000, () => {
       ka.isAfterWrapDue = false
-      if (ka.epoch === epoch) void serialize(ka, () => compactAfterWrap($, instructions))
+      if (ka.epoch === epoch) void serialize(ka, () => compactAfterWrap($, ka, instructions))
     })
   }
   return true
@@ -1385,8 +1385,11 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
  *
  *  References:
  *  - ADR-417 item 4: the compaction and the resume after a relay wrap.
- *  - ADR-417 item 2(a): a compaction ends the drain.
- *  - ADR-418 §13: self-relays count toward `max_relays`. */
+ *  - ADR-418 item 2, item 14: the drain from `relay_at_pct`, which refuses
+ *    `continue` until a compaction, a resume or a fill under the drain
+ *    point ends it (ADR-417 item 2(a), as amended).
+ *  - ADR-418 §13: self-relays count toward `max_relays`; a boundary
+ *    compaction ends the drain as a relay's does. */
 async function relayCompact($: $, mod: Mod, r: RelayRun) {
   if (r.trigger !== undefined) return compactAndResume($, mod, r)
   // A relay wrap's own run: a boundary compaction stands down meanwhile.
@@ -1523,13 +1526,20 @@ async function sendRelayHandoff($: $, ka: Keepalive, route: WrapRoute, handoff: 
 }
 
 /** The compaction after the wrap, with the wrap's focus; attend records
- *  that it ran, or why it did not. The caller holds the keepalive chain. */
-async function compactAfterWrap($: $, instructions: string) {
+ *  that it ran, or why it did not. A compaction that ran ends the drain,
+ *  as attend's record of it does. The caller holds the keepalive chain.
+ *
+ *  References:
+ *  - ADR-417 item 4: the compaction after a wrap.
+ *  - ADR-418 item 2, item 14: the drain, which a compaction ends. */
+async function compactAfterWrap($: $, ka: Keepalive, instructions: string) {
   let failed: string | undefined
   try {
     const r = await $.session.compact({ instructions })
-    if (r.skip === undefined) await markCompacted($)
-    else failed = `skipped: ${String(r.skip)}`
+    if (r.skip === undefined) {
+      ka.isDraining = false
+      await markCompacted($)
+    } else failed = `skipped: ${String(r.skip)}`
   } catch (err) {
     failed = String(err)
     $.ui.log(`attend: the compaction after the wrap failed: ${failed}`)
