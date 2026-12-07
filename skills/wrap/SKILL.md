@@ -59,6 +59,16 @@ git log --oneline main..HEAD    # unmerged commits?
 
 The rule: wrap never silently drops stranded work, and never lands it behind your back. Either the user lands it (via `merge`), or it's described in the handoff.
 
+**Outside the repository.** The git checks see only this checkout. A session also leaves things elsewhere that the next session cannot find from git. Walk what this session did and list each one that still matters:
+
+- Claude artifacts it published or updated, by title and link.
+- Files it wrote or changed outside this repository, such as dotfiles, config, or another repository's working tree, and whether each is committed (`git -C <repo> status --short`).
+- Pull requests, issues and comments it opened, or still owes an answer on.
+- Background work still running: subagents, shells, monitors, scheduled jobs, and the worktrees they use.
+- Scratch files or directories kept on purpose.
+
+Remove what nothing needs any more before you list it. The rest goes into the handoff's `ARTIFACTS` section (Step 3). This sweep lands nothing either: an uncommitted file in another repository is recorded, not committed.
+
 ## Step 2 — TaskList honesty pass (load-bearing)
 
 This is the point of the skill, not a footnote. Post-compaction-you (or a fresh session) inherits the TaskList with **zero memory of this conversation** — so the list must be *true*, not optimistic. Use `TaskList` to read current state, then reconcile it:
@@ -122,6 +132,10 @@ LANDED — <what shipped this session, with PR #s / commit refs; "merged to main
 
 STATE — IN FLIGHT — <anything parked: branch, uncommitted files, why; from Step 1>.
 
+ARTIFACTS — <what the session left outside this repository that still matters, one line each:
+what it is, its link or path, its state (published, uncommitted, open, running), and why it
+still matters; from Step 1. "none" when the sweep found nothing.>
+
 INVARIANTS / GOTCHAS — <things NOT recoverable from git: crash-safety rules, ordering
 constraints, "X is noise, trust Y", env quirks. Skip if none.>
 
@@ -143,6 +157,8 @@ KEY FILES / BRANCHES — <the handful that matter, with paths>.
 ```
 
 The `RESUME` line names this session so the operator can reload it cold, and it says what only the transcript holds, so the operator can tell whether the reload is worth its price. The session id is the `session` field of Step 0's `ways context --json`, the same value as `$CLAUDE_CODE_SESSION_ID`. What only the transcript holds is detail this handoff leaves out and a later session would want, such as long tool output, a review's full text, or the reasoning behind a call. Write "nothing this handoff lacks" when the handoff carries everything that matters.
+
+The `ARTIFACTS` section is the only route back to what git does not hold: a Claude artifact is reached by its link, and a file in another tree by its path. Write `none` when the Step 1 sweep found nothing, so the next session can tell the sweep ran and found nothing.
 
 Each `DECISIONS` line states three things after the question. `blocks:` lists the numbers of the tasks in `TASKS` that cannot start until the operator answers, or `none`. `lean:` is the answer you would act on. `reversible:` is `yes` when acting on the lean can be undone later and `no` when it is a one-way step, such as a release, a publish, a force push or a deleted branch.
 
