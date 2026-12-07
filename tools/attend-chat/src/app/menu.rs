@@ -592,7 +592,7 @@ impl ChatPane {
     pub(super) fn agent_menu(&mut self, member: String, channel: Option<String>, at: Option<Rect>) {
         self.dirty = true;
         let Some(s) = self.seen_member(&member) else {
-            return self.say("that agent is not in the column any more", true);
+            return self.unseen_member_menu(member, channel, at);
         };
         let name = s.identity.nickname.clone();
         let me = crate::signal::human_member_id();
@@ -610,6 +610,24 @@ impl ChatPane {
         self.removable = removable(listed.map(|(_, m)| m).into_iter().collect(), &me);
         let anchor = at.or_else(|| self.side_row(&super::sidebar::SideHit::Agent(member.clone()))).map_or(Anchor::Center, Anchor::Row);
         self.to_open = Some(Open::Pick { id: format!("agent:{member}"), title: format!("@{name}"), items, multi: false, anchor });
+    }
+
+    /// The menu of a member row whose agent the column does not know: a
+    /// session that ended and was swept, still in the channel's
+    /// membership. Its one item is Remove from the channel, by its
+    /// membership id, or Leave on the operator's own row. A row that is in
+    /// no channel any more is said.
+    fn unseen_member_menu(&mut self, member: String, channel: Option<String>, at: Option<Rect>) {
+        let listed = channel.and_then(|c| self.channel_members(&c).into_iter().find(|m| m.id == member).map(|m| (c, m)));
+        let Some((c, m)) = listed else {
+            return self.say("that agent is not in the column any more", true);
+        };
+        let me = crate::signal::human_member_id();
+        let title = format!("@{}", m.label);
+        let items = vec![Item::new(if member == me { format!("{LEAVE} #{c}") } else { format!("{REMOVE_FROM} #{c}") })];
+        let anchor = at.or_else(|| self.side_row(&super::sidebar::SideHit::Member(c, member.clone()))).map_or(Anchor::Center, Anchor::Row);
+        self.removable = removable(vec![m], &me);
+        self.to_open = Some(Open::Pick { id: format!("agent:{member}"), title, items, multi: false, anchor });
     }
 
     /// The feed's message with the id `id`, while the feed holds it, and the
@@ -944,11 +962,27 @@ impl ChatPane {
     /// ([`agent_tui::Open::Ask`]) under an id of the question's own, and the
     /// answer comes back through [`ChatPane::answered`].
     /// Its id comes back, for work the question waits on.
+    ///
+    /// With `attend.chat.confirm` off no question opens: the step runs as
+    /// a yes runs it, and a delete of read messages waits only for its
+    /// count, which the status line shows running ([`ChatPane::dry_ran`]).
+    /// A step that runs at once leaves a delete still counting in its
+    /// place, so another pick made while the count runs does not drop it.
     pub(super) fn ask(&mut self, step: Step) -> String {
         self.asks += 1;
         let id = format!("{ASK}{}", self.asks);
-        self.to_open = Some(Open::Ask(step.question(id.clone(), self.delete_question_life)));
+        let counting = matches!(&step, Step::DeleteRead(d) if d.count == Count::Counting);
+        if !self.config.confirm && !counting {
+            let pending = self.asked.replace((id.clone(), step));
+            self.answered(&id, true);
+            self.asked = pending;
+            return id;
+        }
+        let question = step.question(id.clone(), self.delete_question_life);
         self.asked = Some((id.clone(), step));
+        if self.config.confirm {
+            self.to_open = Some(Open::Ask(question));
+        }
         id
     }
 
@@ -1189,6 +1223,25 @@ mod tests {
         let asked = id(&c);
         c.menu_picked(&asked, "y");
         assert_eq!(c.status, "dry run: /leave not run", "y goes ahead");
+    }
+
+    /// With `attend.chat.confirm` off the same items run on the pick, and
+    /// nothing is left waiting for an answer.
+    #[test]
+    fn with_confirm_off_every_item_runs_on_the_pick() {
+        let mut c = ChatPane::new(None, Default::default());
+        c.dry_run = true;
+        c.config.confirm = false;
+        for (item, ran) in [(HIDE_HERE, "dry run: nothing hidden"), (LEAVE, "dry run: /leave not run"), (DELETE, "dry run: /dissolve not run")] {
+            c.item("deploy", item);
+            assert!(c.to_open.is_none() && c.asked.is_none(), "{item} asks nothing");
+            assert_eq!(c.status, ran, "{item} ran");
+        }
+        let m = Member { id: "s9".into(), label: "s9".into(), live: false, root: None };
+        c.ask(Step::Remove("deploy".into(), m));
+        assert_eq!(c.status, "dry run: /kick not run");
+        c.ask(Step::TombstoneEnded(2));
+        assert_eq!(c.status, "dry run: attend message tombstone --ended not run");
     }
 
     /// Each question has its own id, and an answer acts only on the question

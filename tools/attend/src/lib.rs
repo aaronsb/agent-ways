@@ -223,6 +223,8 @@ fn channel(ChannelGroup { list, sub }: ChannelGroup) {
         }
         Some(ChannelCmd::Join(a)) => cmd::channels::cmd_join(&a.name, a.pin, a.json),
         Some(ChannelCmd::Add(a)) => cmd::channels::cmd_add(&a.member, a.channel.as_deref(), a.json),
+        Some(ChannelCmd::Remove(a)) => cmd::channels::cmd_remove(&a.member, a.channel.as_deref(), a.json),
+        Some(ChannelCmd::Prune(a)) => cmd::channels::cmd_prune(a.channel.as_deref(), a.dry_run, a.json),
         Some(ChannelCmd::Leave(a)) => cmd::channels::cmd_leave(&a.name, a.json),
         Some(ChannelCmd::Create { name, description }) => {
             cmd::channels::cmd_create(name.trim_start_matches('#'), &description.join(" "));

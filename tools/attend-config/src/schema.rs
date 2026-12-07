@@ -324,6 +324,17 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
+        name: "attend.chat.confirm",
+        section: "attend.chat",
+        path: &["chat", "confirm"],
+        kind: Kind::Bool,
+        default: DefaultValue::Yaml("true"),
+        scope: Scope::User,
+        doc: "Whether attend-chat asks before it leaves, removes, hides, deletes or tombstones.",
+        long: "Off, a pick of Leave, Remove from, Delete, Tombstone, Hide messages here or Delete read messages runs at once, and the status line says what it did. Undo delete and Undo tombstone still reverse theirs; a member removed, a channel left or a channel deleted is not undone.",
+        ..BASE
+    },
+    KeySpec {
         name: "attend.project_sensors",
         section: "attend.project_sensors",
         path: &["project_sensors"],
