@@ -1434,12 +1434,12 @@ async function compactAndResume($: $, mod: Mod, r: RelayRun) {
     await r.onFail()
     return
   }
-  // attend recorded the compaction and cleared its drain. The check that
-  // ordered it still said draining, and the resume's turn may reach the
-  // boundary tool before any turn's end refreshes the flag. A refused
-  // count above keeps attend's drain and the flag, so the next turn's end
-  // still reports the low fill that ends it.
-  ka.isDraining = false
+  // Once attend recorded the compaction it has cleared its drain. The
+  // check that ordered it still said draining, and the resume's turn may
+  // reach the boundary tool before any turn's end refreshes the flag. A
+  // report attend refused keeps its drain and the flag, so the next turn's
+  // end still reports the low fill that ends it.
+  if (counted.exitCode === 0) ka.isDraining = false
   if (ka.operatorEpoch !== operatorThen) return
   const resume = await r.resume()
   if (resume === null) {

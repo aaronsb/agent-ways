@@ -4135,6 +4135,38 @@ describe('the boundary tool', () => {
     expect(policyChecks(h).slice(before).map(a => a.slice(-4))).toContainEqual(['--fill', '40000', '--window', '200000'])
   })
 
+  // The compaction after a wrap, which attend records, ends the drain as
+  // the relay's does. attend asks for it only with relay off, where its
+  // decision says no drain; these decisions pair it with a drain to stand
+  // for the narrow case where relay is turned on in the project between
+  // the wrap and its compaction while an earlier drain is on record.
+  //
+  // References:
+  // - ADR-417 item 4: the compaction after a wrap.
+  // - ADR-418 item 2, item 14: the drain, which a compaction ends.
+  for (const { name, compactFails, refused } of [
+    { name: 'a compaction after the wrap that attend records ends the drain: the next boundary\'s continue is judged', compactFails: undefined, refused: false },
+    { name: 'a compaction after the wrap that is skipped leaves the drain: the next boundary\'s continue is refused', compactFails: 'a hook said no', refused: true },
+  ]) {
+    test(name, async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const afterWrap = decision({ relay: false, draining: true, action: 'compact', text: 'compact after the wrap', state: 'compacted' })
+      const h = host(on, { config: RELAY, autocompact: false, handoff: HANDOFF, compactFails, brief: briefJson({ fill_pct: 'unknown', fill_tokens: 'unknown' }), model: { isAnswered: true, text: verdictJson('continue') }, policy: [afterWrap, decision({ relay: true, max_relays: 5 })] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      expect(h.compacts).toEqual(compactFails === undefined ? ['compact after the wrap'] : [])
+      expect(h.argvs).toContainEqual(compactFails === undefined ? ['attend', 'keepwarm', 'compacted'] : ['attend', 'keepwarm', 'compacted', '--failed', `skipped: ${compactFails}`])
+      const r = await boundary($, 'continue', { end: false })
+      if (refused) {
+        expect(r.result.split('\n')[0]).toContain('Refused: your call continue, because the session drains')
+        expect(judgeRuns(h)).toEqual([])
+      } else {
+        expect(r.result).not.toContain('Refused')
+        expect(moves(h)).toEqual(['continue'])
+      }
+    })
+  }
+
   test('after five self-relays with no operator prompt, the sixth boundary compacts and submits no resume', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
     // attend counts a relay for each boundary resume it hears of.
