@@ -313,11 +313,11 @@ fn a_lapsed_cache_at_the_due_point_sends_the_wrap_once() {
     s.check(&cfg(), Gate::Off, MONDAY + MIN);
     let d = s.check(&cfg(), Gate::Off, MONDAY + 59 * MIN);
     assert_eq!((d.action, d.state), (Action::Wrap, "wrapped"));
-    assert!(d.reason.contains("the cache had lapsed at the due point 00:50"), "{}", d.reason);
+    assert_eq!(d.reason, "the cache lapsed at 01:00, after the due point at 00:50 went unchecked");
     let text = d.text.unwrap();
     assert_eq!(
         text.lines().next().unwrap(),
-        "wrap: 59m since the operator's last prompt, and the prompt cache lapsed before the due point at 00:50 (the host may have slept)."
+        "wrap: 59m since the operator's last prompt, and the prompt cache lapsed at 01:00, after the due point at 00:50 went unchecked (the host may have slept)."
     );
     assert!(d.wrap.is_some());
     // The check before the wrap's turn lands, and every one after it, sends
@@ -348,12 +348,12 @@ fn a_lapsed_cache_with_no_wrap_stops_without_one() {
     }
 }
 
-/// A process started after the cache lapsed is a resume, with its operator
-/// at the keyboard: its first check sends no wrap. So is one whose start
-/// is unknown.
+/// A process started after the due point is a resume, with its operator
+/// at the keyboard: its first check sends no wrap, whether it started
+/// before the cache lapsed or after. So is one whose start is unknown.
 #[test]
 fn a_lapsed_cache_in_a_resumed_process_stops_without_a_wrap() {
-    for started_at in [Some(MONDAY + 3 * 3600), None] {
+    for started_at in [Some(MONDAY + 55 * MIN), Some(MONDAY + 3 * 3600), None] {
         let site = Site { started_at, ..site() };
         let mut s = Session::new(MONDAY, 200_000);
         let d = s.check_at(&cfg(), Gate::Off, &site, MONDAY + 3 * 3600 + 1);
@@ -455,6 +455,45 @@ fn the_card_and_the_tick_name_a_small_context_wrap() {
     s.check(&cfg(), Gate::Off, MONDAY + 50 * MIN);
     s.turn(MONDAY + 50 * MIN);
     assert_eq!(next_tick_at(&s.state, &s.reading(), None, &cfg(), &site(), MONDAY + 51 * MIN), None);
+}
+
+/// A process started after the due point is a resume: the wrap under the
+/// floor, past the count and outside the hours waits for the next request,
+/// whose due point the process runs through.
+#[test]
+fn a_session_resumed_after_the_due_point_gets_no_wrap_until_its_next_request() {
+    let mut bound = cfg();
+    bound.max = 0;
+    for (c, ctx) in [(cfg(), 30_000), (bound, 200_000), (windows(&[]), 200_000)] {
+        let site = Site { started_at: Some(MONDAY + 52 * MIN), ..site() };
+        let mut s = Session::new(MONDAY, ctx);
+        let d = s.check_at(&c, Gate::Off, &site, MONDAY + 52 * MIN + 1);
+        assert_eq!((d.action, d.next_at), (Action::None, None), "{ctx}: {}", d.reason);
+        assert!(d.reason.contains("started after the due point at 00:50"), "{}", d.reason);
+        assert!(s.state.policy.stopped.is_none() && s.state.policy.wrapped_at.is_none());
+        // The operator's turn sets a due point the process runs through.
+        s.turn(MONDAY + 55 * MIN);
+        assert_eq!(s.check_at(&c, Gate::Off, &site, MONDAY + 105 * MIN).action, Action::Wrap, "{ctx}");
+    }
+    // A process that ran through the due point wraps as before.
+    let mut s = Session::new(MONDAY, 30_000);
+    let site = Site { started_at: Some(MONDAY + 50 * MIN), ..site() };
+    assert_eq!(s.check_at(&cfg(), Gate::Off, &site, MONDAY + 50 * MIN).action, Action::Wrap);
+}
+
+/// Under the floor the cost line counts no wakes, before the wrap or after
+/// it.
+#[test]
+fn the_cost_line_counts_no_wakes_under_the_floor() {
+    let c = after(3, AfterWrap::Lapse);
+    let mut s = Session::new(MONDAY, 30_000);
+    s.check(&c, Gate::Off, MONDAY + MIN);
+    let line = card(&s.state, &s.reading(), &c, &site(), MONDAY + MIN)[1].clone();
+    assert!(line.starts_with("cost        0 wakes $0.00 so far · no wakes under the 50k floor, and the wrap reads the context once per tool round"), "{line}");
+    s.check(&c, Gate::Off, MONDAY + 50 * MIN);
+    s.turn(MONDAY + 50 * MIN);
+    let line = card(&s.state, &s.reading(), &c, &site(), MONDAY + 51 * MIN)[1].clone();
+    assert!(line.starts_with("cost        0 wakes $0.00 so far · no wakes under the 50k floor ·"), "{line}");
 }
 
 #[test]

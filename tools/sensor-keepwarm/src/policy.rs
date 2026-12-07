@@ -41,8 +41,7 @@ pub mod hold;
 
 use crate::windows::Windows;
 use crate::{
-    cache_lapsed, fmt_duration, fmt_tok, fmt_usd, wake_line, ArmFile, Outcome, Reading, State, BIG_TOKENS, GATE_MARGIN_SECS, PING_AFTER_SECS,
-    TTL_SECS,
+    cache_lapsed, fmt_duration, fmt_tok, fmt_usd, wake_line, ArmFile, Outcome, Reading, State, BIG_TOKENS, PING_AFTER_SECS, TTL_SECS,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -1070,11 +1069,17 @@ pub struct Handoff {
 }
 
 impl Site {
-    /// Whether this session's Claude Code process was already running at
-    /// `t`. A process that started later is a resume, and its operator is
-    /// at the keyboard. Unknown reads as not running.
+    /// Whether this session's Claude Code process was known to be running
+    /// at `t`. A process that started later is a resume, and its operator
+    /// is at the keyboard. Unknown reads as not running.
     fn ran_at(&self, t: u64) -> bool {
         self.started_at.is_some_and(|s| s <= t)
+    }
+
+    /// Whether this session's Claude Code process started after `t`: a
+    /// resume, with its operator at the keyboard. Unknown reads as not.
+    fn started_after(&self, t: u64) -> bool {
+        self.started_at.is_some_and(|s| s > t)
     }
 
     fn project_name(&self) -> String {
@@ -1627,12 +1632,12 @@ enum Cause {
     /// References:
     /// - ADR-418 item 14: the mod submits the mid-work wrap at the hard line.
     Fill { tokens: u64, lines: Lines },
-    /// The cache had lapsed at the due point `due`, which a keepalive could
-    /// not keep warm.
+    /// The cache lapsed at `lapsed`, after the due point `due` went
+    /// unchecked, so no keepalive could keep it warm.
     ///
     /// References:
     /// - ADR-414 item 3: a lapsed cache at a due point gets the wrap.
-    Lapsed { due: u64 },
+    Lapsed { due: u64, lapsed: u64 },
     /// The context is under the floor, where no keepalive goes out.
     ///
     /// References:
@@ -1662,7 +1667,11 @@ fn wrap_text(cfg: &Config, site: &Site, p: &Policy, route: &WrapRoute, cause: Ca
         Cause::Hours if cfg.windows.list.is_empty() => format!("wrap: {since}, and no keepalive hours are set."),
         Cause::Hours => format!("wrap: {since}, and the keepalive hours ({}) have ended.", cfg.windows.describe()),
         Cause::Fill { tokens: t, lines } => format!("wrap: {}, past {}.", fill_text(t, &lines), lines.hard_line()),
-        Cause::Lapsed { due } => format!("wrap: {since}, and the prompt cache lapsed before the due point at {} (the host may have slept).", cfg.windows.hm(due)),
+        Cause::Lapsed { due, lapsed } => format!(
+            "wrap: {since}, and the prompt cache lapsed at {}, after the due point at {} went unchecked (the host may have slept).",
+            cfg.windows.hm(lapsed),
+            cfg.windows.hm(due),
+        ),
         Cause::Small => format!("wrap: {since}, and the context is under {}, where no keepalive is sent.", tokens(BIG_TOKENS)),
     };
     let after = match &p.wrap_id {
@@ -2209,15 +2218,16 @@ fn step_mode(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, cfg: &
     if cache_lapsed(Some(reading), now) {
         // The session's last act is the wrap, though the cache is cold and
         // the wrap re-writes it, where the session sat open through the
-        // lapse (the host slept, or the check came late). A process that
-        // started after the lapse is a resume, with its operator present.
+        // due point (the host slept, or the check came late). A process
+        // that started after it is a resume, with its operator present, and
+        // so is one whose start is unknown.
         //
         // References:
         // - ADR-414 item 3: a lapsed cache at a due point gets the wrap.
-        let lapsed_at = last_at + ttl.saturating_sub(GATE_MARGIN_SECS);
-        if state.policy.wrapped_at.is_none() && cfg.no_wrap().is_none() && site.ran_at(lapsed_at) {
-            let reason = format!("the cache had lapsed at the due point {}", cfg.windows.hm(due));
-            return (out, last_wrap(state, cfg, site, Cause::Lapsed { due }, &reason, small, last_at, ttl, now));
+        if state.policy.wrapped_at.is_none() && cfg.no_wrap().is_none() && site.ran_at(due) {
+            let lapsed = last_at + ttl;
+            let reason = format!("the cache lapsed at {}, after the due point at {} went unchecked", cfg.windows.hm(lapsed), cfg.windows.hm(due));
+            return (out, last_wrap(state, cfg, site, Cause::Lapsed { due, lapsed }, &reason, small, last_at, ttl, now));
         }
         let why = format!("the cache had lapsed at the due point {} (the host may have slept)", cfg.windows.hm(due));
         state.policy.stopped = Some(why);
@@ -2230,7 +2240,17 @@ fn step_mode(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, cfg: &
         return (out, after_wrap_due(state, cfg, ttl, last_at, now));
     }
 
+    // A process that started after the due point is a resume, with its
+    // operator at the keyboard: no wrap goes out until the next request
+    // sets a due point it ran through.
+    //
+    // References:
+    // - ADR-414 item 3: no wrap in a resumed session.
+    let resumed_since = site.started_after(due);
     if small {
+        if resumed_since {
+            return (out, resumed_after(state, cfg, after, due));
+        }
         let (cause, reason) = if cfg.windows.contains(now) { (Cause::Small, "the context is under 50k tokens") } else { (Cause::Hours, "outside the keepalive hours") };
         return (out, last_wrap(state, cfg, site, cause, reason, true, last_at, ttl, now));
     }
@@ -2262,8 +2282,24 @@ fn step_mode(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, cfg: &
         let reason = format!("stopped: {}; nothing more until the operator's next prompt", p.stopped.as_deref().unwrap_or_default());
         return (out, Decision::new(cfg, &p, true, "stopped", reason));
     }
+    if resumed_since {
+        return (out, resumed_after(state, cfg, after, due));
+    }
     let (cause, reason) = if at_bound { (Cause::Bound, "the count is spent") } else { (Cause::Hours, "outside the keepalive hours") };
     (out, last_wrap(state, cfg, site, cause, reason, false, last_at, ttl, now))
+}
+
+/// The decision where a wrap would be due but the process started after
+/// the due point: nothing goes out, and nothing more is due until the next
+/// request.
+fn resumed_after(state: &State, cfg: &Config, after: &'static str, due: u64) -> Decision {
+    Decision::new(
+        cfg,
+        &state.policy,
+        true,
+        after,
+        format!("the session's process started after the due point at {}, so no wrap goes out until the next request", cfg.windows.hm(due)),
+    )
 }
 
 /// The wrap at a due point, the stretch's last act before the cache lapses.
@@ -2396,7 +2432,7 @@ pub fn card(state: &State, reading: &Reading, cfg: &Config, site: &Site, now: u6
             lines.push(format!("keepalive   no wrap or compaction: {why}; the keepalives stop at the bound"));
         }
     }
-    lines.push(cost_line(state, cfg));
+    lines.push(cost_line(state, reading, cfg));
     lines.push(relay_line(p, cfg));
     lines
 }
@@ -2517,19 +2553,25 @@ fn wrapped_line(state: &State, reading: &Reading, cfg: &Config, now: u64) -> Str
 
 /// The card's cost line: what the wakes cost so far, the most still to
 /// spend, and a cold re-write now.
-fn cost_line(state: &State, cfg: &Config) -> String {
+fn cost_line(state: &State, reading: &Reading, cfg: &Config) -> String {
     let p = &state.policy;
     let sent = p.count + p.after_count;
     let wakes = if sent == 1 { "wake" } else { "wakes" };
     let no_wrap = p.wrapped_at.is_none() && cfg.no_wrap().is_some();
+    // Under the floor no keepalive goes out, before the wrap or after it.
+    let small = due_point(state, reading, cfg) == Err(Idle::SmallContext);
     let after_left = match p.wrapped_at {
-        _ if no_wrap => 0,
+        _ if no_wrap || small => 0,
         Some(_) if after_wrap_ends(cfg, p).is_some() => 0,
         _ => cfg.after_max.saturating_sub(p.after_count),
     };
-    let before_left = if p.wrapped_at.is_some() { 0 } else { cfg.max.saturating_sub(p.count) };
+    let before_left = if p.wrapped_at.is_some() || small { 0 } else { cfg.max.saturating_sub(p.count) };
     let more = fmt_usd(state.warm_usd().map(|w| w * (before_left + after_left) as f64));
-    let tail = if no_wrap {
+    let tail = if small && (no_wrap || p.wrapped_at.is_some()) {
+        "no wakes under the 50k floor".to_string()
+    } else if small {
+        "no wakes under the 50k floor, and the wrap reads the context once per tool round".to_string()
+    } else if no_wrap {
         format!("at most {more} more in wakes before the bound")
     } else if p.wrapped_at.is_some() && cfg.after_max > 0 {
         format!("at most {more} more in wakes after the wrap")

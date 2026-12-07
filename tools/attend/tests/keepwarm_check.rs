@@ -1605,6 +1605,39 @@ fn status_json_gives_a_cold_cache_and_no_tick() {
     assert_eq!(s["cache"], serde_json::json!({ "state": "cold", "last_request_at": last, "lapses_at": last + 60 * MIN, "next_tick_at": null }), "{s}");
 }
 
+/// A host that slept through the due point: the fixture's session record
+/// says its process started a day ago, so it ran through the due point,
+/// and the check finds the cache lapsed and sends the wrap.
+///
+/// References:
+/// - ADR-414 item 3: a lapsed cache at a due point gets the wrap.
+#[test]
+fn a_lapsed_cache_in_a_process_that_ran_through_it_gets_the_wrap() {
+    let w = Warm::new("kw-lapsed-wrap");
+    w.reading(&[(59 * MIN, 200_000, 500)]);
+    let d = policy(&w, "off");
+    assert_eq!((d["action"].as_str(), d["state"].as_str()), (Some("wrap"), Some("wrapped")), "{d}");
+    assert!(d["text"].as_str().unwrap().contains("went unchecked (the host may have slept)."), "{d}");
+    assert_eq!(policy(&w, "off")["action"], "none", "one wrap per stretch");
+}
+
+/// The same lapse seen from a process that started a moment ago, as after
+/// `claude --resume`: its operator is present, so no wrap goes out and the
+/// policy stops.
+#[test]
+fn a_lapsed_cache_in_a_just_started_process_stops_without_a_wrap() {
+    let w = Warm::new("kw-lapsed-resume");
+    w.reading(&[(59 * MIN, 200_000, 500)]);
+    let out = w.f.attend_in_process(
+        "sess-kw-resumed",
+        Some(std::time::Duration::from_secs(2)),
+        &["keepwarm", "check", "--policy", "--json", "--autocompact", "off", "--skills", "wrap,handoff,start"],
+    );
+    let d: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    assert_eq!((d["action"].as_str(), d["state"].as_str()), (Some("none"), Some("stopped")), "{d}");
+    assert!(d["reason"].as_str().unwrap().contains("the cache had lapsed"), "{d}");
+}
+
 /// A session on the five-minute tier: the cache lapses five minutes after
 /// the last request, and the card counts down from there, not from an hour.
 ///
