@@ -966,16 +966,22 @@ impl ChatPane {
     /// With `attend.chat.confirm` off no question opens: the step runs as
     /// a yes runs it, and a delete of read messages waits only for its
     /// count, which the status line shows running ([`ChatPane::dry_ran`]).
+    /// A step that runs at once leaves a delete still counting in its
+    /// place, so another pick made while the count runs does not drop it.
     pub(super) fn ask(&mut self, step: Step) -> String {
         self.asks += 1;
         let id = format!("{ASK}{}", self.asks);
-        let question = step.question(id.clone(), self.delete_question_life);
         let counting = matches!(&step, Step::DeleteRead(d) if d.count == Count::Counting);
+        if !self.config.confirm && !counting {
+            let pending = self.asked.replace((id.clone(), step));
+            self.answered(&id, true);
+            self.asked = pending;
+            return id;
+        }
+        let question = step.question(id.clone(), self.delete_question_life);
         self.asked = Some((id.clone(), step));
         if self.config.confirm {
             self.to_open = Some(Open::Ask(question));
-        } else if !counting {
-            self.answered(&id, true);
         }
         id
     }

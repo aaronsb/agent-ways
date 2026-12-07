@@ -113,11 +113,18 @@ fn with_confirm_off_an_unknown_member_is_removed_on_the_pick() {
 }
 
 /// The operator's own row, when the column does not list the operator,
-/// offers Leave and never Remove.
+/// offers Leave and never Remove, and its pick asks to leave the channel.
+/// It is answered no, so the operator stays for the other tests here.
 #[test]
 fn the_operators_unknown_row_offers_leave() {
     let mut c = chat();
     let at = member_cell(&mut c, "aaron").unwrap_or_else(|| panic!("the operator is drawn under #fleet: {:#?}", column(&mut c)));
     click(&mut c, at);
     assert_eq!(picker(&mut c, "@aaron"), ["Leave #fleet"]);
+    enter(&mut c);
+    let shown = bar(&mut c);
+    assert!(shown.contains("leave #fleet?") && shown.contains(" y leave "), "asks to leave: {shown}");
+    testkit::render_screen(&mut c, W, H);
+    testkit::drive(&mut c, &[KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE)]);
+    assert!(screen(&mut c).starts_with("kept\n"), "{}", screen(&mut c));
 }

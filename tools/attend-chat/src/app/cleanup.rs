@@ -722,6 +722,23 @@ mod tests {
         assert!(c.status_is_error && c.status.contains("needs a newer attend"), "{}", c.status);
     }
 
+    /// With `attend.chat.confirm` off, a pick that runs at once while a
+    /// delete still counts leaves the delete in place: its count still
+    /// finds it and deletes.
+    #[test]
+    fn with_confirm_off_another_pick_while_counting_keeps_the_delete() {
+        let mut c = ChatPane::new(None, Default::default());
+        c.config.confirm = false;
+        c.dry_run = true;
+        let id = c.ask(Step::DeleteRead(DeleteAsk { scope: Scope::Channel("slow".into()), older: "all".into(), label: "#slow".into(), count: Count::Counting }));
+        let leave = c.ask(Step::Leave("deploy".into()));
+        assert_ne!(leave, id);
+        assert!(matches!(&c.asked, Some((pending, Step::DeleteRead(_))) if *pending == id), "the delete still waits: {:?}", c.asked);
+        c.dry_ran(&id, count(3));
+        assert!(c.asked.is_none());
+        assert_eq!(c.status, "dry run: attend message delete not run", "the delete runs");
+    }
+
     /// A count of nothing, or attend's refusal, leaves only no.
     #[test]
     fn a_count_of_nothing_or_a_refusal_offers_only_no() {
