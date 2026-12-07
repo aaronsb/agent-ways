@@ -3136,7 +3136,7 @@ describe('relay mode', () => {
     const h = host(on, {
       config: RELAY, autocompact: false,
       handoff: `2026-11-26 e6bbfbdd wrap=${ID}\nContinue work on agent-ways (/work/agent-ways).\nDO NEXT: pick the next card.\n`,
-      brief: briefJson({ fill_pct: null, fill_tokens: null }),
+      brief: briefJson({ fill_pct: 'unknown', fill_tokens: 'unknown' }),
       model: { isAnswered: true, text: verdictJson('continue', { reason: 'the session compacted minutes ago', turns_left: 20 }) },
       policy: [
         decision({ relay: true }), drain, draining({}),
@@ -4066,7 +4066,7 @@ describe('the boundary tool', () => {
   test('a boundary compaction during the drain ends it: the resumed turn\'s continue is judged, and a continue verdict stays continue', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
     const CONTINUE = { isAnswered: true, text: verdictJson('continue', { reason: 'the session compacted minutes ago', turns_left: 20 }) }
-    const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, tasks: TWO_TASKS, model: COMPACT, brief: briefJson({ fill_pct: null, fill_tokens: null }), policy: [decision({ relay: true, max_relays: 5, draining: true }), running] })
+    const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, tasks: TWO_TASKS, model: COMPACT, brief: briefJson({ fill_pct: 'unknown', fill_tokens: 'unknown' }), policy: [decision({ relay: true, max_relays: 5, draining: true }), running] })
     await $.session.start(INTERACTIVE)
     await clock.advance(5_000)
     await boundary($, 'compact')
@@ -4092,6 +4092,11 @@ describe('the boundary tool', () => {
     const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, model: { isAnswered: true, text: verdictJson('continue') }, policy: [decision({ relay: true, max_relays: 5, draining: true })] })
     await $.session.start(INTERACTIVE)
     await clock.advance(5_000)
+    // No window measured yet, so no drain point: the decision's word holds,
+    // however low the brief's fill.
+    h.world.brief = briefJson({ fill_pct: 23.4, fill_tokens: 46_800 })
+    const unmeasured = await boundary($, 'continue', { turnId: 't0' })
+    expect(unmeasured.result.split('\n')[0]).toContain('Refused: your call continue, because the session drains')
     // The window, with no fill read yet: the drain point is 150k of 200k.
     await measured($, undefined)
     h.world.brief = briefJson({ fill_pct: 75, fill_tokens: 150_000 })
@@ -4104,6 +4109,30 @@ describe('the boundary tool', () => {
     const own = await boundary($, 'compact', { turnId: 't3' })
     expect(own.result).not.toContain('The session drains')
     expect(moves(h)).toEqual(['continue', 'continue'])
+  })
+
+  // attend refuses to count a boundary compaction while a relay wrap is
+  // pending, and keeps its drain. The mod keeps its flag with it, so the
+  // next turn's end still reports the low fill, which is what ends attend's
+  // drain.
+  //
+  // References:
+  // - ADR-418 item 13: attend refuses to count a boundary compaction while
+  //   a relay wrap is pending.
+  // - ADR-418 item 2, item 14: a fill under the drain point ends the drain.
+  test('a boundary compaction attend refuses to count keeps the drain, so the next turn\'s end reports its low fill', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, tasks: TWO_TASKS, model: COMPACT, boundaryCompactedFails: 'keepwarm compacted refused: a relay wrap is pending', policy: [decision({ relay: true, max_relays: 5, draining: true })] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await boundary($, 'compact')
+    await clock.advance(2_000)
+    expect(h.compacts).toEqual([INSTRUCTIONS])
+    expect(h.submitted).toEqual([])
+    const before = policyChecks(h).length
+    await measured($, 40_000)
+    await clock.advance(2_000)
+    expect(policyChecks(h).slice(before).map(a => a.slice(-4))).toContainEqual(['--fill', '40000', '--window', '200000'])
   })
 
   test('after five self-relays with no operator prompt, the sixth boundary compacts and submits no resume', async ($, on) => {

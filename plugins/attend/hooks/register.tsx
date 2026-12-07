@@ -1427,11 +1427,6 @@ async function compactAndResume($: $, mod: Mod, r: RelayRun) {
     await r.onFail()
     return
   }
-  // The compaction ran, which ends the drain. The check that ordered it
-  // still said draining, since attend clears the drain only on the report
-  // below, and the resume's turn may reach the boundary tool before any
-  // turn's end refreshes the flag.
-  ka.isDraining = false
   await markCompacted($)
   const counted = await run($, compactedArgv(undefined, r.trigger))
   if (!isWrapRelay && counted.exitCode !== 0) {
@@ -1439,6 +1434,12 @@ async function compactAndResume($: $, mod: Mod, r: RelayRun) {
     await r.onFail()
     return
   }
+  // attend recorded the compaction and cleared its drain. The check that
+  // ordered it still said draining, and the resume's turn may reach the
+  // boundary tool before any turn's end refreshes the flag. A refused
+  // count above keeps attend's drain and the flag, so the next turn's end
+  // still reports the low fill that ends it.
+  ka.isDraining = false
   if (ka.operatorEpoch !== operatorThen) return
   const resume = await r.resume()
   if (resume === null) {
@@ -1526,8 +1527,8 @@ async function sendRelayHandoff($: $, ka: Keepalive, route: WrapRoute, handoff: 
 }
 
 /** The compaction after the wrap, with the wrap's focus; attend records
- *  that it ran, or why it did not. A compaction that ran ends the drain,
- *  as attend's record of it does. The caller holds the keepalive chain.
+ *  that it ran, or why it did not. A compaction attend recorded ends the
+ *  drain, here as in attend. The caller holds the keepalive chain.
  *
  *  References:
  *  - ADR-417 item 4: the compaction after a wrap.
@@ -1536,17 +1537,16 @@ async function compactAfterWrap($: $, ka: Keepalive, instructions: string) {
   let failed: string | undefined
   try {
     const r = await $.session.compact({ instructions })
-    if (r.skip === undefined) {
-      ka.isDraining = false
-      await markCompacted($)
-    } else failed = `skipped: ${String(r.skip)}`
+    if (r.skip === undefined) await markCompacted($)
+    else failed = `skipped: ${String(r.skip)}`
   } catch (err) {
     failed = String(err)
     $.ui.log(`attend: the compaction after the wrap failed: ${failed}`)
   }
   // The row took attend's word before the compaction ran.
   if (failed !== undefined) await setKeepaliveRow($, k => (k?.state === 'compacted' ? { ...k, state: 'wrapped', compactedAt: null } : k))
-  await run($, compactedArgv(failed))
+  const recorded = await run($, compactedArgv(failed))
+  if (failed === undefined && recorded.exitCode === 0) ka.isDraining = false
 }
 
 /** A wrap that went in and was never routed: its turn never started or
