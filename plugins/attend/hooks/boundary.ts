@@ -255,6 +255,26 @@ export function parseBrief(stdout: string): Record<string, unknown> | undefined 
   }
 }
 
+/** Whether the session drains at this boundary: attend's last decision
+ *  said so (`isDraining`), and the fill the brief read now is not under
+ *  the drain point (`drainAt`, in tokens). A fill under it means the
+ *  context was compacted or cleared since that decision, which ends the
+ *  drain; the mod's flag hears of that only at a turn's end. A brief with
+ *  no fill, or no drain point, leaves the decision's word.
+ *
+ *  References:
+ *  - ADR-418 item 2, item 14: the drain from `relay_at_pct` refuses
+ *    `continue`; a compaction, a resume or a fill under the drain point
+ *    ends it (ADR-417 item 2(a), as amended).
+ *  - ADR-418 item 13: the refusal and the continue-to-compact rewrite
+ *    read this one value.
+ *  - ADR-417 item 4: the relay's compaction and resume, after which the
+ *    resumed turn may reach the boundary before any turn's end. */
+export function drainsNow(isDraining: boolean, brief: Record<string, unknown> | undefined, drainAt: number | undefined): boolean {
+  const fill = brief?.fill_tokens
+  return isDraining && !(typeof fill === 'number' && drainAt !== undefined && fill < drainAt)
+}
+
 /** What is in flight: the mod's agents where it could read them, else the
  *  brief's, and the brief's shells and watchers. A list the brief reports
  *  unknown counts as none. */

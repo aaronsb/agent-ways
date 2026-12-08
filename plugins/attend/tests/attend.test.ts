@@ -3121,6 +3121,50 @@ describe('relay mode', () => {
     expect(h.ran('message send')).toBe(false)
   })
 
+  // The check that ordered the compaction still said draining, since attend
+  // clears the drain only once the mod reports the compaction. The resume's
+  // turn reaches the boundary tool before any turn's end, so nothing but
+  // the compaction itself can end the mod's drain. The brief reads no fill,
+  // so the boundary's own fill check does not decide it.
+  //
+  // References:
+  // - ADR-417 item 2(a): a compaction ends the drain.
+  test('the relay\'s compaction ends the drain, so the resumed turn\'s continue at the boundary is judged', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const draining = (o: Record<string, unknown>) => relayed({ draining: true, ...o })
+    const drain = draining({ action: 'drain', text: DRAIN_TURN, drain_at_tokens: 150_000, hard_at_tokens: 170_000 })
+    const h = host(on, {
+      config: RELAY, autocompact: false,
+      handoff: `2026-11-26 e6bbfbdd wrap=${ID}\nContinue work on agent-ways (/work/agent-ways).\nDO NEXT: pick the next card.\n`,
+      brief: briefJson({ fill_pct: 'unknown', fill_tokens: 'unknown' }),
+      model: { isAnswered: true, text: verdictJson('continue', { reason: 'the session compacted minutes ago', turns_left: 20 }) },
+      policy: [
+        decision({ relay: true }), drain, draining({}),
+        draining({ action: 'wrap', text: WRAP, state: 'wrapped', wrap: route(), wrap_id: ID }),
+        draining({ action: 'compact', text: INSTRUCTIONS, resume: RESUME, state: 'compacted', wrap: route() }),
+        relayed({ state: 'resumed', relay_count: 1 }),
+      ],
+    })
+    await started($, clock)
+    await turn($, 't1', 'do the work', 'done')
+    await measured($, 152_000)
+    await clock.advance(2_000)
+    await turn($, 't2', framedPluginPrompt('attend', DRAIN_TURN), 'finishing the work in flight')
+    await measured($, 160_000)
+    await clock.advance(2_000)
+    await turn($, 't3', 'more work', 'done')
+    await measured($, 172_000)
+    await clock.advance(2_000)
+    await turn($, 'tw', framedPluginPrompt('attend', WRAP), `Continuation prompt written.\n\n${MARKER}`)
+    await clock.advance(2_000)
+    expect(h.compacts).toEqual([INSTRUCTIONS])
+    expect(h.submitted).toEqual([DRAIN_TURN, WRAP, RESUME])
+    await $.turn.start({ text: framedPluginPrompt('attend', RESUME), turnId: 'tr' } as never)
+    const r = (await $.tool.call({ tool: 'mcp__attend__attend_boundary', wrap_id: ID, own_call: 'continue' } as never)) as unknown as { result: string }
+    expect(r.result).not.toContain('Refused')
+    expect(h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm judged').map(a => a.slice(a.indexOf('--move'), a.indexOf('--move') + 2))).toEqual([['--move', 'continue']])
+  })
+
   test('a compaction a hook skips gets no resume, and attend hears why', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
     const h = host(on, { config: RELAY, autocompact: false, compactFails: 'a hook said no', policy: [wrap, compact, relayed({ state: 'stopped', relay_stop: 'compaction failed' })] })
@@ -4012,6 +4056,116 @@ describe('the boundary tool', () => {
     expect(h.submitted).toEqual([RESUME(1)])
     expect(moves(h)).toEqual(['compact', 'compact', 'stop'])
   })
+
+  // The agent's own /wrap boundary during the drain compacts and a resume
+  // follows; the resume's turn calls the tool again before any turn's end.
+  // The brief reads no fill, so only the compaction can end the drain.
+  //
+  // References:
+  // - ADR-417 item 2(a): a compaction ends the drain.
+  test('a boundary compaction during the drain ends it: the resumed turn\'s continue is judged, and a continue verdict stays continue', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const CONTINUE = { isAnswered: true, text: verdictJson('continue', { reason: 'the session compacted minutes ago', turns_left: 20 }) }
+    const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, tasks: TWO_TASKS, model: COMPACT, brief: briefJson({ fill_pct: 'unknown', fill_tokens: 'unknown' }), policy: [decision({ relay: true, max_relays: 5, draining: true }), running] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await boundary($, 'compact')
+    await clock.advance(2_000)
+    expect(h.compacts).toEqual([INSTRUCTIONS])
+    expect(h.submitted).toEqual([RESUME(1)])
+    h.world.model = CONTINUE
+    const r = await boundary($, 'continue', { turnId: 'tr', end: false })
+    expect(r.result).not.toContain('Refused')
+    const c = await boundary($, 'compact', { turnId: 'tr', end: false })
+    expect(c.result).not.toContain('The session drains')
+    expect(moves(h)).toEqual(['compact', 'continue', 'continue'])
+  })
+
+  // The mod's drain flag hears of a compaction it did not run only at a
+  // turn's end. At the boundary the brief's fill decides: under the drain
+  // point the drain has ended, at or past it the drain stands.
+  //
+  // References:
+  // - ADR-417 item 2(a): a fill under the drain point ends the drain.
+  test('while the session drains, a brief fill under the drain point lets continue through, and one past it refuses continue', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, model: { isAnswered: true, text: verdictJson('continue') }, policy: [decision({ relay: true, max_relays: 5, draining: true })] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    // No window measured yet, so no drain point: the decision's word holds,
+    // however low the brief's fill.
+    h.world.brief = briefJson({ fill_pct: 23.4, fill_tokens: 46_800 })
+    const unmeasured = await boundary($, 'continue', { turnId: 't0' })
+    expect(unmeasured.result.split('\n')[0]).toContain('Refused: your call continue, because the session drains')
+    // The window, with no fill read yet: the drain point is 150k of 200k.
+    await measured($, undefined)
+    h.world.brief = briefJson({ fill_pct: 75, fill_tokens: 150_000 })
+    const past = await boundary($, 'continue', { turnId: 't1' })
+    expect(past.result.split('\n')[0]).toBe('Refused: your call continue, because the session drains, and from the drain point continue is off the table. Nothing was judged and nothing is armed.')
+    expect(judgeRuns(h)).toEqual([])
+    h.world.brief = briefJson({ fill_pct: 23.4, fill_tokens: 46_800 })
+    const under = await boundary($, 'continue', { turnId: 't2' })
+    expect(under.result).not.toContain('Refused')
+    const own = await boundary($, 'compact', { turnId: 't3' })
+    expect(own.result).not.toContain('The session drains')
+    expect(moves(h)).toEqual(['continue', 'continue'])
+  })
+
+  // attend refuses to count a boundary compaction while a relay wrap is
+  // pending, and keeps its drain. The mod keeps its flag with it, so the
+  // next turn's end still reports the low fill, which is what ends attend's
+  // drain.
+  //
+  // References:
+  // - ADR-418 item 13: attend refuses to count a boundary compaction while
+  //   a relay wrap is pending.
+  // - ADR-418 item 2, item 14: a fill under the drain point ends the drain.
+  test('a boundary compaction attend refuses to count keeps the drain, so the next turn\'s end reports its low fill', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, tasks: TWO_TASKS, model: COMPACT, boundaryCompactedFails: 'keepwarm compacted refused: a relay wrap is pending', policy: [decision({ relay: true, max_relays: 5, draining: true })] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await boundary($, 'compact')
+    await clock.advance(2_000)
+    expect(h.compacts).toEqual([INSTRUCTIONS])
+    expect(h.submitted).toEqual([])
+    const before = policyChecks(h).length
+    await measured($, 40_000)
+    await clock.advance(2_000)
+    expect(policyChecks(h).slice(before).map(a => a.slice(-4))).toContainEqual(['--fill', '40000', '--window', '200000'])
+  })
+
+  // The compaction after a wrap, which attend records, ends the drain as
+  // the relay's does. attend asks for it only with relay off, where its
+  // decision says no drain; these decisions pair it with a drain to stand
+  // for the narrow case where relay is turned on in the project between
+  // the wrap and its compaction while an earlier drain is on record.
+  //
+  // References:
+  // - ADR-417 item 4: the compaction after a wrap.
+  // - ADR-418 item 2, item 14: the drain, which a compaction ends.
+  for (const { name, compactFails, refused } of [
+    { name: 'a compaction after the wrap that attend records ends the drain: the next boundary\'s continue is judged', compactFails: undefined, refused: false },
+    { name: 'a compaction after the wrap that is skipped leaves the drain: the next boundary\'s continue is refused', compactFails: 'a hook said no', refused: true },
+  ]) {
+    test(name, async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const afterWrap = decision({ relay: false, draining: true, action: 'compact', text: 'compact after the wrap', state: 'compacted' })
+      const h = host(on, { config: RELAY, autocompact: false, handoff: HANDOFF, compactFails, brief: briefJson({ fill_pct: 'unknown', fill_tokens: 'unknown' }), model: { isAnswered: true, text: verdictJson('continue') }, policy: [afterWrap, decision({ relay: true, max_relays: 5 })] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      expect(h.compacts).toEqual(compactFails === undefined ? ['compact after the wrap'] : [])
+      expect(h.argvs).toContainEqual(compactFails === undefined ? ['attend', 'keepwarm', 'compacted'] : ['attend', 'keepwarm', 'compacted', '--failed', `skipped: ${compactFails}`])
+      const r = await boundary($, 'continue', { end: false })
+      if (refused) {
+        expect(r.result.split('\n')[0]).toContain('Refused: your call continue, because the session drains')
+        expect(judgeRuns(h)).toEqual([])
+      } else {
+        expect(r.result).not.toContain('Refused')
+        expect(moves(h)).toEqual(['continue'])
+      }
+    })
+  }
 
   test('after five self-relays with no operator prompt, the sixth boundary compacts and submits no resume', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
