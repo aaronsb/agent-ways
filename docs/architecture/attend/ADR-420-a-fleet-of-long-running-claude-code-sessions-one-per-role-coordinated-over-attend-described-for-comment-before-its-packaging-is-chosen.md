@@ -2,6 +2,16 @@
 contract: adr/v1
 kind: evidence
 capability: attend
+considered:
+  - operator: aaronsb
+    said: "Was I less worn out using this fleet model? I'd say yes. The cognitive switching was far less draining. Using the artifact 'fleet board' was really useful too."
+    via: the agent-ways session, 2026-12-07, after a day running the fleet; lightly edited for readability at the operator's request
+  - operator: aaronsb
+    said: "Did I complete more work than if I didn't use the fleet? Debatable. I probably would have had to maintain significantly higher focus, though, which carries a cognitive burden and, again, feels like a drain. I feel the work completed was more coherent overall, because a number of agents were reacting to the day and routing and prioritizing for me."
+    via: the agent-ways session, 2026-12-07, after a day running the fleet; lightly edited for readability at the operator's request
+  - operator: aaronsb
+    said: "Remember these agents did real work too, like, a lot of work. [On the cost reading.] I've been at work since about 9 am [and] finished about 6 pm."
+    via: the agent-ways session, 2026-12-07, after a day running the fleet; lightly edited for readability at the operator's request
 status: proposed
 date: 2026-12-07
 deciders:
@@ -362,6 +372,29 @@ The advisors keep their own schedules in their own instruction files. In the fle
 - **Office hours were first read as session hours.** The first version wrapped the fleet at the end of office hours and narrowed attend's continuity window. Both were removed: office hours change how roles report, not whether they run.
 - **Running the conductor at the root needed patches.** Its skills had to be linked into the root's skill directory, and its scout agents are not registered as agent types from the root, so it briefs a general-purpose subagent with the scout's file instead.
 - **The corpus only knows projects that have had a session.** A role that has never been started has no ways in the corpus until it starts once.
+
+## One day's cost and the operator's account
+
+*Added 2026-12-07, after the record was opened.* The operator ran the fleet through one working day, from about 09:00 to 18:00 local time, and gave an account of it afterwards. The `considered` entries hold the operator's words. In short:
+
+- **Less draining.** The operator was less worn out than on a comparable day without the fleet, because there was far less switching between surfaces. The board was the most useful view of the work.
+- **Throughput is debatable.** Whether more work got done is open, but the same day without the fleet would have needed much higher sustained focus.
+- **More coherent work.** The work completed was more coherent overall, because several roles reacted to the day and routed and prioritized it for the operator.
+
+The token cost of that day, from `ccusage` over the fleet's transcripts at list prices, was:
+
+| Role | Cost (USD) | What the role landed that day |
+|---|---|---|
+| conductor | 108 | Brought an internal hackathon's judging to final placements through a work agent, with six pull requests merged; moved two design documents to review-ready; wrote this record |
+| engineering | 25 | Fixed a weekly CI job that had failed since June, with two pull requests merged and the run verified; set up the fence; cleared about 1,070 stale notifications; drafted three pull request reviews and posted one on the operator's approval |
+| comms | 24 | Watched team chat all day and changed its sweep cadence to the operator's decision |
+| events | 21 | Watched mail and calendar all day |
+| groupware | 14 | Made four tracker writes, each approved through the conductor |
+| **Fleet total** | **192** | |
+
+Four work-agent sessions that the conductor launched cost 122 more, which brings the day to about 315. These figures price the whole day's output, not the cost of running the fleet alone. The share spent on keeping the fleet running (scheduled jobs, monitors, and sweeps that found nothing), as against the work itself, was not measured. Splitting each transcript's cost by what started each turn (a scheduled prompt, a monitor line, a peer message, or the operator) would give it.
+
+This is one operator's self-report from one day, and the cost covers one day. Neither is a benchmark.
 
 ## Packaging options
 
