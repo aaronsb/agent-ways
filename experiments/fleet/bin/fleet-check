@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
+# Gather the facts the fleet consistency check judges. Read only.
+# It prints one section per source; the conductor's checker compares them
+# against conductor/CLAUDE.md, each role's CLAUDE.md, the conductor's
+# CronList and the Fleet command board.
+#
+#   fleet-check          print every section
+#   fleet-check --help   this text
+set -uo pipefail
+
+case "${1:-}" in -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+now=$(date +%s)
+section() { printf '\n== %s\n' "$1"; }
+age_min() { echo $(( (now - $1) / 60 )); }
+
+section "now"
+date '+%Y-%m-%d %H:%M %Z (%a)'
+
+section "expected roles (bin/fleet default_roles)"
+grep -oP '^default_roles=\(\K[^)]*' "$root/bin/fleet"
+
+section "role directories with a CLAUDE.md"
+for d in "$root"/*/; do [ -f "$d/CLAUDE.md" ] && basename "$d"; done | tr '\n' ' '; echo
+
+section "tmux windows"
+if [ -n "${TMUX:-}" ]; then
+  tmux list-windows -F '#{window_index} #{window_name} #{pane_current_command} #{pane_current_path}'
+else
+  echo "not inside tmux"
+fi
+
+section "attend peers"
+attend peer list 2>&1 | sed 's/[[:space:]]*$//'
+
+section "attend channels"
+attend channel list 2>&1 | sed 's/[[:space:]]*$//'
+
+section "role state freshness (newest file in .state, minutes old)"
+for r in engineering comms events groupware; do
+  dir="$root/$r/.state"
+  if [ -d "$dir" ]; then
+    newest=$(find "$dir" -type f -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -1)
+    if [ -n "$newest" ]; then
+      t=${newest%%.*}; f=${newest#* }
+      echo "$r: $f, $(age_min "$t") min ago"
+    else
+      echo "$r: .state is empty"
+    fi
+  else
+    echo "$r: no .state directory"
+  fi
+  for j in "$dir/seen.json"; do
+    [ -f "$j" ] && python3 -c 'import json,sys; print("  last_run", json.load(open(sys.argv[1])).get("last_run"))' "$j" 2>/dev/null
+  done
+done
+
+section "ways on disk vs corpus"
+for r in conductor engineering comms events groupware; do
+  n=$(find "$root/$r/.claude/ways" -name '*.md' ! -name '_*' 2>/dev/null | wc -l)
+  c=$(ways status 2>/dev/null | grep -F "$(basename "$root")/$r:" | grep -oE '[0-9]+ ways' | grep -oE '[0-9]+')
+  lint=$(ways author lint "$root/$r/.claude/ways" 2>&1 | grep -oE '[0-9]+ errors, [0-9]+ warnings')
+  echo "$r: disk ${n}, corpus ${c:-absent}, lint ${lint:-n/a}"
+done
+
+section "uncommitted changes in the fleet repo"
+git -C "$root" status --short
+
+section "conductor skills reachable from the repo root"
+for s in "$root"/conductor/.claude/skills/*/; do
+  n=$(basename "$s")
+  [ -f "$s/SKILL.md" ] || continue   # a helper folder, not a skill
+  if [ -e "$root/.claude/skills/$n/SKILL.md" ]; then echo "$n: linked"; else echo "$n: NOT linked at root"; fi
+done

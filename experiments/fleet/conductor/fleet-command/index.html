@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet command</title>
+<meta name="claude:search" content="A whiteboard of work cards laid out in eight labelled zones: waiting on the owner, the owner working, agent working, watching, agent done, owner done, resolved, and later. Each card shows its title and next action large, with a small strip of owner, Jira keys, due date and last change; a click rolls it open like a window shade to show the newest ledger entry, a box to add guidance, the full ledger and details. Cards drag between zones, open to edit, and can be archived. Like a kanban or sticky-note wall on a pannable, zoomable canvas.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a calm operations board, read at a glance
+   IDEA the wall whiteboard in a planning office, zones taped out, cards moved by hand, a running log clipped to each card
+   PICTURE the board itself: seven tinted zones on a dotted canvas, cards placed freely, each with its newest ledger entry
+   COLOUR stone ground, white cards, owner colours brick (the operator), teal (fleet), indigo (work agent); Operator working tinted brick
+   TYPE Schibsted Grotesk 700 + Schibsted Grotesk
+   LAYOUT slim toolbar on top, the board fills the rest; on a phone the toolbar wraps and the board pans */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--bar:light-dark(#f3f1ed,#1d1b18);--card:light-dark(#ffffff,#2a2724);--bg2:light-dark(#faf9f7,#211f1c);--ink:light-dark(#1a1817,#efebe6);--ink2:light-dark(#3b3835,#cfc9c2);--muted:light-dark(#6b6660,#a29b93);--line:light-dark(#cfcac3,#3d3934);--cline:light-dark(#ddd8d1,#3a3632);--dot:light-dark(#d2cec7,#2a2723);--me:light-dark(#c8371e,#ff8a6b);--fleet:light-dark(#0d7680,#5cc6cc);--agent:light-dark(#3c4fb0,#9aa9f2);--link:light-dark(#1d4e89,#8fb8ec);--focus:light-dark(#1d4e89,#8fb8ec);--amber:light-dark(#a35a00,#f0b45a);--fbbg:light-dark(#f3f1ed,#33302c);--z-waiting:light-dark(#f4efe5,#25211b);--z-working:light-dark(#e5efef,#172829);--z-watching:light-dark(#f2f0eb,#24221f);--z-done:light-dark(#eceae5,#201e1b);--z-res:light-dark(#e3e2de,#1b1a18)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.4 'Schibsted Grotesk',system-ui,-apple-system,'Segoe UI',sans-serif;overflow:hidden}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:12px max(16px,2vw);background:var(--bar);border-bottom:1px solid var(--line);position:relative;z-index:10}
+h1{font-size:28px;line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:700;white-space:nowrap}
+.legend{display:flex;gap:14px;font-size:13px;color:var(--ink2);flex-wrap:wrap}
+.lg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.lg::before{content:'';width:10px;height:10px;border-radius:50%;background:var(--c)}
+.t-me{--c:var(--me)}
+.t-fleet{--c:var(--fleet)}
+.t-agent{--c:var(--agent)}
+.status{margin:0;font-size:13px;color:var(--muted);flex:1 1 240px}
+.status.warn{color:var(--me)}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{font:inherit;font-size:14px;font-weight:600;min-height:40px;padding:0 14px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button:focus-visible,.card:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.zoom{display:flex}
+.zoom button{border-radius:0;min-width:44px;padding:0 10px}
+.zoom button:first-child{border-radius:8px 0 0 8px}
+.zoom button:last-child{border-radius:0 8px 8px 0}
+.zoom button+button{margin-left:-1px}
+.vp{flex:1;position:relative;overflow:hidden;touch-action:none;cursor:grab}
+.vp.panning{cursor:grabbing}
+.world{position:absolute;left:0;top:0;transform-origin:0 0;background-image:radial-gradient(var(--dot) 1.2px,transparent 1.2px);background-size:24px 24px}
+.zone{position:absolute;border-radius:14px;border:1px solid var(--cline)}
+.zone h2{margin:0;padding:16px 20px 0;font-size:18px;line-height:1.2;font-weight:700;display:flex;gap:10px;align-items:baseline}
+.zone h2 span{font-size:14px;font-weight:400;color:var(--muted)}
+.zone.over{outline:2px dashed var(--focus);outline-offset:-4px}
+.z-waiting{background:var(--z-waiting)}
+.z-human{background:color-mix(in srgb,var(--me) 10%,var(--card));border-color:color-mix(in srgb,var(--me) 40%,transparent)}
+.z-human h2{color:var(--me)}
+.z-working{background:var(--z-working)}
+.z-watching{background:var(--z-watching)}
+.z-agent_done,.z-human_done{background:var(--z-done)}
+.z-resolved{background:var(--z-res)}
+.card{position:absolute;width:248px;overflow:hidden;padding:11px 13px 0;background:var(--card);border:1px solid var(--cline);border-radius:10px;box-shadow:0 1px 2px rgba(0,0,0,.07);cursor:grab;display:flex;flex-direction:column;gap:6px;user-select:none;-webkit-user-select:none}
+.card:hover{border-color:var(--line)}
+.card.sh{z-index:6;box-shadow:0 8px 24px rgba(0,0,0,.16)}
+.shade{display:grid;grid-template-rows:0fr;transition:grid-template-rows .16s ease-out}
+.card.sh .shade{grid-template-rows:1fr}
+.si{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:6px}
+.si>:first-child{margin-top:2px}
+.handle{display:block;width:calc(100% + 26px);margin:2px -13px 0;min-height:0;height:16px;padding:0;border:0;border-radius:0 0 10px 10px;background:transparent;cursor:pointer}
+.handle::before{content:'';display:block;width:30px;height:4px;margin:0 auto;border-radius:2px;background:var(--line)}
+.handle:hover::before,.card.sh .handle::before{background:var(--muted)}
+.card.dragging{box-shadow:0 10px 28px rgba(0,0,0,.2);z-index:7;cursor:grabbing}
+.card.fresh{animation:fresh 1.6s ease-out}
+@keyframes fresh{from{box-shadow:0 0 0 3px var(--focus)}to{box-shadow:0 1px 2px rgba(0,0,0,.07)}}
+.cb{display:flex;flex-direction:column;gap:6px}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.top .own{flex:0 1 auto}
+.jks{display:flex;flex-wrap:wrap;gap:4px;flex:0 1 auto}
+.jk{flex:none;font-size:13px;font-weight:600;line-height:20px;padding:0 7px;border-radius:5px;border:1px solid var(--line);color:var(--link);text-decoration:none;white-space:nowrap}
+.jk:hover{border-color:var(--link)}
+.jk.bad{color:var(--muted);border-style:dashed}
+.jp{flex:none;min-height:0;height:22px;padding:0 7px;font-size:13px;font-weight:600;border-radius:5px;border:1px dashed var(--line);background:transparent;color:var(--muted);opacity:.75}
+.jp:hover{opacity:1}
+.jf{position:absolute;left:8px;right:8px;top:7px;z-index:2;display:flex}
+.jf[hidden]{display:none}
+.jfi{font-size:14px;padding:4px 8px;height:30px;border-radius:6px;user-select:text;-webkit-user-select:text;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.jfi[aria-invalid=true],#f-jira[aria-invalid=true]{border-color:var(--me)}
+.top time{margin-left:auto;flex:none;font-size:13px;color:var(--muted);white-space:nowrap}
+.own{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;line-height:20px;color:var(--c);background:color-mix(in srgb,var(--c) 11%,transparent);padding:0 9px;border-radius:99px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.own i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--c)}
+.card h3{margin:0;font-size:14px;line-height:1.25;font-weight:700;color:var(--ink2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.dc{display:inline-block;font-size:13px;font-weight:600;line-height:18px;padding:0 6px;border-radius:5px;border:1px solid var(--line);color:var(--ink2);white-space:nowrap;margin-right:2px}
+.dc.soon{border-color:var(--amber);color:var(--amber);background:color-mix(in srgb,var(--amber) 10%,transparent)}
+.dc.late{border-color:var(--me);color:var(--me);background:color-mix(in srgb,var(--me) 10%,transparent)}
+.z-later{background:var(--z-done);border-style:dashed}
+.nx{margin:0;font-size:16px;line-height:1.4;color:var(--ink);overflow-wrap:anywhere}
+.ent{margin:0;font-size:13px;line-height:1.35;padding:3px 7px;border-radius:6px;background:var(--fbbg);color:var(--ink2)}
+.eh{display:flex;gap:6px;align-items:baseline;color:var(--muted);white-space:nowrap}
+.eh b{color:var(--ink);font-weight:600;flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis}
+.eh span{overflow:hidden;text-overflow:ellipsis}
+.eh .wf{margin-left:0}
+.ent.wait{background:transparent;border:1px dashed var(--line);padding:2px 6px}
+.lgl .wf{margin-left:0;font-size:13px}
+.et{margin:0;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.lgl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;max-height:360px;overflow:auto;user-select:text;-webkit-user-select:text;cursor:auto}
+.lgl .et{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.lgl .none{color:var(--muted);font-size:13px}
+.wf{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:5px;color:var(--muted)}
+.wf::before{content:'';width:7px;height:7px;border-radius:50%;border:1.5px solid currentColor}
+.top .wf{margin-left:0;font-size:13px;color:var(--ink2)}
+.fbf{margin:0}
+.fbi{font-size:14px;padding:5px 8px;height:30px;border-radius:6px;user-select:text;-webkit-user-select:text;cursor:text}
+.ft{display:flex;flex-direction:column;gap:6px;padding-bottom:2px}
+.fr{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);white-space:nowrap;min-height:20px}
+.ed{flex:none;min-height:0;height:22px;padding:0 8px;font-size:13px;font-weight:600;border-radius:6px;color:var(--ink2)}
+.dx{margin:0;font-size:13px;line-height:1.4;color:var(--ink2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+.dx b{color:var(--ink);font-weight:600}
+.fr a{color:var(--link);overflow:hidden;text-overflow:ellipsis;text-decoration:underline;text-underline-offset:2px}
+.lt{margin-left:auto;flex:none;min-height:0;height:22px;padding:0 8px;font-size:13px;font-weight:600;border-radius:6px;color:var(--ink2)}
+.z-done-card h3{color:var(--ink2)}
+.panel{position:fixed;top:0;right:0;bottom:0;width:min(420px,100%);background:var(--card);border-left:1px solid var(--line);box-shadow:-10px 0 30px rgba(0,0,0,.14);padding:20px 22px 28px;overflow:auto;z-index:20}
+.panel h2{margin:0 0 4px;font-size:22px;line-height:1.1;letter-spacing:-.01em}
+.panel .meta{margin:0;font-size:13px;color:var(--muted)}
+.panel label{display:block;font-size:13px;font-weight:600;margin:14px 0 5px}
+.panel label small{font-weight:400;color:var(--muted)}
+input,select,textarea{width:100%;font:inherit;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);color:var(--ink)}
+textarea{min-height:130px;resize:vertical;line-height:1.45}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.acts{display:flex;gap:8px;margin-top:22px;flex-wrap:wrap}
+.acts .sp{flex:1}
+.danger{color:var(--me)}
+.offer{margin:8px 0 0;font-size:14px;color:var(--ink2);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.offer[hidden]{display:none}
+.err{color:var(--me);font-size:13px;margin:8px 0 0;min-height:1em}
+.alist{list-style:none;padding:0;margin:16px 0 0}
+.alist li{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--cline)}
+.alist li div{flex:1}
+.alist b{display:block;font-weight:600}
+.alist small{color:var(--muted);font-size:13px}
+.alist .none{color:var(--muted)}
+@media(max-width:600px){h1{font-size:22px}.bar{gap:8px 14px;padding:10px 16px}.row2{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.card.fresh{animation:none}.shade{transition:none}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <h1>Fleet command</h1>
+  <div class="legend" aria-label="Owner colours"><span class="lg t-me">Operator</span><span class="lg t-fleet">Fleet role</span><span class="lg t-agent">Work agent</span></div>
+  <p id="status" class="status" role="status">Connecting to the board…</p>
+  <div class="tools">
+    <button id="add" class="primary" type="button">Add card</button>
+    <button id="arch" type="button">Archived <span id="archn">0</span></button>
+    <div class="zoom" role="group" aria-label="Zoom"><button id="zout" type="button" aria-label="Zoom out">&minus;</button><button id="zfit" type="button">Fit</button><button id="zin" type="button" aria-label="Zoom in">+</button></div>
+  </div>
+</header>
+<main id="vp" class="vp" aria-label="Board">
+  <div id="world" class="world"><div id="zones"></div><div id="cards"></div></div>
+</main>
+
+<aside id="panel" class="panel" hidden aria-labelledby="ptitle">
+  <form id="form" autocomplete="off">
+    <h2 id="ptitle">Edit card</h2>
+    <p id="pmeta" class="meta"></p>
+    <label for="f-title">Title</label>
+    <input id="f-title" required maxlength="200">
+    <div class="row2">
+      <div><label for="f-owner">Owner</label><select id="f-owner"></select></div>
+      <div><label for="f-zone">Zone</label><select id="f-zone"></select></div>
+    </div>
+    <label for="f-next">Next action</label>
+    <input id="f-next" maxlength="300">
+    <div class="row2">
+      <div><label for="f-after">Act after <small>not before</small></label><input id="f-after" type="date"></div>
+      <div><label for="f-due">Due</label><input id="f-due" type="date"></div>
+    </div>
+    <p id="later-offer" class="offer" hidden>Not actionable yet. <button type="button" id="to-later">Move to Later</button></p>
+    <label for="f-jira">Jira <small>issue keys, comma-separated, e.g. PROJ-123</small></label>
+    <input id="f-jira" maxlength="300" autocapitalize="characters" spellcheck="false" placeholder="PROJ-123">
+    <label for="f-link">Link</label>
+    <input id="f-link" type="url" inputmode="url" placeholder="https://" maxlength="2000">
+    <label for="f-notes">Details <small>background facts</small></label>
+    <textarea id="f-notes" maxlength="20000"></textarea>
+    <p id="ferr" class="err" role="alert"></p>
+    <div class="acts">
+      <button type="submit" class="primary">Save</button>
+      <button type="button" id="cancel">Cancel</button>
+      <span class="sp"></span>
+      <button type="button" id="archive" class="danger">Archive</button>
+    </div>
+  </form>
+</aside>
+
+<aside id="archp" class="panel" hidden aria-labelledby="atitle">
+  <h2 id="atitle">Archived cards</h2>
+  <p class="meta">Hidden from the board, kept in the data. Restore puts a card back in its zone.</p>
+  <ul id="alist" class="alist"></ul>
+  <div class="acts"><button type="button" id="aclose">Close</button></div>
+</aside>
+
+<script>
+{
+/* zones grow with their cards; a card's x,y are relative to its zone's top-left */
+const ZONES=[
+  {id:'waiting',name:'Waiting on the operator',cols:3},
+  {id:'human',name:'Operator working',cols:1},
+  {id:'working',name:'Agent working',cols:1},
+  {id:'watching',name:'Watching',cols:3},
+  {id:'agent_done',name:'Agent done',cols:2},
+  {id:'human_done',name:'Operator done',cols:2},
+  {id:'resolved',name:'Resolved',cols:2},
+  {id:'later',name:'Later',cols:2}
+];
+const CW=248,CH=230,PX=264,PY=246,HEAD=56,GAP=24,M=40;
+const zw=n=>40+n*CW+(n-1)*16,W3=zw(3),W1=zw(1),WD=W1*2+GAP;
+const ZWIDTH={waiting:W3,human:W1,working:W1,watching:W3,agent_done:WD,human_done:WD,resolved:WD};
+const FLEET=['comms','events','engineering','groupware','conductor'];
+const OWNERS=[['Operator',['Operator']],['Fleet role',FLEET],['Work agent',['agent/project-a','agent/project-b','agent/project-c']]];
+const KINDS=['guidance','response','status'];
+const ME='operator';
+const JIRA_BASE='https://your-site.atlassian.net/browse/';   /* Jira site: change here */
+const TZ='UTC';   /* the operator's IANA time zone: change here */
+const JIRA_KEY=/^[A-Z][A-Z0-9]+-\d+$/;
+const jiraKeys=v=>String(v||'').split(',').map(k=>k.trim()).filter(Boolean);
+function parseJira(v){const keys=jiraKeys(String(v||'').toUpperCase());const bad=keys.filter(k=>!JIRA_KEY.test(k));return {value:keys.join(', '),bad}}
+const $=id=>document.getElementById(id);
+const vp=$('vp'),world=$('world'),layer=$('cards'),zonesEl=$('zones'),statusEl=$('status'),panel=$('panel'),form=$('form');
+let cards=new Map(),ledger=new Map(),byCard=new Map(),els=new Map(),db=null,editing=null,drag=null,pan=null,pinch=null,readOnly=false,loaded=false;
+let G={zones:new Map(),pos:new Map(),W:M*2+W3+GAP+WD,H:1200};
+const pts=new Map(),chains=new Map(),seen=new Map(),lgOpen=new Set();
+/* window shades: which cards are rolled open, kept in this browser like the board view */
+let shade=new Set();try{shade=new Set(JSON.parse(localStorage.getItem('fc-shade')||'[]'))}catch(e){}
+const opened=[];
+let s=1,tx=0,ty=0;
+
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const num=v=>typeof v==='number'&&isFinite(v);
+const ownerType=o=>{const l=String(o||'').trim().toLowerCase();if(!l||l==='operator')return 'me';if(FLEET.includes(l))return 'fleet';return 'agent'};
+const zoneOf=c=>ZONES.find(z=>z.id===(c.zone==='done'?'agent_done':c.zone))||ZONES[0];
+const zoneAt=(x,y)=>{for(const z of ZONES){const r=G.zones.get(z.id);if(r&&x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h)return z}return null};
+const ovArea=(a,b)=>Math.max(0,Math.min(a.x+CW,b.x+CW)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+CH,b.y+CH)-Math.max(a.y,b.y));
+const stamp=()=>new Date().toISOString();
+const lid=()=>new Date().toISOString().replace(/[-:.]/g,'')+'-'+Math.random().toString(36).slice(2,6);
+
+const dayFmt=new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit'});
+const tFmt=new Intl.DateTimeFormat('en-US',{timeZone:TZ,hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'short'});
+const dFmt=new Intl.DateTimeFormat('en-US',{timeZone:TZ,weekday:'short',month:'short',day:'numeric'});
+/* dates: YYYY-MM-DD, compared with today's date in TZ */
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const dateOf=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||''))?String(v):'';
+const today=()=>dayFmt.format(new Date());
+const dayNum=d=>{const [y,m,x]=d.split('-').map(Number);return Date.UTC(y,m-1,x)/864e5};
+const shortDate=d=>{const [y,m,x]=d.split('-').map(Number);return MON[m-1]+' '+x+(Math.abs(dayNum(d)-dayNum(today()))>300?', '+y:'')};
+function faceWhen(iso){
+  const d=new Date(iso);if(!iso||isNaN(d))return '';
+  return dayFmt.format(d)===dayFmt.format(new Date())?tFmt.format(d).replace(/\s*C[SD]T$/,''):dFmt.format(d).replace(/^\w+, /,'');
+}
+function when(iso){
+  const d=new Date(iso);if(!iso||isNaN(d))return '';
+  const t=tFmt.format(d);
+  return dayFmt.format(d)===dayFmt.format(new Date())?t:dFmt.format(d)+', '+t;
+}
+function linkOf(v){
+  try{const u=new URL(String(v||''));if(u.protocol!=='https:')return null;
+    return {href:u.href,label:u.hostname.replace(/^www\./,'')};}catch(e){return null}
+}
+function setStatus(t,warn){statusEl.textContent=t;statusEl.classList.toggle('warn',!!warn)}
+
+/* ledger: entries per card, oldest first; waiting = newest guidance has no response after it */
+function indexLedger(){
+  byCard=new Map();
+  for(const e of ledger.values()){
+    if(!e||typeof e.card_id!=='string'||typeof e.text!=='string'||!e.text.trim())continue;
+    if(!byCard.has(e.card_id))byCard.set(e.card_id,[]);
+    byCard.get(e.card_id).push(e);
+  }
+  for(const l of byCard.values())l.sort((a,b)=>String(a.at||'').localeCompare(String(b.at||''))||String(a.id).localeCompare(String(b.id)));
+}
+const entriesOf=id=>byCard.get(id)||[];
+function waiting(id){
+  const l=entriesOf(id);let g=-1;
+  l.forEach((e,i)=>{if(e.kind==='guidance')g=i});
+  return g>=0&&!l.slice(g+1).some(e=>e.kind==='response');
+}
+
+/* static parts */
+for(const z of ZONES){const el=document.createElement('section');el.className='zone z-'+z.id;el.id='zone-'+z.id;el.innerHTML=`<h2>${esc(z.name)} <span id="zn-${z.id}">0</span></h2>`;zonesEl.appendChild(el)}
+$('f-zone').innerHTML=ZONES.map(z=>`<option value="${z.id}">${esc(z.name)}</option>`).join('');
+function ownerOptions(cur){
+  const all=OWNERS.flatMap(g=>g[1]);
+  let h=OWNERS.map(g=>`<optgroup label="${esc(g[0])}">${g[1].map(o=>`<option>${esc(o)}</option>`).join('')}</optgroup>`).join('');
+  if(cur&&!all.includes(cur))h=`<option>${esc(cur)}</option>`+h;
+  $('f-owner').innerHTML=h;$('f-owner').value=cur||'Operator';
+}
+
+/* geometry: keep a stored spot unless it lies outside the zone or mostly covers an earlier card; else take the next free slot.
+   Closed cards wrap their next action in full, so a tall one pushes the cards beneath it down (display only, nothing is saved). */
+const HT=new Map();
+const hOf=id=>HT.get(id)||CH;
+function pushDown(ids,rel){
+  const ps=ids.map(id=>({id,p:rel.get(id)})).sort((a,b)=>a.p.y-b.p.y||a.p.x-b.p.x);
+  let bottom=0;
+  ps.forEach((q,i)=>{for(let j=0;j<i;j++){const o=ps[j];if(Math.abs(o.p.x-q.p.x)<CW&&o.p.y<=q.p.y){const lim=o.p.y+hOf(o.id)+16;if(q.p.y<lim)q.p={x:q.p.x,y:lim}}}rel.set(q.id,q.p);bottom=Math.max(bottom,q.p.y+hOf(q.id))});
+  return bottom;
+}
+function geometry(list){
+  const rel=new Map(),zones=new Map(),pos=new Map();
+  for(const z of ZONES){
+    if(z.id==='later')continue;
+    const w=ZWIDTH[z.id],ox=(w-(z.cols*CW+(z.cols-1)*16))/2;
+    const inz=list.filter(c=>zoneOf(c)===z).sort((a,b)=>String(a.updated_at||'').localeCompare(String(b.updated_at||'')));
+    const taken=[];let bottom=0;
+    const put=(c,p)=>{rel.set(c.id,p);taken.push(p);bottom=Math.max(bottom,p.y+CH)};
+    for(const c of inz){
+      if(!(num(c.x)&&num(c.y)&&c.x>=0&&c.x<=w-CW&&c.y>=HEAD-16))continue;
+      const p={x:c.x,y:c.y};
+      if(taken.some(t=>ovArea(t,p)>CW*CH*.3))continue;
+      put(c,p);
+    }
+    let i=0;
+    for(const c of inz.filter(c=>!rel.has(c.id)).sort((a,b)=>String(a.id).localeCompare(String(b.id)))){
+      let p;
+      for(;i<600;i++){p={x:ox+(i%z.cols)*PX,y:HEAD+Math.floor(i/z.cols)*PY};if(!taken.some(t=>ovArea(t,p)>0))break}
+      put(c,p);
+    }
+    bottom=pushDown(inz.map(c=>c.id),rel);
+    zones.set(z.id,{x:0,y:0,w,h:Math.max(HEAD+2*PY+4,bottom+16+CH+20)});
+  }
+  /* left: Waiting on the operator over Watching; right: Operator working | Agent working, then Agent done, Operator done, Resolved */
+  const R=id=>zones.get(id),wt=R('waiting'),hu=R('human'),ag=R('working'),wa=R('watching'),ad=R('agent_done'),hd=R('human_done'),rs=R('resolved');
+  const rx=M+W3+GAP;
+  wt.x=M;wt.y=M;wa.x=M;wa.y=wt.y+wt.h+GAP;
+  hu.x=rx;ag.x=rx+W1+GAP;hu.y=ag.y=M;hu.h=ag.h=Math.max(hu.h,ag.h);
+  ad.x=hd.x=rs.x=rx;ad.y=hu.y+hu.h+GAP;hd.y=ad.y+ad.h+GAP;rs.y=hd.y+hd.h+GAP;
+  /* Later: compact, under whichever column is shorter, cards in act_after order (stored x,y ignored) */
+  const left=wa.y+wa.h<=rs.y+rs.h,lz=ZONES.find(z=>z.id==='later');
+  lz.cols=left?3:2;
+  const lw=left?W3:WD,lox=(lw-(lz.cols*CW+(lz.cols-1)*16))/2;
+  const lat=list.filter(c=>zoneOf(c)===lz).sort((a,b)=>(dateOf(a.act_after)||'9999').localeCompare(dateOf(b.act_after)||'9999')||String(a.id).localeCompare(String(b.id)));
+  lat.forEach((c,i)=>rel.set(c.id,{x:lox+(i%lz.cols)*PX,y:HEAD+Math.floor(i/lz.cols)*PY}));
+  const lb=pushDown(lat.map(c=>c.id),rel);
+  const la={x:left?M:rx,y:(left?wa.y+wa.h:rs.y+rs.h)+GAP,w:lw,h:Math.max(HEAD+PY+4,lb+20)};
+  zones.set('later',la);
+  const bottom=Math.max(wa.y+wa.h,rs.y+rs.h,la.y+la.h);
+  for(const c of list){const r=zones.get(zoneOf(c).id),p=rel.get(c.id);pos.set(c.id,{x:r.x+p.x,y:r.y+p.y})}
+  return {zones,pos,W:M*2+W3+GAP+WD,H:bottom+M};
+}
+
+function makeCard(id){
+  const el=document.createElement('div');el.className='card';el.tabIndex=0;el.setAttribute('role','button');el.dataset.id=id;
+  el.innerHTML='<div class="cb"></div><form class="jf" hidden autocomplete="off"><input class="jfi" placeholder="Jira key, e.g. PROJ-123" maxlength="300" autocapitalize="characters" spellcheck="false" enterkeyhint="done"></form><div class="shade"><div class="si"><div class="lx"></div><form class="fbf" autocomplete="off"><input class="fbi" placeholder="Add guidance…" maxlength="4000" enterkeyhint="send"></form><div class="ft"></div></div></div><button type="button" class="handle"></button>';
+  layer.appendChild(el);els.set(id,el);return el;
+}
+const kindOf=e=>KINDS.includes(e.kind)?e.kind:'note';
+const listHead=e=>`<div class="eh"><b>${esc(e.by||'unknown')}</b><span>${esc(kindOf(e))} · ${esc(when(e.at))}</span></div>`;
+function dateChips(c){
+  const due=dateOf(c.due),aa=dateOf(c.act_after),t=today();let chips='';
+  if(zoneOf(c).id==='later'&&aa)chips+=`<span class="dc${aa<=t?' soon':''}" title="Not actionable before ${esc(aa)}">from ${esc(shortDate(aa))}</span>`;
+  if(due&&zoneOf(c).id!=='resolved'){const d=dayNum(due)-dayNum(t);chips+=`<span class="dc${d<0?' late':d<=3?' soon':''}" title="Due ${esc(due)}">due ${esc(shortDate(due))}</span>`}
+  else if(due)chips+=`<span class="dc" title="Due ${esc(due)}">due ${esc(shortDate(due))}</span>`;
+  return chips;
+}
+function fill(el,c){
+  const t=ownerType(c.owner),l=linkOf(c.link),list=entriesOf(c.id),last=list[list.length-1],w=waiting(c.id),isOpen=lgOpen.has(c.id),sh=shade.has(c.id);
+  const keys=jiraKeys(c.jira),prompt=!keys.length&&zoneOf(c).id!=='resolved'&&!c.archived;
+  const jk=keys.map(k=>JIRA_KEY.test(k)?`<a class="jk" href="${esc(JIRA_BASE+k)}" target="_blank" rel="noopener" title="Open ${esc(k)} in Jira">${esc(k)}</a>`:`<span class="jk bad" title="Not a Jira key">${esc(k)}</span>`).join('');
+  /* closed face: title, the next action as the main text, then a small strip */
+  const cb=`<h3>${esc(c.title||'Untitled')}</h3>`+(c.next?`<p class="nx">${esc(c.next)}</p>`:'')+
+    `<div class="top"><span class="own t-${t}"><i></i>${esc(c.owner||'Operator')}</span>${keys.length?`<span class="jks">${jk}</span>`:''}${prompt?'<button type="button" class="jp" title="Add a Jira key">+ Jira</button>':''}${dateChips(c)}${w?'<span class="wf">waiting for fleet</span>':''}<time title="Updated ${esc(when(c.updated_at))}${c.updated_by?' by '+esc(c.updated_by):''}">${esc(faceWhen(c.updated_at))}</time></div>`;
+  const lx=isOpen?`<ol class="lgl" aria-label="Ledger">${list.length?list.map(e=>`<li class="ent">${listHead(e)}<p class="et">${esc(e.text)}</p></li>`).join(''):'<li class="none">No entries yet.</li>'}${w?'<li><span class="wf">waiting for fleet</span></li>':''}</ol>`
+    :(last?`<div class="ent${w?' wait':''}" title="${esc(last.by||'')}, ${esc(kindOf(last))}, ${esc(when(last.at))}: ${esc(last.text)}">${listHead(last)}<p class="et">${esc(last.text)}</p></div>`:'');
+  const ft=`<div class="fr">${l?`<a href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.label)}</a>`:''}<button type="button" class="ed">Edit</button>`+
+    `<button type="button" class="lt" aria-expanded="${isOpen}">${isOpen?'Hide ledger':'Ledger ('+list.length+')'}</button></div>`+
+    (c.notes?`<p class="dx"><b>Details</b> ${esc(c.notes)}</p>`:'');
+  const parts=[[el.querySelector('.cb'),cb],[el.querySelector('.lx'),lx],[el.querySelector('.ft'),ft]];
+  for(const [n,h] of parts)if(n.dataset.h!==h){n.innerHTML=h;n.dataset.h=h}
+  el.classList.toggle('sh',sh);el.querySelector('.shade').inert=!sh;
+  const hd=el.querySelector('.handle');hd.setAttribute('aria-expanded',String(sh));hd.setAttribute('aria-label',(sh?'Roll up: ':'Roll open: ')+(c.title||'Untitled'));
+  el.setAttribute('aria-label',(c.title||'Untitled')+(sh?', open':', closed'));
+  el.querySelector('.fbi').setAttribute('aria-label','Add guidance to: '+(c.title||'Untitled'));
+}
+
+let measuring=false;
+function render(){
+  const all=[...cards.values()],vis=all.filter(c=>!c.archived),primed=seen.size>0;
+  G=geometry(vis);
+  world.style.width=G.W+'px';world.style.height=G.H+'px';
+  for(const z of ZONES){const r=G.zones.get(z.id),el=$('zone-'+z.id);el.style.cssText=`left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`;$('zn-'+z.id).textContent=vis.filter(c=>zoneOf(c)===z).length}
+  const keep=new Set();
+  for(const c of vis){
+    const el=els.get(c.id)||makeCard(c.id);fill(el,c);
+    el.classList.toggle('z-done-card',zoneOf(c).id==='resolved');
+    if(!(drag&&drag.id===c.id&&drag.moved)){const p=G.pos.get(c.id);el.style.left=p.x+'px';el.style.top=p.y+'px'}
+    const l=entriesOf(c.id),last=l[l.length-1],sig=(c.updated_at||'')+'|'+(last?last.id:''),prev=seen.get(c.id);
+    if(primed&&prev!==undefined&&prev!==sig){
+      const by=last&&!prev.endsWith('|'+last.id)?last.by:c.updated_by;
+      if(by&&by!==ME){el.classList.remove('fresh');void el.offsetWidth;el.classList.add('fresh')}
+    }
+    seen.set(c.id,sig);keep.add(c.id);
+  }
+  for(const [id,el] of els)if(!keep.has(id)){el.remove();els.delete(id)}
+  /* measure each card's closed height; if any changed, lay out once more */
+  let changed=false;
+  for(const c of vis){const el=els.get(c.id),h=Math.ceil(el.offsetHeight-el.querySelector('.shade').offsetHeight);if(h>0&&HT.get(c.id)!==h){HT.set(c.id,h);changed=true}}
+  if(changed&&!measuring){measuring=true;render();measuring=false;return}
+  $('archn').textContent=all.filter(c=>c.archived).length;
+  if(!$('archp').hidden)renderArchive();
+  if(!readOnly&&loaded){
+    const lastC=all.filter(c=>c.updated_at).sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at)))[0];
+    const wait=vis.filter(c=>waiting(c.id)).length;
+    setStatus(vis.length?`Times in ${TZ} · ${vis.length} cards on the board`+(wait?` · ${wait} waiting for fleet`:'')+(lastC?` · last card change ${when(lastC.updated_at)} by ${lastC.updated_by||'unknown'}`:''):'No cards yet. Add one, or let the conductor post them.');
+  }
+}
+
+/* writes: cards one at a time per card; ledger entries are only ever created */
+function save(id,patch,create){
+  const prev=cards.get(id);cards.set(id,Object.assign({},prev||{},patch));render();
+  const run=()=>create?db.doc('cards/'+id).set(cards.get(id)):db.doc('cards/'+id).update(patch);
+  const p=(chains.get(id)||Promise.resolve()).then(run).catch(e=>{
+    if(e&&e.code==='invalid_argument'){readOnly=true;setStatus('This view is read-only: changes are not saved.',true)}
+    else setStatus('A change was not saved ('+(e&&e.code||'error')+'). Reload to see the board as stored.',true);
+    if(prev)cards.set(id,prev);else cards.delete(id);render();
+  });
+  chains.set(id,p);
+}
+function addEntry(cardId,kind,text){
+  text=String(text||'').trim();if(!text||!cards.has(cardId))return false;
+  if(!db||readOnly){setStatus('The ledger cannot be written in this view.',true);return false}
+  const id=lid(),e={card_id:cardId,at:stamp(),by:ME,kind,text};
+  ledger.set(id,Object.assign({id},e));indexLedger();render();
+  db.doc('ledger/'+id).set(e).catch(err=>{
+    ledger.delete(id);indexLedger();render();
+    setStatus('A ledger entry was not saved ('+(err&&err.code||'error')+').',true);
+  });
+  return true;
+}
+
+/* view */
+function apply(){world.style.transform=`translate(${tx}px,${ty}px) scale(${s})`;try{localStorage.setItem('fc-view',JSON.stringify({s,tx,ty}))}catch(e){}}
+function zoomAt(f,cx,cy){const ns=clamp(s*f,.25,2),wx=(cx-tx)/s,wy=(cy-ty)/s;s=ns;tx=cx-wx*s;ty=cy-wy*s;apply()}
+function fit(all){const r=vp.getBoundingClientRect();s=all?clamp(Math.min((r.width-32)/G.W,(r.height-32)/G.H),.25,1):clamp((r.width-24)/G.W,.6,1);tx=all?(r.width-G.W*s)/2:Math.max(12,(r.width-G.W*s)/2);ty=all?Math.max(12,(r.height-G.H*s)/2):12;apply()}
+function center(){const r=vp.getBoundingClientRect();return [r.width/2,r.height/2]}
+$('zin').onclick=()=>zoomAt(1.2,...center());
+$('zout').onclick=()=>zoomAt(1/1.2,...center());
+$('zfit').onclick=()=>fit(true);
+vp.addEventListener('wheel',e=>{
+  const l=e.target.closest('.lgl');if(l&&l.scrollHeight>l.clientHeight&&!e.ctrlKey&&!e.metaKey)return;
+  e.preventDefault();const r=vp.getBoundingClientRect();
+  if(e.ctrlKey||e.metaKey)zoomAt(Math.exp(-e.deltaY*.01),e.clientX-r.left,e.clientY-r.top);else{tx-=e.deltaX;ty-=e.deltaY;apply()}},{passive:false});
+
+/* pointer: drag a card, pan the board, pinch to zoom */
+vp.addEventListener('pointerdown',e=>{
+  if(e.button>0||e.target.closest('a,input,textarea,select,button,.lgl'))return;
+  pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  vp.setPointerCapture(e.pointerId);
+  if(pts.size===2){
+    if(drag&&drag.moved){drag.el.style.left=drag.ox+'px';drag.el.style.top=drag.oy+'px';drag.el.classList.remove('dragging')}
+    drag=null;pan=null;const [a,b]=[...pts.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),s0:s};return;
+  }
+  const el=e.target.closest('.card');
+  if(el){drag={id:el.dataset.id,el,sx:e.clientX,sy:e.clientY,ox:parseFloat(el.style.left),oy:parseFloat(el.style.top),moved:false}}
+  else{pan={sx:e.clientX,sy:e.clientY,tx0:tx,ty0:ty};vp.classList.add('panning')}
+});
+vp.addEventListener('pointermove',e=>{
+  if(!pts.has(e.pointerId))return;
+  pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch&&pts.size===2){const [a,b]=[...pts.values()],r=vp.getBoundingClientRect(),d=Math.hypot(a.x-b.x,a.y-b.y);zoomAt(pinch.s0*d/pinch.d/s,(a.x+b.x)/2-r.left,(a.y+b.y)/2-r.top);return}
+  if(drag){
+    const dx=(e.clientX-drag.sx)/s,dy=(e.clientY-drag.sy)/s;
+    if(!drag.moved&&Math.hypot(dx*s,dy*s)<5)return;
+    if(readOnly)return;
+    drag.moved=true;drag.el.classList.add('dragging');
+    const nx=drag.ox+dx,ny=drag.oy+dy;drag.el.style.left=nx+'px';drag.el.style.top=ny+'px';
+    const z=zoneAt(nx+CW/2,ny+40);for(const q of ZONES)$('zone-'+q.id).classList.toggle('over',q===z);
+  }else if(pan){tx=pan.tx0+e.clientX-pan.sx;ty=pan.ty0+e.clientY-pan.sy;apply()}
+});
+function end(e){
+  if(!pts.has(e.pointerId))return;
+  pts.delete(e.pointerId);
+  if(pinch){if(pts.size<2)pinch=null;return}
+  vp.classList.remove('panning');pan=null;
+  for(const q of ZONES)$('zone-'+q.id).classList.remove('over');
+  const d=drag;drag=null;if(!d)return;
+  d.el.classList.remove('dragging');
+  if(!d.moved){if(e.type==='pointerup')toggleShade(d.id);return}
+  const ax=parseFloat(d.el.style.left),ay=parseFloat(d.el.style.top),z=zoneAt(ax+CW/2,ay+40),c=cards.get(d.id);
+  if(!z||!c||e.type==='pointercancel'){d.el.style.left=d.ox+'px';d.el.style.top=d.oy+'px';render();return}
+  const r=G.zones.get(z.id);
+  const patch={x:Math.round(clamp(ax-r.x,0,r.w-CW)),y:Math.round(Math.max(HEAD-16,ay-r.y))};
+  const moved=z.id!==zoneOf(c).id;
+  if(moved){patch.zone=z.id;patch.updated_at=stamp();patch.updated_by=ME}
+  save(d.id,patch);
+  if(moved&&z.id==='resolved')addEntry(d.id,'status','Resolved');
+}
+vp.addEventListener('pointerup',end);
+vp.addEventListener('pointercancel',end);
+function toggleShade(id,force){
+  const on=force===undefined?!shade.has(id):force;
+  if(on){shade.add(id);opened.push(id)}else shade.delete(id);
+  try{localStorage.setItem('fc-shade',JSON.stringify([...shade].filter(k=>cards.has(k))))}catch(e){}
+  render();
+}
+layer.addEventListener('keydown',e=>{if(e.target.classList.contains('card')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggleShade(e.target.dataset.id)}});
+layer.addEventListener('click',e=>{
+  const h=e.target.closest('.handle');if(h){toggleShade(h.closest('.card').dataset.id);return}
+  const b=e.target.closest('.ed');if(b)openEdit(b.closest('.card').dataset.id);
+});
+layer.addEventListener('dblclick',e=>{const el=e.target.closest('.card');if(el&&!e.target.closest('a,input,button,.lgl'))openEdit(el.dataset.id)});
+layer.addEventListener('submit',e=>{
+  const jf=e.target.closest('.jf');if(!jf)return;e.preventDefault();e.stopImmediatePropagation();
+  const id=jf.closest('.card').dataset.id,i=jf.querySelector('.jfi'),r=parseJira(i.value);
+  if(!r.value){jf.hidden=true;return}
+  if(r.bad.length){i.setAttribute('aria-invalid','true');setStatus('Not a Jira key: '+r.bad.join(', ')+'. Use the form PROJ-123.',true);return}
+  if(!db||readOnly){setStatus('Changes cannot be saved in this view.',true);return}
+  jf.hidden=true;save(id,{jira:r.value,updated_at:stamp(),updated_by:ME});
+});
+layer.addEventListener('submit',e=>{e.preventDefault();const el=e.target.closest('.card'),i=e.target.querySelector('.fbi');if(el&&i&&addEntry(el.dataset.id,'guidance',i.value))i.value=''});
+layer.addEventListener('click',e=>{const j=e.target.closest('.jp');if(!j)return;
+  const el=j.closest('.card'),f=el.querySelector('.jf'),i=f.querySelector('.jfi');f.hidden=false;i.value='';i.removeAttribute('aria-invalid');i.focus()});
+layer.addEventListener('keydown',e=>{if(e.key==='Escape'&&e.target.classList.contains('jfi')){e.stopPropagation();e.target.closest('.jf').hidden=true;e.target.closest('.card').focus()}});
+layer.addEventListener('focusout',e=>{if(e.target.classList.contains('jfi')&&!e.target.value.trim())e.target.closest('.jf').hidden=true});
+layer.addEventListener('click',e=>{const b=e.target.closest('.lt');if(!b)return;const id=b.closest('.card').dataset.id;if(lgOpen.has(id))lgOpen.delete(id);else lgOpen.add(id);render();
+  if(lgOpen.has(id)){const l=els.get(id).querySelector('.lgl');if(l)l.scrollTop=l.scrollHeight}});
+
+/* edit panel: facts only */
+function openEdit(id){
+  $('archp').hidden=true;
+  const c=id?cards.get(id):null;editing=id||null;
+  $('ptitle').textContent=c?'Edit card':'New card';
+  $('pmeta').textContent=c&&c.updated_at?`Updated ${when(c.updated_at)} by ${c.updated_by||'unknown'}`:'';
+  $('f-title').value=c?c.title||'':'';ownerOptions(c?c.owner:'Operator');
+  $('f-zone').value=c?zoneOf(c).id:'waiting';
+  $('f-next').value=c?c.next||'':'';$('f-jira').value=c?c.jira||'':'';$('f-after').value=c?dateOf(c.act_after):'';$('f-due').value=c?dateOf(c.due):'';laterOffer();$('f-jira').removeAttribute('aria-invalid');$('f-link').value=c?c.link||'':'';$('f-notes').value=c?c.notes||'':'';
+  $('archive').hidden=!c;$('ferr').textContent=readOnly?'This view is read-only.':'';
+  panel.hidden=false;$('f-title').focus();
+}
+function closeEdit(){panel.hidden=true;const el=editing&&els.get(editing);editing=null;if(el)el.focus()}
+function laterOffer(){const a=dateOf($('f-after').value);$('later-offer').hidden=!(a&&a>today()&&$('f-zone').value!=='later')}
+$('f-after').addEventListener('input',laterOffer);$('f-zone').addEventListener('change',laterOffer);
+$('to-later').onclick=()=>{$('f-zone').value='later';laterOffer();form.requestSubmit()};
+$('cancel').onclick=closeEdit;
+$('add').onclick=()=>openEdit(null);
+form.addEventListener('submit',e=>{
+  e.preventDefault();if(!db||readOnly){$('ferr').textContent='Changes cannot be saved in this view.';return}
+  let link=$('f-link').value.trim();if(link&&!/^[a-z]+:\/\//i.test(link))link='https://'+link;
+  const jr=parseJira($('f-jira').value);
+  if(jr.bad.length){$('f-jira').setAttribute('aria-invalid','true');$('ferr').textContent='Not a Jira key: '+jr.bad.join(', ')+'. Use the form PROJ-123.';$('f-jira').focus();return}
+  const v={title:$('f-title').value.trim(),owner:$('f-owner').value,zone:$('f-zone').value,next:$('f-next').value.trim(),act_after:dateOf($('f-after').value),due:dateOf($('f-due').value),jira:jr.value,link,notes:$('f-notes').value.trim()};
+  if(!v.title){$('ferr').textContent='Give the card a title.';return}
+  if(editing){
+    const c=cards.get(editing),patch={};
+    for(const k in v)if((c[k]||'')!==v[k])patch[k]=v[k];
+    if(patch.zone&&patch.zone===zoneOf(c).id)delete patch.zone;
+    if(Object.keys(patch).length){if(patch.zone){patch.x=null;patch.y=null}patch.updated_at=stamp();patch.updated_by=ME;save(editing,patch);if(patch.zone==='resolved')addEntry(editing,'status','Resolved')}
+  }else{
+    const id='c'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+    save(id,Object.assign({id},v,{x:null,y:null,archived:false,updated_at:stamp(),updated_by:ME}),true);
+    if(v.zone==='resolved')addEntry(id,'status','Resolved');
+  }
+  closeEdit();
+});
+$('archive').onclick=()=>{if(editing&&db&&!readOnly)save(editing,{archived:true,updated_at:stamp(),updated_by:ME});closeEdit()};
+
+/* archive panel */
+function renderArchive(){
+  const arch=[...cards.values()].filter(c=>c.archived).sort((a,b)=>String(b.updated_at||'').localeCompare(String(a.updated_at||'')));
+  $('alist').innerHTML=arch.length?arch.map(c=>`<li><div><b>${esc(c.title||'Untitled')}</b><small>${esc(c.owner||'Operator')} · archived ${esc(when(c.updated_at))}</small></div><button type="button" data-restore="${esc(c.id)}">Restore</button></li>`).join(''):'<li class="none">Nothing archived.</li>';
+}
+$('arch').onclick=()=>{panel.hidden=true;editing=null;renderArchive();$('archp').hidden=false;$('aclose').focus()};
+$('aclose').onclick=()=>{$('archp').hidden=true};
+$('alist').addEventListener('click',e=>{const b=e.target.closest('[data-restore]');if(b&&db&&!readOnly)save(b.dataset.restore,{archived:false,x:null,y:null,updated_at:stamp(),updated_by:ME})});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape')return;
+  if(!panel.hidden){closeEdit();return}
+  if(!$('archp').hidden){$('archp').hidden=true;return}
+  const el=document.activeElement&&document.activeElement.closest&&document.activeElement.closest('.card');
+  let id=el&&shade.has(el.dataset.id)?el.dataset.id:null;
+  while(!id&&opened.length){const k=opened.pop();if(shade.has(k))id=k}
+  if(id){toggleShade(id,false);const c=els.get(id);if(c)c.focus()}
+});
+
+/* start */
+render();
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>render());
+try{const v=JSON.parse(localStorage.getItem('fc-view')||'null');if(v&&num(v.s)&&num(v.tx)&&num(v.ty)){s=v.s;tx=v.tx;ty=v.ty;apply()}else fit(false)}catch(e){fit(false)}
+(async()=>{
+  const timer=setTimeout(()=>setStatus('The board’s data can’t be reached yet. Cards appear when it answers.',true),10000);
+  try{db=window.claude&&window.claude.use?await window.claude.use('db'):null}catch(e){db=null}
+  if(!db){clearTimeout(timer);setStatus('Board data is not available in this view. Open the page on claude.ai while signed in.',true);return}
+  const fail=err=>{clearTimeout(timer);setStatus('Lost the connection to the board’s data ('+(err&&err.code||'error')+'). Reload to try again.',true)};
+  db.collection('cards').onSnapshot(snap=>{
+    if(!snap.metadata.fromCache)clearTimeout(timer);
+    cards=new Map(snap.docs.map(d=>[d.id,Object.assign({},d.data(),{id:d.id})]));
+    loaded=true;render();
+    if(snap.metadata.fromCache&&!readOnly)setStatus(statusEl.textContent+' (may be out of date)');
+  },fail);
+  db.collection('ledger').orderBy('at','desc').limit(1000).onSnapshot(snap=>{
+    ledger=new Map(snap.docs.map(d=>[d.id,Object.assign({},d.data(),{id:d.id})]));
+    indexLedger();render();
+  },fail);
+})();
+}
+</script>
+</body>
+</html>

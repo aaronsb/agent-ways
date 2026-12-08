@@ -28,7 +28,7 @@ related:
 
 This record is a request for comments. It describes a working setup in which one operator runs several long-lived Claude Code sessions side by side, each watching one of the operator's work surfaces, and it asks how agent-ways should ship that setup. The setup is called the fleet in what follows. It decides nothing. The operator has not chosen how the fleet would ship: as an agent-ways module, as skills, as a Claude Code plugin, as a template repository, or as some mix of these. The operator expects the packaged form to look much like what this record describes, so comments on the model itself are as welcome as comments on the packaging.
 
-The fleet lives in a private repository the operator keeps. This record describes its files and their behaviour and copies none of them. Its few excerpts replace every name, organization, address and identifier with a placeholder such as `org-a` or "a client".
+The fleet lives in a private repository the operator keeps. This record describes its files and their behaviour, and its few excerpts replace every name, organization, address and identifier with a placeholder such as `org-a` or "a client". Scrubbed reference copies of the fleet's scripts, instruction files, skills, agents, monitors and ways sit in [`experiments/fleet/`](../../../experiments/fleet/README.md), whose README says what each part is and what was left out.
 
 The sources are the fleet repository's instruction files, its two scripts, its skills, its agent definitions, its ways, its monitor scripts and its commit history of 75 commits, plus the structure of the handoffs its sessions wrote. Everything below is the fleet as it ran on the record's date.
 

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
+# Start, stop and inspect the fleet: one tmux window per role, each running
+# Claude Code with the role directory as its cwd.
+#
+#   fleet up [role...]   start roles (default: engineering comms events groupware, the
+#                        reports; the operator starts the conductor)
+#   fleet add <role>     start one more role in the running session
+#   fleet status         list windows and attend peers
+#   fleet attach [role]  attach to the tmux session, at a role's window
+#   fleet down           kill the tmux session
+#
+# Environment:
+#   FLEET_SESSION   tmux session name (default: the session this runs in, else fleet)
+#   FLEET_CLAUDE    command to run in each window (default: claude)
+#   FLEET_MODE      permission mode (default: auto)
+#   FLEET_MODEL     model for each role (default: claude-opus-5-5)
+#   FLEET_RC=1      start the conductor with Remote Control on
+#   FLEET_GAP       seconds between starts in fleet up (default: 30; starting
+#                   roles at once timed out their MCP connections)
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -n "${FLEET_SESSION:-}" ]; then
+  session="$FLEET_SESSION"
+elif [ -n "${TMUX:-}" ]; then
+  session="$(tmux display-message -p '#{session_name}')"
+else
+  session="fleet"
+fi
+claude_cmd="${FLEET_CLAUDE:-claude}"
+mode="${FLEET_MODE:-auto}"
+model="${FLEET_MODEL:-claude-opus-5-5}"
+gap="${FLEET_GAP:-30}"
+default_roles=(engineering comms events groupware)
+prompt="Start up in this role. Follow the Arriving steps in the shared CLAUDE.md and the instructions in your own."
+
+die() { echo "fleet: $*" >&2; exit 1; }
+
+has_session() { tmux has-session -t "=$session" 2>/dev/null; }
+
+has_window() { tmux list-windows -t "=$session" -F '#{window_name}' 2>/dev/null | grep -qxF "$1"; }
+
+start_role() {
+  local role="$1" dir="$root/$1" cmd
+  [ -f "$dir/CLAUDE.md" ] || die "no role directory: $role"
+  [ "$role" != realtime ] || die "realtime is not built"
+  if has_session && has_window "$role"; then
+    echo "fleet: $role is already running"
+    return
+  fi
+  cmd="$claude_cmd --name $role --model $model --permission-mode $mode"
+  if [ "$role" = conductor ] && [ "${FLEET_RC:-0}" = 1 ]; then
+    cmd="$cmd --remote-control"
+  fi
+  cmd="$cmd \"$prompt\""
+  if has_session; then
+    tmux new-window -d -t "=$session:" -n "$role" -c "$dir"
+  else
+    tmux new-session -d -s "$session" -n "$role" -c "$dir"
+  fi
+  # Typed into a shell, so the window survives when Claude exits.
+  tmux send-keys -t "=$session:$role" "$cmd" Enter
+  echo "fleet: started $role"
+}
+
+case "${1:-}" in
+  up)
+    shift
+    roles=("$@")
+    [ "${#roles[@]}" -gt 0 ] || roles=("${default_roles[@]}")
+    for i in "${!roles[@]}"; do
+      [ "$i" -eq 0 ] || sleep "$gap"
+      start_role "${roles[$i]}"
+    done
+    echo "fleet: attach with: $0 attach"
+    ;;
+  add)
+    [ $# -eq 2 ] || die "usage: fleet add <role>"
+    start_role "$2"
+    ;;
+  status)
+    has_session || die "no tmux session named $session"
+    tmux list-windows -t "=$session" -F '#{window_index} #{window_name} #{pane_current_command} #{pane_current_path}'
+    command -v attend >/dev/null && attend peer list || true
+    ;;
+  attach)
+    has_session || die "no tmux session named $session"
+    [ -z "${2:-}" ] || tmux select-window -t "=$session:$2"
+    if [ -n "${TMUX:-}" ]; then tmux switch-client -t "=$session"; else tmux attach -t "=$session"; fi
+    ;;
+  down)
+    has_session || die "no tmux session named $session"
+    tmux kill-session -t "=$session"
+    echo "fleet: stopped $session"
+    ;;
+  *)
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac
