@@ -375,7 +375,7 @@ The advisors keep their own schedules in their own instruction files. In the fle
 
 ## One day's cost and the operator's account
 
-*Added 2026-12-07, after the record was opened.* The operator ran the fleet through one working day, from about 09:00 to 18:00 local time, and gave an account of it afterwards. The `considered` entries hold the operator's words. In short:
+*Added 2026-12-07, after the record was opened.* The operator worked with the fleet through one working day, from about 09:00 to 18:00 local time, and gave an account of it afterwards. The `considered` entries hold the operator's words. In short:
 
 - **Less draining.** The operator was less worn out than on a comparable day without the fleet, because there was far less switching between surfaces. The board was the most useful view of the work.
 - **Throughput is debatable.** Whether more work got done is open, but the same day without the fleet would have needed much higher sustained focus.
@@ -383,16 +383,18 @@ The advisors keep their own schedules in their own instruction files. In the fle
 
 The token cost of that day, from `ccusage` over the fleet's transcripts at list prices, was:
 
-| Role | Cost (USD) | What the role landed that day |
+| Role | Cost (USD) | What it landed that day |
 |---|---|---|
-| conductor | 108 | Brought an internal hackathon's judging to final placements through a work agent, with six pull requests merged; moved two design documents to review-ready; wrote this record |
-| engineering | 25 | Fixed a weekly CI job that had failed since June, with two pull requests merged and the run verified; set up the fence; cleared about 1,070 stale notifications; drafted three pull request reviews and posted one on the operator's approval |
+| conductor | 108 | Coordinated the day's work, including the work agents' tasks below; ran the board and the digests; submitted the previous week's time entries as the operator approved them; coordinated the response to an exposed key; posted updates to team chat; wrote this record |
+| engineering | 25 | Fixed a weekly CI job that had failed every Monday since June, with two pull requests merged and a manual run verified; set up the fence; cleared about 1,070 stale notifications; drafted three pull request reviews and posted one on the operator's approval |
 | comms | 24 | Watched team chat all day and changed its sweep cadence to the operator's decision |
-| events | 21 | Watched mail and calendar all day |
-| groupware | 14 | Made four tracker writes, each approved through the conductor |
+| events | 21 | Watched mail and calendar all day; arranged a business trip and a time-logging block on the calendar |
+| groupware | 14 | Made tracker writes (comments, transitions and a new epic), each approved through the conductor |
 | **Fleet total** | **192** | |
+| work agents, four sessions | 122 | Brought an internal hackathon's judging to final placements, with six pull requests merged; moved two design documents to review-ready |
+| **Day total** | **about 315** | |
 
-Four work-agent sessions that the conductor launched cost 122 more, which brings the day to about 315. These figures price the whole day's output, not the cost of running the fleet alone. The share spent on keeping the fleet running (scheduled jobs, monitors, and sweeps that found nothing), as against the work itself, was not measured. Splitting each transcript's cost by what started each turn (a scheduled prompt, a monitor line, a peer message, or the operator) would give it.
+The costs run into the evening, past the operator's 18:00 finish, and include the work done after it, such as this record and one posted review. The work agents run in their own windows at the operator's direction, and the conductor coordinated with them. These figures price the whole day's output, not the cost of running the fleet alone. The share spent on keeping the fleet running (scheduled jobs, monitors, and sweeps that found nothing), as against the work itself, was not measured. Splitting each transcript's cost by what started each turn (a scheduled prompt, a monitor line, a peer message, or the operator) would give it. The rows leave out smaller items, so they understate what each role did rather than overstate it.
 
 This is one operator's self-report from one day, and the cost covers one day. Neither is a benchmark.
 
