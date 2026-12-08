@@ -464,6 +464,63 @@ fn an_idle_wrap_in_relay_mode_is_a_relay_wrap_with_no_stretch_after_it() {
     assert_eq!(s.state.policy.trigger.as_deref(), Some("idle"));
 }
 
+/// Relays a session whose wraps the idle path sends at `wrap_after` past
+/// each generation's last request, until the cap: each wrap is a relay wrap
+/// whose answer compacts and resumes, and the wrap past the cap compacts
+/// with no resume. Returns the wrap reasons in order.
+fn relay_idle_wraps(ctx: u64, wrap_after: u64) -> Vec<String> {
+    let mut s = Session::new(MONDAY, ctx);
+    let mut last = MONDAY;
+    let mut reasons = Vec::new();
+    for n in 1..=6 {
+        let at = last + wrap_after;
+        let d = s.check_at(&relay(), Gate::Off, &site(), at);
+        assert_eq!(d.action, Action::Wrap, "relay {n}: {d:?}");
+        let id = d.wrap_id.clone().expect("a relay wrap carries its id");
+        assert_eq!(d.wrap.as_ref().unwrap().after, "relay");
+        reasons.push(d.reason.clone());
+        s.turn(at + 20);
+        s.answer(Some(&marker(None, "none", &id)), at + MIN);
+        let d = s.check_at(&relay(), Gate::Off, &site_with(Some(&id)), at + MIN);
+        assert_eq!(d.action, Action::Compact, "relay {n}: {d:?}");
+        if n == 6 {
+            assert_eq!((d.relay_stop.as_deref(), d.resume.as_deref()), (Some("5 of 5"), None));
+            return reasons;
+        }
+        assert!(d.resume.as_deref().unwrap().contains(&format!("this is relay {n} of 5")), "{d:?}");
+        compacted(&mut s.state.policy, None, at + 2 * MIN);
+        resumed(&mut s.state.policy, at + 2 * MIN);
+        // The resume's turn runs, and the generation goes idle.
+        last = at + 3 * MIN;
+        s.turn(last);
+    }
+    unreachable!()
+}
+
+/// Under the floor the idle wrap is a relay wrap: it compacts and resumes,
+/// and each resumed generation that goes idle wraps again 50 minutes on,
+/// up to `max_relays`.
+///
+/// References:
+/// - ADR-417 item 2(c): the idle wrap follows the mode, every 50 minutes
+///   under the floor.
+#[test]
+fn under_the_floor_relay_wraps_compact_and_resume_up_to_the_cap() {
+    let reasons = relay_idle_wraps(30_000, 50 * MIN);
+    assert!(reasons.iter().all(|r| r == "the context is under 50k tokens"), "{reasons:?}");
+}
+
+/// A wrap on a lapsed cache is a relay wrap too: after the host sleeps,
+/// the session compacts and resumes, up to `max_relays`.
+///
+/// References:
+/// - ADR-414 item 3: a lapsed cache at a due point gets the wrap.
+#[test]
+fn a_lapsed_cache_relay_wrap_compacts_and_resumes_up_to_the_cap() {
+    let reasons = relay_idle_wraps(200_000, 59 * MIN);
+    assert!(reasons.iter().all(|r| r.starts_with("the cache lapses at ") && r.ends_with("went unchecked")), "{reasons:?}");
+}
+
 #[test]
 fn an_unfinished_relay_wrap_stops_the_relay() {
     let mut s = Session::new(MONDAY, 700_000);

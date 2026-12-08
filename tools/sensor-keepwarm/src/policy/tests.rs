@@ -73,6 +73,8 @@ fn site() -> Site {
         state_root: PathBuf::from("/state/agent-ways"),
         home: PathBuf::from("/home/aaron"),
         handoff: None,
+        // The process has run since before the stretches the tests step.
+        started_at: Some(MONDAY - 3600),
     }
 }
 
@@ -300,27 +302,260 @@ fn keepalive_disabled_or_keepwarm_off_turns_the_policy_off() {
     assert_eq!(d.action, Action::None, "keepwarm off wakes nothing, armed or not");
 }
 
+/// The host slept through the due point: the session's last act is the
+/// wrap, cold, once.
+///
+/// References:
+/// - ADR-414 item 3: a lapsed cache at a due point gets the wrap.
 #[test]
-fn a_lapsed_cache_at_the_due_point_sends_nothing_and_stops() {
+fn a_lapsed_cache_at_the_due_point_sends_the_wrap_once() {
     let mut s = Session::new(MONDAY, 200_000);
     s.check(&cfg(), Gate::Off, MONDAY + MIN);
-    // The host slept through the due point.
     let d = s.check(&cfg(), Gate::Off, MONDAY + 59 * MIN);
-    assert_eq!((d.action, d.state), (Action::None, "stopped"));
-    assert!(d.reason.contains("the cache had lapsed"), "{}", d.reason);
+    assert_eq!((d.action, d.state), (Action::Wrap, "wrapped"));
+    // The gate counts the cache lapsed two minutes early: at 00:59 the
+    // lapse at 01:00 is still ahead.
+    assert_eq!(d.reason, "the cache lapses at 01:00, after the due point at 00:50 went unchecked");
+    let text = d.text.unwrap();
+    assert_eq!(
+        text.lines().next().unwrap(),
+        "wrap: 59m since the operator's last prompt, and the prompt cache lapses at 01:00, after the due point at 00:50 went unchecked (the host may have slept)."
+    );
+    assert!(d.wrap.is_some());
+    // The check before the wrap's turn lands, and every one after it, sends
+    // nothing more.
+    assert_eq!(s.check(&cfg(), Gate::Off, MONDAY + 60 * MIN).action, Action::None);
+    s.turn(MONDAY + 60 * MIN);
+    for m in [110, 119, 170, 600] {
+        assert_eq!(s.check(&cfg(), Gate::Off, MONDAY + m * MIN).action, Action::None, "at {m}");
+    }
     // A request that is not the operator's restarts the clock, not the policy.
-    s.turn(MONDAY + 120 * MIN);
-    assert_eq!(s.check(&cfg(), Gate::Off, MONDAY + 170 * MIN).action, Action::None);
+    s.turn(MONDAY + 620 * MIN);
+    assert_eq!(s.check(&cfg(), Gate::Off, MONDAY + 680 * MIN).action, Action::None);
+}
+
+/// Where no wrap can run, a lapsed cache stops the policy as before.
+#[test]
+fn a_lapsed_cache_with_no_wrap_stops_without_one() {
+    let mut off = cfg();
+    off.wrap = WrapDest::Off;
+    let mut unlisted = cfg();
+    unlisted.session_skills = SessionSkills::Listed(vec!["start".into()]);
+    for (c, why) in [(off, "wrap is off"), (unlisted, "the wrap skill is not among the session's skills")] {
+        let mut s = Session::new(MONDAY, 200_000);
+        s.check(&c, Gate::Off, MONDAY + MIN);
+        let d = s.check(&c, Gate::Off, MONDAY + 59 * MIN);
+        assert_eq!((d.action, d.state), (Action::None, "stopped"), "{}", d.reason);
+        assert_eq!(
+            d.reason,
+            format!("stopped: the cache lapses at 01:00, after the due point at 00:50 went unchecked, and no wrap goes out: no wrap can run: {why}; nothing more until the operator's next prompt")
+        );
+    }
+}
+
+/// A process started after the due point is a resume, with its operator
+/// at the keyboard: its first check sends no wrap, whether it started
+/// before the cache lapsed or after. So is one whose start is unknown.
+#[test]
+fn a_lapsed_cache_in_a_resumed_process_stops_without_a_wrap() {
+    for (started_at, why) in [
+        (Some(MONDAY + 55 * MIN), "the session's process started after the due point"),
+        (Some(MONDAY + 3 * 3600), "the session's process started after the due point"),
+        (None, "the session's process start could not be read"),
+    ] {
+        let site = Site { started_at, ..site() };
+        let mut s = Session::new(MONDAY, 200_000);
+        let d = s.check_at(&cfg(), Gate::Off, &site, MONDAY + 3 * 3600 + 1);
+        assert_eq!((d.action, d.state), (Action::None, "stopped"), "{started_at:?}");
+        assert!(d.reason.starts_with("stopped: the cache lapsed at 01:00, after the due point at 00:50 went unchecked, and no wrap goes out: "), "{}", d.reason);
+        assert!(d.reason.contains(why), "{}", d.reason);
+    }
+}
+
+/// After the wrap, a lapse at a due point stops: the stretch has had its
+/// wrap.
+#[test]
+fn a_lapsed_cache_after_the_wrap_stops() {
+    let c = after(3, AfterWrap::Lapse);
+    let mut s = Session::new(MONDAY, 200_000);
+    assert_eq!(s.check(&c, Gate::Off, MONDAY + 59 * MIN).action, Action::Wrap);
+    s.turn(MONDAY + 59 * MIN);
+    let d = s.check(&c, Gate::Off, MONDAY + 170 * MIN);
+    assert_eq!((d.action, d.state), (Action::None, "wrapped"));
+    assert_eq!(
+        s.state.policy.stopped.as_deref(),
+        Some("the cache's lapse time is 01:59 (counted lapsed from 01:57), after the due point at 01:49 went unchecked, and no wrap goes out: the stretch has had its wrap")
+    );
+}
+
+/// Under the floor no keepalive goes out: the stretch's one act is the
+/// wrap, where the first keepalive would have been due.
+///
+/// References:
+/// - ADR-414 item 3: under the floor the stretch ends with the wrap.
+#[test]
+fn a_small_context_gets_no_keepalive_and_one_wrap_at_its_due_point() {
+    let mut s = Session::new(MONDAY, 30_000);
+    let d = s.check(&cfg(), Gate::Off, MONDAY + MIN);
+    assert_eq!((d.action, d.next_at, d.wraps_at), (Action::None, Some(MONDAY + 50 * MIN), Some(MONDAY + 50 * MIN)));
+    assert_eq!((d.idle, d.wraps_at_hm.as_deref()), (Some("under 50k"), Some("00:50")));
+    assert!(d.reason.contains("under 50k tokens") && d.reason.ends_with("the wrap is due at 00:50"), "{}", d.reason);
+    let d = s.check(&cfg(), Gate::Off, MONDAY + 50 * MIN);
+    assert_eq!((d.action, d.state, d.count), (Action::Wrap, "wrapped", 0));
+    assert_eq!(
+        d.text.unwrap().lines().next().unwrap(),
+        "wrap: 50m since the operator's last prompt, and the context is under 50k, where no keepalive is sent."
+    );
+
+    let mut s = Session::new(MONDAY, 30_000);
+    assert_eq!(left_alone(&mut s, &cfg(), MONDAY), vec![(Action::Wrap, 50)]);
+}
+
+/// Inside the keepalive hours the small context's wrap names the floor;
+/// outside them it names the hours, as the wrap past the count does.
+#[test]
+fn a_small_context_wraps_at_its_due_point_inside_or_outside_the_hours() {
+    let c = windows(&["Mon-Fri 08:00-19:00"]);
+    for (start, ends) in [(16 * 60, "where no keepalive is sent."), (18 * 60 + 45, "and the keepalive hours (Mon-Fri 08:00-19:00) have ended.")] {
+        let start = MONDAY + start * MIN;
+        let mut s = Session::new(start, 30_000);
+        let d = s.check(&c, Gate::Off, start + 50 * MIN);
+        assert_eq!(d.action, Action::Wrap);
+        let first = d.text.unwrap().lines().next().unwrap().to_string();
+        assert!(first.ends_with(ends), "{first}");
+        let mut s = Session::new(start, 30_000);
+        assert_eq!(left_alone(&mut s, &c, start), vec![(Action::Wrap, 50)]);
+    }
+}
+
+/// No keepalive follows a small context's wrap: its turn and its route say
+/// so, and the compaction follows the wrap's answer.
+#[test]
+fn a_small_context_wrap_counts_no_keepalive_after_it() {
+    for (then, last) in [(AfterWrap::Lapse, "Nothing keeps the prompt cache warm after this turn."), (AfterWrap::Compact, "Once you answer, the mod compacts the conversation with the focus of your closing /compact line.")] {
+        let c = after(3, then);
+        let mut s = Session::new(MONDAY, 30_000);
+        let d = s.check(&c, Gate::Off, MONDAY + 50 * MIN);
+        assert_eq!(d.action, Action::Wrap);
+        assert_eq!(d.wrap.as_ref().unwrap().after_keepalives, 0);
+        assert!(d.text.unwrap().ends_with(last));
+        let mut s = Session::new(MONDAY, 30_000);
+        assert_eq!(left_alone(&mut s, &c, MONDAY), vec![(Action::Wrap, 50)]);
+        assert!(card(&s.state, &s.reading(), &c, &site(), MONDAY + 60 * MIN)[0].ends_with("· no answer recorded yet"));
+    }
+}
+
+/// The wrap's own turn can lift a context sent under the floor past it: no
+/// keepalive follows the wrap all the same.
+///
+/// References:
+/// - ADR-414 item 3: no keepalive follows a wrap sent under the floor.
+#[test]
+fn no_keepalive_follows_a_floor_wrap_that_lifts_the_context_past_the_floor() {
+    let c = after(3, AfterWrap::Lapse);
+    let mut s = Session::new(MONDAY, 45_000);
+    let d = s.check(&c, Gate::Off, MONDAY + 50 * MIN);
+    assert_eq!(d.action, Action::Wrap);
+    // The wrap's turn reads the context and writes the handoff: 55k.
+    s.tail.push(UsageEntry { model: "claude-opus-5".into(), ..entry(MONDAY + 52 * MIN, 45_000, 10_000) });
+    for m in [53, 102, 152, 202, 300] {
+        let d = s.check(&c, Gate::Off, MONDAY + m * MIN);
+        assert_eq!((d.action, d.next_at), (Action::None, None), "at {m}: {}", d.reason);
+    }
+    let lines = card(&s.state, &s.reading(), &c, &site(), MONDAY + 60 * MIN);
+    assert!(!lines[0].contains("after it"), "{}", lines[0]);
+    assert!(lines[1].contains("no wakes under the 50k floor"), "{}", lines[1]);
+}
+
+/// Where no wrap can run, a small context gets nothing, as before.
+#[test]
+fn a_small_context_with_no_wrap_gets_nothing() {
+    let mut c = cfg();
+    c.wrap = WrapDest::Off;
+    let mut s = Session::new(MONDAY, 30_000);
+    let d = s.check(&c, Gate::Off, MONDAY + 50 * MIN);
+    assert_eq!((d.action, d.next_at, d.wraps_at), (Action::None, None, None));
+    assert!(d.reason.contains("under 50k"), "{}", d.reason);
+    assert_eq!(d.idle, Some("under 50k"));
+}
+
+/// The card and the supervisor's tick name the small context's wrap.
+#[test]
+fn the_card_and_the_tick_name_a_small_context_wrap() {
+    let mut s = Session::new(MONDAY, 30_000);
+    s.check(&cfg(), Gate::Off, MONDAY + MIN);
+    let line = &card(&s.state, &s.reading(), &cfg(), &site(), MONDAY + MIN)[0];
+    assert!(line.contains("idle: the context is under 50k tokens, where a cold re-write is cheap · wraps about 00:50"), "{line}");
+    assert_eq!(next_tick_at(&s.state, &s.reading(), None, &cfg(), &site(), MONDAY + MIN), Some(MONDAY + 50 * MIN));
+    s.check(&cfg(), Gate::Off, MONDAY + 50 * MIN);
+    s.turn(MONDAY + 50 * MIN);
+    assert_eq!(next_tick_at(&s.state, &s.reading(), None, &cfg(), &site(), MONDAY + 51 * MIN), None);
+}
+
+/// A process started after the due point is a resume: the wrap under the
+/// floor, past the count and outside the hours waits for the next request,
+/// whose due point the process runs through.
+#[test]
+fn a_session_resumed_after_the_due_point_gets_no_wrap_until_its_next_request() {
+    let mut bound = cfg();
+    bound.max = 0;
+    for (c, ctx) in [(cfg(), 30_000), (bound, 200_000), (windows(&[]), 200_000)] {
+        let site = Site { started_at: Some(MONDAY + 52 * MIN), ..site() };
+        let mut s = Session::new(MONDAY, ctx);
+        let d = s.check_at(&c, Gate::Off, &site, MONDAY + 52 * MIN + 1);
+        assert_eq!((d.action, d.next_at), (Action::None, None), "{ctx}: {}", d.reason);
+        assert!(d.reason.contains("started after the due point at 00:50"), "{}", d.reason);
+        assert_eq!(d.idle, (ctx < BIG_TOKENS).then_some("under 50k"), "{ctx}");
+        assert!(s.state.policy.stopped.is_none() && s.state.policy.wrapped_at.is_none());
+        // The card names the hold, and the supervisor's tick is none.
+        let line = &card(&s.state, &s.reading(), &c, &site, MONDAY + 53 * MIN)[0];
+        assert!(line.contains("no wrap until the next request: the session's process started after the due point at 00:50"), "{ctx}: {line}");
+        assert!(!line.contains("wraps about") && !line.contains("next in"), "{ctx}: {line}");
+        assert_eq!(next_tick_at(&s.state, &s.reading(), None, &c, &site, MONDAY + 53 * MIN), None, "{ctx}");
+        // The operator's turn sets a due point the process runs through.
+        s.turn(MONDAY + 55 * MIN);
+        assert_eq!(s.check_at(&c, Gate::Off, &site, MONDAY + 105 * MIN).action, Action::Wrap, "{ctx}");
+    }
+    // The hours are judged at the check, as the step judges them: the due
+    // point at 16:55 falls inside Mon-Fri 08:00-17:00, but a process
+    // resumed at 17:01, with 2 of 8 sent, would get the hours' wrap, so it
+    // is held, and the card and the tick agree.
+    let c = windows(&["Mon-Fri 08:00-17:00"]);
+    let start = MONDAY + (16 * 60 + 5) * MIN;
+    let resumed = Site { started_at: Some(MONDAY + (17 * 60 + 1) * MIN), ..site() };
+    let mut s = Session::new(start, 200_000);
+    s.state.policy.count = 2;
+    let now = MONDAY + (17 * 60 + 1) * MIN + 1;
+    let d = s.check_at(&c, Gate::Off, &resumed, now);
+    assert_eq!((d.action, d.next_at, d.count), (Action::None, None, 2), "{}", d.reason);
+    assert!(d.reason.contains("started after the due point at 16:55"), "{}", d.reason);
+    let line = &card(&s.state, &s.reading(), &c, &resumed, now)[0];
+    assert!(line.contains("no wrap until the next request: the session's process started after the due point at 16:55"), "{line}");
+    assert_eq!(next_tick_at(&s.state, &s.reading(), None, &c, &resumed, now), None);
+
+    // A process that ran through the due point wraps as before.
+    let mut s = Session::new(MONDAY, 30_000);
+    let site = Site { started_at: Some(MONDAY + 50 * MIN), ..site() };
+    assert_eq!(s.check_at(&cfg(), Gate::Off, &site, MONDAY + 50 * MIN).action, Action::Wrap);
+}
+
+/// Under the floor the cost line counts no wakes, before the wrap or after
+/// it.
+#[test]
+fn the_cost_line_counts_no_wakes_under_the_floor() {
+    let c = after(3, AfterWrap::Lapse);
+    let mut s = Session::new(MONDAY, 30_000);
+    s.check(&c, Gate::Off, MONDAY + MIN);
+    let line = card(&s.state, &s.reading(), &c, &site(), MONDAY + MIN)[1].clone();
+    assert!(line.starts_with("cost        0 wakes $0.00 so far · no wakes under the 50k floor, and the wrap reads the context once per tool round"), "{line}");
+    s.check(&c, Gate::Off, MONDAY + 50 * MIN);
+    s.turn(MONDAY + 50 * MIN);
+    let line = card(&s.state, &s.reading(), &c, &site(), MONDAY + 51 * MIN)[1].clone();
+    assert!(line.starts_with("cost        0 wakes $0.00 so far · no wakes under the 50k floor ·"), "{line}");
 }
 
 #[test]
-fn the_five_minute_tier_and_a_small_context_get_nothing() {
-    let mut s = Session::new(MONDAY, 30_000);
-    let d = s.check(&cfg(), Gate::Off, MONDAY + 50 * MIN);
-    assert_eq!((d.action, d.next_at), (Action::None, None));
-    assert!(d.reason.contains("under 50k"), "{}", d.reason);
-    assert_eq!(d.idle, Some("under 50k"));
-
+fn the_five_minute_tier_gets_nothing() {
     let mut s = Session::new(MONDAY, 200_000);
     s.tail.last_mut().unwrap().tier = "5m".into();
     for at in [MONDAY + TTL_5M_SECS - 60, MONDAY + 50 * MIN] {
@@ -510,8 +745,15 @@ fn the_card_says_why_the_policy_is_off_or_stopped() {
     assert!(card(&s.state, &s.reading(), &cfg(), &site(), MONDAY)[0].contains("not run in this session (the attend mod runs it"));
     s.check(&cfg(), Gate::On, MONDAY + MIN);
     assert_eq!(card(&s.state, &s.reading(), &cfg(), &site(), MONDAY)[0], "keepalive   off: autocompact is on (armed windows only)");
-    s.check(&cfg(), Gate::Off, MONDAY + 59 * MIN);
-    assert!(card(&s.state, &s.reading(), &cfg(), &site(), MONDAY + 59 * MIN)[0].starts_with("keepalive   stopped: the cache had lapsed"));
+    // A resumed process finds the cache lapsed at the due point.
+    s.check_at(&cfg(), Gate::Off, &Site { started_at: None, ..site() }, MONDAY + 59 * MIN);
+    // The card, read hours later, keeps the times and no tense.
+    assert!(
+        card(&s.state, &s.reading(), &cfg(), &site(), MONDAY + 3 * 3600)[0]
+            .starts_with("keepalive   stopped: the cache's lapse time is 01:00 (counted lapsed from 00:58), after the due point at 00:50 went unchecked"),
+        "{:?}",
+        card(&s.state, &s.reading(), &cfg(), &site(), MONDAY + 3 * 3600)[0]
+    );
     let mut c = windows(&["Mon 9am-5pm"]);
     c.windows.bad_zone = Some("Mars/Base".into());
     let mut s = Session::new(MONDAY, 200_000);

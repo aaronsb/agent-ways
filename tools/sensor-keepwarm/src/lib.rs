@@ -455,6 +455,10 @@ pub struct State {
     pub deadline: u64,
     pub baselined: bool,
     pub last_seen_at: u64,
+    /// How long the cache the last request refreshed lives, from that
+    /// request's tier; zero before a request is seen. Read it through
+    /// [`State::ttl`].
+    pub last_ttl: u64,
     pub ctx: u64,
     pub model: String,
     pub pinged_at: Option<u64>,
@@ -507,8 +511,25 @@ impl State {
         s
     }
 
+    /// The cache lifetime of the last request: its tier's TTL, or the hour
+    /// before a request is seen.
+    ///
+    /// References:
+    /// - ADR-406 item 2: the cache lapses on the newest turn's own tier.
+    pub fn ttl(&self) -> u64 {
+        if self.last_ttl == 0 { TTL_SECS } else { self.last_ttl }
+    }
+
+    /// Takes the clock and the tier from the reading's newest request, when
+    /// it is the one the state last saw.
+    fn see_tier(&mut self, reading: &Reading) {
+        if let Some(last) = reading.usage_tail.last().filter(|l| l.at_epoch > 0 && l.at_epoch == self.last_seen_at) {
+            self.last_ttl = last.ttl_secs();
+        }
+    }
+
     pub fn is_cold(&self, now: u64) -> bool {
-        self.last_seen_at > 0 && now.saturating_sub(self.last_seen_at) >= TTL_SECS
+        self.last_seen_at > 0 && now.saturating_sub(self.last_seen_at) >= self.ttl()
     }
 
     pub fn cold_usd(&self) -> Option<f64> {
@@ -558,6 +579,7 @@ impl State {
         if !self.baselined {
             self.baselined = true;
             self.last_seen_at = reading.last_at();
+            self.see_tier(reading);
             self.ctx = reading.tokens_used;
             self.model = reading.model.clone();
             // A wake recorded before a restart whose turn has since landed:
@@ -651,6 +673,8 @@ impl State {
             self.ctx = entry.context();
             self.last_seen_at = entry.at_epoch;
         }
+        // A state resumed from the ledger carries no tier until it reads one.
+        self.see_tier(reading);
         if reading.tokens_used > 0 {
             self.ctx = reading.tokens_used;
         }
@@ -671,16 +695,23 @@ impl State {
             }
         }
 
+        // The cache lapses on the last request's own tier. On the
+        // five-minute tier it lapses before the wake's fifty minutes, so
+        // the window stops there rather than wake a cold cache.
+        //
+        // References:
+        // - ADR-406 item 2: the cache lapses on the newest turn's own tier.
         if self.deadline > now && self.pinged_at.is_none() && self.last_seen_at > 0 {
             let idle = now.saturating_sub(self.last_seen_at);
-            if idle >= TTL_SECS {
-                let why = format!("the cache lapsed {} ago, before a wake could fire", fmt_duration(idle - TTL_SECS));
+            let ttl = self.ttl();
+            if idle >= ttl {
+                let why = format!("the cache lapsed {} ago, before a wake could fire", fmt_duration(idle - ttl));
                 out.logs.push(format!("stopped: {why}"));
                 self.disarm(&mut out, Some(why));
             } else if idle >= PING_AFTER_SECS && self.ctx >= BIG_TOKENS {
                 self.pinged_at = Some(now);
                 out.changed = true;
-                out.observations.push((3.0, wake_line(idle, TTL_SECS, self.ctx)));
+                out.observations.push((3.0, wake_line(idle, ttl, self.ctx)));
             }
         }
 
@@ -730,6 +761,7 @@ pub fn card_state(reading: &Reading, arm: Option<&ArmFile>, ledger: Option<&Ledg
         deadline: arm.map(|a| a.deadline).unwrap_or(0),
         ..State::default()
     };
+    s.see_tier(reading);
     if let Some(l) = ledger {
         s.misses = l.misses.clone();
         s.last_ping = l.last_ping.clone();
@@ -741,8 +773,8 @@ pub fn card_state(reading: &Reading, arm: Option<&ArmFile>, ledger: Option<&Ledg
 }
 
 /// The card's verdict on the prompt cache: `unknown` before the session's
-/// first request, else `cold` an hour after its last request and `warm`
-/// before that.
+/// first request, else `cold` once the last request's tier TTL has passed
+/// (an hour, or five minutes on the short tier) and `warm` before that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CacheState {
@@ -763,16 +795,20 @@ pub fn cache_state(s: &State, now: u64) -> CacheState {
 }
 
 /// When `s`'s cache lapses, as the card counts it: the last request plus
-/// the cache's hour. `None` before the first request.
+/// its tier's TTL. `None` before the first request.
+///
+/// References:
+/// - ADR-406 item 2: the cache lapses on the newest turn's own tier.
 pub fn lapses_at(s: &State) -> Option<u64> {
-    (s.last_seen_at > 0).then(|| s.last_seen_at + TTL_SECS)
+    (s.last_seen_at > 0).then(|| s.last_seen_at + s.ttl())
 }
 
 /// When an armed window's next wake falls, as the card shows it: fifty
 /// idle minutes after the last request. `None` with no window armed, no
-/// request yet, or a wake that still waits for its turn.
+/// request yet, a wake that still waits for its turn, or a cache that
+/// lapses before the wake (the five-minute tier).
 pub fn window_wake_at(s: &State, now: u64) -> Option<u64> {
-    (s.deadline > now && s.pinged_at.is_none() && s.last_seen_at > 0).then(|| s.last_seen_at + PING_AFTER_SECS)
+    (s.deadline > now && s.pinged_at.is_none() && s.last_seen_at > 0 && PING_AFTER_SECS < s.ttl()).then(|| s.last_seen_at + PING_AFTER_SECS)
 }
 
 /// The lines `attend keepwarm status` prints.
@@ -1257,6 +1293,65 @@ mod tests {
         let cold = card(&r, None, None, 1000 + TTL_SECS + 3600);
         assert_eq!(cold[1], "state       COLD, last request 2h00m ago");
         assert_eq!(cold[4], "keepwarm    not armed (attend keepwarm on arms it for 6h00m)");
+    }
+
+    /// The card's clock is the last request's tier: five minutes on the
+    /// short tier, an hour on the long one.
+    ///
+    /// References:
+    /// - ADR-406 item 2: the cache lapses on the newest turn's own tier.
+    #[test]
+    fn the_card_s_lapse_is_the_last_request_plus_its_tier() {
+        let mut short = entry(1000, 200_000, 500);
+        short.tier = "5m".into();
+        let r = reading(vec![short]);
+        let s = card_state(&r, None, None);
+        assert_eq!(lapses_at(&s), Some(1000 + TTL_5M_SECS));
+        assert_eq!(cache_state(&s, 1000 + TTL_5M_SECS - 1), CacheState::Warm);
+        assert_eq!(cache_state(&s, 1000 + TTL_5M_SECS), CacheState::Cold);
+        assert_eq!(card(&r, None, None, 1000 + 60)[1], "state       warm, 4m left");
+        assert_eq!(card(&r, None, None, 1000 + 20 * 60)[1], "state       COLD, last request 20m ago");
+
+        let r = reading(vec![entry(1000, 200_000, 500)]);
+        let s = card_state(&r, None, None);
+        assert_eq!(lapses_at(&s), Some(1000 + TTL_SECS));
+        assert_eq!(cache_state(&s, 1000 + TTL_SECS - 1), CacheState::Warm);
+        assert_eq!(card(&r, None, None, 1000 + 60)[1], "state       warm, 59m left");
+    }
+
+    /// A state stepped or resumed from the ledger takes the tier from the
+    /// reading's newest request.
+    #[test]
+    fn a_stepped_or_resumed_state_reads_the_tier_of_the_last_request() {
+        let mut short = entry(1300, 200_000, 500);
+        short.tier = "5m".into();
+        let (mut s, _) = warm_state();
+        assert_eq!(s.ttl(), TTL_SECS);
+        let r = reading(vec![entry(1000, 200_000, 500), short]);
+        s.step(&r, None, 1400);
+        assert_eq!((s.ttl(), lapses_at(&s)), (TTL_5M_SECS, Some(1300 + TTL_5M_SECS)));
+        let mut resumed = State::resume(Some(s.ledger(1400)));
+        resumed.step(&r, None, 1500);
+        assert_eq!(resumed.ttl(), TTL_5M_SECS);
+    }
+
+    /// On the five-minute tier the cache lapses before the wake's fifty
+    /// minutes: an armed window stops there rather than wake a cold cache,
+    /// and the card shows no wake.
+    #[test]
+    fn an_armed_window_on_the_five_minute_tier_stops_instead_of_waking_cold() {
+        let mut short = entry(1000, 200_000, 500);
+        short.tier = "5m".into();
+        let r = reading(vec![short]);
+        let mut s = State::default();
+        s.step(&r, None, 1000);
+        let arm = armed(1000 + DEFAULT_WINDOW_SECS);
+        assert!(s.step(&r, Some(&arm), 1000 + 60).observations.is_empty());
+        assert_eq!(window_wake_at(&s, 1000 + 60), None);
+        let out = s.step(&r, Some(&arm), 1000 + PING_AFTER_SECS + 30);
+        assert!(out.observations.is_empty());
+        assert_eq!(out.arm_write, Some(0));
+        assert!(s.stopped.as_ref().unwrap().starts_with("the cache lapsed 46m ago"), "{:?}", s.stopped);
     }
 
     #[test]

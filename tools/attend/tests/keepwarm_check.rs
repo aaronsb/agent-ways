@@ -84,12 +84,17 @@ impl Warm {
 
     /// The transcript's usage tail: `(seconds ago, cache read, cache write)`.
     fn reading(&self, entries: &[(u64, u64, u64)]) {
+        self.reading_on("1h", entries)
+    }
+
+    /// [`Warm::reading`], each request written at the cache `tier`.
+    fn reading_on(&self, tier: &str, entries: &[(u64, u64, u64)]) {
         let t = now();
         let tail: Vec<String> = entries
             .iter()
             .map(|(ago, read, write)| {
                 format!(
-                    r#"{{"at_epoch":{},"model":"claude-fable-5-1","input":20,"cache_read":{read},"cache_creation":{write},"output":5}}"#,
+                    r#"{{"at_epoch":{},"model":"claude-fable-5-1","input":20,"cache_read":{read},"cache_creation":{write},"output":5,"tier":"{tier}"}}"#,
                     t - ago
                 )
             })
@@ -433,14 +438,28 @@ fn the_policy_keeps_an_unarmed_session_warm_with_autocompact_off() {
     assert_eq!(policy(&w, "off")["action"], "none", "one keepalive per due point");
 }
 
-/// Under ADR-182's 50k floor the policy runs and nothing is due: the
-/// decision says why in `idle`, which the mod's row shows.
+/// Under the 50k floor the policy runs and sends no keepalive: the
+/// decision says why in `idle`, which the mod's row shows, and asks again
+/// where the first keepalive would have been due, where the wrap goes out.
+///
+/// References:
+/// - ADR-182: the 50k-token floor.
+/// - ADR-414 item 3: under the floor the stretch ends with the wrap.
 #[test]
 fn the_policy_check_says_why_it_is_idle() {
     let w = Warm::new("ka-idle");
+    w.reading(&[(30 * MIN, 20_000, 500)]);
+    let d = policy(&w, "off");
+    assert_eq!((d["action"].as_str(), d["idle"].as_str()), (Some("none"), Some("under 50k")), "{d}");
+    let next = d["next_at"].as_u64().unwrap_or_else(|| panic!("no next_at: {d}"));
+    assert!(next.abs_diff(now() + 20 * MIN) <= 5, "{d}");
+    assert_eq!(d["wraps_at"].as_u64(), Some(next), "{d}");
+    let w = Warm::new("ka-idle-wrap");
     w.reading(&[(51 * MIN, 20_000, 500)]);
     let d = policy(&w, "off");
-    assert_eq!((d["action"].as_str(), d["next_at"].as_u64(), d["idle"].as_str()), (Some("none"), None, Some("under 50k")), "{d}");
+    assert_eq!((d["action"].as_str(), d["state"].as_str()), (Some("wrap"), Some("wrapped")), "{d}");
+    assert_eq!(policy(&w, "off")["action"], "none", "one wrap per stretch");
+    let w = Warm::new("ka-idle-due");
     w.reading(&[(30 * MIN, 200_000, 500)]);
     assert!(policy(&w, "off")["idle"].is_null(), "a due point is not idle");
 }
@@ -1584,6 +1603,57 @@ fn status_json_gives_a_cold_cache_and_no_tick() {
     let s = status_json(&w, &["--full"]);
     let last = last_request(&s, 120 * MIN);
     assert_eq!(s["cache"], serde_json::json!({ "state": "cold", "last_request_at": last, "lapses_at": last + 60 * MIN, "next_tick_at": null }), "{s}");
+}
+
+/// A host that slept through the due point: the fixture's session record
+/// says its process started a day ago, so it ran through the due point,
+/// and the check finds the cache lapsed and sends the wrap.
+///
+/// References:
+/// - ADR-414 item 3: a lapsed cache at a due point gets the wrap.
+#[test]
+fn a_lapsed_cache_in_a_process_that_ran_through_it_gets_the_wrap() {
+    let w = Warm::new("kw-lapsed-wrap");
+    w.reading(&[(59 * MIN, 200_000, 500)]);
+    let d = policy(&w, "off");
+    assert_eq!((d["action"].as_str(), d["state"].as_str()), (Some("wrap"), Some("wrapped")), "{d}");
+    assert!(d["text"].as_str().unwrap().contains("went unchecked (the host may have slept)."), "{d}");
+    assert_eq!(policy(&w, "off")["action"], "none", "one wrap per stretch");
+}
+
+/// The same lapse seen from a process that started a moment ago, as after
+/// `claude --resume`: its operator is present, so no wrap goes out and the
+/// policy stops.
+#[test]
+fn a_lapsed_cache_in_a_just_started_process_stops_without_a_wrap() {
+    let w = Warm::new("kw-lapsed-resume");
+    w.reading(&[(59 * MIN, 200_000, 500)]);
+    let out = w.f.attend_in_process(
+        "sess-kw-resumed",
+        Some(std::time::Duration::from_secs(2)),
+        &["keepwarm", "check", "--policy", "--json", "--autocompact", "off", "--skills", "wrap,handoff,start"],
+    );
+    let d: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    assert_eq!((d["action"].as_str(), d["state"].as_str()), (Some("none"), Some("stopped")), "{d}");
+    assert!(d["reason"].as_str().unwrap().ends_with("no wrap goes out: the session's process started after the due point; nothing more until the operator's next prompt"), "{d}");
+}
+
+/// A session on the five-minute tier: the cache lapses five minutes after
+/// the last request, and the card counts down from there, not from an hour.
+///
+/// References:
+/// - ADR-406 item 2: the cache lapses on the newest turn's own tier.
+#[test]
+fn status_counts_the_lapse_on_the_five_minute_tier() {
+    let w = Warm::new("kw-status-5m");
+    w.reading_on("5m", &[(MIN, 200_000, 500)]);
+    policy(&w, "off");
+    let s = status_json(&w, &["--full"]);
+    let last = last_request(&s, MIN);
+    assert_eq!(s["cache"]["state"], "warm", "{s}");
+    assert_eq!(s["cache"]["lapses_at"].as_u64(), Some(last + 5 * MIN), "{s}");
+    let card = String::from_utf8(w.run(&["keepwarm", "status"]).stdout).unwrap();
+    assert!(card.lines().any(|l| l == "state       warm, 4m left"), "{card}");
 }
 
 /// A resumed generation's `relay: stop decision`: the relay is on, one
