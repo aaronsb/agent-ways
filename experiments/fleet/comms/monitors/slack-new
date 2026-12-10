@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
+# Filter slack-mcp event handles down to the ones not yet seen.
+# Usage: slack-new [--record] < handles
+#   stdin: ev_… handles, any surrounding text is ignored.
+#   stdout: "channel/ts<TAB>local time<TAB>handle" for each handle whose ts is not
+#           in .state/slack-seen.txt. With --record, also appends those to the file.
+#   stderr: "checked N handles, M not seen" last, so silence on stdout can be
+#           told from a filter that read nothing.
+# A message counts as seen when its ts is already listed under any channel.
+# Slack ts values are microsecond-precise, so this keeps a handle whose channel
+# part was miscopied from being reported as new. A handle whose channel and
+# whole second match a seen entry, but whose fraction does not, is printed with
+# a fourth column "likely-seen": usually a miscopied digit, rarely a second
+# message in the same channel and second, so it is shown, not dropped, and
+# --record does not add it.
+set -euo pipefail
+seen="$(dirname "$0")/../.state/slack-seen.txt"
+mkdir -p "$(dirname "$seen")"; touch "$seen"
+record=0; [[ "${1:-}" == "--record" ]] && record=1
+n=0; new=0
+while read -r h; do
+  (( ++n ))
+  b=${h#ev_}; b=${b//-/+}; b=${b//_//}
+  while (( ${#b} % 4 )); do b+="="; done
+  key=$(printf '%s' "$b" | base64 -d 2>/dev/null | tr '\0' '\n' | sed -n '2p;3p' | paste -sd/) || key=""
+  [[ -z "$key" ]] && { echo "undecodable	$h" >&2; continue; }
+  ts=${key#*/}
+  if ! grep -qE "/${ts//./\\.}\$" "$seen"; then
+    near=""; grep -qE "^${key%%/*}/${ts%.*}\." "$seen" && near=$'\tlikely-seen'
+    printf '%s\t%s\t%s%s\n' "$key" "$(date -d "@${ts%.*}" '+%a %H:%M %Z')" "$h" "$near"
+    (( ++new ))
+    (( record )) && [[ -z "$near" ]] && echo "$key" >> "$seen"
+  fi
+done < <(grep -oE 'ev_[A-Za-z0-9_-]+' | sort -u)
+echo "checked $n handles, $new not seen" >&2
+exit 0
