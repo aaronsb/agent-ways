@@ -11,8 +11,15 @@
 //! start; a probe that fails or runs past it reports `"unknown"`, and the
 //! verb exits 0 whatever the probes did.
 //!
+//! The project is the session's project directory, where Claude Code
+//! started the session. The handoff is read there, and the status and the
+//! commits and merges since the wrap are limited to it, so a session in one
+//! subdirectory of a repository does not read another's work as its own.
+//!
 //! References:
-//! - ADR-418 §10: the conditions row of the brief table.
+//! - ADR-418 §10: the conditions row of the brief table. Amended
+//!   2026-12-10: the handoff and the git measures belong to the session's
+//!   project directory.
 //! - ADR-418 §13 (amended 2026-12-03): the judge reads the focus, whether
 //!   the operator is in the turn, and the turns and minutes since the last
 //!   compaction.
@@ -196,12 +203,12 @@ pub(crate) fn cmd_brief(ident: &attend_presence::session::SessionIdentity, args:
     });
     let status = probe({
         let project = project.clone();
-        move || git(&project, &["status", "--porcelain"], deadline)
+        move || git(&project, &["status", "--porcelain", "--", "."], deadline)
     });
     let since = probe({
         let (project, handoff) = (project.clone(), args.handoff.clone());
         move || {
-            let text = handoff_text(&project, handoff, deadline)?;
+            let text = handoff_text(&project, handoff)?;
             Some((since_wrap(&project, &text, deadline), text))
         }
     });
@@ -386,14 +393,10 @@ fn handoff_head(text: &str) -> Option<&str> {
     ((4..=40).contains(&head.len()) && head.chars().all(|c| c.is_ascii_hexdigit())).then_some(head)
 }
 
-/// The handoff's text: `handoff`, by default the repository's
-/// `.claude/handoff.wrap.md`.
-fn handoff_text(project: &Path, handoff: Option<PathBuf>, deadline: Instant) -> Option<String> {
-    let path = match handoff {
-        Some(p) => p,
-        None => PathBuf::from(git(project, &["rev-parse", "--show-toplevel"], deadline)?.trim()).join(ways_core::handoff::FILE),
-    };
-    std::fs::read_to_string(path).ok()
+/// The handoff's text: `handoff`, by default `.claude/handoff.wrap.md` in
+/// the session's project directory.
+fn handoff_text(project: &Path, handoff: Option<PathBuf>) -> Option<String> {
+    std::fs::read_to_string(handoff.unwrap_or_else(|| ways_core::handoff::path(project))).ok()
 }
 
 /// What the session waits on the operator for: the ledger's `wait`, and
@@ -406,9 +409,14 @@ fn waiting_on_operator(text: &str, wait: Option<&sensor_keepwarm::policy::hold::
 
 /// The commits since the head the handoff's `text` names, and the merges
 /// among them, one `<short> <subject>` line each, newest first, at most
-/// [`MAX_LISTED`] of each and then `… N more`.
+/// [`MAX_LISTED`] of each and then `… N more`. In a session started below
+/// the repository's root they are the ones under its project directory
+/// ([`since_wrap_under`]).
 fn since_wrap(project: &Path, text: &str, deadline: Instant) -> Option<(Vec<String>, Vec<String>)> {
     let range = format!("{}..HEAD", handoff_head(text)?);
+    if !git(project, &["rev-parse", "--show-prefix"], deadline)?.trim().is_empty() {
+        return since_wrap_under(project, &range, deadline);
+    }
     let max = format!("--max-count={MAX_LISTED}");
     let log = |merges: &[&str]| {
         let args: Vec<&str> = ["log", "--format=%h %s", max.as_str()].iter().chain(merges).chain(&[range.as_str(), "--"]).copied().collect();
@@ -423,6 +431,44 @@ fn since_wrap(project: &Path, text: &str, deadline: Instant) -> Option<(Vec<Stri
         Some(lines)
     };
     Some((log(&[])?, log(&["--merges"])?))
+}
+
+/// The commits in `range` that change something under `project`, a
+/// directory below the repository's root, and the merges among them, listed
+/// as [`since_wrap`] lists them. A merge counts when it changes the
+/// directory against its first parent, as a merge that brings a side
+/// branch's work into it does. Path limiting alone would get merges wrong
+/// both ways: git's default history simplification drops a merge whose tree
+/// under the path matches one parent, and `--full-history` keeps one that
+/// brings only a sibling directory's work. So the log keeps every commit
+/// (`--full-history`), names the files each changes under the directory
+/// against its first parent, and a commit that names none is left out.
+fn since_wrap_under(project: &Path, range: &str, deadline: Instant) -> Option<(Vec<String>, Vec<String>)> {
+    let args = ["log", "--full-history", "--diff-merges=first-parent", "--name-only", "--format=%x1e%P%x1f%h %s", range, "--", "."];
+    let out = git(project, &args, deadline)?;
+    let (mut commits, mut merges) = (Vec::new(), Vec::new());
+    for entry in out.split('\x1e').skip(1) {
+        let mut lines = entry.lines();
+        let (parents, line) = lines.next()?.split_once('\x1f')?;
+        if !lines.any(|f| !f.trim().is_empty()) {
+            continue;
+        }
+        if parents.split_whitespace().count() > 1 {
+            merges.push(line.to_string());
+        }
+        commits.push(line.to_string());
+    }
+    Some((capped(commits), capped(merges)))
+}
+
+/// `lines` cut to [`MAX_LISTED`], with `… N more` for the rest.
+fn capped(mut lines: Vec<String>) -> Vec<String> {
+    if lines.len() > MAX_LISTED {
+        let more = lines.len() - MAX_LISTED;
+        lines.truncate(MAX_LISTED);
+        lines.push(format!("… {more} more"));
+    }
+    lines
 }
 
 /// The open PRs whose head is the current branch, in the repository `gh`

@@ -58,6 +58,9 @@ mod measured {
         f: Fixture,
         shims: PathBuf,
         path: std::ffi::OsString,
+        /// The repository's root: the fixture's project, where a session
+        /// in a subdirectory did not start.
+        top: PathBuf,
     }
 
     impl Repo {
@@ -83,20 +86,33 @@ mod measured {
                 &format!("if [ \"$1\" = settings ]; then exec cat '{}'; fi\nexec cat '{}'\n", settings.display(), reading.display()),
             );
             let path = std::env::join_paths([&shims, &tools]).unwrap();
-            let r = Repo { f, shims, path };
+            let top = PathBuf::from(&f.origin);
+            let r = Repo { f, shims, path, top };
             r.git(&["init", "-q", "-b", "main"]);
             r
         }
 
+        /// A fixture whose session started in `sub`, a directory under the
+        /// repository's root: the session record names `<project>/<sub>`.
+        fn in_subdir(tag: &str, sub: &str) -> Self {
+            let mut r = Self::new(tag);
+            r.f.origin = r.top.join(sub).to_string_lossy().into_owned();
+            std::fs::create_dir_all(&r.f.origin).unwrap();
+            r.f.set_session_id(&r.f.sid.clone());
+            r
+        }
+
+        /// The session's project directory.
         fn origin(&self) -> &Path {
             Path::new(&self.f.origin)
         }
 
+        /// `git args` at the repository's root.
         fn git(&self, args: &[&str]) -> String {
             let out = std::process::Command::new(on_path("git"))
                 .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
                 .args(args)
-                .current_dir(self.origin())
+                .current_dir(&self.top)
                 .env("HOME", &self.f.home)
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .output()
@@ -105,8 +121,9 @@ mod measured {
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         }
 
+        /// Commit `file`, a path under the repository's root.
         fn commit(&self, file: &str, msg: &str) -> String {
-            std::fs::write(self.origin().join(file), msg).unwrap();
+            std::fs::write(self.top.join(file), msg).unwrap();
             self.git(&["add", file]);
             self.git(&["commit", "-q", "-m", msg]);
             self.git(&["rev-parse", "--short", "HEAD"])
@@ -207,6 +224,55 @@ mod measured {
         r.handoff(&r.git(&["rev-parse", "--short", "HEAD"]));
         let (v, _, _) = r.brief(&[]);
         assert_eq!(v["commits_since_wrap"], serde_json::json!([]));
+    }
+
+    /// A session started in a subdirectory of the repository reads the
+    /// handoff in that directory and counts what landed there since the
+    /// wrap. A commit in a sibling directory, another session's, is left
+    /// out. A merge counts when it brings a change into the directory, which
+    /// path limiting alone would drop as the same as its side branch. A
+    /// merge that brings only a sibling's change does not count, even where
+    /// the directory changed on the main line before it. The status names
+    /// only the directory's changes.
+    #[test]
+    fn a_subdirectory_session_counts_what_landed_in_its_directory() {
+        let r = Repo::in_subdir("kw-brief-subdir", "engineering");
+        std::fs::create_dir_all(r.top.join("comms")).unwrap();
+        let wrapped = r.commit("engineering/a.txt", "before the wrap");
+        r.handoff(&wrapped);
+        r.commit("engineering/b.txt", "engineering after the wrap");
+        r.commit("comms/c.txt", "comms after the wrap");
+        r.git(&["switch", "-q", "-c", "side"]);
+        r.commit("engineering/d.txt", "engineering on the side branch");
+        r.git(&["switch", "-q", "main"]);
+        r.commit("comms/e.txt", "comms on main");
+        r.git(&["merge", "-q", "--no-ff", "-m", "Merge branch side", "side"]);
+        r.git(&["switch", "-q", "-c", "comms-side"]);
+        r.commit("comms/f.txt", "comms on its side branch");
+        r.git(&["switch", "-q", "main"]);
+        r.commit("engineering/g.txt", "engineering on main");
+        r.git(&["merge", "-q", "--no-ff", "-m", "Merge branch comms-side", "comms-side"]);
+        // The conductor's handoff at the root names the current head.
+        let at_root = r.top.join(".claude").join("handoff.wrap.md");
+        std::fs::create_dir_all(at_root.parent().unwrap()).unwrap();
+        std::fs::write(&at_root, format!("2026-11-27 {} wrap={WRAP_ID}\n", r.git(&["rev-parse", "--short", "HEAD"]))).unwrap();
+        std::fs::write(r.top.join("engineering/b.txt"), "changed").unwrap();
+        std::fs::write(r.top.join("comms/c.txt"), "changed").unwrap();
+
+        let (v, _, _) = r.brief(&[]);
+        let subjects = |key: &str| {
+            let mut s: Vec<String> = lines(&v, key).iter().map(|l| l.split_once(' ').unwrap().1.to_string()).collect();
+            s.sort();
+            s
+        };
+        assert_eq!(
+            subjects("commits_since_wrap"),
+            ["Merge branch side", "engineering after the wrap", "engineering on main", "engineering on the side branch"]
+        );
+        assert_eq!(subjects("merges_since_wrap"), ["Merge branch side"]);
+        let status = v["git_status"].as_str().unwrap();
+        assert!(status.contains(" M engineering/b.txt"), "{status:?}");
+        assert!(!status.contains("comms"), "{status:?}");
     }
 
     /// The commits and the merges are each listed up to 50, newest first,

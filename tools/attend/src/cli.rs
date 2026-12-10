@@ -954,8 +954,10 @@ pub enum KeepwarmCmd {
     /// Print the conditions the continuance judge reads at a work boundary,
     /// as one JSON object: the fill and the price of a ping, the minutes
     /// since the operator's prompt and the relay count, the messages
-    /// awaiting a reply, git status, the commits and merges since the
-    /// handoff's head, the branch's open PRs with their checks, the agents,
+    /// awaiting a reply, git status and the commits and merges since the
+    /// handoff's head, both limited to the session's project directory
+    /// where it is below the repository root, the branch's open PRs with
+    /// their checks, the agents,
     /// shells and watchers the last Stop hook listed in flight, and
     /// waiting_on_operator: a wait the ledger holds since the operator's
     /// last prompt and each one-way decision the handoff lists. The mod
@@ -989,7 +991,8 @@ pub struct KeepwarmStatusArgs {
 pub struct KeepwarmBriefArgs {
     /// The handoff whose first line, <date> <short HEAD> wrap=<ID>, names
     /// the head the commits and merges are counted from (default
-    /// .claude/handoff.wrap.md at the repository root)
+    /// .claude/handoff.wrap.md in the session's project directory, where
+    /// Claude Code started it)
     #[arg(long, value_name = "PATH")]
     pub handoff: Option<std::path::PathBuf>,
 }
