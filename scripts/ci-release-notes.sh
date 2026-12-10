@@ -13,14 +13,22 @@
 # message, so the script fetches the tag object from origin first. The
 # %(contents:body) format leaves out the tag's signature.
 #
+# The notes never block a release: when the fetch or the read fails, the
+# script prints a warning to the log and NOTES alone, and exits 0.
+#
 # Usage:
 #   NOTES=<fixed text> scripts/ci-release-notes.sh TAG
 
-set -euo pipefail
+set -uo pipefail
 
 tag="${1:?usage: ci-release-notes.sh TAG}"
-git fetch --quiet --no-tags origin "+refs/tags/${tag}:refs/tags/${tag}"
-body="$(git for-each-ref "refs/tags/${tag}" --format='%(contents:body)')"
+body=""
+if ! git fetch --quiet --no-tags origin "+refs/tags/${tag}:refs/tags/${tag}"; then
+  echo "::warning::could not fetch tag ${tag}; the release carries the fixed notes alone" >&2
+elif ! body="$(git for-each-ref "refs/tags/${tag}" --format='%(contents:body)')"; then
+  echo "::warning::could not read the message of tag ${tag}; the release carries the fixed notes alone" >&2
+  body=""
+fi
 if [[ -n "${body//[[:space:]]/}" ]]; then
   printf '%s\n\n%s\n' "$body" "${NOTES:-}"
 else

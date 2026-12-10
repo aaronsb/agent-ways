@@ -304,8 +304,8 @@ jobs:
           fi
           # The tag message's body, which scripts/release.sh writes from the
           # commits since the component's previous tag, goes ahead of the
-          # fixed release-notes text. The assignment stops the step when the
-          # script fails.
+          # fixed release-notes text. When the script cannot read the tag it
+          # warns and gives the fixed text alone.
           notes="$(scripts/ci-release-notes.sh "$TAG")"
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
