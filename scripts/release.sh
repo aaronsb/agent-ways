@@ -271,7 +271,9 @@ build_ways() {
     [[ -x "$WAYS_BIN" ]] || die "WAYS=$WAYS is not an executable ways binary"
     return 0
   fi
-  json="$(cargo build --quiet --locked --manifest-path tools/Cargo.toml -p ways --bin ways --message-format=json)" \
+  # json-render-diagnostics keeps the artifact lines on stdout and prints
+  # the compiler's errors on stderr.
+  json="$(cargo build --quiet --locked --manifest-path tools/Cargo.toml -p ways --bin ways --message-format=json-render-diagnostics)" \
     || die "could not build this checkout's ways, which writes each tag's release notes"
   WAYS_BIN="$(printf '%s\n' "$json" | sed -n 's/.*"executable":"\([^"]*\/ways\)".*/\1/p' | tail -n1)"
   [[ -n "$WAYS_BIN" && -x "$WAYS_BIN" ]] || die "cargo built no ways binary for the release notes"
@@ -364,10 +366,17 @@ EOF
       t="$(tag_for "$c")" || exit 1; TAGS+=("$t")
       n="$(notes_for "$c")" || exit 1; NOTES+=("$n")
     done
+    # A tag that fails, as a failed signature does, removes the tags this run
+    # made, so a rerun does not stop on a tag that already exists.
+    MADE=()
     for i in "${!COMPS[@]}"; do
       # The notes' markdown headings start with `#`, which the default
       # cleanup strips as comments.
-      git tag -a --cleanup=whitespace "${TAGS[$i]}" -m "${COMPS[$i]} v${TAGS[$i]##*-v}" -m "${NOTES[$i]}"
+      if ! git tag -a --cleanup=whitespace "${TAGS[$i]}" -m "${COMPS[$i]} v${TAGS[$i]##*-v}" -m "${NOTES[$i]}"; then
+        [[ ${#MADE[@]} -eq 0 ]] || git tag -d "${MADE[@]}" >/dev/null
+        die "could not create ${TAGS[$i]}; removed ${MADE[*]:-no tag}, so the run can start again"
+      fi
+      MADE+=("${TAGS[$i]}")
       echo "release: tagged ${TAGS[$i]} on $(git rev-parse --short HEAD)."
     done
     if [[ "$PUSH" == "--push" ]]; then

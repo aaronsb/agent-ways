@@ -44,6 +44,17 @@ cat > "$WORK/stub/ways" <<'EOF'
 echo "the ways on PATH ran" >&2; exit 2
 EOF
 chmod +x "$WORK/stub/ways"
+# git fails to create the tag FAIL_TAG names, as a failed signature would;
+# every other call runs the real git.
+REAL_GIT=$(command -v git)
+cat > "$WORK/stub/git" <<EOF
+#!/usr/bin/env bash
+if [[ -n "\${FAIL_TAG:-}" && "\$1" == tag && " \$* " == *" \$FAIL_TAG "* ]]; then
+    echo "error: cannot sign \$FAIL_TAG" >&2; exit 1
+fi
+exec "$REAL_GIT" "\$@"
+EOF
+chmod +x "$WORK/stub/git"
 export PATH="$WORK/stub:$PATH"
 
 repo=$WORK/repo
@@ -211,6 +222,10 @@ tag_refused() {  # name reason: the tag step refuses, naming the reason, and cre
     check "  and creates no tag" "" "$(g tag -l 'attend-v0.17.1' 'ways-v2.0.0')"
 }
 WAYS_FAIL=1 tag_refused "tag with a ways that fails" "'ways manage release-notes attend' failed"
+# A tag that fails on the second component removes the first, so a rerun
+# does not stop on a tag that already exists.
+FAIL_TAG=ways-v2.0.0 tag_refused "tag whose second tag fails" "could not create ways-v2.0.0"
+check "  and says it removed the first" "removed attend-v0.17.1" "$(grep -oF 'removed attend-v0.17.1' "$WORK/out")"
 WAYS=$WORK/no-ways tag_refused "tag with a WAYS that is not a binary" "WAYS=$WORK/no-ways is not an executable"
 # WAYS names the binary that writes the notes, in place of the build.
 printf '#!/usr/bin/env bash\nprintf "notes from WAYS for %%s\\n" "$3"\n' > "$WORK/other-ways"
@@ -226,6 +241,7 @@ main_rs=$repo/tools/ways-cli/src/main.rs
 echo "fn main() { not rust }" > "$main_rs"
 g commit -qam "break ways"; g push -q origin main
 tag_refused "tag with a ways that does not build" "could not build this checkout's ways"
+check "  and shows the compiler's error" yes "$(grep -q 'src/main.rs' "$WORK/out" && echo yes || echo no)"
 printf '%s\n' "$ways_main" > "$main_rs"
 g commit -qam "mend ways"; g push -q origin main
 (cd "$repo" && bash scripts/release.sh tag "attend,ways" --push >"$WORK/out" 2>&1) && r=ok || r=refused
