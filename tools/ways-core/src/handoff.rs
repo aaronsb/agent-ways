@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! The wrap's handoff file, `.claude/handoff.wrap.md` at the repository
-//! root, as compaction instructions.
+//! The wrap's handoff file, `.claude/handoff.wrap.md` in the session's
+//! project directory, as compaction instructions. The project directory is
+//! where Claude Code started the session. In a repository with a session in
+//! each of several subdirectories, each session keeps its own handoff there,
+//! and a session started at the repository's root keeps it at the root.
 //! attend's check builds a relay compaction's instructions from it, and
 //! `ways hook pre-compact` builds a native compaction's from it, so both
 //! read freshness and cut the text the same way.
@@ -16,6 +19,8 @@
 //!
 //! References:
 //! - ADR-165: the wrap writes its handoff to `.claude/handoff.wrap.md`.
+//! - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
+//!   session's project directory, not at the repository root.
 //! - ADR-417 items 3 and 4: a native compaction and a relay compaction both
 //!   take their instructions from the handoff.
 //! - ADR-418 §13 (amended 2026-12-03): a boundary compaction's instructions
@@ -26,7 +31,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The handoff file under the repository root.
+/// The handoff file, relative to the session's project directory.
 pub const FILE: &str = ".claude/handoff.wrap.md";
 
 /// The line the instructions open with.
@@ -46,9 +51,9 @@ pub const FOCUS_CAP: usize = 2_000;
 /// beside its wait on attend.
 const GIT_WAIT: Duration = Duration::from_secs(2);
 
-/// The handoff file of the repository at `root`.
-pub fn path(root: &Path) -> PathBuf {
-    root.join(FILE)
+/// The handoff file of the session whose project directory is `project`.
+pub fn path(project: &Path) -> PathBuf {
+    project.join(FILE)
 }
 
 /// The repository root `dir` sits in, by `git rev-parse --show-toplevel`,
@@ -68,14 +73,14 @@ fn repo_root_by(program: &OsStr, dir: &Path, limit: Duration) -> Option<PathBuf>
     dir.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf)
 }
 
-/// The short HEAD commit of the repository at `root`; `None` when git
+/// The short HEAD commit of the repository `dir` sits in; `None` when git
 /// fails or runs past [`GIT_WAIT`].
-pub fn head_short(root: &Path) -> Option<String> {
-    head_short_by(OsStr::new("git"), root, GIT_WAIT)
+pub fn head_short(dir: &Path) -> Option<String> {
+    head_short_by(OsStr::new("git"), dir, GIT_WAIT)
 }
 
-fn head_short_by(program: &OsStr, root: &Path, limit: Duration) -> Option<String> {
-    let Outcome::Stdout(h) = git(program, root, &["rev-parse", "--short", "HEAD"], limit) else { return None };
+fn head_short_by(program: &OsStr, dir: &Path, limit: Duration) -> Option<String> {
+    let Outcome::Stdout(h) = git(program, dir, &["rev-parse", "--short", "HEAD"], limit) else { return None };
     let h = h.trim();
     (!h.is_empty()).then(|| h.to_string())
 }

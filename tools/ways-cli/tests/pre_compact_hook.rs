@@ -3,11 +3,13 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! `ways hook pre-compact` as Claude Code runs it: the payload on stdin,
-//! the instructions on stdout, and exit 0 whatever the payload holds. The
-//! attend it asks for the wrap id is the one on PATH.
+//! `CLAUDE_PROJECT_DIR` in the environment, the instructions on stdout, and
+//! exit 0 whatever the payload holds. The attend it asks for the wrap id is
+//! the one on PATH.
 //!
 //! References:
 //! - ADR-417 item 3: a PreCompact hook steers each compaction with the wrap's handoff.
+//!   Amended 2026-12-10: the handoff lives in the session's project directory.
 
 #![cfg(unix)]
 
@@ -57,8 +59,18 @@ fn attend_bin(dir: &Path, id: &str) -> PathBuf {
 }
 
 fn hook(stdin: Option<&str>, path_first: Option<&Path>) -> Output {
+    hook_in(None, stdin, path_first)
+}
+
+/// [`hook`], with `CLAUDE_PROJECT_DIR` set to `project` where given and
+/// unset otherwise.
+fn hook_in(project: Option<&Path>, stdin: Option<&str>, path_first: Option<&Path>) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
     cmd.args(["hook", "pre-compact"]).stdout(Stdio::piped()).stderr(Stdio::piped());
+    match project {
+        Some(dir) => cmd.env("CLAUDE_PROJECT_DIR", dir),
+        None => cmd.env_remove("CLAUDE_PROJECT_DIR"),
+    };
     if let Some(dir) = path_first {
         let path = std::env::var("PATH").unwrap_or_default();
         cmd.env("PATH", format!("{}:{path}", dir.display()));
@@ -86,6 +98,27 @@ fn a_fresh_handoff_is_printed_as_instructions() {
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.starts_with(&format!("{LEAD}\n\n2026-01-01 abcdef12 wrap={ID}")), "{text}");
+}
+
+/// A session started in a subdirectory of the repository is given the
+/// handoff in the directory `CLAUDE_PROJECT_DIR` names, though the
+/// payload's cwd has moved below it and the repository root holds another
+/// session's handoff.
+#[test]
+fn the_handoff_in_the_project_directory_is_printed() {
+    let d = scratch("subdir");
+    let root = repo(&d.0);
+    std::fs::create_dir_all(root.join(".claude")).unwrap();
+    std::fs::write(root.join(".claude/handoff.wrap.md"), "2026-01-01 abcdef12 wrap=20261126T2100Z-00000000\nTASKS — the root's.\n").unwrap();
+    let sub = root.join("engineering");
+    std::fs::create_dir_all(sub.join(".claude")).unwrap();
+    std::fs::create_dir_all(sub.join("src")).unwrap();
+    std::fs::write(sub.join(".claude/handoff.wrap.md"), format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — engineering's.\n")).unwrap();
+    let bin = attend_bin(&d.0, ID);
+    let out = hook_in(Some(&sub), Some(&payload(&sub.join("src"), "")), Some(&bin));
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.starts_with(&format!("{LEAD}\n\n2026-01-01 abcdef12 wrap={ID}\nTASKS — engineering's.")), "{text}");
 }
 
 #[test]
