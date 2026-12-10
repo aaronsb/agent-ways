@@ -95,7 +95,9 @@ fn semver(v: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// The features and fixes of `from..to` in the component's areas, oldest
-/// first, and the pull requests in the range that touched the component.
+/// first, and the pull requests in the range that touched the component. A
+/// `release` commit, the version bump, touches nothing here, so a pull
+/// request that only bumps versions is left out.
 pub fn collect(repo: &Path, component: &str, from: &str, to: &str) -> Result<Notes> {
     let areas = areas_of(component).with_context(|| format!("unknown component '{component}'"))?;
     let range = format!("{from}..{to}");
@@ -109,7 +111,8 @@ pub fn collect(repo: &Path, component: &str, from: &str, to: &str) -> Result<Not
         let paths: Vec<&str> = lines.map(str::trim).filter(|l| !l.is_empty()).collect();
         let commit = classify(subject.trim(), &paths);
         let ours = areas.contains(&commit.area.as_str());
-        if ours || paths.iter().any(|p| areas.contains(&area_of_path(p))) {
+        let bump = commit.kind.as_deref() == Some("release");
+        if !bump && (ours || paths.iter().any(|p| areas.contains(&area_of_path(p)))) {
             touching.insert(hash.to_string());
             if let Some(n) = squash_pr(subject) {
                 prs.insert(n);
@@ -277,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pull_requests_are_those_that_touched_the_component_and_merges_are_not_items() {
+    fn the_pull_requests_are_those_that_touched_the_component_save_release_bumps() {
         let (dir, git) = repo();
         commit(&dir, &git, "base", &["README.md"]);
         git(&["tag", "ways-v1.0.0"]);
@@ -292,19 +295,23 @@ mod tests {
         commit(&dir, &git, "docs: corpus words", &["hooks/ways/x.md"]);
         merge_pr(&git, 14, "docs/c");
         git(&["checkout", "-q", "-b", "release/x"]);
-        // A release bump touches both components' manifests.
+        // A release bump touches both components' manifests, and its PR is
+        // left out.
         commit(&dir, &git, "release: attend v1.0.1, ways v1.0.1", &["tools/attend/Cargo.toml", "tools/ways-cli/Cargo.toml", "tools/Cargo.lock"]);
         merge_pr(&git, 15, "release/x");
+        git(&["checkout", "-q", "-b", "release/y"]);
+        commit(&dir, &git, "release(ways): bump to 1.0.2", &["tools/ways-cli/Cargo.toml"]);
+        merge_pr(&git, 17, "release/y");
         // A squashed PR names its number at the end of its subject.
         commit(&dir, &git, "fix(ways): two (#16)", &["tools/ways-cli/src/b.rs"]);
 
         let ways = collect(&dir, "ways", "ways-v1.0.0", "HEAD").unwrap();
         assert_eq!(ways.features, vec!["one"]);
         assert_eq!(ways.fixes, vec!["two (#16)"]);
-        assert_eq!(ways.prs, vec![12, 14, 15, 16]);
-        assert_eq!(render(&ways), "## Features\n\n- one\n\n## Fixes\n\n- two (#16)\n\nPull requests: #12, #14, #15, #16\n");
+        assert_eq!(ways.prs, vec![12, 14, 16]);
+        assert_eq!(render(&ways), "## Features\n\n- one\n\n## Fixes\n\n- two (#16)\n\nPull requests: #12, #14, #16\n");
         let attend = collect(&dir, "attend", "ways-v1.0.0", "HEAD").unwrap();
-        assert_eq!(attend.prs, vec![13, 15]);
+        assert_eq!(attend.prs, vec![13]);
         let chat = collect(&dir, "attend-chat", "ways-v1.0.0", "HEAD").unwrap();
         assert_eq!(render(&chat), "No feature or fix changes in this release.\n");
     }
