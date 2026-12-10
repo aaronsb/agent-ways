@@ -90,7 +90,8 @@ fn area_of_scope(scope: &str) -> Option<&'static str> {
         "attend" => "attend",
         "attend-chat" | "chat" => "attend-chat",
         "way-embed" | "embed" => "way-embed",
-        "mod" | "attend-mod" | "plugin" | "plugins" => "attend mod",
+        // `mod`, `plugin` and `plugins` name no one mod, so the paths decide.
+        "attend-mod" => "attend mod",
         "ways-judge" | "ways-theme" | "images" => "judge, theme and images mods",
         "corpus" | "way" | "hooks" | "core" | "skills" => "ways corpus",
         "docs" | "adr" | "readme" => "docs",
@@ -245,7 +246,12 @@ mod tests {
         assert_eq!(classify("fix: thing", &["tools/attend/src/a.rs", "tools/attend/src/b.rs", "docs/x.md"]).area, "attend");
         assert_eq!(classify("docs(weird-scope): x", &["hooks/ways/core.md"]).area, "ways corpus");
         assert_eq!(classify("chore: bump", &[]).area, "other");
-        assert_eq!(classify("feat(mod): x", &[]).area, "attend mod");
+        assert_eq!(classify("feat(attend-mod): x", &[]).area, "attend mod");
+        // The generic mod scopes name no mod: the paths decide which one.
+        assert_eq!(classify("feat(plugins): x", &["plugins/ways-judge/hooks/judge.ts"]).area, "judge, theme and images mods");
+        assert_eq!(classify("fix(plugins): x", &["plugins/attend/hooks/lib.ts"]).area, "attend mod");
+        assert_eq!(classify("fix(mod): x", &["plugins/ways-theme/x.ts"]).area, "judge, theme and images mods");
+        assert_eq!(classify("feat(plugin): x", &[]).area, "other");
         assert_eq!(classify("fix(ways-theme): x", &[]).area, "judge, theme and images mods");
         assert_eq!(classify("fix: x", &["plugins/ways-judge/hooks/judge.ts"]).area, "judge, theme and images mods");
         assert_eq!(classify("fix: x", &["plugins/images/register.tsx", "plugins/attend/hooks/lib.ts", "plugins/attend/x.ts"]).area, "attend mod");

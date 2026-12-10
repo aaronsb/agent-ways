@@ -229,15 +229,38 @@ mod tests {
     }
 
     #[test]
-    fn each_component_takes_its_own_areas() {
-        assert_eq!(areas_of("ways"), Some(&["ways", "ways corpus", "judge, theme and images mods"][..]));
-        assert_eq!(areas_of("attend"), Some(&["attend", "attend mod"][..]));
-        assert_eq!(areas_of("attend-chat"), Some(&["attend-chat"][..]));
-        assert_eq!(areas_of("ways-agent"), Some(&["ways-agent"][..]));
-        assert_eq!(areas_of("nope"), None);
-        for c in COMPONENTS {
-            assert!(areas_of(c).is_some(), "{c}");
-        }
+    fn each_component_takes_the_commits_of_its_own_areas() {
+        let (dir, git) = repo();
+        commit(&dir, &git, "base", &["README.md"]);
+        git(&["tag", "start"]);
+        commit(&dir, &git, "fix(ways): the cli", &["tools/ways-cli/src/a.rs"]);
+        commit(&dir, &git, "fix: the corpus", &["hooks/ways/core.md"]);
+        commit(&dir, &git, "feat(plugins): the judge mod", &["plugins/ways-judge/hooks/judge.ts"]);
+        commit(&dir, &git, "fix(images): the images mod", &[]);
+        commit(&dir, &git, "fix(attend): the daemon", &["tools/attend/src/a.rs"]);
+        commit(&dir, &git, "fix(plugins): the attend mod", &["plugins/attend/hooks/lib.ts"]);
+        commit(&dir, &git, "fix: a sensor", &["tools/sensor-keepwarm/src/a.rs"]);
+        commit(&dir, &git, "fix(chat): the chat", &["tools/attend-chat/src/a.rs"]);
+        commit(&dir, &git, "fix(audit): the audit", &["tools/ways-audit/src/a.rs"]);
+        commit(&dir, &git, "fix(mcp): the server", &["tools/ways-mcp/src/a.rs"]);
+        commit(&dir, &git, "fix(gate): the agent", &["tools/ways-agent/src/a.rs"]);
+        commit(&dir, &git, "fix(embed): the embedder", &["tools/way-embed/src/a.cpp"]);
+        commit(&dir, &git, "fix(docs): a page", &["docs/x.md"]);
+        commit(&dir, &git, "fix: a shared crate", &["tools/agent-theme/src/a.rs"]);
+
+        let notes = |c: &str| {
+            let n = collect(&dir, c, "start", "HEAD").unwrap();
+            (n.features, n.fixes)
+        };
+        let none: Vec<String> = Vec::new();
+        assert_eq!(notes("ways"), (vec!["the judge mod".to_string()], vec!["the cli".to_string(), "the corpus".into(), "the images mod".into()]));
+        assert_eq!(notes("attend"), (none.clone(), vec!["the daemon".to_string(), "the attend mod".into(), "a sensor".into()]));
+        assert_eq!(notes("attend-chat"), (none.clone(), vec!["the chat".to_string()]));
+        assert_eq!(notes("ways-audit"), (none.clone(), vec!["the audit".to_string()]));
+        assert_eq!(notes("ways-mcp"), (none.clone(), vec!["the server".to_string()]));
+        assert_eq!(notes("ways-agent"), (none.clone(), vec!["the agent".to_string()]));
+        assert_eq!(notes("way-embed"), (none, vec!["the embedder".to_string()]));
+        assert!(collect(&dir, "nope", "start", "HEAD").is_err());
     }
 
     #[test]
