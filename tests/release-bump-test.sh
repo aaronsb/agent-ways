@@ -5,9 +5,10 @@
 
 # scripts/release.sh bump and tag, for one component and for a batch on one
 # branch. Runs against a scratch repository whose origin is a local bare
-# repository, with gh stubbed, so nothing reaches GitHub. Asserts the
-# manifest, lock and plugin versions, one commit per bump, the branch, the PR
-# title, and the tags.
+# repository, with gh stubbed, so nothing reaches GitHub; the tag step builds
+# the fixture's own ways, whose notes stand in for the real verb's. Asserts
+# the manifest, lock and plugin versions, one commit per bump, the branch, the
+# PR title, the tags, and the release notes each tag's message carries.
 #
 # References:
 # - ADR-150: the bump goes through a PR, and the tag lands on main after it.
@@ -36,6 +37,13 @@ cat > "$WORK/stub/gh" <<'EOF'
 while [[ $# -gt 0 ]]; do [[ "$1" == --title ]] && { printf '%s\n' "$2" >> "$GH_LOG"; shift; }; shift; done
 EOF
 chmod +x "$WORK/stub/gh"
+# The ways on PATH stands for an installed release that predates the notes
+# verb: the tag step must build and run the checkout's own ways instead.
+cat > "$WORK/stub/ways" <<'EOF'
+#!/usr/bin/env bash
+echo "the ways on PATH ran" >&2; exit 2
+EOF
+chmod +x "$WORK/stub/ways"
 export PATH="$WORK/stub:$PATH"
 
 repo=$WORK/repo
@@ -52,6 +60,17 @@ printf '[workspace]\nresolver = "2"\nmembers = ["ways-cli", "attend", "attend-ch
 crate ways-cli ways 1.0.0
 crate attend attend 0.17.0
 crate attend-chat attend-chat 0.3.0
+# The fixture's ways binary prints a component's notes, with a markdown
+# heading the tag message must keep; WAYS_FAIL makes it fail.
+ways_main='fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    if std::env::var_os("WAYS_FAIL").is_some() || a.len() != 5 || a[0] != "manage" || a[1] != "release-notes" || a[3] != "--to" || a[4] != "HEAD" {
+        eprintln!("refused: {a:?}");
+        std::process::exit(2);
+    }
+    print!("## Fixes\n\n- a fix in {}\n\nPull requests: #7\n", a[2]);
+}'
+printf '%s\n' "$ways_main" > "$repo/tools/ways-cli/src/main.rs"
 printf 'target/\n' > "$repo/.gitignore"
 cargo generate-lockfile --offline --manifest-path "$repo/tools/Cargo.toml" >/dev/null 2>&1 \
     || { echo "  FAIL: cargo generate-lockfile for the fixture"; exit 1; }
@@ -176,7 +195,30 @@ check "tags in order" "attend-v0.17.1 ways-v2.0.0" "$(sed -nE 's/^release: tagge
 check "attend tag on main" "$(g rev-parse main)" "$(g rev-parse 'attend-v0.17.1^{commit}')"
 check "ways tag on main" "$(g rev-parse main)" "$(g rev-parse 'ways-v2.0.0^{commit}')"
 check "not pushed without --push" "" "$(git -C "$origin" tag -l 'attend-v0.17.1' 'ways-v2.0.0')"
+check "the ways tag's subject" "ways v2.0.0" "$(g for-each-ref refs/tags/ways-v2.0.0 --format='%(contents:subject)')"
+check "the ways tag's body is its notes" "## Fixes||- a fix in ways||Pull requests: #7|" \
+    "$(g for-each-ref refs/tags/ways-v2.0.0 --format='%(contents:body)' | paste -sd'|')"
+check "the attend tag's notes are attend's" "- a fix in attend" \
+    "$(g for-each-ref refs/tags/attend-v0.17.1 --format='%(contents:body)' | grep -F -- '- a fix')"
+check "the message is the subject, a blank line, the notes" "attend v0.17.1||## Fixes" \
+    "$(g cat-file -p attend-v0.17.1 | sed -n '/^$/,$p' | sed -n '2,4p' | paste -sd'|')"
 g tag -d attend-v0.17.1 ways-v2.0.0 >/dev/null
+tag_refused() {  # name reason: the tag step refuses, naming the reason, and creates no tag
+    local r
+    (cd "$repo" && bash scripts/release.sh tag "ways attend" >"$WORK/out" 2>&1) && r=ok || r=refused
+    check "$1" refused "$r"
+    check "  for its reason" "$2" "$(grep -oF "$2" "$WORK/out" | head -n1)"
+    check "  and creates no tag" "" "$(g tag -l 'attend-v0.17.1' 'ways-v2.0.0')"
+}
+WAYS_FAIL=1 tag_refused "tag with a ways that fails" "'ways manage release-notes attend' failed"
+# A checkout whose ways does not build, committed and pushed so main is clean
+# and in sync; then put back.
+main_rs=$repo/tools/ways-cli/src/main.rs
+echo "fn main() { not rust }" > "$main_rs"
+g commit -qam "break ways"; g push -q origin main
+tag_refused "tag with a ways that does not build" "could not build this checkout's ways"
+printf '%s\n' "$ways_main" > "$main_rs"
+g commit -qam "mend ways"; g push -q origin main
 (cd "$repo" && bash scripts/release.sh tag "attend,ways" --push >"$WORK/out" 2>&1) && r=ok || r=refused
 check "tag attend,ways --push" ok "$r"
 check "both tags pushed" "attend-v0.17.1 ways-v2.0.0" "$(git -C "$origin" tag -l 'attend-v0.17.1' 'ways-v2.0.0' | paste -sd' ')"

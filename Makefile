@@ -446,7 +446,9 @@ test-live-matrix:
 # entry may name its own level, as in COMPONENT="ways:minor attend:patch";
 # LEVEL is the level of an entry that names none. publish-release without
 # PUSH=1 creates the tags locally and prints the push commands; PUSH=1 pushes
-# them (CI then builds all platforms + creates each Release).
+# them (CI then builds all platforms + creates each Release). Each tag's
+# message carries the notes `ways manage release-notes` prints, run from a
+# build of this checkout.
 cut-release:
 	@bash scripts/release.sh bump "$(COMPONENT)" "$(LEVEL)"
 
