@@ -966,9 +966,10 @@ pub enum KeepwarmCmd {
     /// tasks_in_progress and tasks_closed_since_wrap as lists of lines,
     /// window in tokens, and operator_prompt_at, the operator's last prompt
     /// in epoch seconds, which wins over the ledger's. The mod's shells and
-    /// watchers win over the Stop's, and its agents are listed with the
-    /// Stop's. The probes have about 2 s; one that fails or runs past that
-    /// prints "unknown". Exits 0
+    /// watchers win over the Stop's. Its agents win over the Stop's
+    /// subagents and teammates, and the Stop's workflows and cloud sessions
+    /// are listed after them. The probes have about 2 s; one that fails or
+    /// runs past that prints "unknown". Exits 0
     Brief(KeepwarmBriefArgs),
 }
 

@@ -268,13 +268,17 @@ struct InFlight {
 }
 
 /// The work in flight, by the check's rule: a list the mod gives of shells
-/// or watchers wins over `recorded`, the last Stop's record, and the agents
-/// the mod lists are merged with the ones the Stop recorded (`workflow:
-/// <name>`, `subagent: …` and so on), the mod's first. The record leaves
-/// out each task that `background_finished` reports ended after that Stop:
-/// the boundary runs inside a turn, before the turn's own Stop, so the
-/// record is one turn behind. A list is unknown only where the mod gives
-/// none and there is no record to read.
+/// or watchers wins over `recorded`, the last Stop's record. The agents the
+/// mod lists come from `$.agent.list()`, which covers subagents and
+/// teammates and tells one at work from one idle, waiting for a message.
+/// Where the mod gives that list, the record adds only the kinds it leaves
+/// out, workflows and cloud sessions, after the mod's; its subagents and
+/// teammates would count idle teammates as in flight. Where the mod gives
+/// no list, every agent the record holds is added. The record leaves out
+/// each task that `background_finished` reports ended after that Stop: the
+/// boundary runs inside a turn, before the turn's own Stop, so the record
+/// is one turn behind. A list is unknown only where the mod gives none and
+/// there is no record to read.
 ///
 /// References:
 /// - ADR-418 item 5: agents, shells and watchers in flight are pending.
@@ -285,9 +289,11 @@ fn in_flight(from_mod: &FromMod, recorded: Option<sensor_keepwarm::background::B
         return InFlight { agents: M(mod_agents), shells: M(mod_shells), watchers: M(mod_watchers) };
     };
     let recorded = recorded.without(&from_mod.ended());
+    let live = mod_agents.is_some();
+    let listed_live = |a: &str| a.starts_with("subagent: ") || a.starts_with("teammate: ");
     let mut agents = mod_agents.unwrap_or_default();
     for a in recorded.agents {
-        if !agents.contains(&a) {
+        if !(live && listed_live(&a)) && !agents.contains(&a) {
             agents.push(a);
         }
     }
@@ -545,6 +551,33 @@ mod tests {
         assert_eq!(
             (json(&f.agents), json(&f.shells), json(&f.watchers)),
             (serde_json::json!(["workflow: wave3"]), serde_json::json!(["cargo test"]), serde_json::json!(["watch CI"]))
+        );
+    }
+
+    /// The mod's agents come from `$.agent.list()`, which tells a teammate
+    /// waiting for a message from one at work. Where the mod gives that
+    /// list, empty included, the last Stop's subagents and teammates do not
+    /// widen it, so an idle teammate is not in flight. The kinds the live
+    /// list leaves out, a workflow and a cloud session, still come from the
+    /// record, and with no list from the mod the record stands whole.
+    #[test]
+    fn the_stop_records_subagents_and_teammates_do_not_widen_the_mods_list() {
+        let json = |m: &M<Vec<String>>| serde_json::to_value(m).unwrap();
+        let payload = r#"{"background_tasks":[
+            {"id":"t1","type":"teammate","status":"running","description":"engineering"},
+            {"id":"t2","type":"teammate","status":"running","description":"comms"},
+            {"id":"a1","type":"subagent","status":"running","description":"review the diff"},
+            {"id":"w1","type":"workflow","status":"running","name":"wave3"},
+            {"id":"c1","type":"cloud session","status":"running","description":"port the parser"}]}"#;
+        let recorded = || sensor_keepwarm::background::from_stop_payload(payload, 100_000);
+        let f = in_flight(&FromMod { doc: serde_json::json!({"agents_in_flight": []}) }, recorded());
+        assert_eq!(json(&f.agents), serde_json::json!(["workflow: wave3", "cloud session: port the parser"]));
+        let f = in_flight(&FromMod { doc: serde_json::json!({"agents_in_flight": ["Explore: map the crate (running)"]}) }, recorded());
+        assert_eq!(json(&f.agents), serde_json::json!(["Explore: map the crate (running)", "workflow: wave3", "cloud session: port the parser"]));
+        let f = in_flight(&FromMod::default(), recorded());
+        assert_eq!(
+            json(&f.agents),
+            serde_json::json!(["teammate: engineering", "teammate: comms", "subagent: review the diff", "workflow: wave3", "cloud session: port the parser"])
         );
     }
 

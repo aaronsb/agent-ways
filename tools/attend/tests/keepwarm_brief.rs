@@ -466,8 +466,10 @@ mod measured {
     }
 
     /// The work in flight the last Stop recorded: its shells and watchers,
-    /// and its agents by kind, merged with the agents the mod lists. A list
-    /// the mod gives of shells or watchers wins over the record.
+    /// and its agents by kind. A list the mod gives of shells or watchers
+    /// wins over the record. A list the mod gives of agents comes from
+    /// `$.agent.list()`, which covers subagents and teammates, so the record
+    /// adds only its workflows and cloud sessions to it.
     ///
     /// References:
     /// - ADR-418 item 5: agents, shells and watchers in flight are pending.
@@ -493,7 +495,7 @@ mod measured {
         let (v, _, _) = parsed(out, took);
         assert_eq!(v["shells_in_flight"], serde_json::json!([]), "the mod's list wins, empty included");
         assert_eq!(v["watchers_in_flight"], serde_json::json!(["watch the deploy"]));
-        assert_eq!(v["agents_in_flight"], serde_json::json!(["card-1395 (running)", "subagent: review the diff", "workflow: wave3"]));
+        assert_eq!(v["agents_in_flight"], serde_json::json!(["card-1395 (running)", "workflow: wave3"]));
 
         // A Stop that lists nothing leaves nothing in flight.
         r.f.drain_hook_with(r#"{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}"#);
