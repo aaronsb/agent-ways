@@ -103,6 +103,8 @@ The command takes `--session`, `--project`, and either `--file <path>` or `--rep
 
 The operator typing `/wrap`, the agent choosing to wrap, and keepwarm asking for the wrap skill all reach the recorder through these two callers.
 
+> Amended 2026-12-10 (issue #1453): the handoff files live in the session's project directory, the directory Claude Code started the session in, not at the repository root (ADR-417 item 3, amended). A repository can hold a session in each of several subdirectories, and each writes its own `.claude/handoff.wrap.md` there; read at the root, every such session found the root session's file. The PostToolUse hook matches the two paths under the session's project directory, which `CLAUDE_PROJECT_DIR` names to a hook. A session started at the repository root writes and matches them at the root, as before.
+
 ### 3. A builtin way at session start
 
 The way is `meta/wrap/continuity`, a child of `meta/wrap`, shipped in the corpus with `trigger: session-start`, `macro: prepend` and `scope: agent`, so a teammate never claims a handoff. Its body is a few lines on what the macro's line means. A project switches it off with `ways settings set ways.project.meta/wrap/continuity false` (ADR-131). Recording continues while it is off.

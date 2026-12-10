@@ -94,14 +94,15 @@ export function resetArgv(atS: number): string[] {
  *  the session's skills the mod read. Unread skills pass `--skills-unread`,
  *  and attend runs no wrap; a listing the host's budget cut short adds
  *  `--skills-partial`. With `fill`, the context at a turn's end, relay's
- *  fill path judges it. `legacy` is the form an attend from before the
- *  flags accepts.
+ *  fill path judges it. `handoff` is the file a relay wrap's compaction is
+ *  built from, the one the mod reads. `legacy` is the form an attend from
+ *  before the flags accepts.
  *
  *  References:
  *  - ADR-414 item 7: attend's check judges the policy and the mod acts on it.
  *  - ADR-417 item 2a: a context fill past the threshold starts a wrap.
  *  - ADR-418 item 5: agents in flight keep an armed exit warm. */
-export function policyArgv(gate: Gate, skills: Skills | null, legacy = false, fill?: Fill, agents?: number): string[] {
+export function policyArgv(gate: Gate, skills: Skills | null, legacy = false, fill?: Fill, agents?: number, handoff?: string): string[] {
   const argv = [ATTEND, 'keepwarm', 'check', '--policy', '--json', '--autocompact', gate]
   if (legacy) return argv
   const listed = skills === null ? ['--skills-unread'] : [`--skills=${skills.names.join(',')}`, ...(skills.isPartial ? ['--skills-partial'] : [])]
@@ -111,7 +112,8 @@ export function policyArgv(gate: Gate, skills: Skills | null, legacy = false, fi
   // With none running, or a count the mod could not read, the flag names
   // no agents: attend counts what the last Stop hook listed in flight.
   const pending = agents !== undefined && agents > 0 ? ['--pending', `agents=${agents}`] : []
-  return [...argv, ...listed, ...filled, ...pending]
+  const file = handoff !== undefined ? ['--handoff-file', handoff] : []
+  return [...argv, ...listed, ...filled, ...pending, ...file]
 }
 
 /** The agent loops still in flight, from `$.agent.list()`: started, running

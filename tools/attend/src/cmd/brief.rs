@@ -11,8 +11,20 @@
 //! start; a probe that fails or runs past it reports `"unknown"`, and the
 //! verb exits 0 whatever the probes did.
 //!
+//! The project is the session's project directory, where Claude Code
+//! started the session. The attend mod passes the handoff it reads there
+//! with `--handoff`, and the git measures run in the directory that holds
+//! the file's `.claude/`. Without the flag the handoff and the measures
+//! come from the directory the session record names, which for a session
+//! in a managed worktree, or one that moved into a worktree, is the main
+//! checkout instead. The status and the commits and merges since the wrap
+//! are limited to the project directory, so a session in one subdirectory
+//! of a repository does not read another's work as its own.
+//!
 //! References:
-//! - ADR-418 §10: the conditions row of the brief table.
+//! - ADR-418 §10: the conditions row of the brief table. Amended
+//!   2026-12-10: the handoff and the git measures belong to the session's
+//!   project directory.
 //! - ADR-418 §13 (amended 2026-12-03): the judge reads the focus, whether
 //!   the operator is in the turn, and the turns and minutes since the last
 //!   compaction.
@@ -38,6 +50,9 @@ const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
 /// The most commits, merges or PRs the brief lists, so the judge's brief
 /// stays bounded. Commits and merges past it are counted in one last line.
 const MAX_LISTED: usize = 50;
+/// The most commits the brief reads in a subdirectory session, so a stale
+/// handoff in a large repository still answers by the deadline.
+const MAX_SCANNED: usize = 2_000;
 
 /// A measure, or `"unknown"` when its probe failed or timed out.
 struct M<T>(Option<T>);
@@ -177,8 +192,10 @@ impl FromMod {
 pub(crate) fn cmd_brief(ident: &attend_presence::session::SessionIdentity, args: &KeepwarmBriefArgs) {
     let deadline = Instant::now() + PROBE;
     let now = sensor_trait::epoch_secs();
-    let project = PathBuf::from(&ident.origin_path);
     let session = ident.session_resolved.then(|| ident.session_id.clone());
+    // Where git is measured: the project directory of the handoff the mod
+    // passed, else the one the session record names.
+    let project = args.handoff.as_deref().and_then(project_of).unwrap_or_else(|| PathBuf::from(&ident.origin_path));
 
     let stdin = probe(read_stdin);
     let reading = probe({
@@ -196,12 +213,12 @@ pub(crate) fn cmd_brief(ident: &attend_presence::session::SessionIdentity, args:
     });
     let status = probe({
         let project = project.clone();
-        move || git(&project, &["status", "--porcelain"], deadline)
+        move || git(&project, &["status", "--porcelain", "--", "."], deadline)
     });
     let since = probe({
         let (project, handoff) = (project.clone(), args.handoff.clone());
         move || {
-            let text = handoff_text(&project, handoff, deadline)?;
+            let text = handoff_text(&project, handoff)?;
             Some((since_wrap(&project, &text, deadline), text))
         }
     });
@@ -261,13 +278,17 @@ struct InFlight {
 }
 
 /// The work in flight, by the check's rule: a list the mod gives of shells
-/// or watchers wins over `recorded`, the last Stop's record, and the agents
-/// the mod lists are merged with the ones the Stop recorded (`workflow:
-/// <name>`, `subagent: …` and so on), the mod's first. The record leaves
-/// out each task that `background_finished` reports ended after that Stop:
-/// the boundary runs inside a turn, before the turn's own Stop, so the
-/// record is one turn behind. A list is unknown only where the mod gives
-/// none and there is no record to read.
+/// or watchers wins over `recorded`, the last Stop's record. The agents the
+/// mod lists come from `$.agent.list()`, which covers subagents and
+/// teammates and tells one at work from one idle, waiting for a message.
+/// Where the mod gives that list, the record adds only the kinds it leaves
+/// out, workflows and cloud sessions, after the mod's; its subagents and
+/// teammates would count idle teammates as in flight. Where the mod gives
+/// no list, every agent the record holds is added. The record leaves out
+/// each task that `background_finished` reports ended after that Stop: the
+/// boundary runs inside a turn, before the turn's own Stop, so the record
+/// is one turn behind. A list is unknown only where the mod gives none and
+/// there is no record to read.
 ///
 /// References:
 /// - ADR-418 item 5: agents, shells and watchers in flight are pending.
@@ -278,9 +299,11 @@ fn in_flight(from_mod: &FromMod, recorded: Option<sensor_keepwarm::background::B
         return InFlight { agents: M(mod_agents), shells: M(mod_shells), watchers: M(mod_watchers) };
     };
     let recorded = recorded.without(&from_mod.ended());
+    let live = mod_agents.is_some();
+    let listed_live = |a: &str| a.starts_with("subagent: ") || a.starts_with("teammate: ");
     let mut agents = mod_agents.unwrap_or_default();
     for a in recorded.agents {
-        if !agents.contains(&a) {
+        if !(live && listed_live(&a)) && !agents.contains(&a) {
             agents.push(a);
         }
     }
@@ -386,14 +409,17 @@ fn handoff_head(text: &str) -> Option<&str> {
     ((4..=40).contains(&head.len()) && head.chars().all(|c| c.is_ascii_hexdigit())).then_some(head)
 }
 
-/// The handoff's text: `handoff`, by default the repository's
-/// `.claude/handoff.wrap.md`.
-fn handoff_text(project: &Path, handoff: Option<PathBuf>, deadline: Instant) -> Option<String> {
-    let path = match handoff {
-        Some(p) => p,
-        None => PathBuf::from(git(project, &["rev-parse", "--show-toplevel"], deadline)?.trim()).join(ways_core::handoff::FILE),
-    };
-    std::fs::read_to_string(path).ok()
+/// The project directory of the handoff at `path`: the directory that holds
+/// its `.claude/`, or `None` where the file sits in no `.claude` directory.
+fn project_of(path: &Path) -> Option<PathBuf> {
+    let dir = path.parent()?;
+    (dir.file_name()? == ".claude").then(|| dir.parent().map(Path::to_path_buf)).flatten()
+}
+
+/// The handoff's text: `handoff`, by default `.claude/handoff.wrap.md` in
+/// `project`.
+fn handoff_text(project: &Path, handoff: Option<PathBuf>) -> Option<String> {
+    std::fs::read_to_string(handoff.unwrap_or_else(|| ways_core::handoff::path(project))).ok()
 }
 
 /// What the session waits on the operator for: the ledger's `wait`, and
@@ -406,9 +432,14 @@ fn waiting_on_operator(text: &str, wait: Option<&sensor_keepwarm::policy::hold::
 
 /// The commits since the head the handoff's `text` names, and the merges
 /// among them, one `<short> <subject>` line each, newest first, at most
-/// [`MAX_LISTED`] of each and then `… N more`.
+/// [`MAX_LISTED`] of each and then `… N more`. In a session started below
+/// the repository's root they are the ones under its project directory
+/// ([`since_wrap_under`]).
 fn since_wrap(project: &Path, text: &str, deadline: Instant) -> Option<(Vec<String>, Vec<String>)> {
     let range = format!("{}..HEAD", handoff_head(text)?);
+    if !git(project, &["rev-parse", "--show-prefix"], deadline)?.trim().is_empty() {
+        return since_wrap_under(project, &range, deadline);
+    }
     let max = format!("--max-count={MAX_LISTED}");
     let log = |merges: &[&str]| {
         let args: Vec<&str> = ["log", "--format=%h %s", max.as_str()].iter().chain(merges).chain(&[range.as_str(), "--"]).copied().collect();
@@ -423,6 +454,56 @@ fn since_wrap(project: &Path, text: &str, deadline: Instant) -> Option<(Vec<Stri
         Some(lines)
     };
     Some((log(&[])?, log(&["--merges"])?))
+}
+
+/// The commits in `range` that change something under `project`, a
+/// directory below the repository's root, and the merges among them, listed
+/// as [`since_wrap`] lists them. A merge counts when it changes the
+/// directory against its first parent, as a merge that brings a side
+/// branch's work into it does. Path limiting alone would get merges wrong
+/// both ways: git's default history simplification drops a merge whose tree
+/// under the path matches one parent, and `--full-history` keeps one that
+/// brings only a sibling directory's work. So the log keeps every commit
+/// (`--full-history`), names the files each changes under the directory
+/// against its first parent, and a commit that names none is left out.
+///
+/// The log reads at most [`MAX_SCANNED`] commits; past that the last line
+/// says the count stops there. `--diff-merges` needs git 2.31 or later, and
+/// an older git refuses it, so the commits and merges are then unknown.
+fn since_wrap_under(project: &Path, range: &str, deadline: Instant) -> Option<(Vec<String>, Vec<String>)> {
+    let max = format!("--max-count={MAX_SCANNED}");
+    let args = ["log", "--full-history", "--diff-merges=first-parent", "--name-only", max.as_str(), "--format=%x1e%P%x1f%h %s", range, "--", "."];
+    let out = git(project, &args, deadline)?;
+    let entries: Vec<&str> = out.split('\x1e').skip(1).collect();
+    let cut = entries.len() >= MAX_SCANNED;
+    let (mut commits, mut merges) = (Vec::new(), Vec::new());
+    for entry in entries {
+        let mut lines = entry.lines();
+        let (parents, line) = lines.next()?.split_once('\x1f')?;
+        if !lines.any(|f| !f.trim().is_empty()) {
+            continue;
+        }
+        if parents.split_whitespace().count() > 1 {
+            merges.push(line.to_string());
+        }
+        commits.push(line.to_string());
+    }
+    Some((capped(commits, cut), capped(merges, cut)))
+}
+
+/// `lines` cut to [`MAX_LISTED`], with `… N more` for the rest. Where the
+/// log stopped at [`MAX_SCANNED`] commits (`cut`), the last line says the
+/// count is a floor.
+fn capped(mut lines: Vec<String>, cut: bool) -> Vec<String> {
+    let more = lines.len().saturating_sub(MAX_LISTED);
+    lines.truncate(MAX_LISTED);
+    match (more, cut) {
+        (0, false) => {}
+        (n, false) => lines.push(format!("… {n} more")),
+        (0, true) => lines.push(format!("… possibly more: the count stops at the {MAX_SCANNED} newest commits")),
+        (n, true) => lines.push(format!("… {n} more at least: the count stops at the {MAX_SCANNED} newest commits")),
+    }
+    lines
 }
 
 /// The open PRs whose head is the current branch, in the repository `gh`
@@ -478,6 +559,27 @@ fn checks(rollup: &[Value]) -> &'static str {
 mod tests {
     use super::*;
 
+    /// The handoff's project directory is the parent of its `.claude/`; a
+    /// file outside one names none.
+    #[test]
+    fn the_handoffs_project_is_the_parent_of_its_claude_directory() {
+        assert_eq!(project_of(Path::new("/r/engineering/.claude/handoff.wrap.md")), Some(PathBuf::from("/r/engineering")));
+        assert_eq!(project_of(Path::new("/home/me/elsewhere.md")), None);
+        assert_eq!(project_of(Path::new("/r/claude/handoff.wrap.md")), None);
+    }
+
+    /// Past [`MAX_LISTED`] the rest is counted, and where the log stopped
+    /// at [`MAX_SCANNED`] the count says it is a floor.
+    #[test]
+    fn a_list_past_the_cap_counts_the_rest_and_a_cut_scan_says_so() {
+        let lines = |n: usize| (0..n).map(|i| format!("c{i}")).collect::<Vec<_>>();
+        assert_eq!(capped(lines(3), false), lines(3));
+        assert_eq!(capped(lines(52), false).last().unwrap(), "… 2 more");
+        assert_eq!(capped(lines(3), true).last().unwrap(), "… possibly more: the count stops at the 2000 newest commits");
+        assert_eq!(capped(lines(52), true).last().unwrap(), "… 2 more at least: the count stops at the 2000 newest commits");
+        assert_eq!(capped(lines(52), true).len(), MAX_LISTED + 1);
+    }
+
     #[test]
     fn the_head_is_the_second_word_of_the_first_line() {
         assert_eq!(handoff_head("2026-11-27 e6bbfbdd wrap=20261127T000000Z-abcdef12\nContinue"), Some("e6bbfbdd"));
@@ -499,6 +601,33 @@ mod tests {
         assert_eq!(
             (json(&f.agents), json(&f.shells), json(&f.watchers)),
             (serde_json::json!(["workflow: wave3"]), serde_json::json!(["cargo test"]), serde_json::json!(["watch CI"]))
+        );
+    }
+
+    /// The mod's agents come from `$.agent.list()`, which tells a teammate
+    /// waiting for a message from one at work. Where the mod gives that
+    /// list, empty included, the last Stop's subagents and teammates do not
+    /// widen it, so an idle teammate is not in flight. The kinds the live
+    /// list leaves out, a workflow and a cloud session, still come from the
+    /// record, and with no list from the mod the record stands whole.
+    #[test]
+    fn the_stop_records_subagents_and_teammates_do_not_widen_the_mods_list() {
+        let json = |m: &M<Vec<String>>| serde_json::to_value(m).unwrap();
+        let payload = r#"{"background_tasks":[
+            {"id":"t1","type":"teammate","status":"running","description":"engineering"},
+            {"id":"t2","type":"teammate","status":"running","description":"comms"},
+            {"id":"a1","type":"subagent","status":"running","description":"review the diff"},
+            {"id":"w1","type":"workflow","status":"running","name":"wave3"},
+            {"id":"c1","type":"cloud session","status":"running","description":"port the parser"}]}"#;
+        let recorded = || sensor_keepwarm::background::from_stop_payload(payload, 100_000);
+        let f = in_flight(&FromMod { doc: serde_json::json!({"agents_in_flight": []}) }, recorded());
+        assert_eq!(json(&f.agents), serde_json::json!(["workflow: wave3", "cloud session: port the parser"]));
+        let f = in_flight(&FromMod { doc: serde_json::json!({"agents_in_flight": ["Explore: map the crate (running)"]}) }, recorded());
+        assert_eq!(json(&f.agents), serde_json::json!(["Explore: map the crate (running)", "workflow: wave3", "cloud session: port the parser"]));
+        let f = in_flight(&FromMod::default(), recorded());
+        assert_eq!(
+            json(&f.agents),
+            serde_json::json!(["teammate: engineering", "teammate: comms", "subagent: review the diff", "workflow: wave3", "cloud session: port the parser"])
         );
     }
 

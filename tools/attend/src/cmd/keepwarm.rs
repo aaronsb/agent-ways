@@ -106,7 +106,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
                 }
             }
         }
-        KeepwarmCmd::Judged { wrap, verdict, handoff, own, moved, reason, operator_turn, focus, json } => {
+        KeepwarmCmd::Judged { wrap, verdict, handoff, own, moved, reason, operator_turn, focus, handoff_file, json } => {
             let parsed = (
                 Verdict::parse(&verdict),
                 Sufficiency::parse(&handoff),
@@ -121,7 +121,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             // --move carries out the verdict.
             let moved = moved.unwrap_or(verdict);
             let j = Judgement { wrap_id: wrap.trim().to_string(), verdict, handoff, own, moved, reason: reason.clone() };
-            let file = read_handoff(&ident.origin_path);
+            let file = read_handoff(handoff_file.as_deref(), &ident.origin_path);
             // attend decides whether a compact has room, from the relay
             // settings and the ledger.
             let settings = policy_settings(&dir, sid, &ident.origin_path, now, SETTINGS_TIMEOUT);
@@ -614,16 +614,22 @@ fn process_started_at(ident: &attend_presence::session::SessionIdentity) -> Opti
         .map(|ms| ms / 1000)
 }
 
-/// The repository's handoff file under `project`, as the relay judges it:
-/// its path, the wrap id on its first line, the compaction instructions
-/// built from it, and its text. `None` outside a repository or where the
-/// file cannot be read.
+/// The handoff file as the relay judges it: its path, the wrap id on its
+/// first line, the compaction instructions built from it, and its text.
+/// `None` where the file cannot be read. The file is `given`, the one the
+/// attend mod reads in the directory the session started in, else
+/// `.claude/handoff.wrap.md` in `origin`, the directory the session record
+/// names. The two differ for a session in a managed worktree, which the
+/// record names by its main checkout, and for one that moved into a
+/// worktree after it started, so the mod passes its file.
 ///
 /// References:
-/// - ADR-417 item 4: the relay compacts with the handoff only when it is fresh.
-fn read_handoff(project: &str) -> Option<Handoff> {
-    let root = ways_core::handoff::repo_root(Path::new(project))?;
-    read_handoff_at(ways_core::handoff::path(&root))
+/// - ADR-417 item 4: the relay compacts with the handoff only when it is
+///   fresh.
+/// - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
+///   directory the session started in, not at the repository root.
+fn read_handoff(given: Option<&Path>, origin: &str) -> Option<Handoff> {
+    read_handoff_at(given.map_or_else(|| ways_core::handoff::path(Path::new(origin)), Path::to_path_buf))
 }
 
 /// The handoff file at `path`, read with no git: an armed exit's tick reads
@@ -804,9 +810,9 @@ fn check(ident: &attend_presence::session::SessionIdentity, args: &KeepwarmCheck
     let _lock = lock_session(&dir, sid).ok();
     let ledger = read_ledger(&dir, sid);
     // The handoff is read only while a relay wrap's marker waits to be
-    // judged or compacted on, so a check every minute runs no git.
+    // judged or compacted on, so a check every minute reads no file.
     if ledger.as_ref().is_some_and(|l| l.policy.wants_handoff()) {
-        site.handoff = read_handoff(&ident.origin_path);
+        site.handoff = read_handoff(args.handoff_file.as_deref(), &ident.origin_path);
     }
     // An armed exit re-reads its handoff's first line at each tick, and
     // counts as pending the host's agents, the shells and watchers the last

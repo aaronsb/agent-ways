@@ -166,7 +166,13 @@ pub fn read(dir: &Path, session_id: &str) -> Option<Background> {
 /// milliseconds, read leniently: `None`
 /// where the payload is no JSON object or carries no `background_tasks`
 /// array, so a payload of another shape records nothing. A task no longer
-/// running is left out. Each task's `id` goes beside its line. The types
+/// running is left out. A task whose status is `idle` is left out too, as a
+/// defence only: Claude Code 2.1.332's declarations say a teammate between
+/// turns reports `running`, and no Stop payload seen so far says `idle`, so
+/// this filter may never apply. What keeps idle teammates out of the agents
+/// in flight is the attend mod's live `$.agent.list()`, whose list replaces
+/// this record's subagents and teammates in the brief. Each task's `id`
+/// goes beside its line. The types
 /// are those Claude Code 2.1.332 writes:
 ///
 /// - shells: `shell`, by its command line;
@@ -183,7 +189,7 @@ pub fn from_stop_payload(payload: &str, now_ms: u64) -> Option<Background> {
     let mut b = Background { at: now_ms / 1000, at_ms: Some(now_ms), ..Background::default() };
     for t in tasks {
         let field = |k: &str| t.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
-        if field("status").is_some_and(|s| matches!(s, "completed" | "failed" | "killed" | "stopped")) {
+        if field("status").is_some_and(|s| matches!(s, "completed" | "failed" | "killed" | "stopped" | "idle")) {
             continue;
         }
         let described = || field("description").or(field("name"));
@@ -277,6 +283,18 @@ mod tests {
         assert_eq!(b.agents, strings(&["subagent: review the diff", "workflow: wave3", "teammate: scout@crew", "cloud session: port the parser"]));
         // The payload named no ids: each line has "" beside it.
         assert_eq!(b.ids.agents, strings(&["", "", "", ""]));
+    }
+
+    /// A task the Stop lists as `idle` records nothing; one running stays.
+    /// Claude Code is not known to write `idle` here, so this pins the
+    /// defensive filter only.
+    #[test]
+    fn an_idle_teammate_is_not_recorded() {
+        let payload = r#"{"background_tasks":[
+            {"id":"t1","type":"teammate","status":"idle","description":"engineering"},
+            {"id":"t2","type":"teammate","status":"running","description":"comms"}]}"#;
+        let b = from_stop_payload(payload, 1).unwrap();
+        assert_eq!((b.agents, b.ids.agents), (strings(&["teammate: comms"]), strings(&["t2"])));
     }
 
     fn ended(id: &str, at_ms: u64) -> Ended {

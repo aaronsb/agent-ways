@@ -8,8 +8,10 @@
 //! When the compaction already carries instructions (an operator's
 //! `/compact <focus>`, or the attend mod's relay compaction), the hook prints
 //! nothing, so the handoff is not given twice. Otherwise it prints the
-//! repository's handoff as instructions when the handoff is fresh, and the
-//! wrap skill's handoff outline when it is not. The outline names the
+//! session's handoff as instructions when the handoff is fresh, and the
+//! wrap skill's handoff outline when it is not. The handoff is the one in
+//! the session's project directory: `CLAUDE_PROJECT_DIR`, where Claude Code
+//! started the session, else the payload's `cwd`. The outline names the
 //! payload's session in its RESUME line.
 //!
 //! The hook always exits 0 and never blocks: a block during context-limit
@@ -17,6 +19,7 @@
 //!
 //! References:
 //! - ADR-417 item 3: a PreCompact hook steers each compaction with the wrap's handoff.
+//!   Amended 2026-12-10: the handoff lives in the session's project directory.
 //! - ADR-418 items 11 and 13: the handoff names its session, and each decision says what it blocks, its lean and whether the lean can be undone.
 
 use std::ffi::OsStr;
@@ -56,7 +59,8 @@ fn outline(session: &str) -> String {
 pub(super) fn run() {
     let mut raw = String::new();
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut raw);
-    let out = respond(&raw, OsStr::new("attend"), &local_today);
+    let project = std::env::var("CLAUDE_PROJECT_DIR").ok();
+    let out = respond(&raw, project.as_deref(), OsStr::new("attend"), &local_today);
     if !out.is_empty() {
         use std::io::Write;
         let mut stdout = std::io::stdout().lock();
@@ -65,26 +69,28 @@ pub(super) fn run() {
     }
 }
 
-/// The instructions for the payload `raw`, asking the program `attend` for
-/// the wrap id and `today` for the local date (`YYYY-MM-DD`).
-pub(super) fn respond(raw: &str, attend: &OsStr, today: &dyn Fn() -> String) -> String {
+/// The instructions for the payload `raw`, reading the handoff in `project`
+/// (`CLAUDE_PROJECT_DIR`), or in the payload's `cwd` where `project` is
+/// `None` or empty, asking the program `attend` for the wrap id and `today`
+/// for the local date (`YYYY-MM-DD`).
+pub(super) fn respond(raw: &str, project: Option<&str>, attend: &OsStr, today: &dyn Fn() -> String) -> String {
     let payload: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
     let text_at = |key: &str| payload.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
     if !text_at("custom_instructions").trim().is_empty() {
         return String::new();
     }
     let fallback = || outline(text_at("session_id"));
-    let cwd = text_at("cwd");
-    if cwd.is_empty() {
+    let dir = project.filter(|p| !p.is_empty()).unwrap_or(text_at("cwd"));
+    if dir.is_empty() {
         return fallback();
     }
-    let Some(root) = handoff::repo_root(Path::new(cwd)) else { return fallback() };
-    let path = handoff::path(&root);
+    let dir = Path::new(dir);
+    let path = handoff::path(dir);
     let Ok(text) = std::fs::read_to_string(&path) else { return fallback() };
     // The id attend recorded decides; where attend has none, or names
     // another wrap than the file's (one it did not hear of, such as a wrap
     // in a session without the mod), today's date and HEAD decide.
-    let by_head = || handoff::head_short(&root).is_some_and(|head| handoff::is_fresh_by_head(&text, &head, &today()));
+    let by_head = || handoff::head_short(dir).is_some_and(|head| handoff::is_fresh_by_head(&text, &head, &today()));
     let fresh = wrap_id(attend).is_some_and(|id| handoff::is_fresh_for(&text, &id)) || by_head();
     if fresh {
         handoff::instructions(&text, &path, None)
@@ -188,9 +194,9 @@ mod tests {
         let (top, root, head) = repo("custom");
         write_handoff(&root, &format!("{TODAY} {head} wrap={ID}"));
         let attend = stub_attend(&top, ID, 0);
-        let out = respond(&payload(&root, Some("keep the parser work")), attend.as_os_str(), &today);
+        let out = respond(&payload(&root, Some("keep the parser work")), None, attend.as_os_str(), &today);
         assert_eq!(out, "");
-        let blank = respond(&payload(&root, Some("  \n")), attend.as_os_str(), &today);
+        let blank = respond(&payload(&root, Some("  \n")), None, attend.as_os_str(), &today);
         assert!(blank.starts_with(handoff::LEAD), "blank instructions count as none: {blank}");
     }
 
@@ -200,7 +206,7 @@ mod tests {
         // Another day and commit on the first line: the id alone decides.
         let path = write_handoff(&root, &format!("2026-01-01 abcdef12 wrap={ID}"));
         let attend = stub_attend(&top, &format!("{ID}\n"), 0);
-        let out = respond(&payload(&root, None), attend.as_os_str(), &today);
+        let out = respond(&payload(&root, None), None, attend.as_os_str(), &today);
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(out, handoff::instructions(&text, &path, None));
     }
@@ -210,7 +216,7 @@ mod tests {
         let (top, root, head) = repo("staleid");
         write_handoff(&root, &format!("2026-11-25 {head} wrap=20261126T2100Z-3f9a1c2e"));
         let attend = stub_attend(&top, ID, 0);
-        assert_eq!(respond(&payload(&root, None), attend.as_os_str(), &today), outline(SESSION));
+        assert_eq!(respond(&payload(&root, None), None, attend.as_os_str(), &today), outline(SESSION));
     }
 
     /// The finding's sequence: attend recorded relay wrap A, then a `/wrap
@@ -222,7 +228,7 @@ mod tests {
         let path = write_handoff(&root, &format!("{TODAY} {head} wrap=20261126T2210Z-3f9a1c2e"));
         let attend = stub_attend(&top, ID, 0);
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(respond(&payload(&root, None), attend.as_os_str(), &today), handoff::instructions(&text, &path, None));
+        assert_eq!(respond(&payload(&root, None), None, attend.as_os_str(), &today), handoff::instructions(&text, &path, None));
     }
 
     #[test]
@@ -231,22 +237,46 @@ mod tests {
         let path = write_handoff(&root, &format!("{TODAY} {head} wrap={ID}"));
         let text = std::fs::read_to_string(&path).unwrap();
         let missing = top.join("no-such-attend");
-        assert_eq!(respond(&payload(&root, None), missing.as_os_str(), &today), handoff::instructions(&text, &path, None));
+        assert_eq!(respond(&payload(&root, None), None, missing.as_os_str(), &today), handoff::instructions(&text, &path, None));
         // attend present but with no recorded wrap: the same fallback.
         let none = stub_attend(&top, "", 1);
-        assert_eq!(respond(&payload(&root, None), none.as_os_str(), &today), handoff::instructions(&text, &path, None));
+        assert_eq!(respond(&payload(&root, None), None, none.as_os_str(), &today), handoff::instructions(&text, &path, None));
         let empty = stub_attend(&top, "", 0);
-        assert_eq!(respond(&payload(&root, None), empty.as_os_str(), &today), handoff::instructions(&text, &path, None));
+        assert_eq!(respond(&payload(&root, None), None, empty.as_os_str(), &today), handoff::instructions(&text, &path, None));
         // Another day fails the fallback.
         let tomorrow = || "2026-11-27".to_string();
-        assert_eq!(respond(&payload(&root, None), missing.as_os_str(), &tomorrow), outline(SESSION));
+        assert_eq!(respond(&payload(&root, None), None, missing.as_os_str(), &tomorrow), outline(SESSION));
+    }
+
+    /// A session started in a subdirectory of a repository keeps its
+    /// handoff in that directory. The hook reads it from the project
+    /// directory Claude Code names, where the payload's cwd may have moved
+    /// below it, and from the payload's cwd where no project directory is
+    /// named. The handoff at the repository root belongs to another
+    /// session: a subdirectory session without a handoff of its own gets
+    /// the outline, though the root's is fresh by HEAD and date.
+    #[test]
+    fn a_subdirectory_session_is_given_its_own_handoff() {
+        let (top, root, head) = repo("subdir");
+        write_handoff(&root, &format!("{TODAY} {head} wrap=20261126T2100Z-00000000"));
+        let sub = root.join("engineering");
+        std::fs::create_dir_all(sub.join("src")).unwrap();
+        let path = write_handoff(&sub, &format!("2026-01-01 abcdef12 wrap={ID}"));
+        let attend = stub_attend(&top, ID, 0);
+        let want = handoff::instructions(&std::fs::read_to_string(&path).unwrap(), &path, None);
+        assert_eq!(respond(&payload(&sub, None), None, attend.as_os_str(), &today), want);
+        assert_eq!(respond(&payload(&sub.join("src"), None), sub.to_str(), attend.as_os_str(), &today), want);
+        let comms = root.join("comms");
+        std::fs::create_dir_all(&comms).unwrap();
+        let missing = top.join("no-such-attend");
+        assert_eq!(respond(&payload(&comms, None), None, missing.as_os_str(), &today), outline(SESSION));
     }
 
     #[test]
     fn no_handoff_gives_the_outline() {
         let (top, root, _) = repo("nofile");
         let attend = stub_attend(&top, ID, 0);
-        assert_eq!(respond(&payload(&root, None), attend.as_os_str(), &today), outline(SESSION));
+        assert_eq!(respond(&payload(&root, None), None, attend.as_os_str(), &today), outline(SESSION));
     }
 
     /// The outline follows the wrap skill's Step 3: a RESUME line naming
@@ -256,27 +286,27 @@ mod tests {
     fn the_outline_carries_the_resume_line_and_the_decisions_form() {
         let (top, root, _) = repo("outline");
         let attend = stub_attend(&top, ID, 0);
-        let out = respond(&payload(&root, None), attend.as_os_str(), &today);
+        let out = respond(&payload(&root, None), None, attend.as_os_str(), &today);
         assert!(out.contains(&format!("- RESUME: `claude --resume {SESSION}`, and what only the transcript holds")), "{out}");
         assert!(out.contains("`N. <question> — blocks: <task ids | none> — lean: <the lean> — reversible: <yes | no>`"), "{out}");
         assert!(out.find("- RESUME:") < out.find("- LANDED:"), "RESUME comes before LANDED: {out}");
         // No session id in the payload: the outline names the placeholder.
         let bare = serde_json::json!({ "hook_event_name": "PreCompact", "cwd": root }).to_string();
-        assert!(respond(&bare, attend.as_os_str(), &today).contains("`claude --resume <session id>`"));
+        assert!(respond(&bare, None, attend.as_os_str(), &today).contains("`claude --resume <session id>`"));
         // A session id that is not an id's shape is not copied in.
         let odd = serde_json::json!({ "session_id": "x`; rm -rf /", "cwd": root }).to_string();
-        assert!(respond(&odd, attend.as_os_str(), &today).contains("`claude --resume <session id>`"));
+        assert!(respond(&odd, None, attend.as_os_str(), &today).contains("`claude --resume <session id>`"));
     }
 
     #[test]
     fn bad_input_gives_the_outline() {
         let (top, _, _) = repo("bad");
         let attend = stub_attend(&top, ID, 0);
-        assert_eq!(respond("", attend.as_os_str(), &today), outline(""));
-        assert_eq!(respond("{not json", attend.as_os_str(), &today), outline(""));
+        assert_eq!(respond("", None, attend.as_os_str(), &today), outline(""));
+        assert_eq!(respond("{not json", None, attend.as_os_str(), &today), outline(""));
         let outside = top.join("not-a-repo");
         std::fs::create_dir_all(&outside).unwrap();
-        assert_eq!(respond(&payload(&outside, None), attend.as_os_str(), &today), outline(SESSION));
+        assert_eq!(respond(&payload(&outside, None), None, attend.as_os_str(), &today), outline(SESSION));
     }
 
     #[test]
@@ -287,7 +317,7 @@ mod tests {
         std::fs::write(&bin, "#!/bin/sh\nexec sleep 30\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let start = std::time::Instant::now();
-        let out = respond(&payload(&root, None), bin.as_os_str(), &today);
+        let out = respond(&payload(&root, None), None, bin.as_os_str(), &today);
         assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
         assert_eq!(out, handoff::instructions(&std::fs::read_to_string(&path).unwrap(), &path, None));
     }

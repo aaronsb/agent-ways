@@ -876,8 +876,9 @@ pub enum KeepwarmCmd {
     /// than max_relays resumes since the operator's prompt, and no
     /// --operator-turn. A doubt with relay on stops the relay until the
     /// operator's next prompt. Recording the same wrap again replaces its
-    /// record. Refused, changing nothing, when .claude/handoff.wrap.md is
-    /// missing or its first line does not carry wrap=<ID>
+    /// record. Refused, changing nothing, when .claude/handoff.wrap.md in
+    /// the session's project directory is missing or its first line does
+    /// not carry wrap=<ID>
     Judged {
         /// The boundary wrap's id, as the handoff's first line carries it
         #[arg(long, value_name = "ID")]
@@ -908,6 +909,13 @@ pub enum KeepwarmCmd {
         /// the instructions built from the handoff
         #[arg(long)]
         focus: Option<String>,
+        /// The handoff file to check and build from, as the attend mod
+        /// reads it: .claude/handoff.wrap.md in the directory the session
+        /// started in. Without it, .claude/handoff.wrap.md in the
+        /// directory the session record names, which for a session in a
+        /// managed worktree is the main checkout
+        #[arg(long, value_name = "PATH")]
+        handoff_file: Option<std::path::PathBuf>,
         /// Print one JSON object, every field present: recorded; armed;
         /// acted_on, false where mods.attend.keepwarm is off and otherwise
         /// armed; the move recorded; compact_refused, why a compact was
@@ -953,8 +961,10 @@ pub enum KeepwarmCmd {
     /// Print the conditions the continuance judge reads at a work boundary,
     /// as one JSON object: the fill and the price of a ping, the minutes
     /// since the operator's prompt and the relay count, the messages
-    /// awaiting a reply, git status, the commits and merges since the
-    /// handoff's head, the branch's open PRs with their checks, the agents,
+    /// awaiting a reply, git status and the commits and merges since the
+    /// handoff's head, both limited to the session's project directory
+    /// where it is below the repository root, the branch's open PRs with
+    /// their checks, the agents,
     /// shells and watchers the last Stop hook listed in flight, and
     /// waiting_on_operator: a wait the ledger holds since the operator's
     /// last prompt and each one-way decision the handoff lists. The mod
@@ -963,9 +973,10 @@ pub enum KeepwarmCmd {
     /// tasks_in_progress and tasks_closed_since_wrap as lists of lines,
     /// window in tokens, and operator_prompt_at, the operator's last prompt
     /// in epoch seconds, which wins over the ledger's. The mod's shells and
-    /// watchers win over the Stop's, and its agents are listed with the
-    /// Stop's. The probes have about 2 s; one that fails or runs past that
-    /// prints "unknown". Exits 0
+    /// watchers win over the Stop's. Its agents win over the Stop's
+    /// subagents and teammates, and the Stop's workflows and cloud sessions
+    /// are listed after them. The probes have about 2 s; one that fails or
+    /// runs past that prints "unknown". Exits 0
     Brief(KeepwarmBriefArgs),
 }
 
@@ -988,7 +999,9 @@ pub struct KeepwarmStatusArgs {
 pub struct KeepwarmBriefArgs {
     /// The handoff whose first line, <date> <short HEAD> wrap=<ID>, names
     /// the head the commits and merges are counted from (default
-    /// .claude/handoff.wrap.md at the repository root)
+    /// .claude/handoff.wrap.md in the directory the session record names).
+    /// When the file sits in a .claude directory, git is measured in that
+    /// directory's parent, the session's project directory
     #[arg(long, value_name = "PATH")]
     pub handoff: Option<std::path::PathBuf>,
 }
@@ -1046,6 +1059,12 @@ pub struct KeepwarmCheckArgs {
     /// MCP tasks as watchers
     #[arg(long, requires = "policy", value_name = "COUNTS", value_parser = sensor_keepwarm::policy::armed::Given::parse)]
     pub pending: Option<sensor_keepwarm::policy::armed::Given>,
+    /// The handoff file a relay wrap's compaction is built from, as the
+    /// attend mod reads it: .claude/handoff.wrap.md in the directory the
+    /// session started in. Without it, .claude/handoff.wrap.md in the
+    /// directory the session record names
+    #[arg(long, requires = "policy", value_name = "PATH")]
+    pub handoff_file: Option<std::path::PathBuf>,
 }
 
 /// Subcommands for `attend listen`. With no subcommand, defaults to `status`.
