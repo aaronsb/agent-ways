@@ -166,8 +166,12 @@ pub fn read(dir: &Path, session_id: &str) -> Option<Background> {
 /// milliseconds, read leniently: `None`
 /// where the payload is no JSON object or carries no `background_tasks`
 /// array, so a payload of another shape records nothing. A task no longer
-/// running is left out, and so is one `idle`, as a teammate that waits for
-/// a message is: it does no work until a message wakes it. Each task's `id`
+/// running is left out. A task whose status is `idle` is left out too, as a
+/// defence only: Claude Code 2.1.332's declarations say a teammate between
+/// turns reports `running`, and no Stop payload seen so far says `idle`, so
+/// this filter may never apply. What keeps idle teammates out of the agents
+/// in flight is the attend mod's live `$.agent.list()`, whose list replaces
+/// this record's subagents and teammates in the brief. Each task's `id`
 /// goes beside its line. The types
 /// are those Claude Code 2.1.332 writes:
 ///
@@ -281,8 +285,9 @@ mod tests {
         assert_eq!(b.ids.agents, strings(&["", "", "", ""]));
     }
 
-    /// A teammate that waits for a message is idle, not at work, so a Stop
-    /// that lists one as `idle` records nothing for it; one at work stays.
+    /// A task the Stop lists as `idle` records nothing; one running stays.
+    /// Claude Code is not known to write `idle` here, so this pins the
+    /// defensive filter only.
     #[test]
     fn an_idle_teammate_is_not_recorded() {
         let payload = r#"{"background_tasks":[
