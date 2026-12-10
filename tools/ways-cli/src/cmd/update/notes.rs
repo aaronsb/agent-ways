@@ -175,6 +175,17 @@ pub fn latest<'a>(releases: &'a [Release], component: &str) -> Option<&'a str> {
 /// A release body as the report shows it: the `## component X.Y.Z` heading
 /// (the report prints its own) and the CI tail after the last `---` that
 /// introduces the pre-built binaries are dropped, and blank runs collapse.
+/// A first heading that names no version, such as the `## Features` a
+/// generated body opens with, stays.
+/// Whether `line` is a `## <name> <version>` heading, its last word a
+/// version with or without a leading `v`.
+fn is_version_heading(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("## ") else { return false };
+    let last = rest.split_whitespace().last().unwrap_or("");
+    let v = last.strip_prefix('v').unwrap_or(last);
+    rest.split_whitespace().count() >= 2 && v.split('.').count() >= 2 && v.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
 pub fn trim(body: &str) -> Vec<String> {
     let body = body.replace("\r\n", "\n");
     let mut lines: Vec<&str> = body.lines().collect();
@@ -184,7 +195,7 @@ pub fn trim(body: &str) -> Vec<String> {
             lines.truncate(cut);
         }
     }
-    if lines.first().is_some_and(|l| l.starts_with("## ")) {
+    if lines.first().is_some_and(|l| is_version_heading(l)) {
         lines.remove(0);
     }
     let mut out: Vec<String> = Vec::new();
@@ -239,6 +250,11 @@ mod tests {
         // A rule that does not introduce the CI tail stays.
         assert_eq!(trim("### Added\n- a\n---\n### Notes\n- b\n"), ["### Added", "- a", "---", "### Notes", "- b"]);
         assert!(trim("").is_empty());
+        // A generated body opens with a section heading, which stays; the
+        // `---` rule ahead of the install text cuts the CI tail.
+        let generated = "## Features\n\n- render notes\n\n## Fixes\n\n- a fix\n\nPull requests: #1460\n\n---\n\nPre-built ways CLI binaries for linux-x86_64.\n\nOr build from source: `make ways`\n";
+        assert_eq!(trim(generated), ["## Features", "", "- render notes", "", "## Fixes", "", "- a fix", "", "Pull requests: #1460"]);
+        assert_eq!(trim("## ways v1.64.0\n- a\n"), ["- a"], "a version heading with a v goes too");
     }
 
     #[test]

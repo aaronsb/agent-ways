@@ -4,8 +4,9 @@
 # From agent-ways: https://github.com/aaronsb/agent-ways
 
 # Print the notes of the GitHub Release for TAG, for the release job of
-# .github/workflows/reusable-build.yml: the tag message's body, then a blank
-# line, then the fixed text in NOTES (the workflow's release-notes input). A
+# .github/workflows/reusable-build.yml: the tag message's body, then a `---`
+# rule, then the fixed text in NOTES (the workflow's release-notes input). The
+# update preview (`ways manage update`) cuts the install text at that rule. A
 # tag whose body is empty gives NOTES alone.
 #
 # scripts/release.sh tag writes the body from `ways manage release-notes`. The
@@ -30,7 +31,7 @@ elif ! body="$(git for-each-ref "refs/tags/${tag}" --format='%(contents:body)')"
   body=""
 fi
 if [[ -n "${body//[[:space:]]/}" ]]; then
-  printf '%s\n\n%s\n' "$body" "${NOTES:-}"
+  printf '%s\n\n---\n\n%s\n' "$body" "${NOTES:-}"
 else
   printf '%s\n' "${NOTES:-}"
 fi

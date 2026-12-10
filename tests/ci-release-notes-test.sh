@@ -48,11 +48,11 @@ for t in ways-v1.0.0 ways-v1.1.0 ways-v1.2.0; do git -C "$co" tag "$t" "$sha"; d
 
 notes() { (cd "$co" && NOTES=$'Install text.\nSecond line.' bash "$SCRIPT" "$1") 2>&1; }
 
-check "a tag with notes puts them ahead of the fixed text" \
-    $'## Fixes\n\n- a fix\n\nPull requests: #7\n\nInstall text.\nSecond line.' "$(notes ways-v1.1.0)"
+check "a tag with notes puts them ahead of the fixed text, after a rule" \
+    $'## Fixes\n\n- a fix\n\nPull requests: #7\n\n---\n\nInstall text.\nSecond line.' "$(notes ways-v1.1.0)"
 check "a tag with an empty body gives the fixed text alone" $'Install text.\nSecond line.' "$(notes ways-v1.0.0)"
 if [[ "$signed" == yes ]]; then
-    check "a signed tag's signature stays out" $'## Features\n\n- a feature\n\nInstall text.\nSecond line.' "$(notes ways-v1.2.0)"
+    check "a signed tag's signature stays out" $'## Features\n\n- a feature\n\n---\n\nInstall text.\nSecond line.' "$(notes ways-v1.2.0)"
 else
     echo "  SKIP: ssh-keygen is not present; the signed tag is not checked"
 fi
