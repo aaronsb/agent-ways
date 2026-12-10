@@ -275,6 +275,26 @@ mod measured {
         assert!(!status.contains("comms"), "{status:?}");
     }
 
+    /// A git older than 2.31 refuses `--diff-merges`: in a subdirectory
+    /// session the commits and merges since the wrap are then unknown, and
+    /// the brief still answers.
+    #[test]
+    fn a_git_without_diff_merges_leaves_the_subdirectory_counts_unknown() {
+        let r = Repo::in_subdir("kw-brief-oldgit", "engineering");
+        let wrapped = r.commit("engineering/a.txt", "before the wrap");
+        r.handoff(&wrapped);
+        r.commit("engineering/b.txt", "engineering after the wrap");
+        let tools = r.f.home.join("tools");
+        std::fs::remove_file(tools.join("git")).unwrap();
+        script(
+            &tools.join("git"),
+            &format!("for a in \"$@\"; do case \"$a\" in --diff-merges*) echo \"fatal: unrecognized argument: $a\" >&2; exit 128;; esac; done\nexec '{}' \"$@\"\n", on_path("git").display()),
+        );
+        let (v, _, _) = r.brief(&[]);
+        assert_eq!((&v["commits_since_wrap"], &v["merges_since_wrap"]), (&"unknown".into(), &"unknown".into()));
+        assert!(v["git_status"].is_string() && v["git_status"] != "unknown", "{v}");
+    }
+
     /// The commits and the merges are each listed up to 50, newest first,
     /// and a last line counts the rest.
     #[test]

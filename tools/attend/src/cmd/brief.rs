@@ -45,6 +45,9 @@ const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
 /// The most commits, merges or PRs the brief lists, so the judge's brief
 /// stays bounded. Commits and merges past it are counted in one last line.
 const MAX_LISTED: usize = 50;
+/// The most commits the brief reads in a subdirectory session, so a stale
+/// handoff in a large repository still answers by the deadline.
+const MAX_SCANNED: usize = 2_000;
 
 /// A measure, or `"unknown"` when its probe failed or timed out.
 struct M<T>(Option<T>);
@@ -449,11 +452,18 @@ fn since_wrap(project: &Path, text: &str, deadline: Instant) -> Option<(Vec<Stri
 /// brings only a sibling directory's work. So the log keeps every commit
 /// (`--full-history`), names the files each changes under the directory
 /// against its first parent, and a commit that names none is left out.
+///
+/// The log reads at most [`MAX_SCANNED`] commits; past that the last line
+/// says the count stops there. `--diff-merges` needs git 2.31 or later, and
+/// an older git refuses it, so the commits and merges are then unknown.
 fn since_wrap_under(project: &Path, range: &str, deadline: Instant) -> Option<(Vec<String>, Vec<String>)> {
-    let args = ["log", "--full-history", "--diff-merges=first-parent", "--name-only", "--format=%x1e%P%x1f%h %s", range, "--", "."];
+    let max = format!("--max-count={MAX_SCANNED}");
+    let args = ["log", "--full-history", "--diff-merges=first-parent", "--name-only", max.as_str(), "--format=%x1e%P%x1f%h %s", range, "--", "."];
     let out = git(project, &args, deadline)?;
+    let entries: Vec<&str> = out.split('\x1e').skip(1).collect();
+    let cut = entries.len() >= MAX_SCANNED;
     let (mut commits, mut merges) = (Vec::new(), Vec::new());
-    for entry in out.split('\x1e').skip(1) {
+    for entry in entries {
         let mut lines = entry.lines();
         let (parents, line) = lines.next()?.split_once('\x1f')?;
         if !lines.any(|f| !f.trim().is_empty()) {
@@ -464,15 +474,20 @@ fn since_wrap_under(project: &Path, range: &str, deadline: Instant) -> Option<(V
         }
         commits.push(line.to_string());
     }
-    Some((capped(commits), capped(merges)))
+    Some((capped(commits, cut), capped(merges, cut)))
 }
 
-/// `lines` cut to [`MAX_LISTED`], with `… N more` for the rest.
-fn capped(mut lines: Vec<String>) -> Vec<String> {
-    if lines.len() > MAX_LISTED {
-        let more = lines.len() - MAX_LISTED;
-        lines.truncate(MAX_LISTED);
-        lines.push(format!("… {more} more"));
+/// `lines` cut to [`MAX_LISTED`], with `… N more` for the rest. Where the
+/// log stopped at [`MAX_SCANNED`] commits (`cut`), the last line says the
+/// count is a floor.
+fn capped(mut lines: Vec<String>, cut: bool) -> Vec<String> {
+    let more = lines.len().saturating_sub(MAX_LISTED);
+    lines.truncate(MAX_LISTED);
+    match (more, cut) {
+        (0, false) => {}
+        (n, false) => lines.push(format!("… {n} more")),
+        (0, true) => lines.push(format!("… possibly more: the count stops at the {MAX_SCANNED} newest commits")),
+        (n, true) => lines.push(format!("… {n} more at least: the count stops at the {MAX_SCANNED} newest commits")),
     }
     lines
 }
@@ -529,6 +544,18 @@ fn checks(rollup: &[Value]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Past [`MAX_LISTED`] the rest is counted, and where the log stopped
+    /// at [`MAX_SCANNED`] the count says it is a floor.
+    #[test]
+    fn a_list_past_the_cap_counts_the_rest_and_a_cut_scan_says_so() {
+        let lines = |n: usize| (0..n).map(|i| format!("c{i}")).collect::<Vec<_>>();
+        assert_eq!(capped(lines(3), false), lines(3));
+        assert_eq!(capped(lines(52), false).last().unwrap(), "… 2 more");
+        assert_eq!(capped(lines(3), true).last().unwrap(), "… possibly more: the count stops at the 2000 newest commits");
+        assert_eq!(capped(lines(52), true).last().unwrap(), "… 2 more at least: the count stops at the 2000 newest commits");
+        assert_eq!(capped(lines(52), true).len(), MAX_LISTED + 1);
+    }
 
     #[test]
     fn the_head_is_the_second_word_of_the_first_line() {
