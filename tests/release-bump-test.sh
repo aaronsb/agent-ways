@@ -211,6 +211,15 @@ tag_refused() {  # name reason: the tag step refuses, naming the reason, and cre
     check "  and creates no tag" "" "$(g tag -l 'attend-v0.17.1' 'ways-v2.0.0')"
 }
 WAYS_FAIL=1 tag_refused "tag with a ways that fails" "'ways manage release-notes attend' failed"
+WAYS=$WORK/no-ways tag_refused "tag with a WAYS that is not a binary" "WAYS=$WORK/no-ways is not an executable"
+# WAYS names the binary that writes the notes, in place of the build.
+printf '#!/usr/bin/env bash\nprintf "notes from WAYS for %%s\\n" "$3"\n' > "$WORK/other-ways"
+chmod +x "$WORK/other-ways"
+(cd "$repo" && WAYS=$WORK/other-ways bash scripts/release.sh tag "ways attend" >"$WORK/out" 2>&1) && r=ok || r=refused
+check "tag with WAYS set" ok "$r"
+check "  writes that binary's notes" "notes from WAYS for ways" \
+    "$(g for-each-ref refs/tags/ways-v2.0.0 --format='%(contents:body)' | head -n1)"
+g tag -d attend-v0.17.1 ways-v2.0.0 >/dev/null
 # A checkout whose ways does not build, committed and pushed so main is clean
 # and in sync; then put back.
 main_rs=$repo/tools/ways-cli/src/main.rs

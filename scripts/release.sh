@@ -41,9 +41,9 @@
 # `ways manage release-notes <comp>` prints for the commits since the
 # component's previous tag. The release job of reusable-build.yml puts that
 # body on the GitHub Release. The verb runs from a build of this checkout, not
-# the ways on PATH, so the release that first ships the verb can use it. A
-# failed build, or a verb that fails, stops the tag step before it creates any
-# tag.
+# the ways on PATH, so a release cut while the installed ways predates the verb
+# still gets notes; WAYS names another ways binary instead. A failed build, or
+# a verb that fails, stops the tag step before it creates any tag.
 #
 # References:
 # - ADR-150: main takes changes only through a PR, so the version bump merges
@@ -261,10 +261,16 @@ tag_for() {
   echo "$tag"
 }
 
-# Build this checkout's ways and set WAYS_BIN to it. The ways on PATH can
-# predate `ways manage release-notes`; the checkout being released has it.
+# Set WAYS_BIN to the ways that writes the notes: WAYS when it is set, else a
+# build of this checkout. The ways on PATH can predate `ways manage
+# release-notes`; the checkout being released has it.
 build_ways() {
   local json
+  if [[ -n "${WAYS:-}" ]]; then
+    WAYS_BIN="$WAYS"
+    [[ -x "$WAYS_BIN" ]] || die "WAYS=$WAYS is not an executable ways binary"
+    return 0
+  fi
   json="$(cargo build --quiet --locked --manifest-path tools/Cargo.toml -p ways --bin ways --message-format=json)" \
     || die "could not build this checkout's ways, which writes each tag's release notes"
   WAYS_BIN="$(printf '%s\n' "$json" | sed -n 's/.*"executable":"\([^"]*\/ways\)".*/\1/p' | tail -n1)"
