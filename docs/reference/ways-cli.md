@@ -832,6 +832,19 @@ ways manage mod uninstall attend --target ~/.claude-work --commit
 ways manage mod repair --commit
 ```
 
+### `ways manage release-notes`
+
+**When:** Writing a component's release notes. `scripts/release.sh tag`, which `make publish-release` runs, calls it for each tag. It is release tooling, and the help of `ways manage` leaves it out.
+
+**Run from:** A checkout of agent-ways; it reads the repository at the working directory.
+
+**Tells you:** Markdown for the GitHub Release of `<component>` (`ways`, `ways-audit`, `ways-mcp`, `ways-agent`, `attend`, `attend-chat` or `way-embed`), over the commits from `--from` to `--to` (default `HEAD`). The commits are grouped by area as `ways manage update` groups them, and a component takes its own area; `ways` also takes the corpus and the ways-judge, ways-theme and images mods, and `attend` takes the attend mod. A `## Features` list and a `## Fixes` list hold the feature and fix commits, each subject without its `type(scope): ` prefix, and an empty list is left out. A `Pull requests:` line names the pull requests merged in the range that touched the component, leaving out one whose commits are all version bumps (`release` commits). A range with no feature or fix says so in one line. Without `--from`, the range starts at the newest `<component>-vX.Y.Z` tag that is an ancestor of `--to` and does not point at its commit; with no such tag it prints that this is the component's first release.
+
+```
+ways manage release-notes ways                                    # since the previous ways tag
+ways manage release-notes attend --from attend-v1.3.0 --to attend-v1.3.1
+```
+
 ## Plumbing
 
 The hooks call these. They are hidden from `ways --help`, and their names stay fixed because processes that do not reload with the binary call them ([ADR-507](../architecture/platform/ADR-507-the-ways-commands-regroup-into-operator-commands-and-six-groups-names-another-process-calls-stay-fixed.md)). They are safe to call by hand when testing a way or a custom hook.

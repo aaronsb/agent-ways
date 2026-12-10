@@ -394,6 +394,7 @@ test-hooks:
 	@bash tests/prebuilt-lib-test.sh
 	@bash tests/download-prebuilt-test.sh
 	@bash tests/ci-merge-checksums-test.sh
+	@bash tests/ci-release-notes-test.sh
 	@bash tests/gh-tasks-test.sh
 	@bash tests/workflow-crates-test.sh
 	@bash tests/workflow-crates-selftest.sh
@@ -446,7 +447,9 @@ test-live-matrix:
 # entry may name its own level, as in COMPONENT="ways:minor attend:patch";
 # LEVEL is the level of an entry that names none. publish-release without
 # PUSH=1 creates the tags locally and prints the push commands; PUSH=1 pushes
-# them (CI then builds all platforms + creates each Release).
+# them (CI then builds all platforms + creates each Release). Each tag's
+# message carries the notes `ways manage release-notes` prints, run from a
+# build of this checkout, or from WAYS=<path> when it is given.
 cut-release:
 	@bash scripts/release.sh bump "$(COMPONENT)" "$(LEVEL)"
 

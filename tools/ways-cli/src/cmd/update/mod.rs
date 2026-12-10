@@ -37,6 +37,7 @@
 
 mod delta;
 mod notes;
+pub mod release_notes;
 mod whatif;
 
 use super::lifecycle::{self, Mode, Steps};

@@ -1125,6 +1125,24 @@ enum ManageCommand {
         #[command(subcommand)]
         action: Option<ModCommand>,
     },
+    /// Print a component's release notes from its commits (release tooling)
+    ///
+    /// Markdown for the GitHub Release: the features and fixes of the range
+    /// in the component's areas, as the update preview classifies them, and
+    /// the pull requests that touched it. `scripts/release.sh tag` writes it
+    /// into each tag's message. Reads the repository at the working directory.
+    #[command(hide = true)]
+    ReleaseNotes {
+        /// The component
+        #[arg(value_parser = clap::builder::PossibleValuesParser::new(cmd::update::release_notes::COMPONENTS))]
+        component: String,
+        /// Start of the range, left out of it (default: the component's previous tag before --to)
+        #[arg(long, value_name = "REV")]
+        from: Option<String>,
+        /// End of the range
+        #[arg(long, value_name = "REV", default_value = "HEAD")]
+        to: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1590,6 +1608,7 @@ fn run() -> Result<()> {
             ManageCommand::Reinstall { apply, purge } => cmd::reinstall::run(apply.mode(false), purge),
             ManageCommand::Target { action } => target(action),
             ManageCommand::Mod { action } => mods(action),
+            ManageCommand::ReleaseNotes { component, from, to } => cmd::update::release_notes::run(&component, from.as_deref(), &to),
         },
         Commands::Session { action: None } => {
             bare_group(&["session"], || cmd::introspect::replay(None, None, false, None, false, false, &cmd::introspect::Open::default()))

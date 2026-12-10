@@ -60,7 +60,7 @@ pub fn merged_pr(subject: &str) -> Option<u32> {
 }
 
 /// The PR a squashed commit names at its end: `feat: x (#12)`.
-fn squash_pr(subject: &str) -> Option<u32> {
+pub fn squash_pr(subject: &str) -> Option<u32> {
     subject.trim_end().strip_suffix(')')?.rsplit_once("(#")?.1.parse().ok()
 }
 
@@ -90,7 +90,9 @@ fn area_of_scope(scope: &str) -> Option<&'static str> {
         "attend" => "attend",
         "attend-chat" | "chat" => "attend-chat",
         "way-embed" | "embed" => "way-embed",
-        "mod" | "attend-mod" | "plugin" | "plugins" => "attend mod",
+        // `mod`, `plugin` and `plugins` name no one mod, so the paths decide.
+        "attend-mod" => "attend mod",
+        "ways-judge" | "ways-theme" | "images" => "judge, theme and images mods",
         "corpus" | "way" | "hooks" | "core" | "skills" => "ways corpus",
         "docs" | "adr" | "readme" => "docs",
         "ci" | "release" | "build" | "make" | "makefile" | "install" | "installer" => "build and release",
@@ -99,7 +101,7 @@ fn area_of_scope(scope: &str) -> Option<&'static str> {
 }
 
 /// The area a path belongs to.
-fn area_of_path(path: &str) -> &'static str {
+pub fn area_of_path(path: &str) -> &'static str {
     let crate_area = |c: &str| -> &'static str {
         match c {
             "ways-cli" | "ways-core" => "ways",
@@ -115,8 +117,15 @@ fn area_of_path(path: &str) -> &'static str {
     if let Some(rest) = path.strip_prefix("tools/") {
         return crate_area(rest.split('/').next().unwrap_or(""));
     }
+    if let Some(rest) = path.strip_prefix("plugins/") {
+        // The ways-judge, ways-theme and images mods carry ways' version and
+        // release with it; the attend mod and the marketplace release with attend.
+        return match rest.split('/').next().unwrap_or("") {
+            "ways-judge" | "ways-theme" | "images" => "judge, theme and images mods",
+            _ => "attend mod",
+        };
+    }
     match path.split('/').next().unwrap_or("") {
-        "plugins" => "attend mod",
         "hooks" | "skills" | "agents" | "commands" => "ways corpus",
         "docs" => "docs",
         ".github" | "scripts" | "Makefile" => "build and release",
@@ -237,7 +246,15 @@ mod tests {
         assert_eq!(classify("fix: thing", &["tools/attend/src/a.rs", "tools/attend/src/b.rs", "docs/x.md"]).area, "attend");
         assert_eq!(classify("docs(weird-scope): x", &["hooks/ways/core.md"]).area, "ways corpus");
         assert_eq!(classify("chore: bump", &[]).area, "other");
-        assert_eq!(classify("feat(mod): x", &[]).area, "attend mod");
+        assert_eq!(classify("feat(attend-mod): x", &[]).area, "attend mod");
+        // The generic mod scopes name no mod: the paths decide which one.
+        assert_eq!(classify("feat(plugins): x", &["plugins/ways-judge/hooks/judge.ts"]).area, "judge, theme and images mods");
+        assert_eq!(classify("fix(plugins): x", &["plugins/attend/hooks/lib.ts"]).area, "attend mod");
+        assert_eq!(classify("fix(mod): x", &["plugins/ways-theme/x.ts"]).area, "judge, theme and images mods");
+        assert_eq!(classify("feat(plugin): x", &[]).area, "other");
+        assert_eq!(classify("fix(ways-theme): x", &[]).area, "judge, theme and images mods");
+        assert_eq!(classify("fix: x", &["plugins/ways-judge/hooks/judge.ts"]).area, "judge, theme and images mods");
+        assert_eq!(classify("fix: x", &["plugins/images/register.tsx", "plugins/attend/hooks/lib.ts", "plugins/attend/x.ts"]).area, "attend mod");
         assert_eq!(merged_pr("Merge pull request #1023 from aaronsb/release/x"), Some(1023));
         assert_eq!(merged_pr("Merge branch 'main'"), None);
         assert_eq!(squash_pr("feat: x (#12)"), Some(12));

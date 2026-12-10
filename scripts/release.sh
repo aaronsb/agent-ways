@@ -37,6 +37,14 @@
 # commands (keeps the publish deliberate); `--push` pushes them. way-embed is out
 # of scope — it versions via tools/way-embed/Makefile.
 #
+# Each tag's message is its subject, `<comp> vX.Y.Z`, then the release notes
+# `ways manage release-notes <comp>` prints for the commits since the
+# component's previous tag. The release job of reusable-build.yml puts that
+# body on the GitHub Release. The verb runs from a build of this checkout, not
+# the ways on PATH, so a release cut while the installed ways predates the verb
+# still gets notes; WAYS names another ways binary instead. A failed build, or
+# a verb that fails, stops the tag step before it creates any tag.
+#
 # References:
 # - ADR-150: main takes changes only through a PR, so the version bump merges
 #   first and the tag lands on main after it.
@@ -253,6 +261,34 @@ tag_for() {
   echo "$tag"
 }
 
+# Set WAYS_BIN to the ways that writes the notes: WAYS when it is set, else a
+# build of this checkout. The ways on PATH can predate `ways manage
+# release-notes`; the checkout being released has it.
+build_ways() {
+  local json
+  if [[ -n "${WAYS:-}" ]]; then
+    WAYS_BIN="$WAYS"
+    [[ -x "$WAYS_BIN" ]] || die "WAYS=$WAYS is not an executable ways binary"
+    return 0
+  fi
+  # json-render-diagnostics keeps the artifact lines on stdout and prints
+  # the compiler's errors on stderr.
+  json="$(cargo build --quiet --locked --manifest-path tools/Cargo.toml -p ways --bin ways --message-format=json-render-diagnostics)" \
+    || die "could not build this checkout's ways, which writes each tag's release notes"
+  WAYS_BIN="$(printf '%s\n' "$json" | sed -n 's/.*"executable":"\([^"]*\/ways\)".*/\1/p' | tail -n1)"
+  [[ -n "$WAYS_BIN" && -x "$WAYS_BIN" ]] || die "cargo built no ways binary for the release notes"
+}
+
+# Print the release notes of component $1 for the commits since its previous
+# tag, as this checkout's `ways manage release-notes` renders them.
+notes_for() {
+  local out
+  out="$("$WAYS_BIN" manage release-notes "$1" --to HEAD)" \
+    || die "'ways manage release-notes $1' failed"
+  [[ -n "$out" ]] || die "'ways manage release-notes $1' printed nothing"
+  printf '%s\n' "$out"
+}
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
@@ -322,11 +358,25 @@ EOF
     parse_list "$LIST" "" tag
     require_clean_main "tag (after the bump PR merged)"
 
-    # Every component passes its checks before any tag is made.
-    TAGS=()
-    for c in "${COMPS[@]}"; do t="$(tag_for "$c")" || exit 1; TAGS+=("$t"); done
+    # Every component passes its checks, and has its notes, before any tag
+    # is made.
+    build_ways
+    TAGS=(); NOTES=()
+    for c in "${COMPS[@]}"; do
+      t="$(tag_for "$c")" || exit 1; TAGS+=("$t")
+      n="$(notes_for "$c")" || exit 1; NOTES+=("$n")
+    done
+    # A tag that fails, as a failed signature does, removes the tags this run
+    # made, so a rerun does not stop on a tag that already exists.
+    MADE=()
     for i in "${!COMPS[@]}"; do
-      git tag -a "${TAGS[$i]}" -m "${COMPS[$i]} v${TAGS[$i]##*-v}"
+      # The notes' markdown headings start with `#`, which the default
+      # cleanup strips as comments.
+      if ! git tag -a --cleanup=whitespace "${TAGS[$i]}" -m "${COMPS[$i]} v${TAGS[$i]##*-v}" -m "${NOTES[$i]}"; then
+        [[ ${#MADE[@]} -eq 0 ]] || git tag -d "${MADE[@]}" >/dev/null
+        die "could not create ${TAGS[$i]}; removed ${MADE[*]:-no tag}, so the run can start again"
+      fi
+      MADE+=("${TAGS[$i]}")
       echo "release: tagged ${TAGS[$i]} on $(git rev-parse --short HEAD)."
     done
     if [[ "$PUSH" == "--push" ]]; then
