@@ -893,6 +893,29 @@ fn a_handoff_mode_wrap_after_a_relay_wrap_is_the_last_wrap() {
     assert_eq!(w.run(&["keepwarm", "wrap-id"]).stdout, format!("{b}\n").into_bytes(), "a bad id records nothing");
 }
 
+/// The mod passes the check the handoff it reads, in the directory the
+/// session started in. For a session in a managed worktree, or one that
+/// moved into one, that differs from the directory the session record
+/// names, and the relay's compaction and resume take the file the mod
+/// passed.
+///
+/// References:
+/// - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
+///   directory the session started in.
+#[test]
+fn a_relay_compaction_takes_the_handoff_the_mod_passes() {
+    let w = Warm::new("ka-relay-handoff-file");
+    let (_, at_origin) = relay_wrap_judged(&w, "continue");
+    let started = w.f.home.join("started").join(".claude").join("handoff.wrap.md");
+    std::fs::create_dir_all(started.parent().unwrap()).unwrap();
+    std::fs::rename(&at_origin, &started).unwrap();
+    let out = w.run(&["keepwarm", "check", "--policy", "--json", "--autocompact", "off", "--skills", "wrap,handoff,start", "--handoff-file", started.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let d: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(d["action"], "compact", "{d}");
+    assert!(d["resume"].as_str().unwrap().contains(&format!("Read {}.", started.display())), "{d}");
+}
+
 /// The compaction attend asked for is not recorded until the mod reports
 /// it ran: a check after a deferral asks for it again. Once it ran, a check
 /// that hears no resume stops the relay and hands over the handoff.

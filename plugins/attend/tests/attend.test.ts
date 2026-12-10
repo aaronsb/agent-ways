@@ -227,6 +227,9 @@ type World = {
 
 /** The project directory the sessions start in, a repository's root. */
 const ROOT = '/work/agent-ways'
+/** The handoff file the mod passes to `keepwarm check --policy`, for a
+ *  session started in ROOT. */
+const CHECK_FILE = ['--handoff-file', `${ROOT}/.claude/handoff.wrap.md`]
 /** A judge's reply that is the verdict object alone. */
 const verdictJson = (verdict: string, o: Record<string, unknown> = {}) =>
   JSON.stringify({ verdict, handoff: 'sufficient', reason: 'the release landed and nothing remains', turns_left: 0, next_step: 'pick the next card from the plan', ...o })
@@ -553,7 +556,7 @@ function host(on: On, world: World) {
     }
     if (argv[0] === 'ways' && cmd.startsWith('judge continuance')) return ok(`${world.judge ?? JSON.stringify({ job: JOB })}\n`)
     const brief = () => (typeof world.brief === 'function' ? world.brief(argvs) : (world.brief ?? briefJson()))
-    if (cmd === 'keepwarm brief') return ok(brief())
+    if (cmd.startsWith('keepwarm brief')) return ok(brief())
     // `judged --json`, as attend decides it (judgedOf).
     if (cmd.startsWith('keepwarm judged')) {
       if (world.judged) return world.judged
@@ -2292,7 +2295,7 @@ describe('keepalive policy', () => {
     const h = host(on, { config: { listening: 'active' }, autocompact: false, policy: [due(S + 50 * MIN), keepalive(1)] })
     await $.session.start(INTERACTIVE)
     await clock.advance(5_000)
-    expect(policyChecks(h)).toEqual([['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'off', '--skills=']])
+    expect(policyChecks(h)).toEqual([['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'off', '--skills=', ...CHECK_FILE]])
     await clock.advance(49 * 60_000)
     expect(policyChecks(h).length).toBe(1)
     expect(h.submitted).toEqual([])
@@ -2876,7 +2879,7 @@ describe('keepalive policy', () => {
     const h = host(on, { autocompact: false, skills: [{ name: 'wrap' }, { name: 'plugin-authoring', pluginName: 'mods' }], policy: [due(S + 50 * MIN)] })
     await $.session.start(INTERACTIVE)
     await clock.advance(5_000)
-    expect(policyChecks(h)[0]).toEqual(['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'off', '--skills=wrap,plugin-authoring,mods:plugin-authoring'])
+    expect(policyChecks(h)[0]).toEqual(['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'off', '--skills=wrap,plugin-authoring,mods:plugin-authoring', ...CHECK_FILE])
   })
 
   test('with keepalives after the wrap, the wrap reports its focus and nothing compacts at once', async ($, on) => {
@@ -2948,7 +2951,7 @@ describe('keepalive policy', () => {
     await clock.advance(5_000)
     await clock.advance(50 * 60_000)
     const base = ['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'off']
-    expect(policyChecks(h)).toEqual([[...base, '--skills='], base, base])
+    expect(policyChecks(h)).toEqual([[...base, '--skills=', ...CHECK_FILE], base, base])
     expect(h.submitted).toEqual([KEEPALIVE])
   })
 
@@ -3029,7 +3032,7 @@ describe('relay mode', () => {
     await turn($, 't2', 'more work', 'done')
     await measured($, 160_000)
     await clock.advance(2_000)
-    expect(policyChecks(h)[1]).toEqual(['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=', '--fill', '160000', '--window', '200000', '--native-at', '180000'])
+    expect(policyChecks(h)[1]).toEqual(['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=', '--fill', '160000', '--window', '200000', '--native-at', '180000', ...CHECK_FILE])
     expect(h.submitted).toEqual([WRAP])
   })
 
@@ -3044,7 +3047,7 @@ describe('relay mode', () => {
     await turn($, 't1', 'do the work', 'done')
     await measured($, 152_000)
     await clock.advance(2_000)
-    expect(policyChecks(h)[1]?.slice(-4)).toEqual(['--fill', '152000', '--window', '200000'])
+    expect(policyChecks(h)[1]?.slice(-6, -2)).toEqual(['--fill', '152000', '--window', '200000'])
     expect(h.submitted).toEqual([DRAIN_TURN])
     expect(h.origins[0]).toEqual({ kind: 'plugin', name: 'attend' })
     expect(drainedRuns(h)).toBe(1)
@@ -3075,7 +3078,7 @@ describe('relay mode', () => {
     release()
     world.hold = undefined
     await clock.advance(2_000)
-    expect(policyChecks(h)[1]?.slice(-4)).toEqual(['--fill', '152000', '--window', '200000'])
+    expect(policyChecks(h)[1]?.slice(-6, -2)).toEqual(['--fill', '152000', '--window', '200000'])
     expect(h.submitted).toEqual([])
     expect(drainedRuns(h)).toBe(0)
     await turn($, 't2', 'hello', 'hi')
@@ -3098,7 +3101,7 @@ describe('relay mode', () => {
     await turn($, 't2', 'after the compaction', 'done')
     await measured($, 40_000)
     await clock.advance(2_000)
-    expect(policyChecks(h)[2]?.slice(-4)).toEqual(['--fill', '40000', '--window', '200000'])
+    expect(policyChecks(h)[2]?.slice(-6, -2)).toEqual(['--fill', '40000', '--window', '200000'])
     await turn($, 't3', 'more', 'done')
     await measured($, 45_000)
     await clock.advance(2_000)
@@ -3468,7 +3471,7 @@ describe('the armed exit', () => {
     await clock.advance(49 * 60_000)
     expect(policyChecks(h)).toEqual([])
     await clock.advance(2 * 60_000)
-    expect(policyChecks(h)).toEqual([['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=']])
+    expect(policyChecks(h)).toEqual([['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=', ...CHECK_FILE]])
     await clock.advance(60 * 60_000)
     expect(h.submitted).toEqual([])
     expect(plainChecks(h).length).toBe(plainBefore)
@@ -3507,7 +3510,7 @@ describe('the armed exit', () => {
     await $.session.start(INTERACTIVE)
     await armByHand($)
     await clock.advance(51 * 60_000)
-    expect(policyChecks(h)[0]).toEqual(['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=', '--pending', 'agents=1'])
+    expect(policyChecks(h)[0]).toEqual(['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=', '--pending', 'agents=1', ...CHECK_FILE])
     expect(h.submitted).toEqual([PING])
     expect((await row($))?.text).toMatch(/⟳ exit armed/)
   })
@@ -3520,7 +3523,7 @@ describe('the armed exit', () => {
     await $.session.start(INTERACTIVE)
     await armByHand($)
     await clock.advance(51 * 60_000)
-    expect(policyChecks(h)[0]).toEqual(['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills='])
+    expect(policyChecks(h)[0]).toEqual(['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=', ...CHECK_FILE])
     expect(h.submitted).toEqual([PING])
   })
 
@@ -3542,7 +3545,7 @@ describe('the armed exit', () => {
     const h = host(on, { config: { listening: 'active' }, autocompact: false, policy: [armed({ policy: true, next_at: S + 50 * MIN })], agents: ['completed'] })
     await $.session.start(INTERACTIVE)
     await clock.advance(5_000)
-    expect(policyChecks(h)).toEqual([['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'off', '--skills=']])
+    expect(policyChecks(h)).toEqual([['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'off', '--skills=', ...CHECK_FILE]])
   })
 
   test('a Bash command that is not a stop verdict leaves a default session plain', async ($, on) => {
@@ -3597,7 +3600,7 @@ describe('the armed exit', () => {
     await clock.advance(49 * 60_000)
     expect(policyChecks(h)).toEqual([])
     await clock.advance(2 * 60_000)
-    expect(policyChecks(h)).toEqual([['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=']])
+    expect(policyChecks(h)).toEqual([['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=', ...CHECK_FILE]])
     expect((await row($))?.text).toMatch(/⟳ finished/)
   })
 
@@ -3703,7 +3706,7 @@ describe('the boundary tool', () => {
   const RELAY = { listening: 'active', 'continuity.relay': 'on' }
   const finish = decision({ action: 'finish', policy: false, state: 'finished', reason: 'finished: nothing is pending and the handoff is sufficient' })
   const judgeRuns = (h: ReturnType<typeof host>) => h.argvs.filter(a => a[0] === 'ways' && a[1] === 'judge')
-  const briefRuns = (h: ReturnType<typeof host>) => h.argvs.filter(a => a.slice(1).join(' ') === 'keepwarm brief')
+  const briefRuns = (h: ReturnType<typeof host>) => h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm brief')
   const judgedRuns = (h: ReturnType<typeof host>) => h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm judged')
   const policyChecks = (h: ReturnType<typeof host>) => h.argvs.filter(a => a.slice(1, 4).join(' ') === 'keepwarm check --policy')
   const stdinOf = (h: ReturnType<typeof host>, f: (argv: string[]) => boolean) => h.stdins.find(s => f(s.argv))?.stdin
@@ -3832,6 +3835,34 @@ describe('the boundary tool', () => {
     expect(briefRuns(h)).toEqual([])
   })
 
+  // #1453 review: a `claude --worktree x` session starts in the worktree,
+  // and a session that moves into a worktree after it started keeps the
+  // directory it started in. attend's session record names neither: it
+  // cuts a worktree path back to the main checkout and follows a move. So
+  // the mod passes the file it reads to every attend verb that reads the
+  // handoff or measures git for it.
+  for (const [what, start] of [
+    ['a claude --worktree session', `${ROOT}/.claude/worktrees/x`],
+    ['a subdirectory session that later moves into a worktree', `${ROOT}/engineering`],
+  ] as const) {
+    test(`${what}: the mod, judged, the brief and the policy check name one handoff file`, async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const file = `${start}/.claude/handoff.wrap.md`
+      const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, handoffDir: start, policy: [running] })
+      await $.session.start({ ...INTERACTIVE, cwd: start })
+      await clock.advance(5_000)
+      const r = await boundary($, 'stop')
+      expect(r.isError).toBeUndefined()
+      const after = (argv: string[], flag: string) => argv[argv.indexOf(flag) + 1]
+      expect(h.fsReads).toEqual([file])
+      expect(briefRuns(h).map(a => after(a, '--handoff'))).toEqual([file])
+      expect(judgedRuns(h).length).toBeGreaterThan(0)
+      expect(judgedRuns(h).map(a => after(a, '--handoff-file'))).toEqual(judgedRuns(h).map(() => file))
+      expect(policyChecks(h).length).toBeGreaterThan(0)
+      expect(policyChecks(h).map(a => after(a, '--handoff-file'))).toEqual(policyChecks(h).map(() => file))
+    })
+  }
+
   test('a compact call without a focus is refused before the brief and the judge, and asks whether the session was wrapped first', async ($, on) => {
     const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, model: COMPACT })
     await $.session.start(INTERACTIVE)
@@ -3854,11 +3885,11 @@ describe('the boundary tool', () => {
     await clock.advance(5_000)
     await typed($, 'compact now, keep the card')
     const r = await boundary($, 'compact', { end: false })
-    const brief = JSON.parse(stdinOf(h, a => a.slice(1).join(' ') === 'keepwarm brief')!)
+    const brief = JSON.parse(stdinOf(h, a => a.slice(1, 3).join(' ') === 'keepwarm brief')!)
     expect([brief.operator_in_turn, brief.focus, brief.compacted_this_session, brief.turns_since_compaction]).toEqual([true, FOCUS, false, 1])
     expect(h.models.length).toBe(1)
     expect(judgedRuns(h)).toEqual([
-      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'two tasks remain', '--operator-turn', `--focus=${FOCUS}`],
+      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'two tasks remain', '--operator-turn', `--focus=${FOCUS}`],
     ])
     expect(r.result.split('\n').slice(3)).toEqual([
       'Mode: relay on (a resume follows a compaction while the operator is away and tasks remain).',
@@ -3919,7 +3950,7 @@ describe('the boundary tool', () => {
     expect(stdinOf(h, a => a[0] === 'ways' && !a.includes('--parse'))).toBe(briefJson())
     expect(h.models).toEqual([{ model: 'haiku', system: JOB.system, prompt: JOB.prompt, maxTokens: 512, timeoutMs: 20_000 }])
     expect(judgedRuns(h)).toEqual([
-      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'stop', '--handoff', 'sufficient', '--own', 'stop', '--move', 'stop', '--reason', 'the release landed and nothing remains'],
+      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'stop', '--handoff', 'sufficient', '--own', 'stop', '--move', 'stop', '--reason', 'the release landed and nothing remains'],
     ])
     expect(r.result.split('\n')).toEqual([
       'Verdict: stop; handoff sufficient; turns left 0.',
@@ -3933,7 +3964,7 @@ describe('the boundary tool', () => {
     await clock.advance(49 * MIN)
     expect(policyChecks(h)).toEqual([])
     await clock.advance(2 * MIN)
-    expect(policyChecks(h)).toEqual([['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=']])
+    expect(policyChecks(h)).toEqual([['attend', 'keepwarm', 'check', '--policy', '--json', '--autocompact', 'on', '--skills=', ...CHECK_FILE]])
     expect(h.submitted).toEqual([])
   })
 
@@ -3981,7 +4012,7 @@ describe('the boundary tool', () => {
     const h = host(on, { config: DEFAULT, autocompact: true, handoff: HANDOFF, tasks: TWO_TASKS, policy: [finish], model: { isAnswered: true, text: verdictJson('compact', { reason: 'real work remains', turns_left: 9 }) } })
     await $.session.start(INTERACTIVE)
     const r = await boundary($, 'compact', { end: false })
-    expect(judgedRuns(h)[0]).toEqual(['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'real work remains', `--focus=${FOCUS}`])
+    expect(judgedRuns(h)[0]).toEqual(['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'real work remains', `--focus=${FOCUS}`])
     expect(r.result.split('\n').slice(3, 5)).toEqual([
       'Mode: relay off (a compaction waits for the operator, and a doubt does not compact).',
       'Outcome: compact. Nothing is armed. Once this turn ends, the mod compacts with your focus and the handoff, and no resume follows, since relay is off: the mod then arms the exit, and the session waits for the operator. A turn that starts first defers the compaction, and an operator prompt cancels it.',
@@ -4004,7 +4035,7 @@ describe('the boundary tool', () => {
     const r = await boundary($, 'stop')
     expect(h.models).toEqual([])
     expect(judgedRuns(h)).toEqual([
-      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'doubt', '--handoff', 'holds-detail', '--own', 'stop', '--move', 'doubt', '--reason', 'no verdict from the judge: no_engine: no judge resolves'],
+      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'doubt', '--handoff', 'holds-detail', '--own', 'stop', '--move', 'doubt', '--reason', 'no verdict from the judge: no_engine: no judge resolves'],
     ])
     // attend's route and handoff line, then the handoff file's text.
     expect(sends(h)).toEqual([['attend', 'message', 'send', '--to', 'aaron', '--', `${DOUBT_HANDOFF}\n${HANDOFF}`]])
@@ -4047,7 +4078,7 @@ describe('the boundary tool', () => {
     await clock.advance(5_000)
     const r = await boundary($, 'compact', { end: false })
     expect(judgedRuns(h)).toEqual([
-      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'two tasks remain', `--focus=${FOCUS}`],
+      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'two tasks remain', `--focus=${FOCUS}`],
     ])
     expect(r.result.split('\n').slice(3)).toEqual([
       'Mode: relay on (a resume follows a compaction while the operator is away and tasks remain).',
@@ -4157,7 +4188,7 @@ describe('the boundary tool', () => {
     const before = policyChecks(h).length
     await measured($, 40_000)
     await clock.advance(2_000)
-    expect(policyChecks(h).slice(before).map(a => a.slice(-4))).toContainEqual(['--fill', '40000', '--window', '200000'])
+    expect(policyChecks(h).slice(before).map(a => a.slice(-6, -2))).toContainEqual(['--fill', '40000', '--window', '200000'])
   })
 
   // The compaction after a wrap, which attend records, ends the drain as
@@ -4223,8 +4254,8 @@ describe('the boundary tool', () => {
     await clock.advance(2_000)
     expect(h.compacts).toEqual([INSTRUCTIONS])
     expect(judgedRuns(h)).toEqual([
-      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'two tasks remain', `--focus=${FOCUS}`],
-      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'stop', '--reason', 'two tasks remain', `--focus=${FOCUS}`],
+      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'two tasks remain', `--focus=${FOCUS}`],
+      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'stop', '--reason', 'two tasks remain', `--focus=${FOCUS}`],
     ])
     expect(relayReports(h)).toEqual([['attend', 'keepwarm', 'compacted', '--trigger', 'boundary']])
     expect(h.submitted).toEqual([])
@@ -4237,7 +4268,7 @@ describe('the boundary tool', () => {
     await clock.advance(5_000)
     const r = await boundary($, 'stop', { end: false })
     expect(judgedRuns(h)).toEqual([
-      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'doubt', '--handoff', 'sufficient', '--own', 'stop', '--move', 'doubt', '--reason', 'the direction is unclear'],
+      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'doubt', '--handoff', 'sufficient', '--own', 'stop', '--move', 'doubt', '--reason', 'the direction is unclear'],
     ])
     expect(sends(h)).toEqual([['attend', 'message', 'send', '--to', 'aaron', '--', `${DOUBT_HANDOFF}\n${HANDOFF}`]])
     expect(r.result.split('\n').slice(3)).toEqual([
@@ -4347,7 +4378,7 @@ describe('the boundary tool', () => {
     const h = host(on, { config: DEFAULT, autocompact: true, handoff: HANDOFF, policy: [finish] })
     await $.session.start(INTERACTIVE)
     const r = await boundary($, 'continue')
-    expect(judgedRuns(h)[0]).toEqual(['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'stop', '--handoff', 'sufficient', '--own', 'continue', '--move', 'continue', '--reason', 'the release landed and nothing remains'])
+    expect(judgedRuns(h)[0]).toEqual(['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'stop', '--handoff', 'sufficient', '--own', 'continue', '--move', 'continue', '--reason', 'the release landed and nothing remains'])
     expect(r.result.split('\n').slice(3)).toEqual([
       'Mode: relay off (a compaction waits for the operator, and a doubt does not compact).',
       'The judge said stop and your call was continue: the more reversible move wins, so nothing is armed. The handoff is missing what you see.',
@@ -4364,7 +4395,7 @@ describe('the boundary tool', () => {
     await $.session.start(INTERACTIVE)
     const r = await boundary($, 'compact')
     expect(h.models.length).toBe(1)
-    expect(judgedRuns(h)[0]).toEqual(['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'stop', '--handoff', 'sufficient', '--own', 'compact', '--move', 'continue', '--reason', 'the release landed and nothing remains', `--focus=${FOCUS}`])
+    expect(judgedRuns(h)[0]).toEqual(['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'stop', '--handoff', 'sufficient', '--own', 'compact', '--move', 'continue', '--reason', 'the release landed and nothing remains', `--focus=${FOCUS}`])
     expect(r.result.split('\n').slice(4)).toEqual([
       'Outcome: nothing is armed, because 1 agent is in flight, and a stop would end them.',
       'Finish the work in flight and collect its reports, then run /wrap boundary again at the next boundary.',
@@ -4399,7 +4430,7 @@ describe('the boundary tool', () => {
     // The turns and minutes since the session's start, where it has not
     // compacted, and the brief says so: the boundary's own turn is the
     // first.
-    expect(JSON.parse(stdinOf(h, a => a.slice(1).join(' ') === 'keepwarm brief')!)).toEqual({
+    expect(JSON.parse(stdinOf(h, a => a.slice(1, 3).join(' ') === 'keepwarm brief')!)).toEqual({
       agents_in_flight: ['general-purpose: task (running)'],
       tasks_open: ['#1 write the tool'],
       tasks_in_progress: ['#2 test the refusals'],
@@ -4427,7 +4458,7 @@ describe('the boundary tool', () => {
     await clock.advance(MIN)
     await typed($, ended('a1'), 'task-notification')
     await boundary($, 'stop')
-    expect(JSON.parse(stdinOf(h, a => a.slice(1).join(' ') === 'keepwarm brief')!).background_finished).toEqual([{ id: 'a1', at_ms: T0 + MIN }])
+    expect(JSON.parse(stdinOf(h, a => a.slice(1, 3).join(' ') === 'keepwarm brief')!).background_finished).toEqual([{ id: 'a1', at_ms: T0 + MIN }])
   })
 
   const moves = (h: ReturnType<typeof host>) => judgedRuns(h).map(a => a[a.indexOf('--move') + 1])
@@ -4604,7 +4635,7 @@ describe('the boundary tool', () => {
     await typed($, 'back now')
     await clock.advance(10_000)
     expect(h.compacts).toEqual([])
-    expect(judgedRuns(h)[1]).toEqual(['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'continue', '--reason', 'two tasks remain'])
+    expect(judgedRuns(h)[1]).toEqual(['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'continue', '--reason', 'two tasks remain'])
     expect(judgedRuns(h).length).toBe(2)
   })
 
@@ -4616,7 +4647,7 @@ describe('the boundary tool', () => {
     await clock.advance(5_000)
     const r = await boundary($, 'stop', { end: false })
     expect(judgedRuns(h)).toEqual([
-      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--verdict', 'doubt', '--handoff', 'holds-detail', '--own', 'stop', '--move', 'doubt', '--reason', 'no verdict from the judge: timeout: the judge did not answer in 60s'],
+      ['attend', 'keepwarm', 'judged', '--json', '--wrap', WRAP_ID, '--handoff-file', HANDOFF_PATH, '--verdict', 'doubt', '--handoff', 'holds-detail', '--own', 'stop', '--move', 'doubt', '--reason', 'no verdict from the judge: timeout: the judge did not answer in 60s'],
     ])
     expect(sends(h).length).toBe(1)
     expect(r.result.split('\n').slice(3)).toEqual([
@@ -4738,7 +4769,7 @@ describe('the compaction count', () => {
     await turn($, 't1')
     await $.turn.start({ text: 'the card landed; run /wrap boundary', turnId: 'tb' } as never)
     await $.tool.call({ tool: 'mcp__attend__attend_boundary', wrap_id: wrapId, own_call: 'compact', focus: 'keep the plan' } as never)
-    expect(JSON.parse(h.stdins.find(x => x.argv.slice(1).join(' ') === 'keepwarm brief')!.stdin!)).toMatchObject({ compacted_this_session: false, turns_since_compaction: 2, compacted_at: T0 / 1000 })
+    expect(JSON.parse(h.stdins.find(x => x.argv.slice(1, 3).join(' ') === 'keepwarm brief')!.stdin!)).toMatchObject({ compacted_this_session: false, turns_since_compaction: 2, compacted_at: T0 / 1000 })
     await $.turn.complete({ turnId: 'tb', reason: 'answer', answer: 'wrapped', durationMs: 1, isAborted: false } as never)
     await clock.advance(2_000)
     expect(h.compacts.length).toBe(1)
@@ -4774,7 +4805,7 @@ describe('the compaction count', () => {
     expect(since(h)).toBeNull()
     expect(h.status()?.startedAtMs).toBeNull()
     await $.tool.call({ tool: 'mcp__attend__attend_boundary', wrap_id: wrapId, own_call: 'continue' } as never)
-    const brief = JSON.parse(h.stdins.find(x => x.argv.slice(1).join(' ') === 'keepwarm brief')!.stdin!) as Record<string, unknown>
+    const brief = JSON.parse(h.stdins.find(x => x.argv.slice(1, 3).join(' ') === 'keepwarm brief')!.stdin!) as Record<string, unknown>
     expect(['compacted_this_session', 'turns_since_compaction', 'compacted_at'].filter(k => k in brief)).toEqual([])
     await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false } as never)
     await turn($, 't2')

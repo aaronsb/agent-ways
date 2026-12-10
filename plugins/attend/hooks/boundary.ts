@@ -36,12 +36,23 @@ export type Judged = { verdict: Verdict; handoff: Sufficiency; reason: string; t
 
 /** The handoff the wrap skill writes, under the session's project
  *  directory: where Claude Code started the session (`mod.cwd`), which in
- *  a repository with a session in each subdirectory is that subdirectory.
+ *  a repository with a session in each subdirectory is that subdirectory,
+ *  and in a `claude --worktree` session the worktree.
  *
  *  References:
  *  - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
  *    session's project directory, not at the repository root. */
 export const HANDOFF_FILE = '.claude/handoff.wrap.md'
+
+/** The handoff file of the session that started in `project`. The mod
+ *  reads this file, and passes it to every attend verb that reads the
+ *  handoff or measures git for it, so they all name one file: attend's own
+ *  default is the directory the session record names, which for a session
+ *  in a managed worktree, or one that moved into a worktree, is the main
+ *  checkout. */
+export function handoffPath(project: string): string {
+  return `${project.replace(/\/+$/, '')}/${HANDOFF_FILE}`
+}
 export const BRIEF_ARGV = [ATTEND, 'keepwarm', 'brief'] as const
 
 /** The tool. Its description holds for either relay setting, since the
@@ -603,11 +614,17 @@ export function settle(own: Call, v: Verdict, f: Facts, relay: boolean, isFallba
  *    sufficiency answer and the working agent's own call.
  *  - ADR-418 §13 (amended 2026-12-03): the compaction's instructions are
  *    the focus, then attend's from the handoff. */
-export function judgedArgv(wrapId: string, move: Move, j: Judged, own: Call, isOperatorTurn = false, focus?: string): string[] {
-  const argv = [ATTEND, 'keepwarm', 'judged', '--json', '--wrap', wrapId, '--verdict', j.verdict, '--handoff', j.handoff, '--own', own, '--move', move, '--reason', oneLine(j.reason)]
+export function judgedArgv(wrapId: string, move: Move, j: Judged, own: Call, isOperatorTurn = false, focus?: string, handoffFile?: string): string[] {
+  const file = handoffFile === undefined ? [] : ['--handoff-file', handoffFile]
+  const argv = [ATTEND, 'keepwarm', 'judged', '--json', '--wrap', wrapId, ...file, '--verdict', j.verdict, '--handoff', j.handoff, '--own', own, '--move', move, '--reason', oneLine(j.reason)]
   if (isOperatorTurn) argv.push('--operator-turn')
   if (focus !== undefined) argv.push(`--focus=${focus}`)
   return argv
+}
+
+/** `attend keepwarm brief`, measuring git for the handoff at `handoff`. */
+export function briefArgv(handoff?: string): string[] {
+  return handoff === undefined ? [...BRIEF_ARGV] : [...BRIEF_ARGV, '--handoff', handoff]
 }
 
 /** What `judged --json` printed. attend decides whether a compaction may

@@ -109,10 +109,15 @@ mod measured {
 
         /// `git args` at the repository's root.
         fn git(&self, args: &[&str]) -> String {
+            self.git_in(&self.top, args)
+        }
+
+        /// `git args` in `dir`, such as a linked worktree.
+        fn git_in(&self, dir: &Path, args: &[&str]) -> String {
             let out = std::process::Command::new(on_path("git"))
                 .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
                 .args(args)
-                .current_dir(&self.top)
+                .current_dir(dir)
                 .env("HOME", &self.f.home)
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .output()
@@ -135,6 +140,49 @@ mod measured {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, format!("2026-11-27 {head} wrap={WRAP_ID}\nContinue work on the brief.\n")).unwrap();
             path
+        }
+
+        /// A session record whose cwd is `dir`, as Claude Code writes it for
+        /// a session started there or moved there by EnterWorktree. For a
+        /// `dir` under `/.claude/worktrees/` attend names the main checkout
+        /// as the session's origin.
+        fn session_in(&mut self, dir: &Path) {
+            self.f.origin = dir.to_string_lossy().into_owned();
+            self.f.set_session_id(&self.f.sid.clone());
+        }
+
+        /// A linked worktree at `<root>/.claude/worktrees/<name>`, on a new
+        /// branch of that name.
+        fn worktree(&self, name: &str) -> PathBuf {
+            let dir = self.top.join(".claude").join("worktrees").join(name);
+            self.git(&["worktree", "add", "-q", "-b", name, dir.to_str().unwrap()]);
+            dir
+        }
+
+        /// A handoff at `<dir>/.claude/handoff.wrap.md` naming `head`, whose
+        /// second line is `text`.
+        fn handoff_in(&self, dir: &Path, head: &str, text: &str) -> PathBuf {
+            let path = dir.join(".claude").join("handoff.wrap.md");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("2026-11-27 {head} wrap={WRAP_ID}\n{text}\n")).unwrap();
+            path
+        }
+
+        /// `keepwarm judged --json` for a compact, with `extra` flags; the
+        /// compaction's instructions it prints.
+        fn judged_instructions(&self, extra: &[&str]) -> String {
+            let out = self
+                .f
+                .command()
+                .env("PATH", &self.path)
+                .env("GIT_CEILING_DIRECTORIES", &self.f.home)
+                .args(["keepwarm", "judged", "--json", "--wrap", WRAP_ID, "--verdict", "compact", "--handoff", "sufficient", "--own", "compact", "--move", "compact"])
+                .args(extra)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+            v["instructions"].as_str().unwrap_or_else(|| panic!("no instructions: {v}")).to_string()
         }
 
         fn gh(&self, body: &str) {
@@ -260,19 +308,81 @@ mod measured {
         std::fs::write(r.top.join("comms/c.txt"), "changed").unwrap();
 
         let (v, _, _) = r.brief(&[]);
-        let subjects = |key: &str| {
-            let mut s: Vec<String> = lines(&v, key).iter().map(|l| l.split_once(' ').unwrap().1.to_string()).collect();
-            s.sort();
-            s
-        };
         assert_eq!(
-            subjects("commits_since_wrap"),
+            subjects(&v, "commits_since_wrap"),
             ["Merge branch side", "engineering after the wrap", "engineering on main", "engineering on the side branch"]
         );
-        assert_eq!(subjects("merges_since_wrap"), ["Merge branch side"]);
+        assert_eq!(subjects(&v, "merges_since_wrap"), ["Merge branch side"]);
         let status = v["git_status"].as_str().unwrap();
         assert!(status.contains(" M engineering/b.txt"), "{status:?}");
         assert!(!status.contains("comms"), "{status:?}");
+    }
+
+    /// The commits since the wrap, by subject, sorted.
+    fn subjects(v: &Value, key: &str) -> Vec<String> {
+        let mut s: Vec<String> = lines(v, key).iter().map(|l| l.split_once(' ').unwrap().1.to_string()).collect();
+        s.sort();
+        s
+    }
+
+    /// A `claude --worktree x` session starts in the worktree, and attend's
+    /// session record names the main checkout as its origin. The mod passes
+    /// the handoff it reads, `<worktree>/.claude/handoff.wrap.md`, to
+    /// `judged` and to the brief, and both read that file; the brief counts
+    /// the worktree branch's commits. Without the file, both fall back to
+    /// the main checkout's handoff and history.
+    ///
+    /// References:
+    /// - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
+    ///   directory the session started in.
+    #[test]
+    fn a_worktree_session_s_handoff_is_the_one_the_mod_passes() {
+        let mut r = Repo::new("kw-brief-worktree");
+        let wrapped = r.commit("a.txt", "before the wrap");
+        let wt = r.worktree("x");
+        r.session_in(&wt);
+        let file = r.handoff_in(&wt, &wrapped, "Continue the worktree's work.");
+        r.handoff_in(&r.top.clone(), &wrapped, "Continue the main checkout's work.");
+        std::fs::write(wt.join("w.txt"), "w").unwrap();
+        r.git_in(&wt, &["add", "w.txt"]);
+        r.git_in(&wt, &["commit", "-q", "-m", "worktree after the wrap"]);
+        r.commit("m.txt", "main after the wrap");
+
+        let given = file.to_str().unwrap();
+        let (v, _, _) = r.brief(&["--handoff", given]);
+        assert_eq!(subjects(&v, "commits_since_wrap"), ["worktree after the wrap"]);
+        let instructions = r.judged_instructions(&["--handoff-file", given]);
+        assert!(instructions.contains("Continue the worktree's work."), "{instructions}");
+        // The fallback, for a hand-run verb: the session record's origin.
+        let (v, _, _) = r.brief(&[]);
+        assert_eq!(subjects(&v, "commits_since_wrap"), ["main after the wrap"]);
+        assert!(r.judged_instructions(&[]).contains("Continue the main checkout's work."));
+    }
+
+    /// A role session started in `engineering/` that moved into a worktree:
+    /// the session record follows it, so attend's origin is the main
+    /// checkout's root and its handoff is the conductor's. The mod keeps the
+    /// directory the session started in and passes its handoff, which
+    /// `judged` reads and for which the brief counts only `engineering/`.
+    #[test]
+    fn a_subdirectory_session_that_moved_into_a_worktree_keeps_its_handoff() {
+        let mut r = Repo::in_subdir("kw-brief-moved", "engineering");
+        std::fs::create_dir_all(r.top.join("comms")).unwrap();
+        let wrapped = r.commit("engineering/a.txt", "before the wrap");
+        let role = r.top.join("engineering");
+        let file = r.handoff_in(&role, &wrapped, "Continue engineering's work.");
+        r.handoff_in(&r.top.clone(), &wrapped, "Continue the conductor's work.");
+        r.commit("engineering/b.txt", "engineering after the wrap");
+        r.commit("comms/c.txt", "comms after the wrap");
+        let wt = r.worktree("w");
+        r.session_in(&wt);
+
+        let given = file.to_str().unwrap();
+        let (v, _, _) = r.brief(&["--handoff", given]);
+        assert_eq!(subjects(&v, "commits_since_wrap"), ["engineering after the wrap"]);
+        let instructions = r.judged_instructions(&["--handoff-file", given]);
+        assert!(instructions.contains("Continue engineering's work."), "{instructions}");
+        assert!(r.judged_instructions(&[]).contains("Continue the conductor's work."));
     }
 
     /// A git older than 2.31 refuses `--diff-merges`: in a subdirectory

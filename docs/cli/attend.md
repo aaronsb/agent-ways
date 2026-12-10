@@ -734,6 +734,7 @@ Run the keepwarm judgment once: print the `keepwarm:` wake line when one is due,
 * `--window <WINDOW>` — The model's whole context window, in tokens
 * `--native-at <NATIVE_AT>` — Claude Code's own autocompact threshold, in tokens; with autocompact on, the hard line sits five points of the window under it where that is lower
 * `--pending <COUNTS>` — What still runs, as the host counted it: agents=N,shells=N,watchers=N. While an exit is armed, these and the threads awaiting a reply keep the cache warm up to the price of what replaces the session. A count left out is the last Stop hook's: its subagents, teammates, cloud sessions and workflows as agents, its shells, and its monitors and MCP tasks as watchers
+* `--handoff-file <PATH>` — The handoff file a relay wrap's compaction is built from, as the attend mod reads it: .claude/handoff.wrap.md in the directory the session started in. Without it, .claude/handoff.wrap.md in the directory the session record names
 
 
 
@@ -831,6 +832,7 @@ Record the judge's verdict for a boundary wrap, its answer on the handoff, the a
 * `--reason <REASON>` — The judge's one line of reason
 * `--operator-turn` — An operator's prompt started this turn, or waits to start the next: no resume follows a compact, and a doubt does not compact
 * `--focus <FOCUS>` — The compact message the agent gave the boundary tool: the compaction's instructions open with it, then a blank line, then the instructions built from the handoff
+* `--handoff-file <PATH>` — The handoff file to check and build from, as the attend mod reads it: .claude/handoff.wrap.md in the directory the session started in. Without it, .claude/handoff.wrap.md in the directory the session record names, which for a session in a managed worktree is the main checkout
 * `--json` — Print one JSON object, every field present: recorded; armed; acted_on, false where mods.attend.keepwarm is off and otherwise armed; the move recorded; compact_refused, why a compact was recorded as another move, or null; no_resume, why no resume follows a compact, or null; wrap, the route the handoff takes for a doubt (where it goes and the handoff: line it opens with), or null; instructions, the compaction's, for a compact or a doubt the mod compacts on, or null; and resume, the turn after a compact that may resume, or null. A refusal prints none
 
 
@@ -899,7 +901,7 @@ Print the conditions the continuance judge reads at a work boundary, as one JSON
 
 ###### **Options:**
 
-* `--handoff <PATH>` — The handoff whose first line, <date> <short HEAD> wrap=<ID>, names the head the commits and merges are counted from (default .claude/handoff.wrap.md in the session's project directory, where Claude Code started it)
+* `--handoff <PATH>` — The handoff whose first line, <date> <short HEAD> wrap=<ID>, names the head the commits and merges are counted from (default .claude/handoff.wrap.md in the directory the session record names). When the file sits in a .claude directory, git is measured in that directory's parent, the session's project directory
 
 
 

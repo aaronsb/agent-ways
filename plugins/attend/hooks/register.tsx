@@ -122,7 +122,8 @@ import type { BoundaryCompaction, Decision, Exit, Fill, Gate, Keepalive, Listed,
 import {
   BOUNDARY_TOOL,
   BRIEF_ARGV,
-  HANDOFF_FILE,
+  briefArgv,
+  handoffPath,
   agentLines,
   answerOf,
   boundaryInput,
@@ -1112,7 +1113,7 @@ async function checkKeepalive($: $, mod: Mod) {
     // References:
     // - ADR-418 item 5: what is in flight is pending.
     const agents = await agentsRunning($)
-    let r = await run($, policyArgv(gate, ka.skills, ka.isLegacyAttend, fill, agents), POLICY_TIMEOUT_MS)
+    let r = await run($, policyArgv(gate, ka.skills, ka.isLegacyAttend, fill, agents, handoffPath(mod.cwd)), POLICY_TIMEOUT_MS)
     // An attend from before --skills: ask as before, and keep asking so.
     if (!ka.isLegacyAttend && isUnknownFlag(r)) {
       ka.isLegacyAttend = true
@@ -1599,7 +1600,7 @@ async function boundary($: $, mod: Mod, e: unknown) {
   const operatorTurn = mod.turnStart.isOperator || mod.nextTurn.isOperator
   const status = await readStatus($)
   const agents = await inFlightAgents($)
-  const r = await run($, BRIEF_ARGV, BRIEF_TIMEOUT_MS, briefInput({
+  const r = await run($, briefArgv(handoff.path), BRIEF_TIMEOUT_MS, briefInput({
     agents,
     tasks: await taskList($),
     window: mod.contextWindow,
@@ -1626,7 +1627,7 @@ async function boundary($: $, mod: Mod, e: unknown) {
     : { judged: doubtOf(`the brief could not be gathered (attend keepwarm brief exited ${r.exitCode})`), isFallback: true }
   const settled = settle(input.own, judged.verdict, facts, relay, isFallback)
   if (config.relay && !relay) settled.notes.unshift('Relay is on, but keepwarm is off, so no tick carries a relay out: this boundary runs as relay off.')
-  const argvOf = (move: Parameters<typeof judgedArgv>[1]) => judgedArgv(input.wrapId, move, judged, input.own, operatorTurn, input.focus)
+  const argvOf = (move: Parameters<typeof judgedArgv>[1]) => judgedArgv(input.wrapId, move, judged, input.own, operatorTurn, input.focus, handoff.path)
   const recorded = await serialize(mod.ka, () => run($, argvOf(settled.record)))
   if (recorded.exitCode !== 0) return boundaryResult({ judged, plan: settled, relay, recorded, isArmed: false })
   const rec = parseRecorded(recorded.stdout)
@@ -1658,7 +1659,7 @@ async function boundary($: $, mod: Mod, e: unknown) {
       // With the operator in the turn, nothing the compaction leads to
       // arms the exit.
       stopArgv: plan.move === 'compact' && !operatorTurn ? argvOf('stop') : null,
-      continueArgv: judgedArgv(input.wrapId, 'continue', judged, input.own),
+      continueArgv: judgedArgv(input.wrapId, 'continue', judged, input.own, false, undefined, handoff.path),
       operatorThen: mod.ka.turnOperatorEpoch,
     }
   }
@@ -1831,7 +1832,7 @@ async function inFlightNow($: $, mod: Mod): Promise<InFlight> {
  *  - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
  *    session's project directory, not at the repository root. */
 async function readHandoff($: $, project: string, wrapId: string): Promise<{ path: string; text: string } | { refusal: string }> {
-  const path = `${project.replace(/\/+$/, '')}/${HANDOFF_FILE}`
+  const path = handoffPath(project)
   let text: string
   try {
     text = await $.fs.read(path)

@@ -909,6 +909,13 @@ pub enum KeepwarmCmd {
         /// the instructions built from the handoff
         #[arg(long)]
         focus: Option<String>,
+        /// The handoff file to check and build from, as the attend mod
+        /// reads it: .claude/handoff.wrap.md in the directory the session
+        /// started in. Without it, .claude/handoff.wrap.md in the
+        /// directory the session record names, which for a session in a
+        /// managed worktree is the main checkout
+        #[arg(long, value_name = "PATH")]
+        handoff_file: Option<std::path::PathBuf>,
         /// Print one JSON object, every field present: recorded; armed;
         /// acted_on, false where mods.attend.keepwarm is off and otherwise
         /// armed; the move recorded; compact_refused, why a compact was
@@ -992,8 +999,9 @@ pub struct KeepwarmStatusArgs {
 pub struct KeepwarmBriefArgs {
     /// The handoff whose first line, <date> <short HEAD> wrap=<ID>, names
     /// the head the commits and merges are counted from (default
-    /// .claude/handoff.wrap.md in the session's project directory, where
-    /// Claude Code started it)
+    /// .claude/handoff.wrap.md in the directory the session record names).
+    /// When the file sits in a .claude directory, git is measured in that
+    /// directory's parent, the session's project directory
     #[arg(long, value_name = "PATH")]
     pub handoff: Option<std::path::PathBuf>,
 }
@@ -1051,6 +1059,12 @@ pub struct KeepwarmCheckArgs {
     /// MCP tasks as watchers
     #[arg(long, requires = "policy", value_name = "COUNTS", value_parser = sensor_keepwarm::policy::armed::Given::parse)]
     pub pending: Option<sensor_keepwarm::policy::armed::Given>,
+    /// The handoff file a relay wrap's compaction is built from, as the
+    /// attend mod reads it: .claude/handoff.wrap.md in the directory the
+    /// session started in. Without it, .claude/handoff.wrap.md in the
+    /// directory the session record names
+    #[arg(long, requires = "policy", value_name = "PATH")]
+    pub handoff_file: Option<std::path::PathBuf>,
 }
 
 /// Subcommands for `attend listen`. With no subcommand, defaults to `status`.
