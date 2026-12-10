@@ -876,8 +876,9 @@ pub enum KeepwarmCmd {
     /// than max_relays resumes since the operator's prompt, and no
     /// --operator-turn. A doubt with relay on stops the relay until the
     /// operator's next prompt. Recording the same wrap again replaces its
-    /// record. Refused, changing nothing, when .claude/handoff.wrap.md is
-    /// missing or its first line does not carry wrap=<ID>
+    /// record. Refused, changing nothing, when .claude/handoff.wrap.md in
+    /// the session's project directory is missing or its first line does
+    /// not carry wrap=<ID>
     Judged {
         /// The boundary wrap's id, as the handoff's first line carries it
         #[arg(long, value_name = "ID")]

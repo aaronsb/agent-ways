@@ -1347,9 +1347,8 @@ fn a_compact_with_room_gives_the_instructions_and_the_resume() {
     assert!(instructions.chars().count() <= 10_000, "within the cap: {}", instructions.chars().count());
     assert!(instructions.contains("#1 [OPEN] port the grammar"), "TASKS kept");
     assert!(instructions.contains("DO NEXT — start #1 from the grammar file."), "DO NEXT kept: {instructions}");
-    // attend names the handoff under the repository root git resolves, which
-    // on macOS is the temp dir's real path (/private/var/... for /var/...).
-    let path = std::fs::canonicalize(&path).unwrap();
+    // attend names the handoff in the session's project directory, as the
+    // session record names that directory.
     assert!(instructions.ends_with(&format!("(The handoff continues in {}; read it there.)", path.display())), "{instructions}");
     assert!(resume.starts_with("relay: the conversation was compacted at a work boundary; this is relay 1 of 5 since the operator's last prompt."), "{resume}");
     assert!(resume.contains("relay: stop decision or relay: stop doubt"), "{resume}");
@@ -1360,6 +1359,37 @@ fn a_compact_with_room_gives_the_instructions_and_the_resume() {
     let focused = v["instructions"].as_str().unwrap();
     assert!(focused.starts_with("keep the grammar port; drop the log reading\n\nSummarize this session as the handoff below;"), "{focused}");
     assert!(focused.chars().count() <= 10_000 && focused.contains("DO NEXT — start #1 from the grammar file."), "{focused}");
+}
+
+/// A session started in a subdirectory of a repository keeps its handoff in
+/// that directory. `judged` reads the session's own file, and the
+/// instructions and the resume name it. The handoff at the repository root
+/// belongs to another session and is not read, even when it carries the
+/// same wrap id.
+///
+/// References:
+/// - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
+///   session's project directory.
+#[test]
+fn a_subdirectory_session_reads_the_handoff_in_its_own_directory() {
+    let w = Warm::new("kw-judged-subdir");
+    w.settings(RELAY_ON);
+    // The repository is the fixture's home; the session runs in home/proj.
+    let top = w.f.home.clone();
+    let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&top).status().unwrap();
+    assert!(init.success());
+    let at_root = top.join(".claude").join("handoff.wrap.md");
+    std::fs::create_dir_all(at_root.parent().unwrap()).unwrap();
+    std::fs::write(&at_root, format!("2026-11-27 e6bbfbdd wrap={WRAP}\nContinue the conductor's work.\n\nDO NEXT — start.\n")).unwrap();
+    assert_eq!(judged(&w, WRAP, "stop").status.code(), Some(1), "the root's handoff is not this session's");
+    let own = PathBuf::from(&w.f.origin).join(".claude").join("handoff.wrap.md");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&own, format!("2026-11-27 e6bbfbdd wrap={WRAP}\nContinue the role's work.\n\nDO NEXT — start.\n")).unwrap();
+    let v = judged_json(&w, "compact", Some("compact"), &[]);
+    let (instructions, resume) = (v["instructions"].as_str().unwrap(), v["resume"].as_str().unwrap());
+    assert!(instructions.contains("Continue the role's work."), "{instructions}");
+    assert!(!instructions.contains("conductor"), "{instructions}");
+    assert!(resume.contains(&format!("Read {}.", own.display())), "{resume}");
 }
 
 /// A compaction runs whatever the relay setting says. Where no resume may

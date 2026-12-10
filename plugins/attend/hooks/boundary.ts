@@ -34,9 +34,14 @@ export type Sufficiency = 'sufficient' | 'holds-detail'
 /** The verdict fields the mod keeps from the judge, and nothing else. */
 export type Judged = { verdict: Verdict; handoff: Sufficiency; reason: string; turnsLeft: number; nextStep: string }
 
-/** The handoff the wrap skill writes, under the repository root. */
+/** The handoff the wrap skill writes, under the session's project
+ *  directory: where Claude Code started the session (`mod.cwd`), which in
+ *  a repository with a session in each subdirectory is that subdirectory.
+ *
+ *  References:
+ *  - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
+ *    session's project directory, not at the repository root. */
 export const HANDOFF_FILE = '.claude/handoff.wrap.md'
-export const ROOT_ARGV = ['git', 'rev-parse', '--show-toplevel'] as const
 export const BRIEF_ARGV = [ATTEND, 'keepwarm', 'brief'] as const
 
 /** The tool. Its description holds for either relay setting, since the

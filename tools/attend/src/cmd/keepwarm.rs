@@ -614,16 +614,18 @@ fn process_started_at(ident: &attend_presence::session::SessionIdentity) -> Opti
         .map(|ms| ms / 1000)
 }
 
-/// The repository's handoff file under `project`, as the relay judges it:
-/// its path, the wrap id on its first line, the compaction instructions
-/// built from it, and its text. `None` outside a repository or where the
-/// file cannot be read.
+/// The handoff file in `project`, the session's project directory, as the
+/// relay judges it: its path, the wrap id on its first line, the compaction
+/// instructions built from it, and its text. `None` where the file cannot
+/// be read.
 ///
 /// References:
-/// - ADR-417 item 4: the relay compacts with the handoff only when it is fresh.
+/// - ADR-417 item 4: the relay compacts with the handoff only when it is
+///   fresh.
+/// - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
+///   session's project directory, not at the repository root.
 fn read_handoff(project: &str) -> Option<Handoff> {
-    let root = ways_core::handoff::repo_root(Path::new(project))?;
-    read_handoff_at(ways_core::handoff::path(&root))
+    read_handoff_at(ways_core::handoff::path(Path::new(project)))
 }
 
 /// The handoff file at `path`, read with no git: an armed exit's tick reads
@@ -804,7 +806,7 @@ fn check(ident: &attend_presence::session::SessionIdentity, args: &KeepwarmCheck
     let _lock = lock_session(&dir, sid).ok();
     let ledger = read_ledger(&dir, sid);
     // The handoff is read only while a relay wrap's marker waits to be
-    // judged or compacted on, so a check every minute runs no git.
+    // judged or compacted on, so a check every minute reads no file.
     if ledger.as_ref().is_some_and(|l| l.policy.wants_handoff()) {
         site.handoff = read_handoff(&ident.origin_path);
     }

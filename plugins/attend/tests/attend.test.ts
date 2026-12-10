@@ -197,8 +197,11 @@ type World = {
   agentsFail?: boolean
   /** What `attend keepwarm status --json` answers; no exit when not given. */
   exitStatus?: string
-  /** The handoff `$.fs.read` finds at the repository root; absent: no file. */
+  /** The handoff `$.fs.read` finds under `handoffDir`; absent: no file. */
   handoff?: string
+  /** The directory whose `.claude/handoff.wrap.md` holds `handoff`; ROOT
+   *  when not given. */
+  handoffDir?: string
   /** What `attend keepwarm brief` prints, or prints given every argv run so
    *  far; the default lists nothing in flight. */
   brief?: string | ((argvs: string[][]) => string)
@@ -222,7 +225,7 @@ type World = {
   tasks?: { id: string; subject: string; status: string }[]
 }
 
-/** The repository root `git rev-parse --show-toplevel` prints. */
+/** The project directory the sessions start in, a repository's root. */
 const ROOT = '/work/agent-ways'
 /** A judge's reply that is the verdict object alone. */
 const verdictJson = (verdict: string, o: Record<string, unknown> = {}) =>
@@ -518,7 +521,7 @@ function host(on: On, world: World) {
   on('fs.read', ($, e) => {
     const path = String((e as { path?: unknown }).path ?? '')
     fsReadPaths.push(path)
-    if (world.handoff === undefined || path !== `${ROOT}/.claude/handoff.wrap.md`) throw new Error(`ENOENT: ${path}`)
+    if (world.handoff === undefined || path !== `${world.handoffDir ?? ROOT}/.claude/handoff.wrap.md`) throw new Error(`ENOENT: ${path}`)
     return { value: world.handoff } as never
   })
   on('tool.call', { tool: 'TaskList' }, () => ({ result: { tasks: (world.tasks ?? []).map(t => ({ ...t, blockedBy: [] })) } }) as never)
@@ -536,7 +539,6 @@ function host(on: On, world: World) {
   function run(argv: string[], stdin?: string): ProcessRunResult {
     argvs.push(argv)
     const cmd = argv.slice(1).join(' ')
-    if (argv[0] === 'git' && cmd === 'rev-parse --show-toplevel') return ok(`${ROOT}\n`)
     // The continuance judge: a job on claude-code, then `--parse` holds the
     // model's text to the verdict object alone, as ways does.
     if (argv[0] === 'ways' && cmd.startsWith('judge continuance') && argv.includes('--parse')) {
@@ -3805,6 +3807,29 @@ describe('the boundary tool', () => {
     ])
     expect(h.models).toEqual([])
     expect(judgeRuns(h)).toEqual([])
+  })
+
+  // #1453: a fleet runs a session in each role directory of one
+  // repository, and each role keeps its own handoff.
+  test('a session started in a subdirectory reads the handoff in that directory, not the one at the repository root', async ($, on) => {
+    const role = `${ROOT}/engineering`
+    const h = host(on, { config: DEFAULT, autocompact: true, handoff: HANDOFF, handoffDir: role })
+    await $.session.start({ ...INTERACTIVE, cwd: role })
+    const r = await boundary($, 'stop')
+    expect(r.isError).toBeUndefined()
+    expect(h.fsReads).toEqual([`${role}/.claude/handoff.wrap.md`])
+    expect(h.argvs.filter(a => a[0] === 'git')).toEqual([])
+    expect(judgeRuns(h)[0]).toContain(`${role}/.claude/handoff.wrap.md`)
+  })
+
+  test('a session started in a subdirectory with no handoff of its own is refused, naming its own file', async ($, on) => {
+    const role = `${ROOT}/comms`
+    const h = host(on, { config: DEFAULT, autocompact: true, handoff: HANDOFF })
+    await $.session.start({ ...INTERACTIVE, cwd: role })
+    const r = await boundary($, 'stop')
+    expect(r.isError).toBe(true)
+    expect(r.result).toBe(`Did you wrap the session first? ${role}/.claude/handoff.wrap.md is missing. Run the wrap skill: it writes .claude/handoff.wrap.md with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed.`)
+    expect(briefRuns(h)).toEqual([])
   })
 
   test('a compact call without a focus is refused before the brief and the judge, and asks whether the session was wrapped first', async ($, on) => {
