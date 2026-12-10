@@ -32,7 +32,7 @@ git branch --show-current
 git log --oneline -5
 ```
 
-Also check for continuity markers: the `TaskList` (via the tool), mirrored from the GitHub issues that carry the `tasklist` label (ADR-180), a handoff file in `.claude/` at the repository root (`handoff.wrap.md` from `/wrap`, `handoff.local.md` from a compaction checkpoint; its first line's date and commit, against `git log`, say whether it is stale), and the `CLAUDE.md` where this was invoked. delivery/issues(softwaredev) is the discipline here — read what is already open before beginning anything.
+Also check for continuity markers: the `TaskList` (via the tool), mirrored from the GitHub issues that carry the `tasklist` label, a handoff file in `.claude/` of the directory this session started in, its project directory, which in a repository with a session per subdirectory is that subdirectory (`handoff.wrap.md` from `/wrap`, `handoff.local.md` from a compaction checkpoint; its first line's date and commit, against `git log`, say whether it is stale), and the `CLAUDE.md` where this was invoked. delivery/issues(softwaredev) is the discipline here — read what is already open before beginning anything.
 
 On a repo too large to read in a few calls, hand the state read to an `Explore` agent with the investigation-brief rules from subagents(meta), on a cheap model. Invoking `/start` is that request. The interview in Step 3 stays inline.
 

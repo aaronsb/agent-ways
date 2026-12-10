@@ -25,7 +25,7 @@ Before anything else, check where the session sits and which mode the wrap runs 
 
 ```bash
 ways context --json   # used / total tokens, pct filled, total auto-detected from model; `session` is the session id
-ways settings get mods.attend.continuity.relay --project "$(git rev-parse --show-toplevel)"   # on or off
+ways settings get mods.attend.continuity.relay --project "$PWD"   # on or off
 ```
 
 The wrap runs in one of two modes. **Handoff mode** ends the wrap with a `/compact <focus>` line for the operator to run. **Relay mode** ends it with a relay marker line, and the attend mod then compacts the conversation with the handoff and submits a turn that resumes the work. Pick the mode in this order:
@@ -107,7 +107,7 @@ Do not compress the descriptions here. This block and Step 3's prompt carry diff
 
 ## Step 3 — Write the continuation prompt
 
-Produce a single copy-pastable block. Compaction keeps the session alive; this prompt is the harder guarantee — it survives even a `/clear` or a brand-new window. Also save it to `.claude/handoff.wrap.md` at the repository root (`git rev-parse --show-toplevel`), where `start` and a successor session look for it. When `.gitignore` does not cover it, list it in `.git/info/exclude` so the working tree stays clean.
+Produce a single copy-pastable block. Compaction keeps the session alive; this prompt is the harder guarantee — it survives even a `/clear` or a brand-new window. Also save it to `.claude/handoff.wrap.md` in the session's project directory, where `start`, the attend mod and a successor session look for it. The project directory is the directory Claude Code started the session in, which `attend peer whoami` prints as `origin`; a Bash call starts there until the session runs `cd`. In a repository with a session in each of several subdirectories, each session's project directory is its own subdirectory, so each keeps its own handoff, and a session started at the repository root keeps its handoff at the root. When `.gitignore` does not cover the file, list it in `.git/info/exclude` by its path from the repository root, such as `/engineering/.claude/handoff.wrap.md` for a session started in `engineering/` (`git rev-parse --show-prefix` prints `engineering/`), so the working tree stays clean.
 
 The file's first line is `<YYYY-MM-DD> <short HEAD> wrap=<wrap id>` in both modes, such as `2026-11-26 e6bbfbdd wrap=20261126T214012Z-3f9a1c2e`, and the prompt starts on the next line. The wrap id names this one wrap. The attend mod and the PreCompact hook treat the file as fresh when its first line carries the id of the wrap they judge, so a handoff left over from an earlier wrap is not taken for this one. When a wrap turn from the attend mod names a wrap id, set `WRAP_ID` to that id and skip the two lines that make one. Otherwise make one from the UTC time and the first 8 letters and digits of the session id, or, where no session id is set, the shell's process id and a random number. In either case record the id with attend, in both modes, so the PreCompact hook knows this wrap:
 
