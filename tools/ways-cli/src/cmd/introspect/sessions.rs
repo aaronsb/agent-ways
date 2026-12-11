@@ -39,6 +39,39 @@ pub(crate) struct SessionInfo {
     pub(crate) live: bool,
 }
 
+/// The fields of an event line that [`gather_sessions`] reads. Each is a
+/// `Value` so a field of another type reads as `v[field]` does on the whole
+/// line; the line's other fields are skipped unbuilt, which keeps a scan of
+/// every archive fast.
+#[derive(serde::Deserialize)]
+struct LogLine {
+    #[serde(default)]
+    session: serde_json::Value,
+    #[serde(default)]
+    event: serde_json::Value,
+    #[serde(default)]
+    ts: serde_json::Value,
+    #[serde(default)]
+    project: serde_json::Value,
+    #[serde(default)]
+    discarded: serde_json::Value,
+}
+
+impl LogLine {
+    /// Whether the line is a delivered fire, as
+    /// [`ways_core::firing::is_delivered_fire`] judges it.
+    fn is_delivered_fire(&self) -> bool {
+        if self.event.as_str() != Some("way_fired") {
+            return false;
+        }
+        let mut fire = serde_json::json!({ "event": "way_fired" });
+        if !self.discarded.is_null() {
+            fire["discarded"] = self.discarded.clone();
+        }
+        ways_core::firing::is_delivered_fire(&fire)
+    }
+}
+
 pub(crate) fn gather_sessions(content: &str, project_filter: Option<&str>) -> Vec<SessionInfo> {
     let mut sessions: Vec<SessionInfo> = Vec::new();
     let mut event_counts: HashMap<String, (u32, u32)> = HashMap::new();
@@ -53,20 +86,20 @@ pub(crate) fn gather_sessions(content: &str, project_filter: Option<&str>) -> Ve
         if line.is_empty() {
             continue;
         }
-        let v: serde_json::Value = match serde_json::from_str(line) {
+        let v: LogLine = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(_) => continue,
         };
-        let sid = match v["session"].as_str() {
+        let sid = match v.session.as_str() {
             Some(s) if !s.is_empty() => s.to_string(),
             _ => continue,
         };
 
-        let event = v["event"].as_str().unwrap_or("");
-        let ts = v["ts"].as_str().unwrap_or("").to_string();
+        let event = v.event.as_str().unwrap_or("");
+        let ts = v.ts.as_str().unwrap_or("").to_string();
 
         if event == "session_start" {
-            let project = v["project"].as_str().unwrap_or("").to_string();
+            let project = v.project.as_str().unwrap_or("").to_string();
             if let Some(pf) = project_filter {
                 if !project_matches(&project, pf) {
                     continue;
@@ -90,7 +123,7 @@ pub(crate) fn gather_sessions(content: &str, project_filter: Option<&str>) -> Ve
 
         let counts = event_counts.entry(sid.clone()).or_insert((0, 0));
         counts.0 += 1;
-        if ways_core::firing::is_delivered_fire(&v) {
+        if v.is_delivered_fire() {
             counts.1 += 1;
         }
         last_ts.insert(sid, ts);
