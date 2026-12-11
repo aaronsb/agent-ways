@@ -90,7 +90,7 @@ pub(crate) fn gather_sessions(content: &str, project_filter: Option<&str>) -> Ve
     let mut seen: HashSet<String> = HashSet::new();
 
     for line in content.lines() {
-        if !line.starts_with('{') {
+        if !line.trim_start().starts_with('{') {
             continue;
         }
         let v: LogLine = match serde_json::from_str(line) {
