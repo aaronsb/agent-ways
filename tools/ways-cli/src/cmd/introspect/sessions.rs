@@ -40,9 +40,16 @@ pub(crate) struct SessionInfo {
 }
 
 /// The fields of an event line that [`gather_sessions`] reads. Each is a
-/// `Value` so a field of another type reads as `v[field]` does on the whole
-/// line; the line's other fields are skipped unbuilt, which keeps a scan of
-/// every archive fast.
+/// `Value`, so a field of another type reads as `v[field]` does on a fully
+/// parsed line. The line's other fields are skipped without being built, which
+/// keeps a scan of every archive fast.
+///
+/// The typed parse differs from a full parse on malformed lines the event
+/// writer does not produce. It drops a line that repeats one of these keys.
+/// It does not validate the skipped fields, so it accepts a line with a lone
+/// surrogate escape, an out-of-range number, or deep nesting in one of them.
+/// [`gather_sessions`] skips any line that is not a JSON object before parsing,
+/// since a derived struct would also read a JSON array by position.
 #[derive(serde::Deserialize)]
 struct LogLine {
     #[serde(default)]
@@ -83,7 +90,7 @@ pub(crate) fn gather_sessions(content: &str, project_filter: Option<&str>) -> Ve
     let mut seen: HashSet<String> = HashSet::new();
 
     for line in content.lines() {
-        if line.is_empty() {
+        if !line.starts_with('{') {
             continue;
         }
         let v: LogLine = match serde_json::from_str(line) {
@@ -271,5 +278,30 @@ mod tests {
         assert_eq!(sessions[0].ts, "2026-01-01T00:00:00Z", "keeps the origin start");
         assert_eq!(sessions[0].event_count, 4, "counts aggregate across the whole session");
         assert_eq!(sessions[0].way_fires, 2);
+    }
+
+    #[test]
+    fn gather_sessions_counts_only_delivered_fires() {
+        let content = concat!(
+            r#"{"event":"session_start","session":"s1","ts":"2026-01-01T00:00:00Z","project":"/p"}"#, "\n",
+            r#"{"event":"way_fired","session":"s1","ts":"2026-01-01T00:01:00Z","way":"a/delivered"}"#, "\n",
+            r#"{"event":"way_fired","session":"s1","ts":"2026-01-01T00:02:00Z","way":"a/off","discarded":{"filter":"domain"}}"#, "\n",
+            r#"{"event":"way_fired","session":"s1","ts":"2026-01-01T00:03:00Z","way":"a/odd","discarded":"x"}"#, "\n",
+            r#"{"event":"way_fired","session":"s1","ts":"2026-01-01T00:04:00Z","way":"a/null","discarded":null}"#, "\n",
+        );
+        let sessions = gather_sessions(content, Some("/p"));
+        assert_eq!(sessions[0].event_count, 5, "every line counts as an event");
+        assert_eq!(sessions[0].way_fires, 3, "a discarded object marks the fire discarded; a string or null does not");
+    }
+
+    #[test]
+    fn gather_sessions_skips_lines_that_are_not_objects() {
+        let content = concat!(
+            r#"{"event":"session_start","session":"s1","ts":"2026-01-01T00:00:00Z","project":"/p"}"#, "\n",
+            r#"["s1","way_fired","2026-01-01T00:01:00Z"]"#, "\n",
+            "not json\n",
+        );
+        let sessions = gather_sessions(content, Some("/p"));
+        assert_eq!(sessions[0].event_count, 1, "an array line is not read by position");
     }
 }

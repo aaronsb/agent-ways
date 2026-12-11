@@ -128,7 +128,9 @@ fn the_picker_lists_the_project_s_sessions_and_opens_one() {
 }
 
 /// The log rotates into archives. The picker lists a session whose start sits
-/// in an archive beside the one in the live file, and Enter opens it.
+/// in an archive beside the one in the live file, and Enter opens it with
+/// every fire it had, including the ones archived before a compaction whose
+/// `session_start` row is in the live file.
 #[test]
 fn the_picker_lists_and_opens_a_session_kept_in_an_archive() {
     let fx = Fx::new();
@@ -136,17 +138,24 @@ fn the_picker_lists_and_opens_a_session_kept_in_an_archive() {
     let live = state.join("events.jsonl");
     let log = std::fs::read_to_string(&live).unwrap();
     let (old, new): (Vec<&str>, Vec<&str>) = log.lines().partition(|l| l.contains(OLD));
-    ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 1_782_900_000, format!("{}\n", old.join("\n")).as_bytes()).unwrap();
-    std::fs::write(&live, format!("{}\n", new.join("\n"))).unwrap();
+    // OLD's start and first fire are archived; its compaction and second fire
+    // are still in the live file.
+    let start = old[0].replace("\"session_start\",", "\"session_start\",\"source\":\"startup\",");
+    ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 1_782_900_000, format!("{start}\n{}\n", old[1]).as_bytes()).unwrap();
+    let compact = old[0].replace("T10:00:00Z", "T10:00:30Z").replace("\"session_start\",", "\"session_start\",\"source\":\"compact\",");
+    std::fs::write(&live, format!("{compact}\n{}\n{}\n", old[2], new.join("\n"))).unwrap();
 
     let picker = fx.snap(&["session", "replay", "--depth", "none", "--snap", "100x12"]);
     assert!(picker.contains("2 sessions in"), "{picker}");
     assert!(picker.contains("aaaaaaaa-000"), "the archived session is listed: {picker}");
     assert!(picker.contains("bbbbbbbb-000"), "the live session is listed: {picker}");
 
-    let opened = fx.snap(&["session", "replay", "--depth", "none", "--keys", "down enter right", "--snap", "100x20"]);
+    // Three frames: the archived fire, the compaction, the fire after it.
+    let opened = fx.snap(&["session", "replay", "--depth", "none", "--keys", "down enter", "--snap", "100x20"]);
     assert!(opened.contains(&format!("Session {OLD}")), "the archived session opens: {opened}");
-    assert!(opened.contains("softwaredev/docs/adr"), "with its fires: {opened}");
+    assert!(opened.contains("softwaredev/code/testing") && opened.contains(" 1/3|"), "at the fire archived before its compaction: {opened}");
+    let last = fx.snap(&["session", "replay", "--depth", "none", "--keys", "down enter right right", "--snap", "100x20"]);
+    assert!(last.contains("softwaredev/docs/adr") && last.contains(" 3/3|"), "and on to the fire after it: {last}");
 }
 
 /// The newer session's transcript was written as the fixture was made:

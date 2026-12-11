@@ -131,6 +131,18 @@ fn open_session(id: &str, live: bool) -> Result<Replay, String> {
     Replay::load(&ways_core::firing::load_events_text_for_session(id), id, None, live)
 }
 
+/// The text to show session `id` from. A session the caller named was read
+/// back to its own start already. One picked as the newest in scope was found
+/// in text that stops at the newest `session_start`, which can be a compaction
+/// of a session that began in an older source, so its own history is read.
+pub(super) fn session_text<'a>(content: &'a str, named: bool, id: &str) -> std::borrow::Cow<'a, str> {
+    if named {
+        content.into()
+    } else {
+        ways_core::firing::load_events_text_for_session(id).into()
+    }
+}
+
 /// Whether session `id`'s transcript is being written to: one stat.
 fn transcript_live(content: &str, id: &str) -> bool {
     let project = frames::find_session_project(content, id);
@@ -191,7 +203,7 @@ pub fn live(session: Option<&str>, project: Option<&str>, open: &Open) -> Result
     let launch_project = project.map_or_else(crate::util::project_dir, str::to_string);
     need_terminal(open, "live")?;
     let (palette, shape) = look(depth_of(open.depth.as_deref())?);
-    match Replay::load(&content, &session_id, Some(&launch_project), true) {
+    match Replay::load(&session_text(&content, session.is_some(), &session_id), &session_id, Some(&launch_project), true) {
         Ok(r) => {
             // The spend is scoped to the project's root, as judge calls record
             // it, though the monitor may have been launched in a subdirectory.
@@ -335,6 +347,7 @@ pub fn fires(
         }
     };
 
+    let content = session_text(&content, session.is_some(), &session_id);
     if json {
         println!("{}", serde_json::to_string_pretty(&fires_json(&content, &session_id, max_score, limit, matched))?);
     } else {
