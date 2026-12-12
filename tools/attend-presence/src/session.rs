@@ -566,22 +566,45 @@ fn fixture_temp_dir_for(tmp: PathBuf, fallback: &Path) -> PathBuf {
 
 /// The Claude Code config directories a session can run under: the one this
 /// process runs under (`CLAUDE_CONFIG_DIR`, which Claude Code passes to what
-/// it runs), then `~/.claude`. Session records and transcripts are read from
-/// each, so a session under a relocated config directory has an identity and
-/// is a peer to the others.
+/// it runs), then each target the ways config observes (ADR-184), then
+/// `~/.claude`. Session records and transcripts are read from each, so a
+/// session under a relocated config directory has an identity and is a peer
+/// to the sessions under the others.
 pub fn claude_dirs() -> Vec<claude_sessions::ClaudeDir> {
-    claude_dirs_for(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref().map(Path::new), &claude_sessions::home_dir())
+    claude_dirs_from(
+        std::env::var_os("CLAUDE_CONFIG_DIR").as_deref().map(Path::new),
+        &observed_target_dirs(),
+        &claude_sessions::home_dir(),
+    )
 }
 
-/// [`claude_dirs`] for a given `CLAUDE_CONFIG_DIR` and home.
+/// The directories of the targets the user config lists and observes
+/// (`observe`, which defaults to `enabled`). Empty with no `targets` key.
+fn observed_target_dirs() -> Vec<PathBuf> {
+    ways_core::config::Config::read_user_targets()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| t.observes())
+        .map(|t| t.dir())
+        .collect()
+}
+
+/// [`claude_dirs`] for a given `CLAUDE_CONFIG_DIR` and home, with no targets.
 pub fn claude_dirs_for(config_dir: Option<&Path>, home: &Path) -> Vec<claude_sessions::ClaudeDir> {
-    let default = claude_sessions::ClaudeDir::at(home.join(".claude"));
-    let mut out = Vec::new();
-    if let Some(d) = config_dir.filter(|d| !d.as_os_str().is_empty()) {
-        out.push(claude_sessions::ClaudeDir::at(d));
-    }
-    if !out.contains(&default) {
-        out.push(default);
+    claude_dirs_from(config_dir, &[], home)
+}
+
+/// [`claude_dirs`] for a given `CLAUDE_CONFIG_DIR`, observed target
+/// directories and home. A directory named twice is listed once, at its
+/// first place.
+pub fn claude_dirs_from(config_dir: Option<&Path>, observed: &[PathBuf], home: &Path) -> Vec<claude_sessions::ClaudeDir> {
+    let mut out: Vec<claude_sessions::ClaudeDir> = Vec::new();
+    let config_dir = config_dir.filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf);
+    for dir in config_dir.into_iter().chain(observed.iter().cloned()).chain([home.join(".claude")]) {
+        let claude = claude_sessions::ClaudeDir::at(dir);
+        if !out.contains(&claude) {
+            out.push(claude);
+        }
     }
     out
 }
@@ -768,6 +791,20 @@ mod tests {
         );
         assert_eq!(sessions_dirs_for(Some(Path::new("/home/u/.claude")), home), vec![PathBuf::from("/home/u/.claude/sessions")]);
         assert_eq!(sessions_dirs_for(Some(Path::new("")), home), vec![PathBuf::from("/home/u/.claude/sessions")]);
+    }
+
+    #[test]
+    fn observed_targets_are_read_between_the_config_dir_and_home() {
+        let home = Path::new("/home/u");
+        let roots = |config: Option<&str>, observed: &[&str]| -> Vec<PathBuf> {
+            let observed: Vec<PathBuf> = observed.iter().map(PathBuf::from).collect();
+            claude_dirs_from(config.map(Path::new), &observed, home).iter().map(|c| c.root().to_path_buf()).collect()
+        };
+        assert_eq!(roots(None, &["/t/claude-b"]), vec![PathBuf::from("/t/claude-b"), PathBuf::from("/home/u/.claude")]);
+        assert_eq!(
+            roots(Some("/t/claude-c"), &["/home/u/.claude", "/t/claude-b", "/t/claude-c"]),
+            vec![PathBuf::from("/t/claude-c"), PathBuf::from("/home/u/.claude"), PathBuf::from("/t/claude-b")]
+        );
     }
 
     /// A session under a non-default config directory resolves to itself,
