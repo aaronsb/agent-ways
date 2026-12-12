@@ -189,6 +189,7 @@ pub fn replay_json(session: Option<&str>, project: Option<&str>, all: bool, matc
         }
     };
 
+    let content = super::session_text(&content, session.is_some(), &session_id);
     match build_dump(&content, &session_id, matched) {
         Some(dump) => println!("{}", serde_json::to_string_pretty(&dump)?),
         None => println!("{{\"error\":\"no events for session\",\"session\":\"{session_id}\"}}"),

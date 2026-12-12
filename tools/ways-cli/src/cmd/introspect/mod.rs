@@ -97,11 +97,11 @@ pub fn replay(session: Option<&str>, project: Option<&str>, all: bool, speed: Op
             }
         },
         None => {
-            let Some(picker) = picker(&content, scope.as_deref(), shown) else {
+            let Some(picker) = picker(scope.as_deref(), shown) else {
                 println!("No sessions found.");
                 return Ok(());
             };
-            let opener: screen::Opener = Box::new(move |id, live| Replay::load(&content, id, None, live).map(with_speed));
+            let opener: screen::Opener = Box::new(move |id, live| open_session(id, live).map(with_speed));
             Introspect::picking(picker, opener, reports, palette, shape)
         }
     };
@@ -111,14 +111,36 @@ pub fn replay(session: Option<&str>, project: Option<&str>, all: bool, speed: Op
 /// The sessions in `scope`, newest first, their transcripts found and
 /// stated once, re-stated on the backoff while the list is shown; the
 /// session this process runs in marked. `None` when there are none.
-fn picker(content: &str, scope: Option<&str>, shown: String) -> Option<Picker> {
-    let mut found = sessions::gather_sessions(content, scope);
+///
+/// The list reads every log source, archives included, as `ways session
+/// list` does. A reader that stops at the newest `session_start` in scope
+/// lists only the sessions that began in the newest source.
+fn picker(scope: Option<&str>, shown: String) -> Option<Picker> {
+    let mut found = sessions::gather_sessions(&ways_core::firing::load_events_text(), scope);
     if found.is_empty() {
         return None;
     }
     sessions::find_transcripts(&mut found, &ways_core::paths::claude_dir());
     let own = std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|s| !s.is_empty());
     Some(Picker::new(found, shown).watching(live::system_stat(), live::system_clock()).own(own))
+}
+
+/// Open session `id` from the log read back to its own start, so a session
+/// the list found in an archive opens as the newest one does.
+fn open_session(id: &str, live: bool) -> Result<Replay, String> {
+    Replay::load(&ways_core::firing::load_events_text_for_session(id), id, None, live)
+}
+
+/// The text to show session `id` from. A session the caller named was read
+/// back to its own start already. One picked as the newest in scope was found
+/// in text that stops at the newest `session_start`, which can be a compaction
+/// of a session that began in an older source, so its own history is read.
+pub(super) fn session_text<'a>(content: &'a str, named: bool, id: &str) -> std::borrow::Cow<'a, str> {
+    if named {
+        content.into()
+    } else {
+        ways_core::firing::load_events_text_for_session(id).into()
+    }
 }
 
 /// Whether session `id`'s transcript is being written to: one stat.
@@ -181,7 +203,7 @@ pub fn live(session: Option<&str>, project: Option<&str>, open: &Open) -> Result
     let launch_project = project.map_or_else(crate::util::project_dir, str::to_string);
     need_terminal(open, "live")?;
     let (palette, shape) = look(depth_of(open.depth.as_deref())?);
-    match Replay::load(&content, &session_id, Some(&launch_project), true) {
+    match Replay::load(&session_text(&content, session.is_some(), &session_id), &session_id, Some(&launch_project), true) {
         Ok(r) => {
             // The spend is scoped to the project's root, as judge calls record
             // it, though the monitor may have been launched in a subdirectory.
@@ -191,13 +213,12 @@ pub fn live(session: Option<&str>, project: Option<&str>, open: &Open) -> Result
             // the project cannot be told, the session shows alone, as before.
             let list = scope::resolve_project_scope(project, false).ok().and_then(|scope| {
                 let shown = scope.clone().unwrap_or_else(|| "every project".into());
-                picker(&content, scope.as_deref(), shown)
+                picker(scope.as_deref(), shown)
             });
             let screen = match list {
                 Some(mut p) => {
                     p.select(&session_id);
-                    let content = content.clone();
-                    let opener: screen::Opener = Box::new(move |id, live| Replay::load(&content, id, None, live));
+                    let opener: screen::Opener = Box::new(open_session);
                     Introspect::picking(p, opener, reports, palette, shape).opened(r)
                 }
                 None => Introspect::showing(r, reports, palette, shape),
@@ -326,6 +347,7 @@ pub fn fires(
         }
     };
 
+    let content = session_text(&content, session.is_some(), &session_id);
     if json {
         println!("{}", serde_json::to_string_pretty(&fires_json(&content, &session_id, max_score, limit, matched))?);
     } else {

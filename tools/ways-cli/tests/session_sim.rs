@@ -1898,7 +1898,7 @@ fn scenario_session_dump_does_not_read_archives_older_than_the_session() {
     let fire = |ts: &str, way: &str| {
         format!("{{\"ts\":\"{ts}\",\"event\":\"way_fired\",\"way\":\"{way}\",\"session\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"trigger\":\"semantic\",\"scope\":\"agent\"}}\n")
     };
-    let start = "{\"ts\":\"2026-10-01T10:00:00Z\",\"event\":\"session_start\",\"session\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\"}\n";
+    let start = "{\"ts\":\"2026-10-01T10:00:00Z\",\"event\":\"session_start\",\"session\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"source\":\"startup\"}\n";
     // An archive from before the session holds a fire for the same id: it is never read.
     ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 1_790_000_000, fire("2026-09-01T10:00:00Z", "ghost/way").as_bytes()).unwrap();
     ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 1_791_000_000, format!("{start}{}", fire("2026-10-01T10:01:00Z", "archived/way")).as_bytes()).unwrap();
