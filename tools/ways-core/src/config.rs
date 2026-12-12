@@ -434,6 +434,16 @@ impl Config {
         Ok(())
     }
 
+    /// The `targets` key as the user config file has it right now, read
+    /// without the process-wide config: `None` when the file or the key is
+    /// absent. For a reader that needs only the list and may run under a
+    /// changed environment, such as attend's session lookup.
+    pub fn read_user_targets() -> Option<Vec<Target>> {
+        let text = std::fs::read_to_string(crate::paths::user_config()).ok()?;
+        let doc: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
+        doc.get("targets").and_then(Self::read_targets_value)
+    }
+
     /// Parse a `targets:` sequence from a YAML document, used by the user layer.
     #[cfg(test)]
     fn read_targets(doc: &serde_yaml::Value) -> Option<Vec<Target>> {

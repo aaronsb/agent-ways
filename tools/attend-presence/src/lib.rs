@@ -160,14 +160,17 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     /// `HOME` and `XDG_CACHE_HOME` in a fresh directory, and no
-    /// `CLAUDE_CONFIG_DIR`, for `f`.
+    /// `CLAUDE_CONFIG_DIR` or `XDG_CONFIG_HOME`, for `f`.
     fn with_home(f: impl FnOnce(&Path)) {
         let _g = crate::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = std::env::temp_dir().join(format!("attend-presence-lib-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir_all(root.join(".claude/sessions")).unwrap();
-        let saved: Vec<_> = ["HOME", "XDG_CACHE_HOME", "CLAUDE_CONFIG_DIR"].iter().map(|k| (*k, std::env::var_os(k))).collect();
+        let saved: Vec<_> = ["HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"].iter().map(|k| (*k, std::env::var_os(k))).collect();
         std::env::set_var("HOME", &root);
         std::env::set_var("XDG_CACHE_HOME", root.join("cache"));
+        // The ways config is read under the fresh home too, so no target of
+        // the developer's own is read.
+        std::env::remove_var("XDG_CONFIG_HOME");
         std::env::remove_var("CLAUDE_CONFIG_DIR");
         f(&root);
         for (k, v) in saved {

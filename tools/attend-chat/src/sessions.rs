@@ -34,9 +34,18 @@ pub struct DiscoveredSession {
     pub session_id: String,
 }
 
-/// Enumerate sessions from the default location (`~/.claude/sessions/`).
+/// Enumerate sessions from every config directory attend reads
+/// (`attend_presence::session::sessions_dirs`): the one `CLAUDE_CONFIG_DIR`
+/// names, each observed target, then `~/.claude`.
 pub fn discover() -> Vec<DiscoveredSession> {
-    discover_in(&claude_sessions::ClaudeDir::user().sessions_dir())
+    discover_in_dirs(&attend_presence::session::sessions_dirs())
+}
+
+/// Enumerate sessions from each of `dirs`, a session recorded in two of
+/// them listed once.
+pub fn discover_in_dirs(dirs: &[std::path::PathBuf]) -> Vec<DiscoveredSession> {
+    let mut seen = std::collections::HashSet::new();
+    dirs.iter().flat_map(|dir| discover_in(dir)).filter(|s| seen.insert(s.session_id.clone())).collect()
 }
 
 /// Enumerate sessions from an arbitrary directory. Exists so tests
@@ -85,6 +94,21 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].cwd, "/home/me/proj-a");
         assert_eq!(found[1].cwd, "/home/me/proj-b");
+    }
+
+    #[test]
+    fn discover_reads_every_config_dir_and_lists_a_session_once() {
+        // A session under a relocated config directory is recorded there,
+        // not under `~/.claude`.
+        let default = tempdir_like();
+        let relocated = tempdir_like();
+        write_session(&default, "sess-a", "/home/me/proj-a");
+        write_session(&relocated, "sess-b", "/home/me/proj-b");
+        write_session(&relocated, "sess-a", "/home/me/proj-a");
+        let mut found: Vec<String> =
+            discover_in_dirs(&[relocated.to_path_buf(), default.to_path_buf()]).into_iter().map(|s| s.session_id).collect();
+        found.sort();
+        assert_eq!(found, ["sess-a", "sess-b"]);
     }
 
     #[test]
