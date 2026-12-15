@@ -28,7 +28,7 @@ A local build for this host takes about a minute. A tagged release takes a bump 
 
 3. **Go to CI once the behaviour holds.** Push and open the PR. The PR runs `test.yml`, `clippy.yml`, and `build-<bin>.yml` for each binary the change touches, which builds linux-x86_64, linux-aarch64, darwin-x86_64 and darwin-arm64. Fix platform-specific breakage on the branch.
 
-4. **Release.** When to cut a release and how are under Release Mechanics in the project-health way (`.claude/ways/meta/project-health/`).
+4. **Release.** When to cut a release and how are under Release Mechanics in the project-health way (`.agents/ways/meta/project-health/`).
 
 ## Gates
 

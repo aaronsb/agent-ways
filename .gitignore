@@ -39,17 +39,16 @@ hooks/ways/.obsidian/
 # --- Local Claude Code runtime state in this checkout ---
 # When you work on agent-ways with Claude Code, <checkout>/.claude/ accumulates
 # session/marker/cache state — ignore it. But DO track the project-scoped dev
-# harness: agent-ways dogfoods its own project scope (ADR-143), so its own ways
-# and skills live in .claude/ways/ and .claude/skills/ and are shared. So is
-# .claude/CLAUDE.md, the contributor instructions: the install projects none of
-# .claude/ into ~/.claude, so it loads only in a checkout.
+# harness: agent-ways dogfoods its own project scope (ADR-143). Its project
+# skill lives in .claude/skills/, and .claude/CLAUDE.md holds the contributor
+# instructions: the install projects none of .claude/ into ~/.claude, so it
+# loads only in a checkout. Its project ways live in .agents/ways/ (ADR-519).
 /.claude/*
-!/.claude/ways/
 !/.claude/skills/
 !/.claude/CLAUDE.md
-# ...except the way-authoring scaffold `ways init` regenerates on demand — it's
-# generated (from TEMPLATE_CONTENT in cmd/init.rs), not a tracked source.
-/.claude/ways/_template.md
+# The way-authoring scaffold `ways init` regenerates on demand is generated
+# (from TEMPLATE_CONTENT in cmd/init.rs), not a tracked source.
+/.agents/ways/_template.md
 
 # --- Claude Code mod declarations ---
 # Claude Code lays its API declarations in <plugin>/.claude-plugin/types/ each
