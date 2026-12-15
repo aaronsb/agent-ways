@@ -68,21 +68,38 @@ impl ClaudeSessions {
 
 /// The stamp of the process `record` names: `<pid>@<startedAt ms>`, or
 /// `<pid>#<start>` with the host's start stamp where the record gives no
-/// start time. `None` when neither start is known.
+/// start time, followed by `|<pid domain>` where the record or this reader
+/// names one. `None` when neither start is known.
 fn stamp(record: &SessionRecord) -> Option<String> {
-    match record.started_at_ms {
-        Some(ms) => Some(format!("{}@{ms}", record.pid)),
-        None => attend_presence::process::start_time(record.pid).map(|start| format!("{}#{start}", record.pid)),
-    }
+    let process = match record.started_at_ms {
+        Some(ms) => format!("{}@{ms}", record.pid),
+        None => format!("{}#{}", record.pid, attend_presence::process::start_time(record.pid)?),
+    };
+    Some(match record.pid_domain.clone().or_else(own_pid_domain) {
+        Some(domain) => format!("{process}|{domain}"),
+        None => process,
+    })
 }
 
 /// Whether the process `stamp` names still runs, the same one: its pid is
-/// held by a process that started when the stamp says.
+/// held by a process that started when the stamp says. `None`, unknown,
+/// when the stamp does not parse, or names a pid domain this reader is not
+/// in or cannot name: that pid is another namespace's.
 fn stamp_runs(stamp: &str) -> Option<bool> {
-    if let Some((pid, ms)) = stamp.split_once('@') {
+    stamp_runs_in(stamp, own_pid_domain().as_deref())
+}
+
+/// [`stamp_runs`] for a reader in pid domain `own`.
+fn stamp_runs_in(stamp: &str, own: Option<&str>) -> Option<bool> {
+    let process = match stamp.split_once('|') {
+        Some((process, domain)) if own == Some(domain) => process,
+        Some(_) => return None,
+        None => stamp,
+    };
+    if let Some((pid, ms)) = process.split_once('@') {
         return Some(attend_presence::record_process_runs(pid.parse().ok()?, Some(ms.parse().ok()?)));
     }
-    let (pid, start) = stamp.split_once('#')?;
+    let (pid, start) = process.split_once('#')?;
     let pid: u32 = pid.parse().ok()?;
     Some(attend_presence::process::is_running(pid) && attend_presence::process::start_time(pid).as_deref() == Some(start))
 }
@@ -242,7 +259,8 @@ mod tests {
         let mesh = Mesh::new(registry.clone(), &adapters);
         mesh.reconcile();
         let process = registry.lease(&harness_api::MemberId::parse(SID).unwrap()).process;
-        assert_eq!(process, Some(format!("{}@{started}", child.id())), "registered with its process");
+        let domain = own_pid_domain().map(|d| format!("|{d}")).unwrap_or_default();
+        assert_eq!(process, Some(format!("{}@{started}{domain}", child.id())), "registered with its process and its pid domain");
         assert_eq!(mesh.presence(SID), Some(harness_api::Presence::Live));
 
         child.kill().unwrap();
@@ -269,5 +287,32 @@ mod tests {
         let seen: Vec<String> = sessions.running().into_iter().map(|s| s.native_id.to_string()).collect();
         assert_eq!(seen, ["here"]);
         assert_eq!(sessions.evidence("elsewhere", None), Evidence::Unknown);
+    }
+
+    /// A stamp from another pid domain is unknown here: the reader judges
+    /// nothing by it and reconciliation writes no end, though its pid holds
+    /// no process in this reader's namespace.
+    #[test]
+    fn a_stamp_from_another_pid_domain_ends_nothing() {
+        use attend_presence::presence::Mesh;
+        use attend_presence::registry::Registry;
+        const SID: &str = "4d5e6f7a-8b9c-4d0e-8f1a-2b3c4d5e6f7a";
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        let stamp = format!("{}@1|linux:another-host:pid:[1]", child.id());
+        assert_eq!(stamp_runs_in(&stamp, Some("linux:this-host:pid:[2]")), None);
+        assert_eq!(stamp_runs_in(&stamp, None), None, "a reader that cannot name its domain cannot judge one");
+        assert_eq!(stamp_runs_in(&format!("{}@1|linux:another-host:pid:[1]", child.id()), Some("linux:another-host:pid:[1]")), Some(false), "the positive control: the same domain judges the exit");
+
+        let d = dir("foreign-stamp");
+        let adapters: [Box<dyn Lifecycle>; 1] = [Box::new(ClaudeSessions::at(vec![d.0.join("sessions")], |_| true))];
+        let registry = Registry::at(&d.0.join("state"), &d.0.join("cache"));
+        registry.register_in(HarnessKind::ClaudeCode, SID, "/w", Some(&stamp)).unwrap();
+        let mesh = Mesh::new(registry.clone(), &adapters);
+        assert!(!adapters[0].exited(&stamp));
+        assert_eq!(adapters[0].evidence(SID, Some(&stamp)), Evidence::Unknown);
+        mesh.reconcile();
+        assert!(!registry.lease(&harness_api::MemberId::parse(SID).unwrap()).ended, "no end written");
+        assert_ne!(mesh.presence(SID), Some(harness_api::Presence::Ended));
     }
 }

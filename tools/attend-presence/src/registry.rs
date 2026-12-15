@@ -45,6 +45,11 @@ use std::time::Duration;
 /// holds its name through an ordinary pause.
 pub const GRACE: Duration = Duration::from_secs(30 * 60);
 
+/// How long after its end a session's lease is kept, and the session is
+/// listed among the members: as long as the instance registry keeps an
+/// idle name.
+pub const PRUNE_AFTER: Duration = Duration::from_secs(7 * 86_400);
+
 /// How long a lease of `harness` stays fresh after its last renewal or
 /// heartbeat: [`GRACE`], or for Claude Code the sensor host's
 /// [`crate::heartbeat::DEFAULT_GRACE`], since its adapter corroborates a
@@ -83,11 +88,16 @@ pub struct Record {
     pub origin: String,
     /// When attend first saw the session, in seconds since the epoch.
     pub first_seen: u64,
+    /// When its last attachment ended, in seconds since the epoch; `None`
+    /// while one stands. Kept here, beside the binding, so an ended session
+    /// stays ended once its disposable lease is gone.
+    pub ended: Option<u64>,
 }
 
 impl Record {
     fn render(&self) -> String {
-        format!("harness {}\nnative {}\norigin {}\nfirst_seen {}\n", self.harness, self.native_id, self.origin, self.first_seen)
+        let ended = self.ended.map(|t| format!("ended {t}\n")).unwrap_or_default();
+        format!("harness {}\nnative {}\norigin {}\nfirst_seen {}\n{ended}", self.harness, self.native_id, self.origin, self.first_seen)
     }
 
     /// The record for `member_id` in `text`, in the spike's line format,
@@ -100,6 +110,7 @@ impl Record {
             native_id: NativeId::new(field("native")?).ok()?,
             origin: field("origin")?.to_string(),
             first_seen: field("first_seen")?.parse().ok()?,
+            ended: field("ended").and_then(|t| t.parse().ok()),
         })
     }
 
@@ -279,7 +290,7 @@ impl Registry {
             let recent = renewed.and_then(|t| std::time::SystemTime::now().duration_since(t).ok()).is_some_and(|age| age < lease_ttl(harness) / 2);
             let same = process.is_none() || lease.process.as_deref() == process;
             if recent && same && lease.generation > 0 && !lease.ended {
-                if let Some(record) = self.read(id.as_str()).filter(|r| r.harness == harness && r.native_id.as_str() == native_id) {
+                if let Some(record) = self.read(id.as_str()).filter(|r| r.harness == harness && r.native_id.as_str() == native_id && r.ended.is_none()) {
                     return Ok((record, lease.generation, false));
                 }
             }
@@ -304,17 +315,15 @@ impl Registry {
         let record = match self.read(id.as_str()) {
             Some(r) if !r.names(harness, &native_id) => return Err(RegisterError::Collision(r)),
             Some(r) => r,
-            None => Record { member_id: id.clone(), harness, native_id, origin: crate::session::normalize_origin(cwd), first_seen: now_secs() },
+            None => Record { member_id: id.clone(), harness, native_id, origin: crate::session::normalize_origin(cwd), first_seen: now_secs(), ended: None },
         };
-        if !durable.exists() {
-            agent_settings::writer::write_atomic(&durable, record.render())?;
-        }
         let standing = self.lease(&id);
         let path = self.leases.join(id.as_str());
         // A standing attachment of the same process is renewed; one that
-        // named no process learns it.
+        // named no process learns it. An attachment the durable record
+        // says ended does not stand, whatever the lease says.
         let same = process.is_none() || standing.process.is_none() || standing.process.as_deref() == process;
-        if keep && standing.generation > 0 && !standing.ended && same {
+        if keep && standing.generation > 0 && !standing.ended && same && record.ended.is_none() {
             if standing.process.is_none() && process.is_some() {
                 let learned = Lease { process: process.map(str::to_string), ..standing.clone() };
                 agent_settings::writer::write_atomic(&path, learned.render())?;
@@ -323,6 +332,12 @@ impl Registry {
             }
             return Ok((record, standing.generation, false));
         }
+        // A new attachment: the session is not ended any more.
+        if !durable.exists() || record.ended.is_some() {
+            let record = Record { ended: None, ..record.clone() };
+            agent_settings::writer::write_atomic(&durable, record.render())?;
+        }
+        let record = Record { ended: None, ..record };
         let lease = Lease { generation: standing.generation + 1, ended: false, process: process.map(str::to_string) };
         agent_settings::writer::write_atomic(&path, lease.render())?;
         Ok((record, lease.generation, true))
@@ -365,19 +380,21 @@ impl Registry {
         }
         std::fs::create_dir_all(&self.leases)?;
         agent_settings::writer::write_atomic(&self.leases.join(id.as_str()), Lease { generation, ended: true, process: lease.process }.render())?;
+        if let Some(record) = self.read(id.as_str()) {
+            agent_settings::writer::write_atomic(&self.members.join(id.as_str()), Record { ended: Some(now_secs()), ..record }.render())?;
+        }
         if harness != HarnessKind::ClaudeCode {
             crate::heartbeat::clear_in(&self.heartbeats, id.as_str())?;
         }
         Ok(End::Ended(generation))
     }
 
-    /// Every registered session with a lease or a heartbeat, or that only
-    /// the spike recorded, each once. A member with neither (its attachment
-    /// ended and [`Self::prune`] removed the lease, or a cleared cache)
-    /// keeps its durable record, which [`Self::read`] still answers, and is
-    /// listed again once it registers or beats.
+    /// Every registered session, durable and spike records alike, each
+    /// once, except those whose last attachment ended over [`PRUNE_AFTER`]
+    /// ago. A cleared cache drops no one: the records are under the state
+    /// directory.
     pub fn members(&self) -> Vec<Record> {
-        let mut ids: Vec<String> = [&self.leases, &self.heartbeats, &self.spike]
+        let mut ids: Vec<String> = [&self.members, &self.spike]
             .iter()
             .filter_map(|d| std::fs::read_dir(d).ok())
             .flat_map(|entries| entries.flatten().filter_map(|e| e.file_name().into_string().ok()))
@@ -385,13 +402,14 @@ impl Registry {
             .collect();
         ids.sort();
         ids.dedup();
-        ids.iter().filter_map(|id| self.read(id)).collect()
+        let bound = now_secs().saturating_sub(PRUNE_AFTER.as_secs());
+        ids.iter().filter_map(|id| self.read(id)).filter(|r| r.ended.is_none_or(|t| t > bound)).collect()
     }
 
-    /// Remove the leases of attachments that ended longer ago than `age`,
-    /// so [`Self::members`] stays bounded by the sessions that may still
-    /// come back. Their durable records stay: the member id keeps its
-    /// origin, and a channel or an enrollment that names it still resolves.
+    /// Remove the leases of attachments that ended longer ago than `age`.
+    /// Their durable records stay, marked ended: the member id keeps its
+    /// origin and stays ended, and a channel or an enrollment that names it
+    /// still resolves.
     pub fn prune(&self, age: Duration) {
         let Ok(entries) = std::fs::read_dir(&self.leases) else { return };
         let now = std::time::SystemTime::now();
@@ -456,7 +474,7 @@ impl Registered {
                 "this shell is {harness} session {native_id} ({var}), which has not registered with attend; run `attend session register --harness {harness} --session {native_id} --cwd <dir>` first"
             )),
             Some(r) if !r.names(harness, &native_id) => Resolution::Stale { harness, reason: format!("member id {id} is mapped to {} session {}", r.harness, r.native_id) },
-            Some(_) if self.registry.lease(&id).ended => Resolution::Stale {
+            Some(r) if r.ended.is_some() || self.registry.lease(&id).ended => Resolution::Stale {
                 harness,
                 reason: format!("{harness} session {native_id} has ended; register it again with `attend session register` to send as it"),
             },

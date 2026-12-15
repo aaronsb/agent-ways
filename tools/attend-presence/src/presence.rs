@@ -42,9 +42,7 @@ use std::sync::OnceLock;
 
 static ADAPTERS: OnceLock<Vec<Box<dyn Lifecycle>>> = OnceLock::new();
 
-/// How long after its end an attachment's lease is kept, as long as the
-/// instance registry keeps an idle name.
-pub const PRUNE_AFTER: std::time::Duration = std::time::Duration::from_secs(7 * 86_400);
+pub use crate::registry::PRUNE_AFTER;
 static RECONCILED: OnceLock<()> = OnceLock::new();
 
 /// Install the adapters this binary links. Its composition root calls this
@@ -121,7 +119,7 @@ impl<'a> Mesh<'a> {
     /// its adapter sees it run; offline where no adapter can tell.
     fn presence_of(&self, record: &crate::registry::Record) -> Presence {
         let lease = self.registry.lease(&record.member_id);
-        if lease.ended {
+        if lease.ended || record.ended.is_some() {
             return Presence::Ended;
         }
         match self.evidence(Some(record.harness), record.member_id.as_str(), lease.process.as_deref()) {
@@ -162,7 +160,7 @@ impl<'a> Mesh<'a> {
         }
         for r in self.registry.members() {
             let lease = self.registry.lease(&r.member_id);
-            let Some(process) = lease.process.as_deref().filter(|_| !lease.ended) else { continue };
+            let Some(process) = lease.process.as_deref().filter(|_| !lease.ended && r.ended.is_none()) else { continue };
             let Some(adapter) = self.adapter(r.harness) else { continue };
             if adapter.exited(process) && adapter.evidence(r.member_id.as_str(), Some(process)) == Evidence::Exited {
                 let _ = self.registry.end(r.harness, r.native_id.as_str(), Some(lease.generation));
@@ -413,20 +411,49 @@ mod tests {
         }
     }
 
-    /// An ended attachment's lease is pruned once it is old, and the member
-    /// then leaves the scan while its durable record stays.
+    /// An ended session stays ended once its old lease is pruned: the end
+    /// is kept in its durable record, so it is still gone and no sweep
+    /// keeps it, and past the bound it leaves the member list. A later
+    /// registration of the same session clears the end.
     #[test]
-    fn an_old_ended_lease_is_pruned_and_the_record_kept() {
+    fn a_pruned_session_stays_ended_until_it_registers_again() {
         let (root, registry) = root("prune");
+        let mesh = Mesh::new(registry.clone(), &[]);
         let (record, _) = registry.register(HarnessKind::Codex, "thread-p", "/w").unwrap();
+        let id = record.member_id.as_str();
         registry.end(HarnessKind::Codex, "thread-p", None).unwrap();
+        let lease = root.0.join("cache/leases").join(id);
+        std::fs::File::options().write(true).open(&lease).unwrap().set_modified(SystemTime::now() - PRUNE_AFTER - HOUR).unwrap();
         registry.prune(PRUNE_AFTER);
-        assert_eq!(registry.members().len(), 1, "a recent end stays");
-        let lease = root.0.join("cache/leases").join(record.member_id.as_str());
-        std::fs::File::options().write(true).open(lease).unwrap().set_modified(SystemTime::now() - PRUNE_AFTER - HOUR).unwrap();
-        registry.prune(PRUNE_AFTER);
-        assert!(registry.members().is_empty());
-        assert_eq!(registry.read(record.member_id.as_str()).map(|r| r.origin), Some("/w".to_string()));
+        assert!(!lease.exists(), "the old lease is pruned");
+        assert_eq!(mesh.presence(id), Some(Presence::Ended), "still ended with no lease");
+        assert!(mesh.gone(id) && !mesh.holds(id) && mesh.has_exited(id));
+        assert_eq!(registry.members().len(), 1, "a recent end is still listed");
+
+        let durable = root.0.join("state/members").join(id);
+        let text = std::fs::read_to_string(&durable).unwrap();
+        let old = (SystemTime::now() - PRUNE_AFTER - HOUR).duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let dated: String = text.lines().map(|l| if l.starts_with("ended ") { format!("ended {old}\n") } else { format!("{l}\n") }).collect();
+        std::fs::write(&durable, dated).unwrap();
+        assert!(registry.members().is_empty(), "past the bound it leaves the list");
+        assert_eq!(registry.read(id).map(|r| r.origin), Some("/w".to_string()), "the binding stays");
+
+        registry.register(HarnessKind::Codex, "thread-p", "/elsewhere").unwrap();
+        assert_eq!(mesh.presence(id), Some(Presence::Live), "a resume clears the end");
+        assert_eq!(registry.read(id).map(|r| (r.origin, r.ended)), Some(("/w".to_string(), None)));
+    }
+
+    /// A cleared cache drops no one: an offline Codex session is still a
+    /// member, offline, and its project's tray is still kept.
+    #[test]
+    fn a_cleared_cache_keeps_an_offline_session_and_its_tray() {
+        let (root, registry) = root("cleared");
+        let mesh = Mesh::new(registry.clone(), &[]);
+        let (record, _) = registry.register(HarnessKind::Codex, "thread-o", "/w/codex-only").unwrap();
+        std::fs::remove_dir_all(root.0.join("cache")).unwrap();
+        let roster: Vec<(String, Presence)> = mesh.roster().into_iter().map(|m| (m.member_id, m.presence)).collect();
+        assert_eq!(roster, [(record.member_id.to_string(), Presence::Offline)]);
+        assert!(mesh.kept_trays().contains(&crate::key::attend_key("/w/codex-only")));
     }
 
     /// A session whose lease is renewed while it idles stays live past the
