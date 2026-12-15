@@ -115,6 +115,8 @@ related:
 
 A wrap closes a stretch of work: it squares the task list and writes a handoff, `.claude/handoff.wrap.md`, that a later session can pick the work up from. The relay mode follows a wrap with a compaction on that handoff and a turn that resumes the work. It wraps at a fixed context fill, 75% by default, whatever the work is doing at that moment. The keepalive path keeps an idle session's prompt cache warm with a one-word turn every 50 idle minutes, up to a count, and then asks for a wrap.
 
+> Note 2026-12-15: in gen2 each session writes its own handoff to `.agents/handoffs/<member-id>.md`, so two sessions in one project keep separate handoffs (ADR-519 item 1). The handoff path `.claude/handoff.wrap.md` in this record is gen1's.
+
 On the morning of 2026-11-27 an idle session showed keepwarm wake after keepwarm wake. Each wake is a cache read of the whole context, paid to keep warm a session that nobody was using. The work had reached a clean stopping point after a release, so a wrap and an exit would have been enough to pick up and keep going.
 
 The operator rarely reloads a cold session that carries a lot of context. A new session that re-reads the wrap is usually enough. A cold reload is the insurance, used when something failed, when the operator could not get back in time, or when getting every detail back really matters. The aim is therefore to trap every way a session can end with a wrap, so that the next session starts by reading it, and to pay for as few cache misses as possible while every pickup starts from a handoff written on purpose.

@@ -379,3 +379,5 @@ The reconciler tail is unchanged: after the source build it runs the same relink
 posture (§5: app-scope plus the one `settings.json` merge) is identical. This
 stays a developer/dogfooding affordance layered on the update from-state, not a
 fifth reconciler mode.
+
+> Note 2026-12-15: in gen2, attend keeps its messages, seen-sets and drain checkpoints in `$XDG_STATE_HOME/attend/` beside this layout, project files live in the project's `.agents/`, and gen2 adds no links to `~/.claude/bin`, by its record author's choice rather than the operator's (ADR-519).
