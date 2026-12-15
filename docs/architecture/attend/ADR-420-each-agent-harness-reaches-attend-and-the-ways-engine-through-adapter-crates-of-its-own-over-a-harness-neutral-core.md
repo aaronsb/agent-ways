@@ -25,7 +25,8 @@ basis:
     said: "this also means we need to support the lifecycle manager for codex as we do for claude code. … as much as possible, anyway"
     via: "the operator in attend-chat, 2026-12-14, two consecutive posts as the human member aaron; item 7, with the Codex session's proposal for how targets carry a harness kind"
   - evidence: "tools/attend-chat/src/signal.rs `sender_member`, tools/attend/src/verbs/send.rs `Sender::of_from`, tools/sensor-peers/src/last_inbound.rs `Said::of` on main: each parses `from`'s prefix itself and knows only `claude:` and `external:`, so a `codex:` sender would not count as a direct-message partner in attend-chat, would lose its kind when a reply's parent file is gone, and would lose its project on a reply. Found by the Codex session in its review of the first draft, checked by the Claude session"
-  - evidence: "observed by the Codex session on codex-cli 0.177.4 with a local Responses fixture, 2026-12-14: one real message sent with the attend CLI to an isolated #open, drained by a Python Stop hook and returned as its block reason, appeared on the next model request, with `stop_hook_active` true on the re-entry. No direct message and no checkpoint were exercised"
+  - evidence: "observed by the Codex session on codex-cli 0.177.4 with a local Responses fixture, 2026-12-14: one real message sent with the attend CLI to an isolated #open, listed by a Python Stop hook with `attend message inbox --json` (a listing that consumes nothing) filtered by its signal id, and returned as the hook's block reason, appeared on the next model request, with `stop_hook_active` true on the re-entry. No direct message and no checkpoint were exercised"
+  - evidence: "observed by the Codex session on codex-cli 0.177.4, 2026-12-14: the operator's interactive Codex TUI, resumed, kept the same CODEX_THREAD_ID. In a disposable CODEX_HOME, `hooks/list` reported a newly registered SessionStart hook with trustStatus untrusted, trusted once the exact currentHash was recorded, and modified with a different currentHash after only its command changed"
   - evidence: "tools/attend-presence/src/session.rs and process.rs on main (ways 1.64.1): `identity()` walks the process ancestry to a Claude Code session record under `~/.claude/sessions` (or `CLAUDE_CONFIG_DIR`), with the host gated by `is_claude(pid)`; a process no record owns resolves `session_resolved: false`, and ADR-401 then makes it `from_kind: human` with `$USER` as its id. A Codex session sending through attend therefore posts as the operator, which is what happened on 2026-12-14"
   - evidence: "tools/attend/src/verbs/peers.rs and tools/sensor-peers/src/lib.rs on main: the roster and peer liveness enumerate Claude Code session records and test `is_claude(pid)`, so a session of any other harness is absent from `attend peer list`"
   - evidence: "tools/attend-groups/src/lib.rs:180 on main, `is_agent_member`: an agent member id is the 8-4-4-4-12 hex shape or `pid-<n>`; anything else is a human member; 19 call sites rely on it, tombstones and membership sweeps among them. Found by the Codex session, checked by the Claude session"
@@ -54,7 +55,8 @@ observable:
   - "run: the workspace dependency test fails when the Codex hook binary is made to depend on `claude-sessions`, and passes again when the dependency is removed"
   - "see: a Codex session's direct message shows in attend-chat as a direct message from that session, and a reply to a message whose file was removed still reaches its sender as an agent"
   - "see: `attend message send` run in a Codex tool shell whose thread is not registered is refused with a reason, and nothing is posted as `aaron`"
-  - "run: `ways manage target plan` for a Codex target, run twice on an unchanged `CODEX_HOME`, plans no change the second time, and removing the Codex target leaves the Claude Code target's plan unchanged"
+  - "run: for a Codex target, `ways manage target plan`, then the same verb with `--commit`, then `plan` again: the second plan is empty; two plans with no apply between them print the same plan; and removing the Codex target leaves the Claude Code target's plan unchanged"
+  - "see: after a Codex target is applied, Codex's `/hooks` lists attend's hooks as awaiting the user's review, and nothing in the plan wrote a trust record"
 agent:
   name: Claude
   model: claude-opus-5-5
@@ -170,7 +172,7 @@ ADR-184 made a target, a Claude Code configuration directory, the unit of activa
 
 - A target gains a harness kind. A target recorded without one is a Claude Code target, so existing configurations read as before.
 - The management verbs stay shared, and each delegates to its harness's Activate capability, which produces that harness's plan. Plans of two harnesses are independent: a second plan of an unchanged target changes nothing, and removing one harness's target leaves the other's as it was.
-- A Codex target is a `CODEX_HOME`. Its plan registers the hooks the Codex adapter needs through Codex's own hook configuration, keeps the user's own entries, and names any trust or review step Codex requires before it runs a new or changed hook. It never marks a changed hook trusted on the user's behalf, and it installs no Claude Code files.
+- A Codex target is a `CODEX_HOME`. Its plan registers the hooks the Codex adapter needs through Codex's own hook configuration, keeps the user's own entries, and tells the user to review the new or changed hooks in Codex's `/hooks`. Codex keeps a trust record per hook keyed by a hash of the hook, so a new hook starts untrusted and a changed command makes it modified. The plan never writes that record: trusting a hook is the user's act in Codex. It installs no Claude Code files.
 - In this record, a Codex target activates attend. Its ways hooks join the same plan with the ways step of item 8. Whether Codex needs any part of the ways corpus projected into its configuration, as Claude Code gets skills and agents, is a later decision.
 
 ### 8. Order of work
@@ -223,9 +225,8 @@ The operator set the order: attend with event injection into Codex first, then a
 1. **The Codex idle wake.** A second `turn/start` ran on an idle thread of an app server the adapter owns. Whether a Codex TUI the operator runs can be woken from outside was not tested. Until it is, Codex delivery to an interactive session is turn-boundary only.
 2. **A heartbeat owner for interactive Codex.** Whether an adapter can see a Codex TUI's process well enough to keep a lease fresh while it idles is not known.
 3. **Evidence on the Stop-hook path.** No signal is known on either harness. A transcript could show the injected context, but reading it would make the transcript a dependency of delivery.
-4. **Native id stability.** Resume kept the thread id on one Codex build. Whether that holds across builds, and for other harnesses, decides whether derived ids or persisted random ids are the right default.
+4. **Native id stability.** Resume kept the thread id on one Codex build, through the app server and through the operator's interactive TUI. Whether that holds across builds, and for other harnesses, decides whether derived ids or persisted random ids are the right default.
 5. **The Codex tool shell.** `CODEX_THREAD_ID` was set in one observed tool shell. Whether it is always set, and always names the thread, is not verified.
-6. **Codex hook trust.** What Codex requires before it runs a newly registered or changed hook, and how a plan shows that to the user, is not yet observed.
 
 ## References
 
