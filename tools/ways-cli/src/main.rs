@@ -112,6 +112,20 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// This session's wrap handoff
+    ///
+    /// Each session keeps its handoff at <project>/.agents/handoffs/<member id>.md.
+    // Plumbing for the wrap skill and the attend mod, so hidden from the
+    // eleven commands `ways --help` lists.
+    //
+    // References:
+    // - ADR-519 item 1: one handoff per session.
+    // - ADR-507: the commands `ways --help` lists.
+    #[command(arg_required_else_help = true, hide = true)]
+    Handoff {
+        #[command(subcommand)]
+        action: HandoffCommand,
+    },
     /// Write and check ways
     #[command(arg_required_else_help = true)]
     Author {
@@ -247,6 +261,39 @@ enum Commands {
     Judge {
         #[command(subcommand)]
         command: cmd::judge_jobs::JudgeCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum HandoffCommand {
+    /// Print this session's handoff path: <project>/.agents/handoffs/<member id>.md
+    ///
+    /// The session is --member or --session, else the one the tool shell names
+    /// (CLAUDE_CODE_SESSION_ID, then CODEX_THREAD_ID). The member id is a
+    /// Claude Code session's id, and for another harness the id attend
+    /// derives from the harness and the session id. The project is the root
+    /// of --project, else CLAUDE_PROJECT_DIR, else the working directory: the
+    /// nearest directory holding .agents/, else .git, never home. Exits 1
+    /// when no session or no project can be found.
+    Path {
+        /// The session id: Claude Code's session id, or another harness's own id
+        #[arg(long, conflicts_with = "member")]
+        session: Option<String>,
+        /// The session's member id, as attend names a session (`attend peer list`)
+        #[arg(long)]
+        member: Option<String>,
+        /// The session's harness: claude-code or codex (default: the one whose
+        /// tool shell names --session, else claude-code)
+        #[arg(long)]
+        harness: Option<harness_api::HarnessKind>,
+        /// A directory in the project (default: CLAUDE_PROJECT_DIR, else the
+        /// working directory)
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Create .agents/handoffs/ and its .gitignore, which keeps the handoffs
+        /// out of git status
+        #[arg(long)]
+        ensure: bool,
     },
 }
 
@@ -1451,6 +1498,9 @@ fn run() -> Result<()> {
     match command {
         Commands::Context { project, session, json } => cmd::context::run(project.as_deref(), session.as_deref(), json),
         Commands::Corpus { ways_dir, output, quiet, verbose, if_stale } => cmd::corpus::run(ways_dir, output, quiet, verbose, if_stale),
+        Commands::Handoff { action: HandoffCommand::Path { session, member, harness, project, ensure } } => {
+            cmd::handoff::run(cmd::handoff::PathArgs { session, member, harness, project, ensure })
+        }
         Commands::Init { project } => cmd::init::run(project.as_deref()),
         Commands::Manifest { source, json } => cmd::manifest::run(json, source),
         Commands::Reconcile(args) => repair(args, true),

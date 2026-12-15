@@ -21,5 +21,5 @@
   "compacted_this_session": true,
   "turns_since_compaction": 37,
   "minutes_since_compaction": 95,
-  "focus": "keep the continuation prompt in .claude/handoff.wrap.md and the TaskList state; the next step is the handoff's DO NEXT"
+  "focus": "keep the continuation prompt in the handoff and the TaskList state; the next step is the handoff's DO NEXT"
 }

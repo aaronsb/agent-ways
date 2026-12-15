@@ -9,7 +9,8 @@
 //!
 //! References:
 //! - ADR-417 item 3: a PreCompact hook steers each compaction with the wrap's handoff.
-//!   Amended 2026-12-10: the handoff lives in the session's project directory.
+//! - ADR-519 item 1: the handoff is the session's own, under the project's
+//!   `.agents/handoffs/`.
 
 #![cfg(unix)]
 
@@ -87,12 +88,18 @@ fn payload(cwd: &Path, custom: &str) -> String {
     serde_json::json!({ "session_id": "s", "trigger": "manual", "custom_instructions": custom, "cwd": cwd }).to_string()
 }
 
+/// The session's handoff, `<project>/.agents/handoffs/<session>.md`.
+fn write_handoff(root: &Path, session: &str, text: &str) {
+    let dir = root.join(".agents/handoffs");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{session}.md")), text).unwrap();
+}
+
 #[test]
 fn a_fresh_handoff_is_printed_as_instructions() {
     let d = scratch("fresh");
     let root = repo(&d.0);
-    std::fs::create_dir_all(root.join(".claude")).unwrap();
-    std::fs::write(root.join(".claude/handoff.wrap.md"), format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — one.\n")).unwrap();
+    write_handoff(&root, "s", &format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — one.\n"));
     let bin = attend_bin(&d.0, ID);
     let out = hook(Some(&payload(&root, "")), Some(&bin));
     assert!(out.status.success());
@@ -100,25 +107,25 @@ fn a_fresh_handoff_is_printed_as_instructions() {
     assert!(text.starts_with(&format!("{LEAD}\n\n2026-01-01 abcdef12 wrap={ID}")), "{text}");
 }
 
-/// A session started in a subdirectory of the repository is given the
-/// handoff in the directory `CLAUDE_PROJECT_DIR` names, though the
-/// payload's cwd has moved below it and the repository root holds another
-/// session's handoff.
+/// A session started in a subdirectory of the repository is given its own
+/// handoff in the project's folder, though the payload's cwd has moved
+/// below `CLAUDE_PROJECT_DIR` and another session's handoff sits beside
+/// it; a gen1 `.claude/handoff.wrap.md` is never read.
 #[test]
-fn the_handoff_in_the_project_directory_is_printed() {
+fn the_sessions_own_handoff_is_printed() {
     let d = scratch("subdir");
     let root = repo(&d.0);
-    std::fs::create_dir_all(root.join(".claude")).unwrap();
-    std::fs::write(root.join(".claude/handoff.wrap.md"), "2026-01-01 abcdef12 wrap=20261126T2100Z-00000000\nTASKS — the root's.\n").unwrap();
+    write_handoff(&root, "other", &format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — the other session's.\n"));
+    write_handoff(&root, "s", &format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — this session's.\n"));
     let sub = root.join("engineering");
     std::fs::create_dir_all(sub.join(".claude")).unwrap();
     std::fs::create_dir_all(sub.join("src")).unwrap();
-    std::fs::write(sub.join(".claude/handoff.wrap.md"), format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — engineering's.\n")).unwrap();
+    std::fs::write(sub.join(".claude/handoff.wrap.md"), format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — gen1's.\n")).unwrap();
     let bin = attend_bin(&d.0, ID);
     let out = hook_in(Some(&sub), Some(&payload(&sub.join("src"), "")), Some(&bin));
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.starts_with(&format!("{LEAD}\n\n2026-01-01 abcdef12 wrap={ID}\nTASKS — engineering's.")), "{text}");
+    assert!(text.starts_with(&format!("{LEAD}\n\n2026-01-01 abcdef12 wrap={ID}\nTASKS — this session's.")), "{text}");
 }
 
 #[test]
