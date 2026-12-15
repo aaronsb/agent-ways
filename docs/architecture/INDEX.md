@@ -137,6 +137,7 @@ _Session awareness: sensors, peers, messaging, keepwarm_
 | [ADR-417](./attend/ADR-417-in-relay-mode-the-attend-mod-follows-a-wrap-with-a-compaction-on-its-handoff-and-a-turn-that-resumes-the-work-as-the-context-fill-trigger-of-one-continuity-policy-with-keepalive.md) | In relay mode the attend mod follows a wrap with a compaction on its handoff and a turn that resumes the work, as the context-fill trigger of one continuity policy with keepalive | accepted |
 | [ADR-418](./attend/ADR-418-at-a-work-boundary-a-session-wraps-and-a-clean-judge-chooses-to-stop-compact-or-continue-keepwarm-holds-the-cache-only-while-it-pays-from-75-the-session-drains.md) | At a work boundary a session wraps and a clean judge chooses to stop, compact or continue; keepwarm holds the cache only while it pays; from 75% the session drains | accepted |
 | [ADR-419](./attend/ADR-419-a-supervisor-session-watches-a-relay-mode-worker-over-attend-and-nudges-it-with-neutral-questions-and-forwards-what-only-the-operator-can-decide.md) | A supervisor session watches a relay-mode worker over attend and nudges it with neutral questions, and forwards what only the operator can decide | accepted |
+| [ADR-420](./attend/ADR-420-each-agent-harness-reaches-attend-and-the-ways-engine-through-adapter-crates-of-its-own-over-a-harness-neutral-core.md) | Each agent harness reaches attend and the ways engine through adapter crates of its own, over a harness-neutral core | accepted |
 
 ## Platform
 _Install, update, configuration, permissions, the CLI contract, testing_
