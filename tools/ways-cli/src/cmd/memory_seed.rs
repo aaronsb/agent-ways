@@ -23,19 +23,26 @@
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
-const SEED_VERSION: u32 = 1;
+const SEED_VERSION: u32 = 2;
 const SEED_ID: &str = "claude-code-memory";
 const USER_CONTEXT_MARKER: &str = "## User Context";
 const USER_CONTEXT_STUB: &str = "<!-- user / feedback / reference entries only -->";
 
-/// Canonical seed body for `seed-version: 1`. The binary physically contains
+/// Canonical seed body for `seed-version: 2`. The binary physically contains
 /// this string; integrity of `MEMORY.md`'s seeded portion is checked by byte
-/// comparison against it.
+/// comparison against it. A change to the seed's text is a new file and a new
+/// `SEED_VERSION`, with the old body kept below, so a seed the previous
+/// release wrote upgrades without reading as drift.
 ///
 /// NOTE: this asset lives OUTSIDE `tools/`, so a change to it changes the `ways`
 /// binary without touching any `tools/` path. `tools/embedded-assets`, which
 /// `ways manage update`'s rebuild classifier reads, lists `hooks/memory-seed/` for
 /// exactly this reason; without it a seed edit would ship without a rebuild.
+const SEED_BODY_V2: &str = include_str!("../../../../hooks/memory-seed/seed-v2.md");
+
+/// The canonical body of `seed-version: 1`, which names `.claude/ways/`. A
+/// `MEMORY.md` that carries it untouched is an earlier release's seed, not
+/// drift, and is rewritten to the current version.
 const SEED_BODY_V1: &str = include_str!("../../../../hooks/memory-seed/seed-v1.md");
 
 /// Canonical body trimmed of leading/trailing newlines. Using this in both
@@ -43,7 +50,27 @@ const SEED_BODY_V1: &str = include_str!("../../../../hooks/memory-seed/seed-v1.m
 /// `write_seed` → parse is byte-exact regardless of how the embedded file
 /// ships (with or without trailing newline).
 fn canonical_body() -> &'static str {
+    SEED_BODY_V2.trim_matches('\n')
+}
+
+/// The previous version's canonical body, trimmed the same way.
+fn previous_body() -> &'static str {
     SEED_BODY_V1.trim_matches('\n')
+}
+
+/// What [`reconcile`] found in a project's `MEMORY.md`.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    /// There was no `MEMORY.md`; a fresh seed was written.
+    Seeded,
+    /// The seed is the current version, untouched.
+    Intact,
+    /// The previous version's seed, untouched, was rewritten to the current
+    /// one, with its User Context kept.
+    Upgraded,
+    /// The seed was edited; the old content is kept in the diff file and the
+    /// seed rewritten, with its User Context kept.
+    Drifted(PathBuf),
 }
 
 /// Seed or verify `MEMORY.md` for the given project. Idempotent: returns
@@ -51,40 +78,51 @@ fn canonical_body() -> &'static str {
 /// detected (so the SessionStart pipeline doesn't get noisy on every run).
 pub fn apply(project_dir: &str) -> Result<()> {
     let memory_dir = project_memory_dir(project_dir);
+    if let Outcome::Drifted(diff_path) = reconcile(&memory_dir)? {
+        emit_review_prompt(&memory_dir.join("MEMORY.md"), &diff_path);
+    }
+    Ok(())
+}
+
+/// Seed, verify or upgrade the `MEMORY.md` in `memory_dir`, and say which.
+fn reconcile(memory_dir: &Path) -> Result<Outcome> {
     let memory_file = memory_dir.join("MEMORY.md");
 
-    std::fs::create_dir_all(&memory_dir)?;
+    std::fs::create_dir_all(memory_dir)?;
 
     if !memory_file.is_file() {
         write_seed(&memory_file, None)?;
-        return Ok(());
+        return Ok(Outcome::Seeded);
     }
 
     let content = std::fs::read_to_string(&memory_file)?;
     let parsed = parse_seeded_memory(&content);
+    let preserved = |p: &ParsedSeededMemory| {
+        if p.user_context.trim().is_empty() {
+            None
+        } else {
+            Some(p.user_context.clone())
+        }
+    };
 
     if let Some(p) = &parsed {
-        if p.frontmatter_seed.as_deref() == Some(SEED_ID)
-            && p.frontmatter_version == Some(SEED_VERSION)
-            && p.body_bytes == canonical_body()
-        {
-            return Ok(()); // seed intact
+        if p.frontmatter_seed.as_deref() == Some(SEED_ID) {
+            if p.frontmatter_version == Some(SEED_VERSION) && p.body_bytes == canonical_body() {
+                return Ok(Outcome::Intact);
+            }
+            // The previous release's seed, untouched: a version change, not
+            // drift, so no diff file and no review prompt.
+            if p.frontmatter_version == Some(SEED_VERSION - 1) && p.body_bytes == previous_body() {
+                write_seed(&memory_file, preserved(p).as_deref())?;
+                return Ok(Outcome::Upgraded);
+            }
         }
     }
 
     // Drift detected: save diff, re-seed (preserving User Context if present).
-    let diff_path = write_drift_diff(&memory_dir, &content)?;
-    let preserved = parsed.and_then(|p| {
-        if p.user_context.trim().is_empty() {
-            None
-        } else {
-            Some(p.user_context)
-        }
-    });
-    write_seed(&memory_file, preserved.as_deref())?;
-
-    emit_review_prompt(&memory_file, &diff_path);
-    Ok(())
+    let diff_path = write_drift_diff(memory_dir, &content)?;
+    write_seed(&memory_file, parsed.as_ref().and_then(preserved).as_deref())?;
+    Ok(Outcome::Drifted(diff_path))
 }
 
 fn project_memory_dir(project_dir: &str) -> PathBuf {
@@ -224,7 +262,7 @@ mod tests {
 
     #[test]
     fn canonical_body_is_nonempty() {
-        assert!(!SEED_BODY_V1.is_empty());
+        assert!(!SEED_BODY_V2.is_empty());
         assert!(!canonical_body().is_empty());
         // Canonical form has no leading/trailing newlines — prevents hash-like
         // drift from trailing-newline-only edits of the source file.
@@ -306,4 +344,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn an_untouched_previous_seed_upgrades_without_drift() {
+        let dir = std::env::temp_dir().join(format!("ways-seed-upgrade-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("MEMORY.md");
+
+        // The file the previous release wrote: version 1, its body as it
+        // shipped, and the user's own entries below the marker.
+        let user_entries = "- A cross-project user fact.";
+        let v1 = format!(
+            "---\nseed: {SEED_ID}\nseed-version: 1\n---\n\n{body}\n\n{USER_CONTEXT_MARKER}\n\n{user_entries}\n",
+            body = previous_body()
+        );
+        std::fs::write(&path, v1).unwrap();
+        assert_ne!(previous_body(), canonical_body(), "setup expects two versions");
+
+        assert_eq!(reconcile(&dir).unwrap(), Outcome::Upgraded);
+        let after = std::fs::read_to_string(&path).unwrap();
+        let parsed = parse_seeded_memory(&after).unwrap();
+        assert_eq!(parsed.frontmatter_version, Some(SEED_VERSION));
+        assert_eq!(parsed.body_bytes, canonical_body());
+        assert!(after.contains(user_entries), "user context lost");
+        let diffs = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("MEMORY.diff"))
+            .count();
+        assert_eq!(diffs, 0, "an upgrade writes no diff file");
+
+        // The upgraded seed is intact from then on.
+        assert_eq!(reconcile(&dir).unwrap(), Outcome::Intact);
+
+        // An edited version-1 body is still drift, and keeps its diff.
+        let edited = format!(
+            "---\nseed: {SEED_ID}\nseed-version: 1\n---\n\n{body}\n- an added line\n\n{USER_CONTEXT_MARKER}\n\n{user_entries}\n",
+            body = previous_body()
+        );
+        std::fs::write(&path, edited).unwrap();
+        assert!(matches!(reconcile(&dir).unwrap(), Outcome::Drifted(p) if p.is_file()));
+        assert!(std::fs::read_to_string(&path).unwrap().contains(user_entries));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

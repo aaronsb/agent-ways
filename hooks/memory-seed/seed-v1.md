@@ -1,6 +1,6 @@
 # Project Memory
 
-Memory short-circuits discipline — **ways** (`.agents/ways/`), **ADRs** (`docs/architecture/`), **design notes** (`docs/design-notes/`), **GitHub issues**, **PR descriptions**, **commit messages**, and other friction-enforcing artifact classes this project maintains — each exists because its friction forces thinking that memory would skip. An elaborate memory entry is discipline bypassed. Memory here is narrow: short cross-project user facts.
+Memory short-circuits discipline — **ways** (`.claude/ways/`), **ADRs** (`docs/architecture/`), **design notes** (`docs/design-notes/`), **GitHub issues**, **PR descriptions**, **commit messages**, and other friction-enforcing artifact classes this project maintains — each exists because its friction forces thinking that memory would skip. An elaborate memory entry is discipline bypassed. Memory here is narrow: short cross-project user facts.
 
 ## Common rationalizations
 
