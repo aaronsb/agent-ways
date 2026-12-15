@@ -196,4 +196,22 @@ mod tests {
         assert_eq!(refusal(&d, &d.join("elsewhere")), None, "the same folder away from home qualifies");
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// scripts/migrate-to-agents replaces a destination that holds the stub
+    /// this command writes, comparing it with copies kept beside the script
+    /// so it runs without `ways`. The copies must match these bytes, or the
+    /// script would skip a stub it should replace.
+    ///
+    /// References:
+    /// - ADR-519 item 1: the script replaces a destination byte-identical
+    ///   to the stub `ways init` writes.
+    #[test]
+    fn the_migration_script_carries_these_stubs() {
+        // Read at run time, so the copies are no compile-time asset of `ways`.
+        let stubs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/migrate-to-agents.stubs");
+        for (name, stub) in [("ways.yaml", ways_core::settings::PROJECT_HEADER), ("_template.md", TEMPLATE_CONTENT)] {
+            let copy = std::fs::read_to_string(stubs.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(copy == stub, "the script's copy of the {name} stub differs from what `ways init` writes");
+        }
+    }
 }
