@@ -25,6 +25,8 @@
 //! - [`Descriptor`]: how a harness's tool shell names its session, as data.
 //! - [`Lifecycle`]: one harness's evidence of which of its sessions run and
 //!   which exited, with the [`Presence`] the core gives a session from it.
+//! - [`Usage`]: the optional capability that gives a session's
+//!   [`TurnUsage`], the tokens and model of its newest turn.
 //!
 //! This crate does no I/O: it reads no file and no environment variable,
 //! and it starts no process. It holds no adapter either. Code that knows a
@@ -46,6 +48,7 @@ mod hook;
 mod id;
 mod lifecycle;
 mod session;
+mod usage;
 
 pub use delivery::DeliveryState;
 pub use descriptor::{Descriptor, DESCRIPTORS};
@@ -55,3 +58,4 @@ pub use hook::{HookEvent, HookEventKind, HookOutput, StartSource};
 pub use id::{is_member_id_shape, IdError, MemberId, NativeId, NAMESPACE};
 pub use lifecycle::{Evidence, Lifecycle, Presence, Sighting};
 pub use session::{Resolution, SessionRef};
+pub use usage::{CountSource, TurnUsage, Usage};

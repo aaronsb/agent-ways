@@ -107,7 +107,7 @@ impl Env {
     fn user() -> Self {
         let home = ways_core::util::home_dir();
         Self {
-            claude: ways_core::paths::claude_dir(),
+            claude: harness_claude::claude_dir(),
             claude_json: home.join(".claude.json"),
             home: home.to_string_lossy().into_owned(),
             now: agent_fmt::when::now_secs(),

@@ -74,15 +74,20 @@ pub fn strip_verbatim(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
-/// Home directory, separator-normalised: [`claude_sessions::home_dir`]
-/// (USERPROFILE first on Windows, else $HOME, else /tmp; an empty value is
-/// unset), with its components rebuilt by [`normalize_path_sep`].
+/// Home directory, separator-normalised: [`raw_home_dir`] with its
+/// components rebuilt by [`normalize_path_sep`].
+pub fn home_dir() -> PathBuf {
+    normalize_path_sep(&raw_home_dir())
+}
+
+/// The home directory as the environment names it: USERPROFILE first on
+/// Windows, else $HOME, else /tmp. An empty value counts as unset.
 ///
 /// On Windows, $HOME is often set by Git Bash to a Unix-style path like /c/Users/name,
 /// which Rust's PathBuf treats as root-relative (\c\Users\name) rather than C:\Users\name.
 /// USERPROFILE is always the correct Windows absolute path, so it comes first there.
-pub fn home_dir() -> PathBuf {
-    normalize_path_sep(&claude_sessions::home_dir())
+fn raw_home_dir() -> PathBuf {
+    agent_fmt::permissions::env_home_dir().unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
 /// `CLAUDE_PROJECT_DIR` when it is set and not empty. The one read of that

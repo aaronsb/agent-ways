@@ -109,7 +109,7 @@ pub fn peers() -> Peers {
         let others = listed.iter().filter(|(_, _, inst, ..)| inst.is_none()).map(|(sid, c, ..)| (sid.as_str(), c.as_str()));
         me.chain(others).filter(|(_, c)| attend_presence::session::same_dir(c, dir)).map(|(sid, _)| sid.to_string()).collect()
     };
-    let mut me = self_agent(&ways_core::paths::claude_dir(), self_sid.clone(), &cwd, self_instance.clone(), &rowless(&cwd));
+    let mut me = self_agent(&harness_claude::claude_dir(), self_sid.clone(), &cwd, self_instance.clone(), &rowless(&cwd));
     me.harness = session.harness;
     let now = std::time::SystemTime::now();
     let peers: Vec<Agent> = listed
@@ -164,7 +164,8 @@ fn self_agent(
 /// session, without a transcript, or before a turn reports API usage: the
 /// byte estimate is not shown as a figure, as for a peer.
 fn own_context_pct(claude: &claude_sessions::ClaudeDir, cwd: &str, session_id: Option<&str>) -> Option<f64> {
-    use ways_core::context_fill::{measure_session, Method};
+    use harness_claude::usage::measure_session;
+    use ways_core::context_fill::Method;
     let fill = measure_session(claude, Some(cwd), session_id?)?;
     (fill.model.is_some() && fill.method == Method::Api).then(|| fill.percent())
 }

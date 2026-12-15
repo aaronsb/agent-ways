@@ -15,3 +15,7 @@ path = "src/lib.rs"
 attend-presence = { path = "../attend-presence" }
 claude-sessions = { path = "../claude-sessions" }
 harness-api = { path = "../harness-api" }
+# The fill and the window resolver Claude Code's Usage feeds, the prompt
+# turn introspection joins, and the projection root (ADR-420 increment 7).
+ways-core = { path = "../ways-core" }
+serde_json = "1"

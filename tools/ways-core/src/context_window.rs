@@ -32,16 +32,20 @@ pub const DEFAULT_WINDOW: u64 = 200_000;
 /// Operator override. Honored ahead of all detection.
 pub const ENV_OVERRIDE: &str = "CLAUDE_CONTEXT_WINDOW";
 
-/// Placeholders Claude Code writes into `message.model` that are not models.
+/// Placeholders written where a model id would go that are not models.
 ///
-/// `<synthetic>` marks an interrupt or API-error turn; `-` is `sensor-peers`'
-/// no-model placeholder. Both mean *no model spoke*, and both must be treated as
-/// an absence rather than an unrecognized id — a transcript whose newest
-/// assistant turn is an interrupt still has a real model further back, and
-/// resolving it to the default would hand that session a 5x-wrong window.
-/// The list is `claude_sessions::usage::PLACEHOLDER_MODELS`.
+/// `-` is `sensor-peers`' no-model placeholder and `unknown` the gauge's; a
+/// marker in angle brackets, such as Claude Code's `<synthetic>` for an
+/// interrupt or API-error turn, is a harness's note that no model spoke. All
+/// mean *no model*, and must be treated as an absence rather than an
+/// unrecognized id: a session whose newest turn is an interrupt still has a
+/// real model further back, and resolving it to the default would hand that
+/// session a 5x-wrong window. An adapter's usage reader drops its own
+/// placeholders before a model reaches the core; this check keeps the core
+/// from reading one as a model when it does not.
 pub fn is_sentinel(model: &str) -> bool {
-    claude_sessions::usage::is_placeholder_model(model)
+    let model = model.trim();
+    matches!(model, "" | "-" | "unknown") || (model.starts_with('<') && model.ends_with('>'))
 }
 
 /// Known model context windows, keyed by model id (ADR-166).

@@ -13,15 +13,17 @@
 //! registry crate cannot depend on one, so the path graph is the whole
 //! story. Dev-dependencies are skipped: a binary does not link them.
 //!
-//! The transcript reader is a module of ways-core (`transcript.rs`), not a
-//! crate of its own, so the test cannot name it. ways-core depends on
-//! claude-sessions, so forbidding claude-sessions also keeps ways-core,
-//! and with it the transcript reader, out of the Codex host until
-//! transcripts move into harness-claude (#1482).
+//! The transcript readers are modules of harness-claude, not crates of
+//! their own, so the test cannot name them; forbidding harness-claude and
+//! claude-sessions keeps them out. The ways engine core, ways-core, must
+//! reach neither, so the Codex host can link it for ways guidance (#1477)
+//! without linking Claude Code's transcripts (#1482).
 //!
 //! References:
 //! - ADR-420 item 1: dependency tests hold the separation in both
 //!   directions, on each binary's resolved tree.
+//! - ADR-420 item 8, increment 7: transcripts and usage live only in
+//!   harness-claude.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -96,4 +98,16 @@ fn the_claude_code_hosts_link_nothing_of_codex() {
     }
     // attend reaches claude-sessions, so a planted edge would be seen.
     assert!(reach(&graph, "attend").contains("claude-sessions"));
+}
+
+#[test]
+fn the_ways_engine_core_links_nothing_of_claude_code() {
+    let graph = path_graph();
+    assert_links_none(&graph, "ways-core", &["harness-claude", "claude-sessions"]);
+    // ways-core reaches the capability types, and harness-claude reaches
+    // ways-core and claude-sessions, so an edge planted in either
+    // direction would be seen.
+    assert!(reach(&graph, "ways-core").contains("harness-api"));
+    let adapter = reach(&graph, "harness-claude");
+    assert!(adapter.contains("ways-core") && adapter.contains("claude-sessions"));
 }

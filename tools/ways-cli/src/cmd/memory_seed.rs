@@ -88,7 +88,7 @@ pub fn apply(project_dir: &str) -> Result<()> {
 }
 
 fn project_memory_dir(project_dir: &str) -> PathBuf {
-    ways_core::paths::claude_dir().project_dir(project_dir).join("memory")
+    harness_claude::claude_dir().project_dir(project_dir).join("memory")
 }
 
 fn write_seed(path: &Path, user_context: Option<&str>) -> Result<()> {

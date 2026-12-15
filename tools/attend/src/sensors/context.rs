@@ -4,10 +4,10 @@
 
 use sensor_trait::{Focus, Sensor};
 use std::time::{Duration, Instant};
-use ways_core::context_fill;
+use harness_claude::usage;
 
 /// Interoceptive sensor: watches Claude's own context window usage.
-/// Reads the session's fill through `ways_core::context_fill`, the
+/// Reads the session's fill through `harness_claude::usage`, the
 /// measurement `ways context` prints, tracks velocity, and projects when
 /// compaction will hit.
 ///
@@ -78,7 +78,7 @@ impl ContextSensor {
     /// The sensor for `session`, reading transcripts where `ways context`
     /// reads them.
     pub fn new(session: Option<&str>) -> Self {
-        Self::in_dir(session, ways_core::paths::claude_dir())
+        Self::in_dir(session, harness_claude::claude_dir())
     }
 
     fn in_dir(session: Option<&str>, claude: claude_sessions::ClaudeDir) -> Self {
@@ -94,7 +94,7 @@ impl ContextSensor {
 
     fn read_context(&self, focus: &Focus) -> Option<ContextReading> {
         let session = self.session.as_deref()?;
-        let fill = context_fill::measure_session(&self.claude, Some(&focus.working_dir), session)?;
+        let fill = usage::measure_session(&self.claude, Some(&focus.working_dir), session)?;
         Some(ContextReading {
             pct_used: fill.percent(),
             pct_shown: fill.pct_used(),

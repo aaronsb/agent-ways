@@ -155,7 +155,7 @@ pub(crate) fn gather_sessions(content: &str, project_filter: Option<&str>) -> Ve
 /// The plain session table of `session list`, newest first.
 pub(super) fn list_sessions(content: &str, project_filter: Option<&str>) -> Result<()> {
     let mut sessions = gather_sessions(content, project_filter);
-    find_transcripts(&mut sessions, &ways_core::paths::claude_dir());
+    find_transcripts(&mut sessions, &harness_claude::claude_dir());
     if sessions.is_empty() {
         println!("No sessions found.");
         return Ok(());
