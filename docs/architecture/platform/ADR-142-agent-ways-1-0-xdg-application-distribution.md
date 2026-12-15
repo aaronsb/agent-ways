@@ -127,7 +127,7 @@ contract matches:
 | `$XDG_CACHE_HOME/agent-ways/` | **Derived** — corpus, embeddings, model. (Exists today as `claude-ways/`; the reconciler renames it.) | Regenerable; safe to delete; rebuilt on demand. |
 | `~/.claude/` | **The projection** — a merged `settings.json` (hooks + ways permissions only) and the projected tree. | The irreducible **Claude-Code-owned floor**; regenerable from the manifest. |
 
-> Note 2026-12-15: in gen2, attend keeps its messages, seen-sets and drain checkpoints in `$XDG_STATE_HOME/attend/` beside this layout, project files live in the project's `.agents/`, and gen2 adds no links to `~/.claude/bin` (ADR-519).
+> Note 2026-12-15: in gen2, attend keeps its messages, seen-sets and drain checkpoints in `$XDG_STATE_HOME/attend/` beside this layout, project files live in the project's `.agents/`, and gen2 adds no links to `~/.claude/bin`, by its record author's choice rather than the operator's (ADR-519).
 
 The payoff is that **durability and ownership are now structural, not conventional.** "Can we
 auto-update?" stops being a judgment call and becomes a lookup: update mutates only
