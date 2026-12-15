@@ -45,7 +45,7 @@ Static way content handles the universal guidance ("here's how to write good com
 
 Implements tri-state detection:
 
-1. **Declined**: `.claude/no-adr-tooling` exists. The macro outputs a one-liner noting the project opted out, then the v0 record format, and stops suggesting installation.
+1. **Declined**: `.agents/no-adr-tooling` exists at the project root, the nearest directory holding `.agents/`, else the nearest git checkout. The macro outputs a one-liner noting the project opted out, then the v0 record format, and stops suggesting installation.
 2. **Installed**: `docs/scripts/adr` exists. The macro reads the vendored tool's `TOOL_VERSION` and the `contract:` in `docs/architecture/adr.yaml`, and outputs the guidance for that combination (ADR-304 §10): the v0 commands and record format, the same plus a note that adopting adr/v1 is a decision, the adr/v1 guide, or a warning that the tool cannot enforce the declared contract.
 3. **Available**: Neither file exists. The macro suggests installing ADR tooling, with setup instructions, and outputs the v0 record format.
 
@@ -81,7 +81,7 @@ Macros in the shipped ways (`~/.claude/hooks/ways/`) and in your personal root (
 
 ### Project-local macros
 
-Macros in `$PROJECT/.claude/ways/` are potentially untrusted (a cloned repo could include malicious scripts). These only execute if the project path is explicitly listed in `~/.claude/trusted-project-macros`, one path per line.
+Macros in `$PROJECT/.agents/ways/` are potentially untrusted (a cloned repo could include malicious scripts). These only execute if the project path is explicitly listed in `~/.claude/trusted-project-macros`, one path per line.
 
 A way's `requires:` field (ADR-116) is separate: it declares the tool permissions the way's macro needs, and `ways author permissions` compares those against the grants in `settings.json`. It does not make a project's macros trusted. `ways author permissions` reports `trusted-project-macros` as deprecated in favour of `requires:`, but the runtime still reads it, and it is the only switch that lets a project's macros run.
 

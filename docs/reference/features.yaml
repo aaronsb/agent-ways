@@ -251,7 +251,7 @@ features:
     feature: Core, user and project ways
     component: ways
     capability: authoring
-    does: "Loads ways from the shipped corpus, the user's config folder and the project's .claude/ways folder, and matches them in one scan, a project way overriding a core way of the same name."
+    does: "Loads ways from the shipped corpus, the user's config folder and the project's .agents/ways folder, and matches them in one scan, a project way overriding a core way of the same name."
     adrs: [143]
     status: shipped
     relies_on: [none]
@@ -260,7 +260,7 @@ features:
     feature: Ways switched off per project
     component: ways
     capability: config
-    does: "Switches ways or whole domains off by id pattern from a project's .claude/ways.yaml, and logs each way it drops."
+    does: "Switches ways or whole domains off by id pattern from a project's .agents/ways.yaml, and logs each way it drops."
     adrs: [115, 131, 710]
     status: shipped
     relies_on: [none]
@@ -330,7 +330,7 @@ features:
     feature: Project setup and memory seed
     component: ways
     capability: method
-    does: "`ways init` creates the project's .claude/ways folder and writes routing guidance into the harness's MEMORY.md at session start, keeping a dated diff and asking for a review when the text has drifted."
+    does: "`ways init` creates the project's .agents/ways folder and writes routing guidance into the harness's MEMORY.md at session start, keeping a dated diff and asking for a review when the text has drifted."
     adrs: [128]
     status: shipped
     relies_on: [hook:session-start, memory-dir]

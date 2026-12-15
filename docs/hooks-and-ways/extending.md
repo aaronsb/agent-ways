@@ -8,17 +8,19 @@ A session reads ways from three roots, in this order:
 
 | Root | Path | Who writes it |
 |------|------|---------------|
-| Project | `<project>/.claude/ways/` | The project, checked into its repo |
+| Project | `<project>/.agents/ways/` | The project, checked into its repo |
 | Personal | `$XDG_CONFIG_HOME/agent-ways/ways/` (usually `~/.config/agent-ways/ways/`) | You, for every project (ADR-143) |
 | Shipped | `~/.claude/hooks/ways/` | agent-ways. Read-only. |
 
 ```mermaid
 flowchart LR
-    P["Project<br/>.claude/ways/"] --> U["Personal<br/>$XDG_CONFIG_HOME/agent-ways/ways/"] --> S["Shipped<br/>~/.claude/hooks/ways/"]
+    P["Project<br/>.agents/ways/"] --> U["Personal<br/>$XDG_CONFIG_HOME/agent-ways/ways/"] --> S["Shipped<br/>~/.claude/hooks/ways/"]
     S -. "symlink into the app;<br/>ways manage update replaces it" .-> A["$XDG_DATA_HOME/agent-ways/hooks/ways"]
 ```
 
 A way's id is its path under the root, such as `softwaredev/code/testing`. When two roots hold the same id, the earlier root wins: a project way overrides your personal way, and your personal way overrides the shipped one. Only the winning copy fires.
+
+A project's agent-ways files sit under `.agents/`, not `.claude/`, because no one harness owns that folder: Claude Code and Codex sessions in the project read the same ways and settings. Two rules find the project. Commands run from a shell, such as `ways settings`, take the nearest directory at or above the working directory that holds `.agents/`, else the nearest git checkout, and never the home directory. The hooks' way scan reads `$CLAUDE_PROJECT_DIR/.agents/ways` and nothing in a directory above it, so a session started in a subdirectory of the project gets no project ways. A project that still keeps its files in `.claude/` gets none of them until its owner runs `"${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/scripts/migrate-to-agents"` from the project's root, not from the app directory. The script previews the move by default and moves the files with `--apply`. Where `.agents/` already holds a file, the script replaces it only when it is the untouched stub `ways init` wrote; it reports any other file as `skip` and leaves the source in `.claude/` to merge by hand, and `--force` replaces it, keeping the old file beside it as `<name>.replaced-<timestamp>`.
 
 Do not author in `~/.claude/hooks/ways/`. It is a symlink into the app's own copy under `$XDG_DATA_HOME/agent-ways`, and `ways manage update` replaces it.
 
@@ -26,7 +28,7 @@ Do not author in `~/.claude/hooks/ways/`. It is a symlink into the app's own cop
 
 A way is a directory holding `{wayname}.md`: YAML frontmatter, then the guidance. Optional files beside it are `macro.sh` for dynamic content (see [macros.md](macros.md)) a `provenance.yaml` sidecar that claims the controls the way serves (see [provenance.md](provenance.md)), and a `{wayname}.golden.jsonl` sidecar of test prompts: one `direct` and one `situational` line, each `{"kind":"direct","prompt":"..."}`. A core way must have one filled in; `ways author lint` checks it. There is no registration step.
 
-1. **Scaffold.** `ways author template <domain>/<wayname> -d "what this way covers" -V "words users would say"` writes the file and a blank golden sidecar. Run inside a project, it writes to the project's `.claude/ways/`. With `--global`, or outside a project, it writes to your personal root.
+1. **Scaffold.** `ways author template <domain>/<wayname> -d "what this way covers" -V "words users would say"` writes the file and a blank golden sidecar. Run inside a project, it writes to the project's `.agents/ways/`. With `--global`, or outside a project, it writes to your personal root.
 2. **Edit.** Write the description, vocabulary and body, and fill both golden prompts. Add `pattern:`, `commands:`, `files:`, `tool_name:` or `trigger:` if the way should fire on those.
 3. **Lint.** `ways author lint <path>` checks the frontmatter against the schema. Fix every error.
 4. **Rebuild the corpus.** `ways corpus` re-embeds the ways. The semantic matcher reads the corpus, not the files, so an edit to `description:` or `vocabulary:` does nothing until the rebuild. A new session runs `ways corpus --if-stale`, which rebuilds when a way file is newer than the corpus.
@@ -101,17 +103,17 @@ A sub-way with `macro: prepend` can inject current state. The optimization way's
 
 ## Project ways
 
-Project ways live at `<project>/.claude/ways/{domain}/{way}/{way}.md` and follow the same rules as the other roots.
+Project ways live at `<project>/.agents/ways/{domain}/{way}/{way}.md` and follow the same rules as the other roots.
 
 ```
-myproject/.claude/ways/
+myproject/.agents/ways/
 └── myproject/
     ├── api/api.md                 # "Our API uses GraphQL, not REST"
     ├── deployment/deployment.md   # "Deploy via Terraform in us-east-1"
     └── testing/testing.md         # "We use Vitest, not Jest"
 ```
 
-To replace a shipped way for one project, give the project way the same id. `.claude/ways/softwaredev/code/testing/testing.md` replaces the shipped `softwaredev/code/testing` in that project.
+To replace a shipped way for one project, give the project way the same id. `.agents/ways/softwaredev/code/testing/testing.md` replaces the shipped `softwaredev/code/testing` in that project.
 
 A project way's `macro.sh` runs only when the project is trusted: add its path, one per line, to `~/.claude/trusted-project-macros`.
 
@@ -127,7 +129,7 @@ ways settings list ways.project           # what is off in this project
 ways settings unset ways.project.itops/incident
 ```
 
-That writes the project's `.claude/ways.yaml`:
+That writes the project's `.agents/ways.yaml`:
 
 ```yaml
 ways:
@@ -148,7 +150,7 @@ That writes `disabled_domains:` in `$XDG_CONFIG_HOME/agent-ways/config.yaml`; ad
 
 Some workflows run their agents without ways, so injection does not bias what they produce. The main agent keeps its ways; only the agents it dispatches are affected.
 
-For every session in a project, set `subagents: false` in the project's `.claude/ways.yaml`, or in the user config for every project:
+For every session in a project, set `subagents: false` in the project's `.agents/ways.yaml`, or in the user config for every project:
 
 ```yaml
 subagents: false
@@ -168,4 +170,8 @@ Both switches withhold the ways stashed for a Task dispatch and every hook that 
 
 ## Creating a domain
 
-A domain is a top-level directory in a ways root. Create it in your personal root or the project's `.claude/ways/`, add way directories inside, and rebuild the corpus. Name domains for the concern they cover, not for how they trigger; the domain is the unit `ways.disabled_domains` switches off.
+A domain is a top-level directory in a ways root. Create it in your personal root or the project's `.agents/ways/`, add way directories inside, and rebuild the corpus. Name domains for the concern they cover, not for how they trigger; the domain is the unit `ways.disabled_domains` switches off.
+
+## References
+
+- ADR-519: a project's ways and settings live under `.agents/`, with no fallback to `.claude/`, and `scripts/migrate-to-agents` moves an older project's files.

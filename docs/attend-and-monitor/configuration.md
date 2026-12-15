@@ -8,7 +8,7 @@ This page is the reference for the full config surface: where files live, what e
 
 ```
 ~/.config/attend/config.yaml                    # user scope — always loaded
-<cwd>/.claude/attend.yaml                       # project scope — layered on top
+<cwd>/.agents/attend.yaml                       # project scope — layered on top
 ```
 
 Both files are optional. Attend ships with sensible defaults in code, so running with no config at all works. User-scope is for your persistent defaults; project-scope is for per-repo overrides.
@@ -23,7 +23,7 @@ The keys are described by one schema, `attend-config`, which `ways settings` com
 ways settings                                   # the settings screens
 ways settings list attend                       # every attend key in effect, as key=value
 ways settings get attend.engagement.decay_per_minute
-ways settings set attend.governor.base_cooldown 30 --project .   # writes .claude/attend.yaml
+ways settings set attend.governor.base_cooldown 30 --project .   # writes .agents/attend.yaml
 ways settings help attend.governor.base_cooldown   # what a key does, its type, range and default
 ways settings lint                              # findings in every settings file and sensor file; exit 3 with any
 ways settings fix attend.engagement             # repair what that section's findings point at
@@ -124,7 +124,7 @@ attend message cleanup --all                  # nuke everything (ignore liveness
 
 ### `project_sensors`
 
-The projects whose own `command` and `mcp` sensor files attend runs (ADR-403). A list of project directories; entries expand `~`, `$HOME` and `$XDG_*`. Only the user file sets it. A project's `.claude/attend/sensors/` file of either kind is `refused` until its project is listed; [`authoring-sensors.md`](authoring-sensors.md#project-files-and-the-allow-list) says what runs meanwhile.
+The projects whose own `command` and `mcp` sensor files attend runs. A list of project directories; entries expand `~`, `$HOME` and `$XDG_*`. Only the user file sets it. A project's `.agents/attend/sensors/` file of either kind is `refused` until its project is listed; [`authoring-sensors.md`](authoring-sensors.md#project-files-and-the-allow-list) says what runs meanwhile.
 
 ```yaml
 project_sensors:
@@ -147,7 +147,7 @@ governor:
   max_per_window: 3
 ```
 
-Project-scope at `<repo>/.claude/attend.yaml`:
+Project-scope at `<repo>/.agents/attend.yaml`:
 
 ```yaml
 governor:
@@ -197,7 +197,7 @@ The attend mod's settings live in the ways config, not in these files ([`mod.md`
 ```bash
 ways settings fix mods.attend                      # the user config
 ways settings fix mods.attend --target <dir>       # a target's own config
-ways settings fix mods.attend --project <dir>      # a project's .claude/ways.yaml
+ways settings fix mods.attend --project <dir>      # a project's .agents/ways.yaml
 ```
 
 Where the file has no `mods` section, fix renames the block in place: `attend_mod:` becomes `mods:` and `attend:`, and every line under it, comments included, moves with its value. Where `mods` exists, each value is written under `mods.attend` one by one and the old block is removed with the comments inside it, which fix says. A value the file already holds under `mods.attend` stays, and so does a value of another shape where a section was expected; fix names each old value it dropped and why. Comments outside the block stay.

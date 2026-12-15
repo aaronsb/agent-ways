@@ -42,7 +42,7 @@ ways status --json
 
 **When:** Reading or changing any setting: matching thresholds, the language, the relevance gate's engine, model and mode, or a way switched off in one project ([ADR-503](../architecture/platform/ADR-503-settings-are-files-described-by-one-typed-registry-the-cli-and-the-tui-are-two-ways-in.md)).
 
-**Run from:** Anywhere. Keys under `ways.project` write the project's `.claude/ways.yaml`. The project is the one enclosing `--project <path>`, else `CLAUDE_PROJECT_DIR`, else the one enclosing the working directory. The project enclosing a path is its nearest ancestor with a `.claude/` holding `settings.json`, `settings.local.json`, `ways.yaml` or `attend.yaml`, or a `.claude/` beside a `CLAUDE.md`; only when there is none, the nearest git checkout. So `--project .` from a subdirectory names the project's root, and a checkout nested in a project is the project's. The home directory is never a project. A read (`get`, `list`, `emit`, `lint`, the screens) of a path no project encloses has no project layer and exits 0. A write (`set`, `unset`, `apply`, `fix`) to a `--project` that does not exist or that no project encloses exits 2 and writes nothing. Every write names its file on stderr, as `project: <path>`, `user: <path>` or `target: <path>` (ADR-510).
+**Run from:** Anywhere. Keys under `ways.project` write the project's `.agents/ways.yaml`. The project is the one enclosing `--project <path>`, else `CLAUDE_PROJECT_DIR`, else the one enclosing the working directory. The project enclosing a path is its nearest ancestor with a `.agents/` folder; only when there is none, the nearest git checkout. A `.claude/` marks nothing. So `--project .` from a subdirectory names the project's root, and a checkout nested in a project is the project's. The home directory is never a project. A read (`get`, `list`, `emit`, `lint`, the screens) of a path no project encloses has no project layer and exits 0. A write (`set`, `unset`, `apply`, `fix`) to a `--project` that does not exist or that no project encloses exits 2 and writes nothing. Every write names its file on stderr, as `project: <path>`, `user: <path>` or `target: <path>`.
 
 **Tells you:** Settings live in files, and every verb reads or writes those files.
 
@@ -54,7 +54,7 @@ ways status --json
 | `list [prefix]` | Print `key=value` lines in effect. `--json` prints a fragment keyed by the file each key lives in, and `--effective` adds the defaults. |
 | `help [topic]` | Say what a key or section does, and list a choice key's options. |
 | `emit [prefix]` | Print the canonical fragment, shaped like its file, with comments. `--effective` prints the values in effect. |
-| `lint` | Check the settings files against the schema. Exits 3 with findings. Without `--file` it also names every file that holds the retired `attend_mod` section: the user config, each target's config and the `.claude/ways.yaml` of every project `ways projects` knows, each with its fix command. |
+| `lint` | Check the settings files against the schema. Exits 3 with findings. Without `--file` it also names every file that holds the retired `attend_mod` section: the user config, each target's config and the `.agents/ways.yaml` of every project `ways projects` knows, each with its fix command. |
 | `apply` | Write a settings object (YAML or JSON, from stdin or `--file`) and answer with a JSON report, whose `written` is keyed by each file's absolute path. Stderr names each file, as `set` does. `--dry-run` writes nothing. |
 | `fix <section>` | Rewrite one section of a file from canonical. Stderr names each file, as `set` does. `--project` fixes the project file, `--target <dir>` that target's own config. `fix mods.attend` first moves a retired `attend_mod` section to `mods.attend` ([ADR-512](../architecture/platform/ADR-512-each-shipped-claude-code-mod-has-one-wanted-state-in-settings-under-mods-name-and-ways-manage-converges-every-target-to-it.md)). |
 | `theme list` | List the themes: name, origin, state and why. Origin is `builtin` for a bundled theme or `user` for your own file, followed by `· user replaces` when a file of yours takes a bundled theme's name. A file that does not load lists as `invalid` with its first finding; a bundled name's detail says the bundled theme is in effect. `--json` prints each theme as an item (ADR-516) and its label. |
@@ -437,7 +437,7 @@ Commands for writing and checking ways.
 
 **When:** Creating a new way. The template gives valid frontmatter and a body to fill in ([ADR-139](../architecture/ways/ADR-139-shelve-maintainer-i18n-adopter-run-localization-via-ways-localize.md)).
 
-**Run from:** The project directory to create it in `.claude/ways/`. `--global` creates it in `$XDG_CONFIG_HOME/agent-ways/ways/`.
+**Run from:** The project directory to create it in `.agents/ways/`. `--global` creates it in `$XDG_CONFIG_HOME/agent-ways/ways/`.
 
 **Tells you:** Writes the way file at the given path. `-d` (description) is required; `-V` sets the vocabulary; `--scope` sets `agent`, `subagent` or `teammate`, comma-separated (default `agent`). Ways are authored in English; locale stubs come from the ways-localize skill.
 
@@ -458,7 +458,7 @@ ways author template itops/alerts -d "alerting runbooks" -V "alert pager oncall 
 
 ```
 ways author lint                                          # the project's ways
-ways author lint .claude/ways/myteam/deploy/deploy.md     # one file
+ways author lint .agents/ways/myteam/deploy/deploy.md     # one file
 ways author lint <path> --fix                             # correct within that path
 ways author lint --fix --all                              # correct the whole resolved corpus
 ways author lint --check                                  # CI: non-zero exit on errors
@@ -528,7 +528,7 @@ ways author siblings all --threshold 0.5
 **Tells you:** Terms to add to the `vocabulary:` field, ranked by frequency in the way's body. `--min-freq` sets the minimum frequency (default 2).
 
 ```
-ways author suggest .claude/ways/myteam/deploy/deploy.md
+ways author suggest .agents/ways/myteam/deploy/deploy.md
 ```
 
 ### `ways author graph`
@@ -642,7 +642,7 @@ ways tune language --audit
 
 **Run from:** The project root, or pass `--project <dir>`.
 
-**Tells you:** Creates the `.claude/ways/` directory and seeds a `MEMORY.md` template. It writes `.claude/.gitignore` (keeps developer-local files out of git) and `.claude/ways/_template.md` (a starting point for a project way that never fires) when they are missing. SessionStart runs it on `startup` and `clear`, so a fresh repo gets both files without running it by hand. Projects may commit or ignore them.
+**Tells you:** Creates the `.agents/ways/` directory and seeds a `MEMORY.md` template. It writes `.agents/ways.yaml`, `.agents/.gitignore` (for developer-local files) and `.agents/ways/_template.md` (a starting point for a project way that never fires) when they are missing. In a directory with neither `.agents/` nor `.git`, or in the home directory, it creates nothing. SessionStart runs it on `startup` and `clear`, so a fresh repo gets these files without running it by hand. Projects may commit or ignore them.
 
 ```
 ways init
@@ -792,7 +792,7 @@ ways manage reinstall --commit
 
 A target can carry its own configuration: a `config.yaml` at `$XDG_CONFIG_HOME/agent-ways/targets/<key>/config.yaml`, or the path in the entry's `config:` field. It has the same keys as the user config and is layered over it for sessions under that target's config directory. `ways settings list` names the layer it applied.
 
-A project can switch ways off for itself with `enabled: false` in its `.claude/ways.yaml`. Every scan lane then injects nothing there.
+A project can switch ways off for itself with `enabled: false` in its `.agents/ways.yaml`. Every scan lane then injects nothing there.
 
 ```
 ways manage target list
@@ -904,3 +904,8 @@ ways-audit trace meta/knowledge
 ways-audit matrix --json > coverage.jsonl
 ways-audit assemble --json > findings.json
 ```
+
+## References
+
+- ADR-510: every settings write names the file it changes on stderr.
+- ADR-519: a project's settings file is `.agents/ways.yaml`, and `.agents/` or `.git` marks the project root.
