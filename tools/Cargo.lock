@@ -273,6 +273,7 @@ dependencies = [
  "agent-settings",
  "claude-sessions",
  "libc",
+ "ways-core",
 ]
 
 [[package]]

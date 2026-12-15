@@ -10,8 +10,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::time::Duration;
 
-/// Discovers peer Claude Code sessions by reading ~/.claude/sessions/*.json
-/// and their transcript files. Same discovery pattern as abtop.
+/// Discovers peer Claude Code sessions by reading `sessions/*.json` and the
+/// transcript files under each Claude Code config directory a session can
+/// run under: the one `CLAUDE_CONFIG_DIR` names, then `~/.claude`
+/// (`attend_presence::session::claude_dirs`, the directories session
+/// identity resolves in). Same discovery pattern as abtop.
 ///
 /// Reports a peer that starts or exits, and a same-project peer whose
 /// context nears compaction. A peer in the same working directory weighs
@@ -27,8 +30,10 @@ use std::time::Duration;
 pub struct PeerSensor {
     /// Our own PID, so we can exclude self
     own_pid: u32,
-    /// Claude Code's config dir: session records and transcripts.
-    claude: claude_sessions::ClaudeDir,
+    /// Claude Code's config dirs: session records and transcripts. A session
+    /// under a relocated config dir (`CLAUDE_CONFIG_DIR`) records itself
+    /// there, and is a peer like any other.
+    claudes: Vec<claude_sessions::ClaudeDir>,
     /// Previous snapshot: session_id → summary
     prior: HashMap<String, PeerSummary>,
     /// First poll establishes baseline
@@ -78,7 +83,7 @@ impl PeerSensor {
     pub fn new() -> Self {
         Self {
             own_pid: std::process::id(),
-            claude: claude_sessions::ClaudeDir::user(),
+            claudes: attend_presence::session::claude_dirs(),
             prior: HashMap::new(),
             baseline_established: false,
         }
@@ -118,7 +123,7 @@ impl PeerSensor {
     fn discover_peers(&self) -> HashMap<String, PeerSummary> {
         let mut peers = HashMap::new();
 
-        for record in self.claude.session_records() {
+        for (at, record) in self.session_records() {
             let Some(sf) = session_file(record) else { continue };
 
             // Skip our own parent claude process.
@@ -140,7 +145,7 @@ impl PeerSensor {
 
             // One lookup per peer per poll: a peer with no transcript yet
             // would otherwise cost a scan of every project twice.
-            let transcript = self.claude.find_transcript(Some(&sf.cwd), &sf.session_id);
+            let transcript = self.find_transcript(at, &sf.cwd, &sf.session_id);
             let (context_percent, model) = transcript
                 .as_deref()
                 .and_then(transcript_summary)
@@ -160,14 +165,31 @@ impl PeerSensor {
         peers
     }
 
+    /// Every session record, each with the index of the config directory
+    /// it is in.
+    fn session_records(&self) -> Vec<(usize, claude_sessions::SessionRecord)> {
+        self.claudes
+            .iter()
+            .enumerate()
+            .flat_map(|(at, claude)| claude.session_records().into_iter().map(move |record| (at, record)))
+            .collect()
+    }
+
+    /// A session's transcript: under the config directory its record is in
+    /// (`at`), else under another one.
+    fn find_transcript(&self, at: usize, cwd: &str, session_id: &str) -> Option<std::path::PathBuf> {
+        let home = self.claudes.get(at);
+        home.into_iter().chain(self.claudes.iter()).find_map(|claude| claude.find_transcript(Some(cwd), session_id))
+    }
+
     #[cfg(test)]
     fn read_transcript_summary(&self, cwd: &str, session_id: &str) -> Option<(Option<f64>, String)> {
-        transcript_summary(&self.claude.find_transcript(Some(cwd), session_id)?)
+        transcript_summary(&self.find_transcript(0, cwd, session_id)?)
     }
 
     #[cfg(test)]
     fn infer_status(&self, cwd: &str, session_id: &str) -> PeerStatus {
-        infer_status(self.claude.find_transcript(Some(cwd), session_id).as_deref())
+        infer_status(self.find_transcript(0, cwd, session_id).as_deref())
     }
 }
 
@@ -382,7 +404,7 @@ mod tests {
         )
         .unwrap();
         let mut sensor = PeerSensor::new();
-        sensor.claude = claude_sessions::ClaudeDir::at(&root);
+        sensor.claudes = vec![claude_sessions::ClaudeDir::at(&root)];
         let (pct, model) = sensor.read_transcript_summary("/srv/my proj", "sid-1").unwrap();
         assert_eq!(model, "claude-opus-4-8");
         assert!(pct.is_some_and(|p| p > 0.0));
@@ -440,6 +462,34 @@ mod tests {
             vec![(2.0, "peer proj [/srv/proj] context at 81% — approaching compaction".to_string())],
         );
         assert_eq!(changes(&before, &after, "/srv/other"), Vec::<(f64, String)>::new());
+    }
+
+    #[test]
+    fn a_session_under_a_second_config_dir_is_found_with_its_transcript() {
+        // A session run with `CLAUDE_CONFIG_DIR` records itself and writes its
+        // transcript under that directory; a sensor that read `~/.claude`
+        // alone never listed it, so no peer could address it.
+        let default = temp_claude("default-dir");
+        let relocated = temp_claude("relocated-dir");
+        fs::create_dir_all(default.join("sessions")).unwrap();
+        fs::create_dir_all(relocated.join("sessions")).unwrap();
+        fs::write(default.join("sessions/41.json"), r#"{"pid":41,"sessionId":"sid-default","cwd":"/srv/one"}"#).unwrap();
+        fs::write(relocated.join("sessions/42.json"), r#"{"pid":42,"sessionId":"sid-relocated","cwd":"/srv/two"}"#).unwrap();
+        let project = relocated.join("projects/-srv-two");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("sid-relocated.jsonl"), "{}\n").unwrap();
+
+        let mut sensor = PeerSensor::new();
+        sensor.claudes = vec![claude_sessions::ClaudeDir::at(&relocated), claude_sessions::ClaudeDir::at(&default)];
+        let mut found: Vec<(usize, String)> = sensor.session_records().into_iter().map(|(at, r)| (at, r.session_id)).collect();
+        found.sort();
+        assert_eq!(found, vec![(0, "sid-relocated".to_string()), (1, "sid-default".to_string())]);
+        // The transcript is found from either directory's record.
+        assert_eq!(sensor.find_transcript(0, "/srv/two", "sid-relocated"), Some(project.join("sid-relocated.jsonl")));
+        assert_eq!(sensor.find_transcript(1, "/srv/two", "sid-relocated"), Some(project.join("sid-relocated.jsonl")));
+        assert_eq!(sensor.find_transcript(1, "/srv/one", "sid-default"), None);
+        fs::remove_dir_all(&default).ok();
+        fs::remove_dir_all(&relocated).ok();
     }
 
     #[test]

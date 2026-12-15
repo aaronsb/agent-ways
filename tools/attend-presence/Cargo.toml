@@ -16,3 +16,5 @@ libc = "0.2"
 # The atomic writer and the edit lock the settings crates share.
 agent-settings = { path = "../agent-settings" }
 claude-sessions = { path = "../claude-sessions" }
+# The targets list (ADR-184): the config directories whose sessions are read.
+ways-core = { path = "../ways-core" }
