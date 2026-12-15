@@ -45,7 +45,8 @@ use serde_json::Value;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::sync::{mpsc, Once};
+use std::time::{Duration, Instant};
 
 /// The name the operation logs under.
 const LOG_NAME: &str = "ways-hooks";
@@ -114,7 +115,9 @@ pub fn source_name(source: StartSource) -> &'static str {
 ///   triggers. Claude Code registers the reset on startup, compact and
 ///   clear; a fork starts a session of its own id, so it resets as a
 ///   startup does.
-/// - A prompt runs the prompt lane and then the state triggers.
+/// - A prompt runs the state triggers and then the prompt lane, so the core
+///   posture, which the state lane shows first in a window, has the room it
+///   needs before any way takes it.
 /// - A tool about to run runs the command lane for a shell command and the
 ///   file lane for one file path. Tool names are the engine's
 ///   ([`COMMAND_TOOLS`], [`FILE_TOOLS`]); the harness's tool mapping turns
@@ -136,8 +139,8 @@ pub fn lanes(event: &HookEvent) -> Vec<Lane> {
             out
         }
         HookEventKind::PromptSubmit { prompt } => vec![
-            Lane::Prompt { query: prompt.to_lowercase() },
             Lane::State { hook_event: "UserPromptSubmit".to_string(), prompt: Some(prompt.clone()).filter(|p| !p.is_empty()) },
+            Lane::Prompt { query: prompt.to_lowercase() },
         ],
         HookEventKind::PreTool { tool_name, tool_input } => {
             let text = |key: &str| tool_input.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
@@ -154,9 +157,17 @@ pub fn lanes(event: &HookEvent) -> Vec<Lane> {
     }
 }
 
+/// The version of the [`Call`] and [`Reply`] shapes. A host and an engine
+/// of different versions refuse each other's messages, so a host updated
+/// apart from its `ways` injects nothing rather than misread a reply.
+pub const PROTOCOL: u32 = 1;
+
 /// What `ways hook inject` reads: one hook event's lanes for one session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
+    /// [`PROTOCOL`], as the host knows it; 0 when absent.
+    #[serde(default)]
+    pub protocol: u32,
     /// The harness's native id for the session.
     pub session_id: String,
     /// The project the ways run in: the directory the harness reported.
@@ -173,17 +184,28 @@ pub struct Call {
 /// `ways hook commit` reads it back.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Reply {
+    /// [`PROTOCOL`], as the engine knows it; 0 when absent.
+    #[serde(default)]
+    pub protocol: u32,
     pub additional_context: Option<String>,
     #[serde(default)]
     pub commit: Vec<Value>,
 }
 
-/// The time kept back from the host's deadline for decoding the reply and
-/// rendering the output.
+/// The time kept back from the host's deadline for decoding the reply,
+/// rendering and writing the output.
 const RESERVE: Duration = Duration::from_millis(500);
 
-/// How long the commit may take once the output is written.
-const COMMIT_WAIT: Duration = Duration::from_secs(3);
+/// The time kept back from the engine's wait for the commit, which runs
+/// after the output is written and inside the same deadline.
+const COMMIT_RESERVE: Duration = Duration::from_millis(1500);
+
+/// What the engine's own clock gives up to the host's: it starts after the
+/// process has launched and read its call.
+const LAUNCH_MARGIN: Duration = Duration::from_millis(300);
+
+/// The most bytes of the engine's stderr relayed to the host's log.
+const STDERR_CAP: usize = 8 * 1024;
 
 /// The ways engine's operation for a host that serves every event from one
 /// process. `events` is the hook event after the harness's tool mapping,
@@ -191,28 +213,43 @@ const COMMIT_WAIT: Duration = Duration::from_secs(3);
 /// call to the engine, in order, within `budget` bytes. The part's commit
 /// records the disclosure; the host runs it only after it wrote the output.
 ///
-/// The engine not found, not finishing before the deadline, or answering
-/// with something unreadable adds nothing: the failure is logged, and the
-/// guidance waits for a later event.
+/// Everything happens inside `deadline`: the engine waits at most what is
+/// left less [`RESERVE`] and [`COMMIT_RESERVE`], and the commit waits at
+/// most what is left when it starts. A commit with no time left is skipped,
+/// so the guidance fires again on a later event.
+///
+/// A session's first start also rebuilds the matching corpus when it is
+/// stale, as Claude Code's startup hook does, in a process of its own that
+/// the hook does not wait for ([`refresh_corpus`]).
+///
+/// The engine not found, of another [`PROTOCOL`], not finishing in time,
+/// or answering with something unreadable adds nothing: the failure is
+/// logged, and the guidance waits for a later event.
 pub fn inject(events: &[HookEvent], deadline: &Deadline, budget: usize) -> Part {
     let empty = || Part::new(harness_api::HookOutput::new(budget));
     let Some(first) = events.first() else { return empty() };
+    if matches!(first.kind, HookEventKind::SessionStart { source: StartSource::Startup }) {
+        refresh_corpus();
+    }
     let lanes: Vec<Lane> = events.iter().flat_map(lanes).collect();
     if lanes.is_empty() || budget == 0 {
         return empty();
     }
-    let wait = deadline.within(deadline.remaining(), RESERVE);
+    let wait = deadline.within(deadline.remaining(), RESERVE + COMMIT_RESERVE);
     let call = Call {
+        protocol: PROTOCOL,
         session_id: first.session_id.as_str().to_string(),
         project: first.cwd.clone(),
         lanes,
         budget_bytes: budget,
-        deadline_ms: wait.as_millis() as u64,
+        deadline_ms: wait.saturating_sub(LAUNCH_MARGIN).as_millis() as u64,
     };
-    let reply = match run_engine("inject", &serde_json::to_vec(&call).expect("a call serializes"), wait) {
-        Ok(out) => serde_json::from_slice::<Reply>(&out).map_err(|e| format!("the engine's reply is unreadable: {e}")),
-        Err(e) => Err(e),
-    };
+    let reply = run_engine("inject", &serde_json::to_vec(&call).expect("a call serializes"), wait)
+        .and_then(|out| serde_json::from_slice::<Reply>(&out).map_err(|e| format!("the engine's reply is unreadable: {e}")))
+        .and_then(|reply| match reply.protocol {
+            PROTOCOL => Ok(reply),
+            other => Err(format!("the engine at {} speaks protocol {other}, this host {PROTOCOL}; nothing is injected", ways_bin().display())),
+        });
     let reply = match reply {
         Ok(reply) => reply,
         Err(e) => {
@@ -230,17 +267,41 @@ pub fn inject(events: &[HookEvent], deadline: &Deadline, budget: usize) -> Part 
         return Part::new(output);
     }
     let writes = serde_json::to_vec(&reply.commit).expect("the commit serializes");
+    let deadline = *deadline;
     Part::with_commit(output, move || {
-        if let Err(e) = run_engine("commit", &writes, COMMIT_WAIT) {
+        let left = deadline.remaining();
+        if left.is_zero() {
+            hook_host::log(LOG_NAME, "no time was left to record the disclosure; the guidance fires again later");
+        } else if let Err(e) = run_engine("commit", &writes, left) {
             hook_host::log(LOG_NAME, format_args!("recording the disclosure failed: {e}"));
         }
     })
 }
 
+/// Starts `ways corpus --if-stale --quiet` and does not wait for it: a
+/// rebuild can take longer than a hook may. The process runs in a group of
+/// its own, so it outlives the hook.
+pub fn refresh_corpus() {
+    let mut command = Command::new(ways_bin());
+    command.args(["corpus", "--if-stale", "--quiet"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    if let Err(e) = command.spawn() {
+        hook_host::log(LOG_NAME, format_args!("the corpus refresh could not start: {e}"));
+    }
+}
+
 /// The `ways` binary: `WAYS_BIN` when set, else the one next to the running
 /// host (the install links every suite binary into one directory), else the
-/// one on `PATH`.
+/// one on `PATH`. The first one a process resolves is logged.
 pub fn ways_bin() -> PathBuf {
+    static LOGGED: Once = Once::new();
+    let bin = resolve_ways_bin();
+    LOGGED.call_once(|| hook_host::log(LOG_NAME, format_args!("the ways engine is {}", bin.display())));
+    bin
+}
+
+fn resolve_ways_bin() -> PathBuf {
     if let Some(p) = std::env::var_os("WAYS_BIN").filter(|p| !p.is_empty()) {
         return p.into();
     }
@@ -254,41 +315,57 @@ pub fn ways_bin() -> PathBuf {
 }
 
 /// Runs `ways hook <verb>` with `input` on stdin and returns its stdout,
-/// killing it once `wait` has passed.
+/// killing it once `wait` has passed. Its stderr goes to the host's log,
+/// a line at a time under the host's name.
 fn run_engine(verb: &str, input: &[u8], wait: Duration) -> Result<Vec<u8>, String> {
+    let end = Instant::now() + wait;
     let bin = ways_bin();
     let mut child = Command::new(&bin)
         .args(["hook", verb])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{} could not start: {e}", bin.display()))?;
     let mut stdin = child.stdin.take().expect("stdin is piped");
     let input = input.to_vec();
     // The engine may answer before it reads all of a large call.
-    let writer = std::thread::spawn(move || stdin.write_all(&input));
-    let mut stdout = child.stdout.take().expect("stdout is piped");
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        stdout.read_to_end(&mut out).map(|_| out)
-    });
-    let status = wait_bounded(&mut child, wait).ok_or_else(|| format!("`ways hook {verb}` did not finish within {} ms", wait.as_millis()))?;
-    let _ = writer.join();
-    let out = reader.join().map_err(|_| "reading the engine's output failed".to_string())?.map_err(|e| e.to_string())?;
+    std::thread::spawn(move || stdin.write_all(&input));
+    let stdout = read_all(child.stdout.take().expect("stdout is piped"));
+    let stderr = read_all(child.stderr.take().expect("stderr is piped"));
+    let status = wait_bounded(&mut child, end);
+    // The pipes close when the child exits; a grandchild that kept them
+    // open is not waited for past the deadline.
+    let left = || end.saturating_duration_since(Instant::now());
+    let errors = stderr.recv_timeout(left()).unwrap_or_default();
+    for line in String::from_utf8_lossy(&errors[..errors.len().min(STDERR_CAP)]).lines().filter(|l| !l.trim().is_empty()) {
+        hook_host::log(LOG_NAME, format_args!("ways hook {verb}: {line}"));
+    }
+    let status = status.ok_or_else(|| format!("`ways hook {verb}` did not finish within {} ms", wait.as_millis()))?;
     if !status.success() {
         return Err(format!("`ways hook {verb}` exited with {status}"));
     }
-    Ok(out)
+    stdout.recv_timeout(left()).map_err(|_| format!("`ways hook {verb}` left its output open past the deadline"))
 }
 
-/// The child's exit status, or `None` once `wait` has passed, after killing it.
-fn wait_bounded(child: &mut Child, wait: Duration) -> Option<std::process::ExitStatus> {
-    let end = std::time::Instant::now() + wait;
+/// Reads `pipe` to its end on a thread of its own; the receiver gets what
+/// it read.
+fn read_all(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = pipe.read_to_end(&mut out);
+        let _ = send.send(out);
+    });
+    receive
+}
+
+/// The child's exit status, or `None` once `end` has passed, after killing it.
+fn wait_bounded(child: &mut Child, end: Instant) -> Option<std::process::ExitStatus> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Some(status),
-            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -319,11 +396,11 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_runs_the_prompt_lane_lowercased_then_the_state_triggers() {
+    fn a_prompt_runs_the_state_triggers_then_the_prompt_lane_lowercased() {
         let got = lanes(&event(HookEventKind::PromptSubmit { prompt: "Ship It".into() }));
-        assert_eq!(got, [Lane::Prompt { query: "ship it".into() }, Lane::State { hook_event: "UserPromptSubmit".into(), prompt: Some("Ship It".into()) }]);
+        assert_eq!(got, [Lane::State { hook_event: "UserPromptSubmit".into(), prompt: Some("Ship It".into()) }, Lane::Prompt { query: "ship it".into() }]);
         let empty = lanes(&event(HookEventKind::PromptSubmit { prompt: String::new() }));
-        assert_eq!(empty[1], Lane::State { hook_event: "UserPromptSubmit".into(), prompt: None });
+        assert_eq!(empty[0], Lane::State { hook_event: "UserPromptSubmit".into(), prompt: None });
     }
 
     #[test]
@@ -348,24 +425,54 @@ mod tests {
         }
     }
 
+    /// The one test that sets `WAYS_BIN`, so no other test races it.
     #[test]
-    fn an_event_with_no_lane_starts_no_engine() {
+    fn the_engine_is_refused_or_cut_off_and_nothing_is_added() {
         std::env::set_var("WAYS_BIN", "/nonexistent/ways");
         let deadline = Deadline::after(Duration::from_secs(5));
         let part = inject(&[event(HookEventKind::Stop { stop_hook_active: false })], &deadline, 100);
         assert!(part.output.is_empty() && part.commit.is_none());
         // A lane to run and no engine: logged, nothing added.
-        let part = inject(&[event(HookEventKind::PromptSubmit { prompt: "x".into() })], &deadline, 100);
+        let prompt = [event(HookEventKind::PromptSubmit { prompt: "x".into() })];
+        let part = inject(&prompt, &deadline, 100);
         assert!(part.output.is_empty() && part.commit.is_none());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = std::env::temp_dir().join(format!("ways-hooks-stub-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let stub = |name: &str, body: &str| {
+                let path = dir.join(name);
+                std::fs::write(&path, format!("#!/bin/sh\ncat > /dev/null\n{body}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                std::env::set_var("WAYS_BIN", &path);
+            };
+            // An engine of another protocol is refused.
+            stub("other", r#"printf '%s' '{"protocol":2,"additional_context":"x","commit":[{"w":1}]}'"#);
+            let part = inject(&prompt, &deadline, 100);
+            assert!(part.output.is_empty() && part.commit.is_none(), "{:?}", part.output);
+            // An engine past the deadline is cut off well inside it.
+            stub("slow", "sleep 5");
+            let started = Instant::now();
+            let part = inject(&prompt, &Deadline::after(Duration::from_millis(2_500)), 100);
+            assert!(part.output.is_empty() && part.commit.is_none());
+            assert!(started.elapsed() < Duration::from_millis(1_500), "waited {:?}", started.elapsed());
+            // This protocol is taken.
+            stub("same", &format!(r#"printf '%s' '{{"protocol":{PROTOCOL},"additional_context":"x"}}'"#));
+            assert_eq!(inject(&prompt, &deadline, 100).output.additional_context.as_deref(), Some("x"));
+            std::fs::remove_dir_all(&dir).ok();
+        }
     }
 
     #[test]
     fn a_call_and_a_reply_keep_their_wire_shape() {
-        let call = Call { session_id: "s".into(), project: "/p".into(), lanes: vec![Lane::File { path: "/p/a".into() }], budget_bytes: 10, deadline_ms: 5 };
+        let call = Call { protocol: PROTOCOL, session_id: "s".into(), project: "/p".into(), lanes: vec![Lane::File { path: "/p/a".into() }], budget_bytes: 10, deadline_ms: 5 };
         let wire = serde_json::to_value(&call).unwrap();
         assert_eq!(wire["lanes"][0], json!({"lane": "file", "path": "/p/a"}));
         assert_eq!(serde_json::from_value::<Call>(wire).unwrap(), call);
         let reply: Reply = serde_json::from_str(r#"{"additional_context":null}"#).unwrap();
         assert_eq!(reply, Reply::default());
+        assert_eq!(reply.protocol, 0, "a reply that names no protocol is of none, and refused");
     }
 }

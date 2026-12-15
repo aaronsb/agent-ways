@@ -70,7 +70,7 @@ fn the_ways_text_is_rendered_and_its_commit_runs_after_the_write() {
     std::fs::write(
         &stub,
         format!(
-            "#!/bin/sh\ncase \"$2\" in\ninject) cat > /dev/null; echo inject >> {log}; printf '%s' '{{\"additional_context\":\"guide\",\"commit\":[{{\"w\":1}}]}}' ;;\ncommit) printf 'commit %s\\n' \"$(cat)\" >> {log} ;;\nesac\n",
+            "#!/bin/sh\ncase \"$2\" in\ninject) cat > /dev/null; echo inject >> {log}; printf '%s' '{{\"protocol\":1,\"additional_context\":\"guide\",\"commit\":[{{\"w\":1}}]}}' ;;\ncommit) printf 'commit %s\\n' \"$(cat)\" >> {log} ;;\nesac\n",
             log = log.display()
         ),
     )

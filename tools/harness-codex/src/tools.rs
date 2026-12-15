@@ -28,7 +28,7 @@
 use crate::apply_patch_paths;
 use harness_api::{HookEvent, HookEventKind};
 use serde_json::json;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 /// What one Codex tool becomes for the ways engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,13 +84,26 @@ pub fn map_tools(event: &HookEvent) -> Vec<HookEvent> {
     }
 }
 
-/// `path` joined onto `cwd` when it is relative.
+/// `path` joined onto `cwd` when it is relative, with its `.` and `..`
+/// steps resolved by text alone, so a path that climbs out of the project
+/// (`../x`) does not read as one under it. The file need not exist.
 fn absolute(cwd: &str, path: &str) -> String {
-    if Path::new(path).is_absolute() || cwd.is_empty() {
-        path.to_string()
-    } else {
-        Path::new(cwd).join(path).to_string_lossy().into_owned()
+    let joined = if Path::new(path).is_absolute() || cwd.is_empty() { PathBuf::from(path) } else { Path::new(cwd).join(path) };
+    let mut out = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // `..` at the root stays at the root; at the start of a
+                // relative path it is kept.
+                if !out.pop() && !out.has_root() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other),
+        }
     }
+    out.to_string_lossy().into_owned()
 }
 
 #[cfg(test)]
@@ -122,6 +135,15 @@ mod tests {
         assert_eq!(paths, [("Edit", &json!("/work/one.txt")), ("Edit", &json!("/abs/two.md"))]);
         assert!(got.iter().all(|e| e.turn_id.as_deref() == Some("turn") && e.cwd == "/work"), "the rest of the event is kept");
         assert!(map_tools(&tool("apply_patch", json!({ "command": "no patch" }))).is_empty());
+    }
+
+    #[test]
+    fn a_path_is_resolved_lexically_against_the_cwd() {
+        assert_eq!(absolute("/work/p", "../x.txt"), "/work/x.txt");
+        assert_eq!(absolute("/work/p", "./a/../b.txt"), "/work/p/b.txt");
+        assert_eq!(absolute("/work/p", "/etc/../tmp/c"), "/tmp/c");
+        assert_eq!(absolute("/", "../../x"), "/x");
+        assert_eq!(absolute("", "../x"), "../x");
     }
 
     #[test]
