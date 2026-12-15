@@ -20,6 +20,9 @@
 //! - [`DeliveryState`]: how far a message has got on its way to a session.
 //! - [`HookEvent`] and [`HookOutput`]: a harness's hook payload and hook
 //!   output, in a shape no harness owns.
+//! - [`Discover`]: one harness's answer to "which session is this
+//!   process", and [`resolve_first`] over several.
+//! - [`Descriptor`]: how a harness's tool shell names its session, as data.
 //!
 //! This crate does no I/O: it reads no file and no environment variable,
 //! and it starts no process. It holds no adapter either. Code that knows a
@@ -34,12 +37,16 @@
 //! - ADR-420 item 3: member ids and their derivation.
 
 mod delivery;
+mod descriptor;
+mod discover;
 mod harness;
 mod hook;
 mod id;
 mod session;
 
 pub use delivery::DeliveryState;
+pub use descriptor::{Descriptor, DESCRIPTORS};
+pub use discover::{resolve_first, Discover};
 pub use harness::{HarnessKind, UnknownHarness};
 pub use hook::{HookEvent, HookEventKind, HookOutput, StartSource};
 pub use id::{is_member_id_shape, IdError, MemberId, NativeId, NAMESPACE};
