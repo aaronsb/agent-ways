@@ -177,7 +177,7 @@ fn fail(e: &SendError, json: bool, usage: &str) -> ! {
     if json {
         crate::cmd::print_json_error(e, &e.to_string());
     }
-    if let SendError::UnboundSession { reason } = e {
+    if let SendError::UnboundSession { reason, .. } = e {
         eprintln!("attend: {reason}");
         std::process::exit(agent_settings::exit::REJECTED);
     }
