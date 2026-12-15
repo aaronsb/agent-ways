@@ -28,7 +28,7 @@ A write that finds the file past 32 MiB compacts it to its most recent 24 MiB, c
 | `scope` | Who received it: `agent`, `subagent`, `teammate` |
 | `project` | Project directory |
 | `session` | The harness's id for the session: Claude Code's session id, Codex's thread id. Subagent hooks report the parent's session. |
-| `harness` | The harness the session runs in: `claude-code` or `codex`. A hook names its own; a command run by hand takes the harness whose tool shell names the session, else `claude-code` |
+| `harness` | The harness the session runs in: `claude-code` or `codex`. A hook names its own and records it in the session's runtime folder. A process with no hook, such as a detached judge or a command run by hand, takes the harness that record names, else the harness whose tool shell names the session, else `claude-code` |
 | `member_id` | attend's id for the session: a Claude Code session's own id, and for another harness an id derived from the harness and `session` |
 | `agent_id` | The agent the event concerns: `main`, or the subagent's id |
 | `model` | Model id the receiving agent ran, read from its transcript. `unknown` when none was resolved. |

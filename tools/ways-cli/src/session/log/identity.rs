@@ -8,11 +8,15 @@
 //! Code's `ways hook <event>` names Claude Code, and `ways hook inject`
 //! names the harness its call carries. A row about a session then carries
 //! that harness and the session's member id, as attend knows the session.
-//! A command run by hand has no hook: a session it names belongs to the
-//! harness whose tool shell names that session (a descriptor's variable,
-//! such as Codex's `CODEX_THREAD_ID`), and otherwise to Claude Code, which
-//! has no descriptor. A row that names no session, in a process with no
-//! hook session, carries neither field.
+//! The hook also records its harness in the session's runtime folder
+//! ([`MARKER`]).
+//!
+//! A process with no hook, such as a detached judge a hook started or a
+//! command run by hand, reads a session's harness from that record. With
+//! no record, the session belongs to the harness whose tool shell names it
+//! (a descriptor's variable, such as Codex's `CODEX_THREAD_ID`), and
+//! otherwise to Claude Code, which has no descriptor. A row that names no
+//! session, in a process with no hook session, carries neither field.
 //!
 //! References:
 //! - ADR-519 item 4: each row of the event log and the decision log
@@ -34,15 +38,60 @@ pub(crate) struct Hook {
 
 static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
 
+/// The file in a session's runtime folder that names the harness of the
+/// session's hooks, for the processes that run without one.
+const MARKER: &str = "harness";
+
 /// Names the hook this process serves; every row written after carries its
-/// harness. Set once, at the hook's entry.
+/// harness, and the session's runtime folder records it
+/// ([`record_hook_harness`]). Set once, at the hook's entry.
 pub fn set_hook_harness(harness: HarnessKind, session: Option<&str>) {
     let hook = Hook { harness, session: session.map(str::to_string) };
     *HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    record_hook_harness();
+}
+
+/// The harness of the hook this process serves, if it serves one.
+pub fn hook_harness() -> Option<HarnessKind> {
+    hook().map(|h| h.harness)
 }
 
 fn hook() -> Option<Hook> {
     HOOK.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The marker of `session`, when the id can name a runtime folder.
+fn marker_path(session: &str) -> Option<std::path::PathBuf> {
+    (known(session) && crate::session::is_plain_session_id(session)).then(|| crate::session::session_dir(session).join(MARKER))
+}
+
+/// Writes the hook's harness to its session's marker, unless the marker
+/// names it already. The session-start clear removes the runtime folder,
+/// and calls this again after it.
+pub fn record_hook_harness() {
+    let Some(Hook { harness, session: Some(session) }) = hook() else { return };
+    let Some(path) = marker_path(&session) else { return };
+    if recorded_at(&path) == Some(harness) {
+        return;
+    }
+    let Some(dir) = path.parent() else { return };
+    let _ = std::fs::create_dir_all(dir);
+    // Written beside and renamed over, so a reader sees a whole name.
+    let tmp = dir.join(format!(".{MARKER}.{}", std::process::id()));
+    if std::fs::write(&tmp, harness.as_str()).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+fn recorded_at(path: &std::path::Path) -> Option<HarnessKind> {
+    let text = std::fs::read_to_string(path).ok()?;
+    HarnessKind::ALL.into_iter().find(|h| h.as_str() == text.trim())
+}
+
+/// The harness the marker of `session` names: that of the session's last
+/// hook.
+fn recorded_harness(session: &str) -> Option<HarnessKind> {
+    recorded_at(&marker_path(session)?)
 }
 
 /// The member id of `session` in `harness`: Claude Code's session id
@@ -66,15 +115,23 @@ fn known(session: &str) -> bool {
     !session.is_empty() && session != "unknown"
 }
 
+/// Where a process with no hook looks up a session's harness: the
+/// session's marker, then the environment.
+struct Lookup<'a> {
+    recorded: &'a dyn Fn(&str) -> Option<HarnessKind>,
+    var: &'a dyn Fn(&str) -> Option<String>,
+}
+
 /// The harness and member id of a row that names `row_session`, under
-/// `hook`, with the environment read through `var`.
-fn identity(row_session: Option<&str>, hook: Option<&Hook>, var: &dyn Fn(&str) -> Option<String>) -> Option<(HarnessKind, String)> {
+/// `hook`, else from `lookup`.
+fn identity(row_session: Option<&str>, hook: Option<&Hook>, lookup: &Lookup<'_>) -> Option<(HarnessKind, String)> {
     let row_session = row_session.filter(|s| known(s));
     let (harness, session) = match hook {
         Some(Hook { harness, session }) => (*harness, row_session.or(session.as_deref().filter(|s| known(s)))?),
         None => {
             let session = row_session?;
-            (shell_harness(session, var).unwrap_or(HarnessKind::ClaudeCode), session)
+            let harness = (lookup.recorded)(session).or_else(|| shell_harness(session, lookup.var)).unwrap_or(HarnessKind::ClaudeCode);
+            (harness, session)
         }
     };
     Some((harness, member_id(harness, session)))
@@ -83,15 +140,15 @@ fn identity(row_session: Option<&str>, hook: Option<&Hook>, var: &dyn Fn(&str) -
 /// Adds `harness` and `member_id` to `row` from its `session` field and the
 /// hook this process serves, unless the row has them already.
 pub fn stamp(row: &mut Map<String, Value>) {
-    stamp_with(row, hook().as_ref(), &|name| std::env::var(name).ok());
+    stamp_with(row, hook().as_ref(), &Lookup { recorded: &recorded_harness, var: &|name| std::env::var(name).ok() });
 }
 
-fn stamp_with(row: &mut Map<String, Value>, hook: Option<&Hook>, var: &dyn Fn(&str) -> Option<String>) {
+fn stamp_with(row: &mut Map<String, Value>, hook: Option<&Hook>, lookup: &Lookup<'_>) {
     if row.contains_key("harness") && row.contains_key("member_id") {
         return;
     }
     let session = row.get("session").and_then(Value::as_str);
-    if let Some((harness, member)) = identity(session, hook, var) {
+    if let Some((harness, member)) = identity(session, hook, lookup) {
         row.entry("harness").or_insert_with(|| harness.as_str().into());
         row.entry("member_id").or_insert_with(|| member.into());
     }
@@ -111,9 +168,17 @@ mod tests {
         None
     }
 
+    fn no_record(_: &str) -> Option<HarnessKind> {
+        None
+    }
+
     fn stamped(row: Value, hook: Option<&Hook>, var: &dyn Fn(&str) -> Option<String>) -> Value {
+        stamped_from(row, hook, &Lookup { recorded: &no_record, var })
+    }
+
+    fn stamped_from(row: Value, hook: Option<&Hook>, lookup: &Lookup<'_>) -> Value {
         let Value::Object(mut map) = row else { panic!("an object") };
-        stamp_with(&mut map, hook, var);
+        stamp_with(&mut map, hook, lookup);
         Value::Object(map)
     }
 
@@ -144,6 +209,20 @@ mod tests {
         // A session no descriptor names is Claude Code's.
         let row = stamped(json!({"event": "check_fired", "session": CLAUDE}), None, &codex_shell);
         assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("claude-code"), Some(CLAUDE)));
+    }
+
+    /// A process a Codex hook started, such as its detached judge, runs with
+    /// no hook and no `CODEX_THREAD_ID`; the session's marker names Codex,
+    /// and it wins over a shell that names the session for another harness.
+    #[test]
+    fn a_process_with_no_hook_reads_the_harness_its_session_recorded() {
+        let codex_recorded = |session: &str| (session == THREAD).then_some(HarnessKind::Codex);
+        let row = stamped_from(json!({"event": "way_judged", "session": THREAD}), None, &Lookup { recorded: &codex_recorded, var: &no_env });
+        assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("codex"), Some(THREAD_MEMBER)));
+        let claude_recorded = |session: &str| (session == THREAD).then_some(HarnessKind::ClaudeCode);
+        let codex_shell = |name: &str| (name == "CODEX_THREAD_ID").then(|| THREAD.to_string());
+        let row = stamped_from(json!({"session": THREAD}), None, &Lookup { recorded: &claude_recorded, var: &codex_shell });
+        assert_eq!(row["harness"], "claude-code");
     }
 
     #[test]

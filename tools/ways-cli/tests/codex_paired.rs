@@ -438,6 +438,60 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
     assert_eq!(f.check_count(&x, "paired/chk"), 1, "a replayed commit counts no check");
 }
 
+/// A detached judge a Codex hook starts runs with no hook of its own and no
+/// `CODEX_THREAD_ID`. Its rows still name Codex and the thread's derived
+/// member id: from the harness its job carries, or, for a job that names
+/// none, from the marker the session's Codex hooks left in its runtime
+/// folder.
+///
+/// References:
+/// - ADR-519 item 4: each log row carries `harness` and `member_id`.
+/// - ADR-420 item 3: another harness's member id is derived from its
+///   harness and native id.
+#[test]
+fn a_detached_judge_for_a_codex_session_logs_codex() {
+    let f = Fixture::new();
+    // An agent.yaml the gate cannot read: the judge logs a fallback row
+    // before its decision record.
+    let config = f.base.join("home/.config/agent-ways");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("agent.yaml"), "gate: [\n").unwrap();
+    for (tag, job_names_it) in [("job", true), ("marker", false)] {
+        let x = session(&format!("detached-{tag}"));
+        if !job_names_it {
+            codex_context(&codex_payload(&f, "prompt-submit", &x));
+        }
+        let mut job = json!({
+            "lane": {"surface": "file", "hook_event": "PreToolUse", "scope": "agent", "project_dir": f.project.to_str().unwrap(), "session_id": x},
+            "scan_id": format!("scan-{tag}"),
+            "agent": "main",
+            "turns": [],
+            "entries": [{"candidate": {"key": "paired/chk", "description": "chk guidance", "trigger": "declared", "channel": "files", "p": null, "open": true}, "result": "judged"}],
+            "slot": f.base.join(format!("slot-{tag}")),
+        });
+        if job_names_it {
+            job["harness"] = json!("codex");
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ways"))
+            .args(["judge", "detached"])
+            .env_remove("CODEX_THREAD_ID")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&serde_json::to_vec(&job).unwrap()).unwrap();
+        assert!(child.wait().unwrap().success(), "{tag}: ways judge detached");
+        let derived = harness_api::MemberId::derive(harness_api::HarnessKind::Codex, &harness_api::NativeId::new(x.clone()).unwrap()).to_string();
+        for (log, detached) in [("events", json!("true")), ("decisions", json!(true))] {
+            let rows: Vec<Value> = f.rows(log, &x).into_iter().filter(|r| r["detached"] == detached).collect();
+            assert!(!rows.is_empty(), "{tag}: the judge wrote no {log} rows");
+            for row in rows {
+                assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("codex"), Some(derived.as_str())), "{tag} {log}: {row}");
+            }
+        }
+    }
+}
+
 /// A host built before the harness was required sends a call of protocol 1
 /// with no harness. The engine reads the protocol first and answers with an
 /// empty reply naming its own, which the host refuses and logs; the call's

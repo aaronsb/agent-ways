@@ -401,7 +401,15 @@ fn detach_via(
         }
         return;
     }
-    let job = Job { lane: lane.clone(), scan_id: scan_id.to_string(), agent: crate::session::current_agent(), turns: judged.turns, entries, slot: Default::default() };
+    let job = Job {
+        lane: lane.clone(),
+        scan_id: scan_id.to_string(),
+        agent: crate::session::current_agent(),
+        harness: crate::session::hook_harness(),
+        turns: judged.turns,
+        entries,
+        slot: Default::default(),
+    };
     start(lane, job, sink);
 }
 
@@ -513,6 +521,13 @@ pub(crate) struct Job {
     lane: Lane,
     scan_id: String,
     agent: String,
+    /// The harness of the hook that started the judge, which the judge's
+    /// rows name.
+    ///
+    /// References:
+    /// - ADR-519 item 4: each log row carries `harness` and `member_id`.
+    #[serde(default)]
+    harness: Option<harness_api::HarnessKind>,
     turns: Vec<Turn>,
     entries: Vec<Entry>,
     /// The slot file this judge holds, removed when it is done.
@@ -602,6 +617,11 @@ const DETACHED_WAIT: Duration = Duration::from_secs(30);
 pub(crate) fn run_detached(text: &str) -> anyhow::Result<()> {
     let job: Job = serde_json::from_str(text)?;
     let _slot = SlotGuard(job.slot.clone());
+    // The judge's rows name the harness of the hook that started it. A job
+    // that names none leaves them to the session's harness marker.
+    if let Some(harness) = job.harness {
+        crate::session::set_hook_harness(harness, Some(&job.lane.session_id));
+    }
     if job.agent != crate::session::MAIN_AGENT {
         std::env::set_var("CLAUDE_AGENT_ID", &job.agent);
     }
