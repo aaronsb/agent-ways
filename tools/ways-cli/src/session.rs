@@ -55,6 +55,11 @@ fn runtime_sessions_root(xdg: Option<String>) -> Option<String> {
 ///   2. Windows: `%LOCALAPPDATA%/agent-ways/sessions` (per-user)
 ///   3. `/tmp/agent-ways-sessions-{uid}`              (other Unix)
 ///
+/// The `/tmp` root is shared ground, so it is made private to this user, or
+/// refused ([`private_root`]): a process that cannot have it exits with the
+/// reason rather than keep session state where another user could read or
+/// plant it.
+///
 /// No path names a harness, and gen1's `claude-sessions` folder is neither
 /// read nor removed.
 ///
@@ -90,8 +95,24 @@ pub fn sessions_root() -> String {
                     .map(|s| s.trim().to_string())
                     .unwrap_or_else(|| "0".to_string())
             });
-        fallback_sessions_root(&uid)
+        let root = fallback_sessions_root(&uid);
+        #[cfg(unix)]
+        if let Err(e) = private_root(&root) {
+            eprintln!("ways: refusing the session state folder: {e}");
+            std::process::exit(1);
+        }
+        root
     }
+}
+
+/// Makes `root` a directory only this user can reach, or says why it cannot
+/// be one: a missing root is created mode 0700, and an existing one must be
+/// a real directory, not a symlink, owned by this user, with no group or
+/// other access.
+#[cfg(unix)]
+fn private_root(root: &str) -> Result<(), String> {
+    ways_agent_core::protocol::secure_dir(Path::new(root))
+        .map_err(|e| format!("{e}; set XDG_RUNTIME_DIR, or remove {root} so it is made again for this user alone"))
 }
 
 /// The sessions root where `XDG_RUNTIME_DIR` is unset: under `%LOCALAPPDATA%`
@@ -970,6 +991,29 @@ mod token_position_tests {
         assert_eq!(fallback_sessions_root("1000"), "/tmp/agent-ways-sessions-1000");
         #[cfg(windows)]
         assert_eq!(fallback_sessions_root("C:/Users/u/AppData/Local"), "C:/Users/u/AppData/Local/agent-ways/sessions");
+    }
+
+    /// The `/tmp` fallback root is made private, and a root another user
+    /// could reach or redirect is refused.
+    #[cfg(unix)]
+    #[test]
+    fn the_fallback_root_is_private_or_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("ways-private-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let root = base.join("sessions");
+        let root_str = root.to_str().unwrap();
+        private_root(root_str).unwrap();
+        assert_eq!(std::fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let open = private_root(root_str).unwrap_err();
+        assert!(open.contains("XDG_RUNTIME_DIR"), "{open}");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(private_root(link.to_str().unwrap()).is_err(), "a symlinked root is refused");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
