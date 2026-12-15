@@ -61,7 +61,7 @@ Check for each concern — report what exists and what's missing:
 | **ADR** | `docs/architecture/adr.yaml`, `docs/scripts/adr` (tool), any `ADR-*.md` files anywhere |
 | **Doc catalog** | `docs/scripts/doc` + `docs/scripts/doclint` (tools), catalog frontmatter (`id`/`domain`/`mode`) on `docs/*.md` |
 | **GitHub** | `.github/` directory, CODEOWNERS, issue/PR templates, workflows |
-| **Ways** | `.claude/ways/` directory, any `{name}.md` way files |
+| **Ways** | `.agents/ways/` directory, any `{name}.md` way files |
 | **CLAUDE.md** | `.claude/CLAUDE.md` or root `CLAUDE.md` |
 | **Docs** | `README.md`, `docs/` directory, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE` |
 | **Config** | `.env.example`, `.gitignore` |
@@ -111,7 +111,7 @@ Present findings as a concise table before asking any questions:
 | Git              | configured   | remote: origin → github.com/...  |
 | GitHub           | partial      | no templates, no branch protect  |
 | ADR              | not started  | —                                |
-| Ways             | not started  | .claude/ways/ doesn't exist      |
+| Ways             | not started  | .agents/ways/ doesn't exist      |
 | Documentation    | basic        | README.md exists, no docs/       |
 | CODEOWNERS       | missing      | —                                |
 | Language         | Python       | pyproject.toml detected          |
@@ -367,7 +367,7 @@ when the project wants linted, classified documentation.
    docs/scripts/doc lint
    ```
 
-   To decline for this project: `touch .claude/no-doc-tooling`.
+   To decline for this project: `mkdir -p .agents && touch .agents/no-doc-tooling` at the project root.
 
 ### GitHub Setup
 
@@ -437,7 +437,7 @@ Reference: `~/.claude/hooks/ways/init-project-ways.sh`, `/ways` command
 
 For each elected way:
 
-1. Create directory: `.claude/ways/{domain}/{wayname}/`
+1. Create directory: `.agents/ways/{domain}/{wayname}/`
 2. Write `{wayname}.md` with appropriate frontmatter (recommend matching mode based on the domain)
 3. Keep content minimal — the human can expand with `/ways` later
 
@@ -502,7 +502,7 @@ docs/scripts/adr list --group
 gh repo view --json description,hasIssuesEnabled
 
 # Ways (if created)
-find .claude/ways -name "*.md" ! -name "*.check.md" -exec echo "Found: {}" \;
+find .agents/ways -name "*.md" ! -name "*.check.md" -exec echo "Found: {}" \;
 
 # General
 git status

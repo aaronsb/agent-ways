@@ -47,7 +47,7 @@ rationale: >
 
 ## Check it
 
-`ways-audit` reads the project's `.claude/ways/` when you run it inside a project, and the shipped ways with `--global`.
+`ways-audit` reads the project's `.agents/ways/` when you run it inside a project, and the shipped ways with `--global`.
 
 ```bash
 ways-audit lint                                 # fields present, policy URIs resolve

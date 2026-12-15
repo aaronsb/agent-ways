@@ -48,11 +48,11 @@ done
 
 # Check project-local ways too
 PROJECT_DIR="$CLAUDE_PROJECT_DIR"
-if [[ -d "$PROJECT_DIR/.claude/ways" ]]; then
+if [[ -d "$PROJECT_DIR/.agents/ways" ]]; then
   echo ""
   echo "### Project-local ways"
-  for wayfile in $(find -L "$PROJECT_DIR/.claude/ways" -name "*.md" ! -name "*.check.md" -print 2>/dev/null | while IFS= read -r f; do head -1 "$f" 2>/dev/null | grep -q '^---$' && echo "$f"; done | sort); do
-    relpath="${wayfile#$PROJECT_DIR/.claude/ways/}"
+  for wayfile in $(find -L "$PROJECT_DIR/.agents/ways" -name "*.md" ! -name "*.check.md" -print 2>/dev/null | while IFS= read -r f; do head -1 "$f" 2>/dev/null | grep -q '^---$' && echo "$f"; done | sort); do
+    relpath="${wayfile#$PROJECT_DIR/.agents/ways/}"
     relpath="${relpath%/*}"
     printf "%-35s %s\n" "$relpath" "(project-local)"
   done

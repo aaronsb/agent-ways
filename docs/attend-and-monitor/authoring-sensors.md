@@ -49,7 +49,7 @@ A sensor's name is its file's stem: letters, digits, `-` and `_`, starting with 
 |---|---|---|
 | shipped | `builtin` | embedded in attend; projected with the app to `$XDG_DATA_HOME/agent-ways/attend/sensors/<name>.yaml` (in the repository, `attend/sensors/`) |
 | user | `user` | `$XDG_CONFIG_HOME/attend/sensors/<name>.yaml` |
-| project | `project` | `.claude/attend/sensors/<name>.yaml` |
+| project | `project` | `.agents/attend/sensors/<name>.yaml` |
 
 A later layer overrides any field of an earlier one. Mappings merge key by key. `triggers` merge by trigger name: a trigger with the name of a lower one merges into it, and any other is added after them. Every other value, a list included, is replaced whole. A new name adds a sensor, and `enabled: false` turns one off.
 
@@ -61,7 +61,7 @@ Each sensor's `enabled`, `interval`, `min_interval`, `threshold`, `decay_thresho
 
 ```bash
 ways settings set attend.sensors.git.interval 90                    # $XDG_CONFIG_HOME/attend/sensors/git.yaml
-ways settings set attend.sensors.git.enabled false --project .      # .claude/attend/sensors/git.yaml
+ways settings set attend.sensors.git.enabled false --project .      # .agents/attend/sensors/git.yaml
 ways settings list --json attend.sensors.git
 ```
 
@@ -78,7 +78,7 @@ project_sensors:
   - ~/Projects/example
 ```
 
-Entries expand `~`, `$HOME` and `$XDG_*`, and compare as canonical paths. Only the user file sets the key; a project's `.claude/attend.yaml` cannot list itself. Until the project is listed, a sensor whose only file is the project's is `refused`; it is still read, so `attend sensor list` shows its kind and source. A project file over a user or shipped sensor of the same name is left out of the merge, the lower layers run, and the list notes the refusal. A project file that changes fields of a `crate` sensor needs no listing.
+Entries expand `~`, `$HOME` and `$XDG_*`, and compare as canonical paths. Only the user file sets the key; a project's `.agents/attend.yaml` cannot list itself. Until the project is listed, a sensor whose only file is the project's is `refused`; it is still read, so `attend sensor list` shows its kind and source. A project file over a user or shipped sensor of the same name is left out of the merge, the lower layers run, and the list notes the refusal. A project file that changes fields of a `crate` sensor needs no listing.
 
 ## The file
 
@@ -342,7 +342,7 @@ Each store file records its format and its sensor, project and session. A file o
 
 ## The retired forms
 
-The `sensors:` section of `$XDG_CONFIG_HOME/attend/config.yaml` and `.claude/attend.yaml`, its `+name:` and `-name:` prefixes, and the inline `script:` sensor have no reader. `ways settings lint` and `attend config lint` report each old key with the sensor file to write and the field to set there, and the sensor host prints the same on stderr, its log, when it loads the config:
+The `sensors:` section of `$XDG_CONFIG_HOME/attend/config.yaml` and `.agents/attend.yaml`, its `+name:` and `-name:` prefixes, and the inline `script:` sensor have no reader. `ways settings lint` and `attend config lint` report each old key with the sensor file to write and the field to set there, and the sensor host prints the same on stderr, its log, when it loads the config:
 
 | Old key | Write instead |
 |---|---|

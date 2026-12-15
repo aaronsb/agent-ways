@@ -146,7 +146,7 @@ go, npm, yarn, pnpm, tsc,
 mvn, gradle, pip, pip3
 ```
 
-`watch` in a `processes.yaml` of your own replaces the default, and an empty list turns enrichment off. An entry is matched against the tracked name, not the raw `comm`: `node` watches `node-MainThread`, `npm` watches `npm test` and `npm run dev`, and `npx` watches `npm exec …`. Every watched tool is tracked, so a name added here produces events even when it is not on the tracked list. To enrich only Rust and C builds, write `$XDG_CONFIG_HOME/attend/sensors/processes.yaml`, or `.claude/attend/sensors/processes.yaml` for one project:
+`watch` in a `processes.yaml` of your own replaces the default, and an empty list turns enrichment off. An entry is matched against the tracked name, not the raw `comm`: `node` watches `node-MainThread`, `npm` watches `npm test` and `npm run dev`, and `npx` watches `npm exec …`. Every watched tool is tracked, so a name added here produces events even when it is not on the tracked list. To enrich only Rust and C builds, write `$XDG_CONFIG_HOME/attend/sensors/processes.yaml`, or `.agents/attend/sensors/processes.yaml` for one project:
 
 ```yaml
 watch: [cargo, rustc, make, cmake, ninja, gcc, g++]

@@ -114,6 +114,7 @@ cite:
     - agents/workflow-orchestrator.md
     - agents/workspace-curator.md
     - tests/fixtures
+    - scripts/migrate-to-agents.stubs
     - docs/images/ways/tools
     - tests/adr-lint-test.sh
     - tests/adr-archive-test.sh

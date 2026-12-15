@@ -45,7 +45,7 @@ Ways live in three roots (ADR-143). You can read ways in all three, and you writ
 
 - **Framework ways (read-only projection):** `~/.claude/hooks/ways/{domain}/{wayname}/{wayname}.md` — a symlink into the app source at `$XDG_DATA_HOME/agent-ways`. Readable here, but **don't author durably in it**: `ways manage update --commit` pulls the app dir with an autostash, so edits there conflict with upstream. Change these in a dev checkout and reproject (see `docs/development.md`).
 - **Your own ways (user scope, survives updates):** `$XDG_CONFIG_HOME/agent-ways/ways/{domain}/{wayname}/{wayname}.md`
-- **Project ways:** `$PROJECT/.claude/ways/{domain}/{wayname}/{wayname}.md` — override global ways at the same path
+- **Project ways:** `$PROJECT/.agents/ways/{domain}/{wayname}/{wayname}.md` — override global ways at the same path
 - Disable domains: `$XDG_CONFIG_HOME/agent-ways/config.yaml` → `disabled_domains: [domain]`
 - Ways can nest: `{domain}/{parent}/{child}/{child}.md` for progressive disclosure
 - When a parent way fires, its in-domain children become eligible on weaker signal: the child's semantic bar drops from `τ_s` to `(τ_s × parent_threshold_multiplier).max(parent_boost_floor)` = `max(0.5×0.8, 0.30) = 0.40` by default. The multiplier lowers the bar, and the floor stops it from dropping below 0.30.

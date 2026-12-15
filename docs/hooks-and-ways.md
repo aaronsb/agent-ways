@@ -39,7 +39,7 @@ Before any injecting lane runs, `ways hook` checks the switches described in [Sw
 
 - **`clear-markers.sh`** (`ways hook session-start`) - Clears this session's state under `{SESSIONS_ROOT}/{session_id}/`. On a compaction (`source: compact`) it adds one to the session's compaction epoch. It keeps the session's refire back-off counts under `$XDG_STATE_HOME/agent-ways/refire-counts/{session_id}/`, so a way's waits keep growing across compactions. It prunes subagent switches and back-off counts untouched for 30 days, and logs `session_start` with the payload's `source` and the compaction epoch. A resume clears the session directory the same way, keeps the counts and leaves the epoch where it was. An id that is not a plain session id clears nothing. `ways session reset --session <id> --confirm` clears the same session directory and also removes the session's back-off counts and compaction epoch.
 - **`check-setup.sh`** - Prints a setup notice when `~/.claude/bin/ways` is missing, since every other ways hook is inert without it.
-- **`ways init`** - If the project has a `.claude/` or `.git/` directory, writes `$PROJECT/.claude/.gitignore` and `$PROJECT/.claude/ways/_template.md` when they are missing, then seeds `MEMORY.md` (ADR-128). A fresh repo therefore gets these two files as untracked files. `.claude/.gitignore` keeps developer-local files (`settings.local.json`, `memory/`, `plans/` and similar) out of git, and `_template.md` is a starting point for writing a project way. Its empty frontmatter means it never fires. `ways init` does not overwrite either file.
+- **`ways init`** - If the project has a `.agents/` or `.git` directory, writes `$PROJECT/.agents/ways.yaml`, `$PROJECT/.agents/.gitignore` and `$PROJECT/.agents/ways/_template.md` when they are missing, then seeds `MEMORY.md`. It sets up nothing in the home directory. A fresh repo therefore gets these files as untracked files. `.agents/.gitignore` is where developer-local files go, and `_template.md` is a starting point for writing a project way. Its empty frontmatter means it never fires. `ways init` does not overwrite any of these files.
 - **`ways corpus --if-stale --quiet`** - Regenerates the embedding corpus if way files have changed since the last build.
 - **`check-config-updates.sh`** - Checks the app source in `$XDG_DATA_HOME/agent-ways` against `aaronsb/agent-ways`. The `git fetch` is rate-limited to once per hour, and the notice shows every session while the install is behind. See [Updating](../README.md#updating) in the README.
 
@@ -253,7 +253,7 @@ make test       # lint, smoke, unit, simulation, ADR, statusline and hook tests
 ways status     # engine status
 ```
 
-The model, `ways-corpus.jsonl`, `ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl` and `embed-manifest.json` live in `${XDG_CACHE_HOME:-~/.cache}/agent-ways/user/`. The corpus covers all three way roots: the project's `.claude/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways under `~/.claude/hooks/ways/`. A higher root shadows the same id below it (ADR-143).
+The model, `ways-corpus.jsonl`, `ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl` and `embed-manifest.json` live in `${XDG_CACHE_HOME:-~/.cache}/agent-ways/user/`. The corpus covers all three way roots: the project's `.agents/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways under `~/.claude/hooks/ways/`. A higher root shadows the same id below it.
 
 ## Relevance Gate and the Ways Agent
 
@@ -288,7 +288,7 @@ Fires when the context in use reaches `threshold` percent. The percentage is the
 
 ```yaml
 trigger: file-exists
-path: .claude/ways/*.md
+path: .agents/ways/*.md
 ```
 
 Fires when the glob matches any file relative to the project directory, then follows its `refire:` cadence.
@@ -417,7 +417,7 @@ Macros generate dynamic content. Examples:
 
 ## Project-Local Ways
 
-Ways resolve through three roots, highest first: the project's `$PROJECT/.claude/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways at `~/.claude/hooks/ways/` (ADR-143). A way at the same id in a higher root shadows the lower ones, for matching and for rendering, and one marker per id and agent covers whichever copy fired. See the [lookup diagram](architecture.md#project-local-override).
+Ways resolve through three roots, highest first: the project's `$PROJECT/.agents/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways at `~/.claude/hooks/ways/`. A way at the same id in a higher root shadows the lower ones, for matching and for rendering, and one marker per id and agent covers whichever copy fired. See the [lookup diagram](architecture.md#project-local-override). [Where ways live](hooks-and-ways/extending.md#where-ways-live) says why a project's files sit under `.agents/` and how to move them from `.claude/`.
 
 ## Switching Ways Off
 
@@ -426,12 +426,12 @@ Several switches turn ways off at different reaches. Each is checked by `ways ho
 | Switch | Reach | Where it is set |
 |---|---|---|
 | `ways manage target disable <dir> --commit` | Everything for that target: the hooks block and the links are withdrawn, so no ways hook runs at all | The target's `settings.json` and projection (see the [install guide](install-guide.md)) |
-| `ways.enabled: false` | Every injecting hook in a project, or everywhere. Session upkeep (clearing, the response record) still runs (ADR-184). | `enabled:` in the project's `.claude/ways.yaml`, the user `config.yaml`, or a target's `config.yaml` |
+| `ways.enabled: false` | Every injecting hook in a project, or everywhere. Session upkeep (clearing, the response record) still runs. | `enabled:` in the project's `.agents/ways.yaml`, the user `config.yaml`, or a target's `config.yaml` |
 | `ways.subagents: false` | Every lane that injects into a subagent or teammate. The main agent keeps its ways. Logged as `injection_suppressed`. | `subagents:` in the same files |
 | `ways session subagents off` | The same, for one session, until switched back on | `$XDG_STATE_HOME/agent-ways/subagent-switch/<session_id>` |
 | Defined agent | A Task whose `subagent_type` has its own `agents/<name>.md` (project, user or plugin) gets nothing, whatever the switches say | The agent definition itself |
 | `ways.disabled_domains` | Every way under the listed domains | `disabled_domains:` in any of the config files |
-| `ways.project.<id>: false` | One way, in one project (ADR-131), or the ways a toggle pattern matches | `ways:` map in the project's `.claude/ways.yaml` only |
+| `ways.project.<id>: false` | One way, in one project, or the ways a toggle pattern matches | `ways:` map in the project's `.agents/ways.yaml` only |
 
 Each key under `ways:` is a toggle pattern matched against way ids. A key with no wildcard names exactly one way. `*` matches exactly one id segment, and `**` one or more whole segments, so `documentation/adr/**` covers every way under `documentation/adr` and not `documentation/adr` itself. A segment that mixes text and a wildcard, such as `adr*`, is read literally: `ways settings lint` reports it as an error, and `set`, `apply` and the settings screens refuse to write it. The most specific matching pattern wins, whatever the key order: an exact id beats any wildcard pattern; among wildcard patterns, more literal segments win, then fewer `**`. A tie between `true` and `false` resolves to `false`, and `ways settings lint` warns about it. `true` turns a way back on under a broader `false`:
 
@@ -444,10 +444,10 @@ ways:
 
 A `dir/*` key once switched off `dir` and every way under it. It now covers the ways directly under `dir` only; `ways settings lint` reports each such key. The replacement for the old meaning is `dir/**: false`, plus `dir: false` when `dir` is a way the file does not switch already. Lint names it only when following it keeps every way at or under `dir` on or off as the old rule had it, with no new tie, and the file has no `dir/**` key. Otherwise it names the keys to read together with the `/*` key, such as `dir/**` or another pattern matching a way under `dir`.
 
-The config files layer in this order, each overriding the one before: the user `$XDG_CONFIG_HOME/agent-ways/config.yaml`, the current target's `$XDG_CONFIG_HOME/agent-ways/targets/<key>/config.yaml`, then the project's `.claude/ways.yaml`. A session switch for subagents applies even when the config says `subagents: true`.
+The config files layer in this order, each overriding the one before: the user `$XDG_CONFIG_HOME/agent-ways/config.yaml`, the current target's `$XDG_CONFIG_HOME/agent-ways/targets/<key>/config.yaml`, then the project's `.agents/ways.yaml`. A session switch for subagents applies even when the config says `subagents: true`.
 
 ```bash
-ways settings set ways.enabled false            # --project for this project's .claude/ways.yaml
+ways settings set ways.enabled false            # --project for this project's .agents/ways.yaml
 ways settings set ways.subagents false
 ways settings set ways.disabled_domains ea,itops
 ways settings set ways.project.itops/incident false
@@ -477,3 +477,8 @@ The `/ways-tests` skill provides ad-hoc scoring for vocabulary tuning:
 - ADR-196: the yes/no relevance gate on way injection, judged by a hosted model.
 - ADR-711: each refire in an agent thread waits `refire_backoff` times longer than the one before, the count survives compaction, and fire rows carry the compaction epoch.
 - ADR-712: the gate's reach to every lane, agent thread and trigger kind, and what a tool lane sends.
+- ADR-128: `ways init` seeds the project's `MEMORY.md` with routing guidance and keeps a dated diff when the text drifts.
+- ADR-143: ways load from three roots, project, user and shipped, and a higher root shadows the same id below it.
+- ADR-184: `ways.enabled: false` stops every injecting hook while session upkeep still runs.
+- ADR-131: a project switches single ways off by id in its own settings file.
+- ADR-519: a project's ways and settings live under `.agents/`, with no fallback to `.claude/`.
