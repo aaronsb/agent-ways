@@ -100,7 +100,7 @@ pub fn run(event: HookEvent) -> Result<()> {
     //
     // References:
     // - ADR-519 item 4: each log row carries `harness` and `member_id`.
-    session::set_hook_harness(Some(harness_api::HarnessKind::ClaudeCode), common.session.as_deref());
+    session::set_hook_harness(harness_api::HarnessKind::ClaudeCode, common.session.as_deref());
 
     // The binary's readers take the agent and the project from the
     // environment, as do the macros and postchecks it runs.

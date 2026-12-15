@@ -416,7 +416,7 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
     let x = session("overlap-codex");
     let call = ways_hooks::Call {
         protocol: ways_hooks::PROTOCOL,
-        harness: Some(harness_api::HarnessKind::Codex),
+        harness: harness_api::HarnessKind::Codex,
         session_id: x.clone(),
         project: f.project.to_str().unwrap().to_string(),
         lanes: vec![ways_hooks::Lane::File { path: f.project.join("a.chk").to_str().unwrap().to_string() }],
@@ -436,6 +436,30 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
     commit(&first);
     assert_eq!(f.fire_count(&x, "paired/chk"), 1, "a replayed commit records no fire");
     assert_eq!(f.check_count(&x, "paired/chk"), 1, "a replayed commit counts no check");
+}
+
+/// A host built before the harness was required sends a call of protocol 1
+/// with no harness. The engine reads the protocol first and answers with an
+/// empty reply naming its own, which the host refuses and logs; the call's
+/// lanes do not run, so no row without a harness is written.
+///
+/// References:
+/// - ADR-519 item 4: each log row carries `harness` and `member_id`.
+#[test]
+fn a_call_of_the_protocol_before_the_harness_is_refused() {
+    let f = Fixture::new();
+    let x = session("v1-codex");
+    let call = json!({
+        "protocol": 1,
+        "session_id": x,
+        "project": f.project.to_str().unwrap(),
+        "lanes": [{"lane": "prompt", "query": "probe"}],
+        "budget_bytes": harness_codex::BUDGET_BYTES,
+        "deadline_ms": 5_000,
+    });
+    let reply: ways_hooks::Reply = serde_json::from_slice(&engine("inject", &serde_json::to_vec(&call).unwrap())).unwrap();
+    assert_eq!(reply, ways_hooks::Reply { protocol: ways_hooks::PROTOCOL, ..Default::default() });
+    assert!(f.rows("events", &x).is_empty() && f.rows("decisions", &x).is_empty(), "the refused call logged rows");
 }
 
 /// Runs `ways hook <verb>` on `input` and returns its stdout.

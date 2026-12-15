@@ -160,7 +160,10 @@ pub fn lanes(event: &HookEvent) -> Vec<Lane> {
 /// The version of the [`Call`] and [`Reply`] shapes. A host and an engine
 /// of different versions refuse each other's messages, so a host updated
 /// apart from its `ways` injects nothing rather than misread a reply.
-pub const PROTOCOL: u32 = 1;
+///
+/// Version 2 makes [`Call::harness`] required: a host of version 1 sends
+/// no harness, and its rows would carry no field a reader takes.
+pub const PROTOCOL: u32 = 2;
 
 /// What `ways hook inject` reads: one hook event's lanes for one session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,13 +172,12 @@ pub struct Call {
     #[serde(default)]
     pub protocol: u32,
     /// The harness the host serves. The engine's log rows name it, with the
-    /// session's member id derived from it; a call that names none writes
-    /// rows that carry neither.
+    /// session's member id derived from it. A call must name it: one that
+    /// does not is not a call of this protocol.
     ///
     /// References:
     /// - ADR-519 item 4: each log row carries `harness` and `member_id`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub harness: Option<HarnessKind>,
+    pub harness: HarnessKind,
     /// The harness's native id for the session.
     pub session_id: String,
     /// The project the ways run in: the directory the harness reported.
@@ -248,7 +250,7 @@ pub fn inject(harness: HarnessKind, events: &[HookEvent], deadline: &Deadline, b
     let wait = deadline.within(deadline.remaining(), RESERVE + COMMIT_RESERVE);
     let call = Call {
         protocol: PROTOCOL,
-        harness: Some(harness),
+        harness,
         session_id: first.session_id.as_str().to_string(),
         project: first.cwd.clone(),
         lanes,
@@ -460,7 +462,7 @@ mod tests {
                 std::env::set_var("WAYS_BIN", &path);
             };
             // An engine of another protocol is refused.
-            stub("other", r#"printf '%s' '{"protocol":2,"additional_context":"x","commit":[{"w":1}]}'"#);
+            stub("other", r#"printf '%s' '{"protocol":1,"additional_context":"x","commit":[{"w":1}]}'"#);
             let part = inject(HarnessKind::Codex, &prompt, &deadline, 100);
             assert!(part.output.is_empty() && part.commit.is_none(), "{:?}", part.output);
             // An engine past the deadline is cut off well inside it.
@@ -478,15 +480,15 @@ mod tests {
 
     #[test]
     fn a_call_and_a_reply_keep_their_wire_shape() {
-        let call = Call { protocol: PROTOCOL, harness: Some(HarnessKind::Codex), session_id: "s".into(), project: "/p".into(), lanes: vec![Lane::File { path: "/p/a".into() }], budget_bytes: 10, deadline_ms: 5 };
+        let call = Call { protocol: PROTOCOL, harness: HarnessKind::Codex, session_id: "s".into(), project: "/p".into(), lanes: vec![Lane::File { path: "/p/a".into() }], budget_bytes: 10, deadline_ms: 5 };
         let wire = serde_json::to_value(&call).unwrap();
         assert_eq!(wire["lanes"][0], json!({"lane": "file", "path": "/p/a"}));
         assert_eq!(wire["harness"], "codex");
         assert_eq!(serde_json::from_value::<Call>(wire.clone()).unwrap(), call);
-        // A call that names no harness reads as one of none.
+        // A call that names no harness is not a call of this protocol.
         let mut bare = wire;
         bare.as_object_mut().unwrap().remove("harness");
-        assert_eq!(serde_json::from_value::<Call>(bare).unwrap().harness, None);
+        assert!(serde_json::from_value::<Call>(bare).is_err(), "a call without a harness is refused");
         let reply: Reply = serde_json::from_str(r#"{"additional_context":null}"#).unwrap();
         assert_eq!(reply, Reply::default());
         assert_eq!(reply.protocol, 0, "a reply that names no protocol is of none, and refused");

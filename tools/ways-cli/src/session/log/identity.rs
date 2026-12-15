@@ -24,25 +24,20 @@ use harness_api::{HarnessKind, MemberId, NativeId, DESCRIPTORS};
 use serde_json::{Map, Value};
 use std::sync::Mutex;
 
-/// What the hook this process serves says about the rows it writes.
+/// The hook this process serves: a hook of `harness` for `session`, when
+/// the payload names one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Hook {
-    /// A hook of `harness` for `session`, when the payload names one.
-    Of { harness: HarnessKind, session: Option<String> },
-    /// A hook whose harness is not known: a neutral call that names none.
-    /// Its rows carry neither field.
-    Unknown,
+pub(crate) struct Hook {
+    harness: HarnessKind,
+    session: Option<String>,
 }
 
 static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
 
 /// Names the hook this process serves; every row written after carries its
 /// harness. Set once, at the hook's entry.
-pub fn set_hook_harness(harness: Option<HarnessKind>, session: Option<&str>) {
-    let hook = match harness {
-        Some(harness) => Hook::Of { harness, session: session.map(str::to_string) },
-        None => Hook::Unknown,
-    };
+pub fn set_hook_harness(harness: HarnessKind, session: Option<&str>) {
+    let hook = Hook { harness, session: session.map(str::to_string) };
     *HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
 }
 
@@ -76,8 +71,7 @@ fn known(session: &str) -> bool {
 fn identity(row_session: Option<&str>, hook: Option<&Hook>, var: &dyn Fn(&str) -> Option<String>) -> Option<(HarnessKind, String)> {
     let row_session = row_session.filter(|s| known(s));
     let (harness, session) = match hook {
-        Some(Hook::Unknown) => return None,
-        Some(Hook::Of { harness, session }) => (*harness, row_session.or(session.as_deref().filter(|s| known(s)))?),
+        Some(Hook { harness, session }) => (*harness, row_session.or(session.as_deref().filter(|s| known(s)))?),
         None => {
             let session = row_session?;
             (shell_harness(session, var).unwrap_or(HarnessKind::ClaudeCode), session)
@@ -125,7 +119,7 @@ mod tests {
 
     #[test]
     fn a_claude_code_hook_row_carries_the_session_id_as_member_id() {
-        let hook = Hook::Of { harness: HarnessKind::ClaudeCode, session: Some(CLAUDE.into()) };
+        let hook = Hook { harness: HarnessKind::ClaudeCode, session: Some(CLAUDE.into()) };
         let row = stamped(json!({"event": "way_fired", "session": CLAUDE}), Some(&hook), &no_env);
         assert_eq!(row["harness"], "claude-code");
         assert_eq!(row["member_id"], CLAUDE);
@@ -133,7 +127,7 @@ mod tests {
 
     #[test]
     fn a_codex_hook_row_carries_the_derived_member_id() {
-        let hook = Hook::Of { harness: HarnessKind::Codex, session: Some(THREAD.into()) };
+        let hook = Hook { harness: HarnessKind::Codex, session: Some(THREAD.into()) };
         let row = stamped(json!({"event": "way_fired", "session": THREAD}), Some(&hook), &no_env);
         assert_eq!(row["harness"], "codex");
         assert_eq!(row["member_id"], THREAD_MEMBER);
@@ -153,20 +147,16 @@ mod tests {
     }
 
     #[test]
-    fn a_row_with_no_session_or_an_unknown_harness_carries_neither() {
-        for (row, hook) in [
-            (json!({"event": "event_log_dropped"}), None),
-            (json!({"event": "session_start", "session": "unknown"}), None),
-            (json!({"event": "session_start", "session": THREAD}), Some(Hook::Unknown)),
-        ] {
-            let row = stamped(row, hook.as_ref(), &no_env);
+    fn a_row_with_no_session_carries_neither() {
+        for row in [json!({"event": "event_log_dropped"}), json!({"event": "session_start", "session": "unknown"})] {
+            let row = stamped(row, None, &no_env);
             assert!(row.get("harness").is_none() && row.get("member_id").is_none(), "{row}");
         }
     }
 
     #[test]
     fn fields_a_caller_set_are_kept() {
-        let hook = Hook::Of { harness: HarnessKind::Codex, session: Some(THREAD.into()) };
+        let hook = Hook { harness: HarnessKind::Codex, session: Some(THREAD.into()) };
         let row = stamped(json!({"session": THREAD, "harness": "claude-code", "member_id": CLAUDE}), Some(&hook), &no_env);
         assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("claude-code"), Some(CLAUDE)));
     }
