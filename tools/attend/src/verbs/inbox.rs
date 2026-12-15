@@ -50,6 +50,10 @@ pub struct Message {
     pub re: Option<String>,
     /// `agent`, `human` or `system`; `null` for a sender no attend writes.
     pub from_kind: Option<&'static str>,
+    /// The sender's id, with `from_kind`: the line's typed `from_id` tag,
+    /// or for a line without the tags the id `from` names; `null` where
+    /// `from_kind` is.
+    pub from_id: Option<String>,
     /// Who it is for, as its `to` tag says: `*`, `#<channel>`, or session
     /// and member ids; `null` on a record written before the tag.
     pub to: Option<String>,
@@ -144,6 +148,7 @@ pub fn list_with(query: InboxQuery, instances: &SnapshotCache) -> InboxPage {
                 message: sig.message.to_string(),
                 re: sig.reply_to.map(str::to_string),
                 from_kind: sig.sender_kind().map(agent_identity::signal::Kind::as_str),
+                from_id: sig.sender().map(|s| s.id),
                 to: sig.to.map(str::to_string),
                 lane: sig.on_lane().as_str(),
                 expires: sig.expires,
@@ -262,6 +267,7 @@ pub fn read(id: &str) -> Result<Message, ReadError> {
             message: sig.message.to_string(),
             re: sig.reply_to.map(str::to_string),
             from_kind: sig.sender_kind().map(agent_identity::signal::Kind::as_str),
+            from_id: sig.sender().map(|s| s.id),
             to: sig.to.map(str::to_string),
             lane: sig.on_lane().as_str(),
             expires: sig.expires,

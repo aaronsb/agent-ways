@@ -81,6 +81,25 @@ fn a_registered_codex_thread_takes_the_next_name_and_sends_as_itself() {
     assert!(line.contains(&format!("|from_kind:agent|from_id:{member}|")), "{line}");
 }
 
+/// `message inbox --json` gives a typed sender's kind and id, so a reader
+/// takes them without parsing `from`.
+///
+/// References:
+/// - ADR-420 item 3: readers take `from_kind` and `from_id` first.
+#[test]
+fn the_inbox_json_carries_the_typed_sender() {
+    let f = Fixture::new("harness-inbox-typed");
+    let (member, _) = register(&f, "thread-i");
+    let env: [(&str, &OsStr); 1] = [(THREAD_VAR, OsStr::new("thread-i"))];
+    let sent = f.without_session(|| f.attend_with(&["message", "send", "typed hello"], &env));
+    assert!(sent.status.success(), "send: {}", String::from_utf8_lossy(&sent.stderr));
+    let v: serde_json::Value = serde_json::from_str(&f.ok(&["message", "inbox", "--json"])).unwrap();
+    let m = v["messages"].as_array().unwrap().iter().find(|m| m["message"] == "typed hello").expect("the post in the inbox");
+    assert_eq!(m["from_kind"].as_str(), Some("agent"), "{m}");
+    assert_eq!(m["from_id"].as_str(), Some(member.as_str()), "{m}");
+    assert_eq!(m["from"].as_str(), Some(format!("codex:{member}").as_str()), "the legacy field is unchanged: {m}");
+}
+
 /// A resume registered from another directory keeps the member id, the
 /// first origin and the name.
 #[test]
