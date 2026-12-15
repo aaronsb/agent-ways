@@ -87,11 +87,7 @@ pub fn home_dir() -> PathBuf {
 /// which Rust's PathBuf treats as root-relative (\c\Users\name) rather than C:\Users\name.
 /// USERPROFILE is always the correct Windows absolute path, so it comes first there.
 fn raw_home_dir() -> PathBuf {
-    #[cfg(windows)]
-    if let Some(p) = std::env::var_os("USERPROFILE").filter(|p| !p.is_empty()) {
-        return PathBuf::from(p);
-    }
-    std::env::var_os("HOME").filter(|p| !p.is_empty()).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
+    agent_fmt::permissions::env_home_dir().unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
 /// `CLAUDE_PROJECT_DIR` when it is set and not empty. The one read of that

@@ -102,8 +102,9 @@ fn scope_contains(grant_scope: &str, req_scope: &str) -> bool {
 
 /// The home directory as the environment names it: `USERPROFILE` first on
 /// Windows, else `HOME`. `None` when neither is set; an empty value is
-/// unset.
-fn env_home_dir() -> Option<std::path::PathBuf> {
+/// unset. The one reading of these variables for the ways engine;
+/// `ways_core::util::home_dir` builds on it.
+pub fn env_home_dir() -> Option<std::path::PathBuf> {
     #[cfg(windows)]
     if let Some(p) = std::env::var_os("USERPROFILE").filter(|p| !p.is_empty()) {
         return Some(p.into());
