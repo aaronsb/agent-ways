@@ -1,0 +1,99 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! The separation between harnesses, checked on each binary's resolved
+//! dependency tree.
+//!
+//! The Codex host must link nothing of Claude Code's adapter, and the
+//! Claude Code hosts (`ways` and `attend`) nothing of Codex's. The test
+//! reads the workspace's crates and their path dependencies from `cargo
+//! metadata --no-deps`, which needs no registry, and follows them
+//! transitively. Every crate it forbids is a workspace crate, and a
+//! registry crate cannot depend on one, so the path graph is the whole
+//! story. Dev-dependencies are skipped: a binary does not link them.
+//!
+//! The transcript reader is a module of ways-core (`transcript.rs`), not a
+//! crate of its own, so the test cannot name it. ways-core depends on
+//! claude-sessions, so forbidding claude-sessions also keeps ways-core,
+//! and with it the transcript reader, out of the Codex host until
+//! transcripts move into harness-claude (#1482).
+//!
+//! References:
+//! - ADR-420 item 1: dependency tests hold the separation in both
+//!   directions, on each binary's resolved tree.
+
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::process::Command;
+
+/// Each workspace package's name and the names of the workspace packages
+/// it depends on by path, dev-dependencies left out.
+fn path_graph() -> BTreeMap<String, Vec<String>> {
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let out = Command::new(cargo)
+        .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifest])
+        .output()
+        .expect("cargo metadata runs");
+    assert!(out.status.success(), "cargo metadata failed: {}", String::from_utf8_lossy(&out.stderr));
+    let meta: Value = serde_json::from_slice(&out.stdout).expect("cargo metadata prints JSON");
+    let packages = meta["packages"].as_array().expect("packages");
+    // A path dependency names its directory; map directories to package names.
+    let dir_of = |p: &Value| p["manifest_path"].as_str().unwrap().trim_end_matches("/Cargo.toml").to_string();
+    let names: BTreeMap<String, String> = packages.iter().map(|p| (dir_of(p), p["name"].as_str().unwrap().to_string())).collect();
+    packages
+        .iter()
+        .map(|p| {
+            let deps = p["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|d| d["kind"].as_str() != Some("dev"))
+                .filter_map(|d| d["path"].as_str())
+                .filter_map(|path| names.get(path).cloned())
+                .collect();
+            (p["name"].as_str().unwrap().to_string(), deps)
+        })
+        .collect()
+}
+
+/// `root` and every workspace package it reaches.
+fn reach(graph: &BTreeMap<String, Vec<String>>, root: &str) -> BTreeSet<String> {
+    assert!(graph.contains_key(root), "no workspace package {root}");
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![root.to_string()];
+    while let Some(name) = todo.pop() {
+        if seen.insert(name.clone()) {
+            todo.extend(graph.get(&name).into_iter().flatten().cloned());
+        }
+    }
+    seen
+}
+
+fn assert_links_none(graph: &BTreeMap<String, Vec<String>>, binary: &str, forbidden: &[&str]) {
+    let linked = reach(graph, binary);
+    let found: Vec<&&str> = forbidden.iter().filter(|f| linked.contains(**f)).collect();
+    assert!(found.is_empty(), "{binary} links {found:?}; its tree: {linked:?}");
+}
+
+#[test]
+fn the_codex_host_links_nothing_of_claude_code() {
+    let graph = path_graph();
+    assert_links_none(&graph, "agent-ways-codex", &["harness-claude", "claude-sessions"]);
+    // The check reaches through the adapter, so it is not vacuous.
+    let linked = reach(&graph, "agent-ways-codex");
+    for expected in ["harness-codex", "hook-host", "harness-api"] {
+        assert!(linked.contains(expected), "{expected} missing from {linked:?}");
+    }
+}
+
+#[test]
+fn the_claude_code_hosts_link_nothing_of_codex() {
+    let graph = path_graph();
+    for binary in ["ways", "attend"] {
+        assert_links_none(&graph, binary, &["harness-codex", "agent-ways-codex"]);
+    }
+    // attend reaches claude-sessions, so a planted edge would be seen.
+    assert!(reach(&graph, "attend").contains("claude-sessions"));
+}
