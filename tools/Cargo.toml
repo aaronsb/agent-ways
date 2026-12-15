@@ -4,6 +4,8 @@ members = [
     "agent-identity",
     "harness-api",
     "hook-host",
+    "harness-codex",
+    "agent-ways-codex",
     "sensor-trait",
     "sensor-spec",
     "ways-core",

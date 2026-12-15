@@ -1,0 +1,10 @@
+{
+  "session_id": "019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f",
+  "turn_id": "019b1f7e-3c2b-7d41-9e8b-5a6f0c1d2e40",
+  "transcript_path": "/fixture/sessions/rollout-019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f.jsonl",
+  "cwd": "/workspace/example",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "bypassPermissions",
+  "prompt": "probe"
+}
