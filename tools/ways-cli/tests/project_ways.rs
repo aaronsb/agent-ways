@@ -387,3 +387,32 @@ fn user_way_shadows_core_way() {
     assert!(content.contains("USER foo override"), "the surviving foo must be the user's");
     assert!(!content.contains("CORE foo about"), "core foo must be shadowed out of the corpus");
 }
+
+/// The home directory is never a project, even though Codex keeps the user's
+/// own skills in `~/.agents/`. `ways init` run there, from the folder or with
+/// `--project`, creates nothing and says why.
+#[test]
+fn init_in_home_creates_nothing_and_says_why() {
+    let env = Env::new("init-home");
+    std::fs::create_dir_all(env.home.join(".agents/skills/foo")).unwrap();
+    let before = || {
+        let mut names: Vec<_> = std::fs::read_dir(env.home.join(".agents")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let want = before();
+    for project in [None, Some(&env.home)] {
+        let mut cmd = Command::new(ways_bin());
+        env.apply(&mut cmd);
+        cmd.current_dir(&env.home).env("PWD", &env.home).arg("init");
+        if let Some(p) = project {
+            cmd.arg("--project").arg(p);
+        }
+        let out = cmd.output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{project:?}: {err}");
+        assert!(err.contains("the home directory is never a project"), "{project:?} says why: {err}");
+        assert_eq!(before(), want, "{project:?}: nothing new under ~/.agents/");
+        assert!(!env.home.join(".agents/ways.yaml").exists() && !env.home.join(".agents/ways").exists());
+    }
+}

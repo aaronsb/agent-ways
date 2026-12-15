@@ -92,7 +92,8 @@ pub fn run(project: Option<&str>) -> Result<()> {
         .unwrap_or_else(crate::util::project_dir);
 
     let root = PathBuf::from(&project_dir);
-    if !qualifies(&root) {
+    if let Some(why) = refusal(&root, &ways_core::util::home_dir()) {
+        eprintln!("ways init: {}: {why}; nothing created", root.display());
         return Ok(());
     }
     let agents_dir = ways_core::paths::project_agents_dir(&root);
@@ -127,11 +128,30 @@ pub fn run(project: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Whether `ways init` sets up `root`: it already has a `.agents/`, or it is
-/// a git checkout (a `.git` directory, or a worktree's `.git` file). A
-/// `.claude/` alone does not qualify.
+/// Whether `ways init` sets up `root`: it is a project root as
+/// [`ways_core::util::is_project_root`] decides. It already has a
+/// `.agents/`, or it is a git checkout (a `.git` directory, or a worktree's
+/// `.git` file), and it is not the home directory. A `.claude/` alone does
+/// not qualify.
 pub fn qualifies(root: &std::path::Path) -> bool {
-    ways_core::paths::project_agents_dir(root).is_dir() || root.join(".git").exists()
+    ways_core::util::is_project_root(root)
+}
+
+/// Why `ways init` declines `root`, or `None` when it sets it up. The home
+/// directory `home` is never a project, because its `.agents/` holds the
+/// user's own skills, which Codex reads.
+///
+/// References:
+/// - ADR-519 item 1: `.agents/` is the project root; the home directory is
+///   never one.
+pub fn refusal(root: &std::path::Path, home: &std::path::Path) -> Option<&'static str> {
+    if ways_core::util::is_home(root, home) {
+        Some("the home directory is never a project: its .agents/ holds the user's own skills")
+    } else if !qualifies(root) {
+        Some("neither .agents/ nor .git here")
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -164,6 +184,16 @@ mod tests {
         assert!(!qualifies(&d));
         std::fs::create_dir_all(d.join(".agents")).unwrap();
         assert!(qualifies(&d));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_home_directory_is_refused_even_with_agents_skills() {
+        let d = scratch("home");
+        std::fs::create_dir_all(d.join(".agents/skills/foo")).unwrap();
+        let why = refusal(&d, &d).expect("home is refused");
+        assert!(why.contains("home directory"), "{why}");
+        assert_eq!(refusal(&d, &d.join("elsewhere")), None, "the same folder away from home qualifies");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
