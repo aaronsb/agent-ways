@@ -141,17 +141,22 @@ done
 exit \$found
 PGREP
 chmod +x "$WORK/purgebin/pgrep"
-purge() { PATH="$WORK/purgebin:$PATH" XDG_CACHE_HOME="$WORK/purge-cache" make -s -C "$ROOT" purge-attend-state >/dev/null 2>&1; }
-mkdir -p "$WORK/purge-cache/attend/signals"
+purge() { PATH="$WORK/purgebin:$PATH" XDG_CACHE_HOME="$WORK/purge-cache" XDG_STATE_HOME="$WORK/purge-state" make -s -C "$ROOT" purge-attend-state >/dev/null 2>&1; }
+exists() { [[ -e $1 ]] && echo yes || echo no; }
+mkdir -p "$WORK/purge-cache/attend/heartbeat" "$WORK/purge-state/attend/signals" "$WORK/purge-state/attend/state" "$WORK/purge-state/attend/members"
 purge
 check "purge-attend-state proceeds with no sensor host" "0" "$?"
-check "and wipes the attend cache" "no" "$([[ -e $WORK/purge-cache/attend ]] && echo yes || echo no)"
-mkdir -p "$WORK/purge-cache/attend/signals"
+check "and wipes the attend cache" "no" "$(exists "$WORK/purge-cache/attend")"
+check "and wipes the message store" "no" "$(exists "$WORK/purge-state/attend/signals")"
+check "and wipes the seen-sets" "no" "$(exists "$WORK/purge-state/attend/state")"
+check "and keeps the member registry" "yes" "$(exists "$WORK/purge-state/attend/members")"
+mkdir -p "$WORK/purge-cache/attend/heartbeat" "$WORK/purge-state/attend/signals"
 (exec -a "attend sensor host" sleep 30) &
 live=$!
 purge
 check "purge-attend-state refuses while a sensor host is live" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"
-check "and keeps the attend cache" "yes" "$([[ -e $WORK/purge-cache/attend ]] && echo yes || echo no)"
+check "and keeps the attend cache" "yes" "$(exists "$WORK/purge-cache/attend")"
+check "and keeps the message store" "yes" "$(exists "$WORK/purge-state/attend/signals")"
 kill "$live" 2>/dev/null
 wait "$live" 2>/dev/null
 
