@@ -139,6 +139,11 @@ impl Fixture {
         Fixture { _serial: serial, base, project }
     }
 
+    /// Replaces the corpus's `core.md`.
+    fn write_core(&self, core: &str) {
+        std::fs::write(self.base.join("home/.claude/hooks/ways/core.md"), core).unwrap();
+    }
+
     /// The way's fire count for `session`'s main agent.
     fn fire_count(&self, session: &str, way: &str) -> u64 {
         let path = self.base.join(format!("home/.local/state/agent-ways/refire-counts/{session}/main.json"));
@@ -247,17 +252,24 @@ fn a_session_start_shows_the_same_core_posture() {
     assert_eq!(codex, claude);
 }
 
-/// The shipped core posture, with a ways table the size the shipped macro
-/// prints, fits Codex's 7,500 bytes whole, as Claude Code shows it.
+/// The shipped core posture, padded to within 100 bytes of Codex's 7,500,
+/// reaches Codex whole, as Claude Code shows it. The padding is part of the
+/// core's body, written here, so the test runs where no macro does.
 #[test]
 fn the_shipped_core_posture_reaches_codex_whole() {
-    let f = Fixture::with_core(&shipped_core(), Some(1_495));
+    let f = Fixture::with_core(&shipped_core(), None);
+    // The output without padding, measured on a session of its own.
+    let base = codex_context(&codex_payload(&f, "session-start", &session("shipped-measure"))).len();
+    let target = harness_codex::BUDGET_BYTES - 50;
+    assert!(base < target, "the shipped core alone takes {base} bytes");
+    f.write_core(&format!("{}{}", shipped_core(), padding(target - base)));
     let (c, x) = (session("shipped-claude"), session("shipped-codex"));
     let start = json!({ "hook_event_name": "SessionStart", "source": "startup" });
     let claude = claude(&f, &[("session-start", claude_payload(&f, &c, start.clone())), ("state", claude_payload(&f, &c, start))]);
     let codex = codex_context(&codex_payload(&f, "session-start", &x));
     assert!(codex.contains("# Core Ways of Working") && !codex.contains(CUT_NOTE), "{codex}");
-    assert!(codex.len() <= harness_codex::BUDGET_BYTES, "{} bytes", codex.len());
+    let len = codex.len();
+    assert!((harness_codex::BUDGET_BYTES - 100..=harness_codex::BUDGET_BYTES).contains(&len), "{len} bytes, not within 100 of the budget");
     assert_eq!(codex, claude);
 }
 
@@ -265,14 +277,36 @@ fn the_shipped_core_posture_reaches_codex_whole() {
 /// recorded as shown, so the next event does not try it again.
 #[test]
 fn a_core_posture_over_the_budget_is_cut_and_recorded() {
-    let f = Fixture::with_core(&shipped_core(), Some(3_000));
+    let f = Fixture::with_core(&format!("{}{}", shipped_core(), padding(3_000)), None);
     let x = session("over-codex");
     let start = codex_context(&codex_payload(&f, "session-start", &x));
-    assert!(start.starts_with("mmm") && start.contains("# Core Ways of Working") && start.ends_with(CUT_NOTE), "{start}");
+    assert!(start.starts_with("# Core Ways of Working"), "{start}");
+    assert!(start.ends_with(CUT_NOTE) && count(&start, CUT_NOTE) == 1, "{start}");
     assert!(start.len() <= harness_codex::BUDGET_BYTES, "{} bytes", start.len());
     let prompt = codex_context(&codex_payload(&f, "prompt-submit", &x));
     assert!(!prompt.contains("# Core Ways of Working"), "core was recorded: {prompt}");
     assert_eq!(count(&prompt, &marker("paired/probe")), 1, "the prompt has the room: {prompt}");
+}
+
+/// The core's macro output leads the core posture.
+#[cfg(unix)]
+#[test]
+fn the_core_macro_output_leads_the_core_posture() {
+    let f = Fixture::with_core(&format!("---\nname: core\n---\n{CORE}\n"), Some(40));
+    let start = codex_context(&codex_payload(&f, "session-start", &session("macro-codex")));
+    assert!(start.starts_with(&"m".repeat(40)) && start.contains(CORE), "{start}");
+}
+
+/// `n` bytes of filler lines, to append to a core body.
+fn padding(n: usize) -> String {
+    let mut out = String::from("\n");
+    while out.len() < n {
+        let line = (n - out.len()).min(80);
+        out.push_str(&"p".repeat(line.saturating_sub(1)));
+        out.push('\n');
+    }
+    out.truncate(n);
+    out
 }
 
 fn shipped_core() -> String {
