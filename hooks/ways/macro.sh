@@ -66,7 +66,7 @@ way_ids "$WAYS_DIR" | awk -F/ '
 
 echo ""
 echo "A count is the number of ways nested under that way. Ways fire on their own triggers; \`ways_search\` and \`ways_read\` look one up by id, such as \`softwaredev/code\`."
-echo "Project-local ways: \`\$PROJECT/.claude/ways/{domain}/{way}/{way}.md\` override global."
+echo "Project-local ways: \`\$PROJECT/.agents/ways/{domain}/{way}/{way}.md\` override global."
 
 # ── AGENTS.md migration notice ─────────────────────────────────
 # AGENTS.md front-loads all instructions at once. Ways decompose guidance
@@ -75,7 +75,7 @@ echo "Project-local ways: \`\$PROJECT/.claude/ways/{domain}/{way}/{way}.md\` ove
 PROJECT_DIR="$CLAUDE_PROJECT_DIR"
 
 if [[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != "$HOME" && -d "$PROJECT_DIR" \
-      && ! -f "$PROJECT_DIR/.claude/no-agents-migration" ]]; then
+      && ! -f "$PROJECT_DIR/.agents/no-agents-migration" ]]; then
   agents_files=()
   while IFS= read -r f; do
     agents_files+=("$f")
@@ -98,8 +98,8 @@ if [[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != "$HOME" && -d "$PROJECT_DIR" \
     echo "performance as context grows. Ways surface on a spaced cadence, only when relevant."
     echo ""
     echo "**Read the AGENTS.md file(s) above**, then ask the user:"
-    echo "1. **Migrate** — decompose into project-scoped ways (\`.claude/ways/\`)"
+    echo "1. **Migrate** — decompose into project-scoped ways (\`.agents/ways/\`)"
     echo "2. **Keep** — leave untouched (may duplicate/conflict with ways)"
-    echo "3. **Decline** — create \`.claude/no-agents-migration\` to suppress this notice"
+    echo "3. **Decline** — create \`.agents/no-agents-migration\` to suppress this notice"
   fi
 fi
