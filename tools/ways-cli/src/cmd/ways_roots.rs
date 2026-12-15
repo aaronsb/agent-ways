@@ -93,7 +93,7 @@ mod tests {
         assert_eq!(project_ways(&base.join("proj/src")), None, "a project's root is not searched above");
         assert_eq!(session_project_ways(&base.join("proj/src/deep")), Some(base.join("proj/.agents/ways")));
         std::fs::create_dir_all(base.join("old/.claude/ways/a")).unwrap();
-        assert_eq!(project_ways(&base.join("old")), None, "gen2 reads no .agents/ways");
+        assert_eq!(project_ways(&base.join("old")), None, "gen2 reads no .claude/ways");
         std::fs::remove_dir_all(&base).unwrap();
     }
 }
