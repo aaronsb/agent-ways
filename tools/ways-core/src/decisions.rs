@@ -283,6 +283,12 @@ impl Iterator for Records {
                 continue;
             }
             match parse_line(&line) {
+                // A record that names no harness and member id, gen1's among
+                // them, is not read, and is not counted as skipped.
+                //
+                // References:
+                // - ADR-519 item 4: gen2's readers skip a row without them.
+                Some(_) if !event_archive::is_member_row(&line) => {}
                 Some(r) if self.window.contains(r.ts()) => return Some(r),
                 Some(_) => {}
                 None => self.skipped += 1,
@@ -594,18 +600,18 @@ mod fixture {
     /// misses `d/n`; a task scan stashes `d/t`; turn 2 (epoch 3 again: the
     /// epoch is no turn index) holds `d/b` on the refire window.
     pub const S1: &[&str] = &[
-        r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"a1","session":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[{"way":"d/a","result":"fired","rank":1,"channel":"keyword","p_yes":0.9,"verdict":"pass"},{"way":"d/n","result":"near_miss","shortfall":0.04}],"judge":{"status":"judged","engine":"anthropic"},"future_field":1}"#,
-        r#"{"ts":"2026-09-01T10:00:05Z","kind":"scan","scan_id":"a2","session":"s1","agent":"main","epoch":4,"turn_start":false,"surface":"task","project":"/p","outcomes":[{"way":"d/t","result":"stashed","rank":1}]}"#,
-        r#"{"ts":"2026-09-01T10:01:00Z","kind":"pull","session":"s1","agent":"main","epoch":5,"way":"d/a","window":"refire","out_of_band":false,"stamped":true,"scan_id":"a1"}"#,
-        r#"{"ts":"2026-09-01T10:02:00Z","kind":"pull","session":"s1","agent":"main","epoch":5,"way":"d/x","window":"suppressed","out_of_band":true,"stamped":true,"scan_id":"a2"}"#,
-        r#"{"ts":"2026-09-01T11:00:00Z","kind":"scan","scan_id":"a3","session":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[{"way":"d/b","result":"held_refire","rank":1}],"judge":{"status":"fallback","reason":"deadline","capped":["d/z"]}}"#,
+        r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"a1","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[{"way":"d/a","result":"fired","rank":1,"channel":"keyword","p_yes":0.9,"verdict":"pass"},{"way":"d/n","result":"near_miss","shortfall":0.04}],"judge":{"status":"judged","engine":"anthropic"},"future_field":1}"#,
+        r#"{"ts":"2026-09-01T10:00:05Z","kind":"scan","scan_id":"a2","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":4,"turn_start":false,"surface":"task","project":"/p","outcomes":[{"way":"d/t","result":"stashed","rank":1}]}"#,
+        r#"{"ts":"2026-09-01T10:01:00Z","kind":"pull","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":5,"way":"d/a","window":"refire","out_of_band":false,"stamped":true,"scan_id":"a1"}"#,
+        r#"{"ts":"2026-09-01T10:02:00Z","kind":"pull","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":5,"way":"d/x","window":"suppressed","out_of_band":true,"stamped":true,"scan_id":"a2"}"#,
+        r#"{"ts":"2026-09-01T11:00:00Z","kind":"scan","scan_id":"a3","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[{"way":"d/b","result":"held_refire","rank":1}],"judge":{"status":"fallback","reason":"deadline","capped":["d/z"]}}"#,
     ];
 
     /// Session `s2`, interleaved with `s1`.
     pub const S2: &[&str] = &[
-        r#"{"ts":"2026-09-01T10:00:30Z","kind":"scan","scan_id":"b1","session":"s2","agent":"main","epoch":1,"turn_start":true,"surface":"prompt","project":"/q","outcomes":[{"way":"d/a","result":"judge_block","p_yes":0.05,"threshold":0.3},{"way":"d/n","result":"near_miss","shortfall":0.02}],"judge":{"status":"judged"}}"#,
-        r#"{"ts":"2026-09-02T09:00:00Z","kind":"pull","session":"s2","agent":"main","epoch":1,"way":"d/c","window":"first_fire","out_of_band":false,"stamped":true,"scan_id":null}"#,
-        r#"{"ts":"2026-09-02T09:00:10Z","kind":"pull","session":"s2","agent":"main","epoch":1,"way":"d/a","window":"first_fire","out_of_band":false,"stamped":true,"scan_id":"b1"}"#,
+        r#"{"ts":"2026-09-01T10:00:30Z","kind":"scan","scan_id":"b1","session":"s2","harness":"claude-code","member_id":"s2","agent":"main","epoch":1,"turn_start":true,"surface":"prompt","project":"/q","outcomes":[{"way":"d/a","result":"judge_block","p_yes":0.05,"threshold":0.3},{"way":"d/n","result":"near_miss","shortfall":0.02}],"judge":{"status":"judged"}}"#,
+        r#"{"ts":"2026-09-02T09:00:00Z","kind":"pull","session":"s2","harness":"claude-code","member_id":"s2","agent":"main","epoch":1,"way":"d/c","window":"first_fire","out_of_band":false,"stamped":true,"scan_id":null}"#,
+        r#"{"ts":"2026-09-02T09:00:10Z","kind":"pull","session":"s2","harness":"claude-code","member_id":"s2","agent":"main","epoch":1,"way":"d/a","window":"first_fire","out_of_band":false,"stamped":true,"scan_id":"b1"}"#,
     ];
 
     pub const MALFORMED: &str = r#"{"ts":"2026-09-01T10:00:40Z","kind":"scan","scan_id":"#;
@@ -669,6 +675,23 @@ mod tests {
             ],
             "archive lines first, in file order"
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A record without `harness` and `member_id`, as gen1 wrote them, is
+    /// not read and not counted as skipped.
+    ///
+    /// References:
+    /// - ADR-519 item 4: readers skip a row without them.
+    #[test]
+    fn a_record_without_harness_and_member_id_is_not_read() {
+        let d = dir("gen1");
+        let gen1 = r#"{"ts":"2026-09-01T09:00:00Z","kind":"scan","scan_id":"g1","session":"s0","agent":"main","epoch":1,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[]}"#;
+        std::fs::write(d.join("decisions.jsonl"), format!("{gen1}\n{}\n", fixture::S1[0])).unwrap();
+        let mut reader = Records::new(sources_in(&d), Window::all());
+        let ts: Vec<String> = reader.by_ref().map(|r| r.ts().to_string()).collect();
+        assert_eq!(ts, ["2026-09-01T10:00:00Z"], "only the gen2 record");
+        assert_eq!(reader.skipped(), 0, "a gen1 record is not malformed");
         let _ = std::fs::remove_dir_all(&d);
     }
 

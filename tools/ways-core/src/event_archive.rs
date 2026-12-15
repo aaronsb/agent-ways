@@ -192,6 +192,40 @@ pub fn read_source(path: &Path) -> Option<String> {
     Some(String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
+/// Whether `line`, one row of a stream, names its harness and member id.
+/// gen2 writes both on every row about a session. A row without them, such
+/// as a gen1 row in the state file the generations share, is not read.
+///
+/// The keys are matched as written: a quote inside a JSON string is
+/// escaped, so a value cannot hold either key's text.
+///
+/// References:
+/// - ADR-519 item 4: gen2's readers skip a row without `harness` and
+///   `member_id`, so gen1 rows in a shared log are not read.
+pub fn is_member_row(line: &str) -> bool {
+    line.contains("\"harness\":\"") && line.contains("\"member_id\":\"")
+}
+
+/// The lines of `text` that are member rows ([`is_member_row`]), each with
+/// its newline.
+pub fn member_rows(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n').filter(|l| is_member_row(l)) {
+        out.push_str(line);
+        if !line.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// A source's text as gen2's readers take it: [`read_source`], keeping only
+/// the member rows ([`member_rows`]). The writer's rotation and archiving
+/// read every line with [`read_source`].
+pub fn read_member_rows(path: &Path) -> Option<String> {
+    read_source(path).map(|text| member_rows(&text))
+}
+
 const GZIP_HEADER: [u8; 3] = [0x1f, 0x8b, 0x08];
 
 fn decode_members(bytes: &[u8]) -> Vec<u8> {
@@ -390,5 +424,26 @@ mod tests {
         std::fs::write(&p, bytes).unwrap();
         assert_eq!(read_source(&p).unwrap(), "first\n");
         assert!(read_source(&d.join("missing.jsonl.gz")).is_none());
+    }
+
+    /// A gen1 row, which names no harness or member id, is not read; a gen2
+    /// row is.
+    ///
+    /// References:
+    /// - ADR-519 item 4: readers skip a row without them.
+    #[test]
+    fn readers_take_only_member_rows() {
+        let gen2 = r#"{"ts":"t","event":"way_fired","session":"s","harness":"claude-code","member_id":"s"}"#;
+        let gen1 = r#"{"ts":"t","event":"way_fired","session":"s"}"#;
+        let quoted = r#"{"ts":"t","event":"way_fired","query":"\"harness\":\"x\" \"member_id\":\"y\""}"#;
+        assert!(is_member_row(gen2));
+        assert!(!is_member_row(gen1));
+        assert!(!is_member_row(quoted), "a value cannot pass for the keys");
+        assert_eq!(member_rows(&format!("{gen1}\n{gen2}\n{gen1}\n{gen2}")), format!("{gen2}\n{gen2}\n"));
+        let d = dir("member-rows");
+        let live = d.join(EVENTS.live_name());
+        std::fs::write(&live, format!("{gen1}\n{gen2}\n")).unwrap();
+        assert_eq!(read_member_rows(&live).unwrap(), format!("{gen2}\n"));
+        assert_eq!(read_source(&live).unwrap(), format!("{gen1}\n{gen2}\n"), "the writer still reads every line");
     }
 }

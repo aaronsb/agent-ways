@@ -38,7 +38,7 @@ use std::sync::Mutex;
 static OPERATIONS: [Operation; 2] = [ways_guidance, attend_not_yet];
 
 fn ways_guidance(event: &HookEvent, deadline: &Deadline, budget: usize) -> Part {
-    ways_hooks::inject(&harness_codex::map_tools(event), deadline, budget)
+    ways_hooks::inject(harness_api::HarnessKind::Codex, &harness_codex::map_tools(event), deadline, budget)
 }
 
 fn attend_not_yet(_: &HookEvent, _: &Deadline, budget: usize) -> Part {
@@ -151,9 +151,20 @@ impl Fixture {
         counts[way].as_u64().unwrap_or(0)
     }
 
+    /// The rows of the log `name` (`events` or `decisions`) about `session`.
+    fn rows(&self, name: &str, session: &str) -> Vec<Value> {
+        let path = self.base.join(format!("home/.local/state/agent-ways/{name}.jsonl"));
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| v["session"].as_str() == Some(session))
+            .collect()
+    }
+
     /// The check's fire count for `session`'s main agent.
     fn check_count(&self, session: &str, check: &str) -> u64 {
-        let path = self.base.join(format!("run/claude-sessions/{session}/check-fires/{check}/.value"));
+        let path = self.base.join(format!("run/agent-ways/sessions/{session}/check-fires/{check}/.value"));
         std::fs::read_to_string(path).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
     }
 }
@@ -324,6 +335,37 @@ fn the_prompt_lane_fires_the_same_way() {
     assert_eq!(codex, claude);
 }
 
+/// Each side's log rows name its harness and its member id: a Claude Code
+/// session's own id, and the id derived from a Codex thread's. Each side's
+/// hook also records its harness in the session's runtime folder, where a
+/// process with no hook of its own reads it.
+///
+/// References:
+/// - ADR-519 item 4: each row of the event and decision logs carries
+///   `harness` and `member_id`.
+#[test]
+fn each_side_logs_its_harness_and_member_id() {
+    let f = Fixture::new();
+    let c = "6a6c93a6-4e04-4393-8b21-fc6fadddd562".to_string();
+    let x = session("rows-codex");
+    let prompt = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "probe" });
+    claude(&f, &[("state", claude_payload(&f, &c, prompt.clone())), ("prompt", claude_payload(&f, &c, prompt))]);
+    codex_context(&codex_payload(&f, "prompt-submit", &x));
+    let derived = harness_api::MemberId::derive(harness_api::HarnessKind::Codex, &harness_api::NativeId::new(x.clone()).unwrap()).to_string();
+    for (session, harness, member) in [(c.as_str(), "claude-code", c.as_str()), (x.as_str(), "codex", derived.as_str())] {
+        for log in ["events", "decisions"] {
+            let rows = f.rows(log, session);
+            assert!(!rows.is_empty(), "{harness} wrote no {log} rows");
+            for row in rows {
+                assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some(harness), Some(member)), "{log}: {row}");
+            }
+        }
+        assert!(f.rows("events", session).iter().any(|r| r["event"] == "way_fired"), "{harness} logged no fire");
+        let recorded = std::fs::read_to_string(f.base.join(format!("run/agent-ways/sessions/{session}/harness"))).unwrap_or_default();
+        assert_eq!(recorded, harness, "the runtime folder's record of {session}");
+    }
+}
+
 #[test]
 fn the_command_lane_fires_the_same_way() {
     let f = Fixture::new();
@@ -378,6 +420,7 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
     let x = session("overlap-codex");
     let call = ways_hooks::Call {
         protocol: ways_hooks::PROTOCOL,
+        harness: harness_api::HarnessKind::Codex,
         session_id: x.clone(),
         project: f.project.to_str().unwrap().to_string(),
         lanes: vec![ways_hooks::Lane::File { path: f.project.join("a.chk").to_str().unwrap().to_string() }],
@@ -397,6 +440,84 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
     commit(&first);
     assert_eq!(f.fire_count(&x, "paired/chk"), 1, "a replayed commit records no fire");
     assert_eq!(f.check_count(&x, "paired/chk"), 1, "a replayed commit counts no check");
+}
+
+/// A detached judge a Codex hook starts runs with no hook of its own and no
+/// `CODEX_THREAD_ID`. Its rows still name Codex and the thread's derived
+/// member id: from the harness its job carries, or, for a job that names
+/// none, from the marker the session's Codex hooks left in its runtime
+/// folder.
+///
+/// References:
+/// - ADR-519 item 4: each log row carries `harness` and `member_id`.
+/// - ADR-420 item 3: another harness's member id is derived from its
+///   harness and native id.
+#[test]
+fn a_detached_judge_for_a_codex_session_logs_codex() {
+    let f = Fixture::new();
+    // An agent.yaml the gate cannot read: the judge logs a fallback row
+    // before its decision record.
+    let config = f.base.join("home/.config/agent-ways");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("agent.yaml"), "gate: [\n").unwrap();
+    for (tag, job_names_it) in [("job", true), ("marker", false)] {
+        let x = session(&format!("detached-{tag}"));
+        if !job_names_it {
+            codex_context(&codex_payload(&f, "prompt-submit", &x));
+        }
+        let mut job = json!({
+            "lane": {"surface": "file", "hook_event": "PreToolUse", "scope": "agent", "project_dir": f.project.to_str().unwrap(), "session_id": x},
+            "scan_id": format!("scan-{tag}"),
+            "agent": "main",
+            "turns": [],
+            "entries": [{"candidate": {"key": "paired/chk", "description": "chk guidance", "trigger": "declared", "channel": "files", "p": null, "open": true}, "result": "judged"}],
+            "slot": f.base.join(format!("slot-{tag}")),
+        });
+        if job_names_it {
+            job["harness"] = json!("codex");
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ways"))
+            .args(["judge", "detached"])
+            .env_remove("CODEX_THREAD_ID")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&serde_json::to_vec(&job).unwrap()).unwrap();
+        assert!(child.wait().unwrap().success(), "{tag}: ways judge detached");
+        let derived = harness_api::MemberId::derive(harness_api::HarnessKind::Codex, &harness_api::NativeId::new(x.clone()).unwrap()).to_string();
+        for (log, detached) in [("events", json!("true")), ("decisions", json!(true))] {
+            let rows: Vec<Value> = f.rows(log, &x).into_iter().filter(|r| r["detached"] == detached).collect();
+            assert!(!rows.is_empty(), "{tag}: the judge wrote no {log} rows");
+            for row in rows {
+                assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("codex"), Some(derived.as_str())), "{tag} {log}: {row}");
+            }
+        }
+    }
+}
+
+/// A host built before the harness was required sends a call of protocol 1
+/// with no harness. The engine reads the protocol first and answers with an
+/// empty reply naming its own, which the host refuses and logs; the call's
+/// lanes do not run, so no row without a harness is written.
+///
+/// References:
+/// - ADR-519 item 4: each log row carries `harness` and `member_id`.
+#[test]
+fn a_call_of_the_protocol_before_the_harness_is_refused() {
+    let f = Fixture::new();
+    let x = session("v1-codex");
+    let call = json!({
+        "protocol": 1,
+        "session_id": x,
+        "project": f.project.to_str().unwrap(),
+        "lanes": [{"lane": "prompt", "query": "probe"}],
+        "budget_bytes": harness_codex::BUDGET_BYTES,
+        "deadline_ms": 5_000,
+    });
+    let reply: ways_hooks::Reply = serde_json::from_slice(&engine("inject", &serde_json::to_vec(&call).unwrap())).unwrap();
+    assert_eq!(reply, ways_hooks::Reply { protocol: ways_hooks::PROTOCOL, ..Default::default() });
+    assert!(f.rows("events", &x).is_empty() && f.rows("decisions", &x).is_empty(), "the refused call logged rows");
 }
 
 /// Runs `ways hook <verb>` on `input` and returns its stdout.

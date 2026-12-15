@@ -89,9 +89,30 @@ pub(super) fn reset(session: Option<&str>, source: &str, project: Option<&str>) 
 pub(super) fn inject() -> Result<()> {
     let mut raw = String::new();
     std::io::stdin().read_to_string(&mut raw)?;
-    let call: Call = serde_json::from_str(&raw)?;
-    println!("{}", serde_json::to_string(&run_call(&call))?);
+    let reply = match call_of(&raw)? {
+        Some(call) => run_call(&call),
+        None => empty_reply(),
+    };
+    println!("{}", serde_json::to_string(&reply)?);
     Ok(())
+}
+
+fn empty_reply() -> Reply {
+    Reply { protocol: ways_hooks::PROTOCOL, ..Reply::default() }
+}
+
+/// The call in `raw`, or `None` for a call of another protocol. The
+/// protocol is read before the shape: a host of another protocol sends a
+/// call this engine may not read, and it gets an empty reply naming this
+/// protocol, which it refuses and logs.
+fn call_of(raw: &str) -> Result<Option<Call>> {
+    let value: serde_json::Value = serde_json::from_str(raw)?;
+    let protocol = value.get("protocol").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    if protocol != u64::from(ways_hooks::PROTOCOL) {
+        eprintln!("ways: a call of protocol {protocol} reached an engine of protocol {}; nothing is injected", ways_hooks::PROTOCOL);
+        return Ok(None);
+    }
+    Ok(Some(serde_json::from_value(value)?))
 }
 
 /// Runs the call's lanes in order, each under the bytes the earlier ones
@@ -99,17 +120,13 @@ pub(super) fn inject() -> Result<()> {
 /// was given, adds nothing and records nothing. Nothing is recorded as
 /// shown here: the writes come back in the reply's commit.
 fn run_call(call: &Call) -> Reply {
-    let empty = Reply { protocol: ways_hooks::PROTOCOL, ..Reply::default() };
-    // A host of another protocol gets an empty reply naming this one, which
-    // it refuses and logs.
-    if call.protocol != ways_hooks::PROTOCOL {
-        eprintln!("ways: a call of protocol {} reached an engine of protocol {}; nothing is injected", call.protocol, ways_hooks::PROTOCOL);
-        return empty;
-    }
     // Every state path is built from the id, so only a plain one is used.
     if !session::is_plain_session_id(&call.session_id) {
-        return empty;
+        return empty_reply();
     }
+    // The rows the lanes log name the harness the call names, and the
+    // session's member id in it.
+    session::set_hook_harness(call.harness, Some(&call.session_id));
     crate::hook_deadline::start(std::time::Duration::from_millis(call.deadline_ms));
     // The engine's readers take the project from `CLAUDE_PROJECT_DIR`, as
     // they do under Claude Code; the call carries the harness's own value.
@@ -159,7 +176,7 @@ fn run_call(call: &Call) -> Reply {
         text.push_str(&out);
     }
     let commit = deferred::take().iter().filter_map(|w| serde_json::to_value(w).ok()).collect();
-    Reply { protocol: ways_hooks::PROTOCOL, additional_context: Some(text).filter(|t| !t.is_empty()), commit }
+    Reply { additional_context: Some(text).filter(|t| !t.is_empty()), commit, ..empty_reply() }
 }
 
 /// `ways hook commit`: reads the writes of a [`Reply`]'s commit on stdin and

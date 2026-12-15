@@ -15,31 +15,19 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// ── Session root (MUST match session::sessions_root()) ────────
-// Mirror of the production resolver so assertions look where the binary writes.
-// If they drift, every scenario fails — which is exactly what caught the
-// missing Windows branch when sessions_root() was hardened.
+// ── Session root ───────────────────────────────────────────────
 
+/// The sessions root the binary writes to, as `ways sessions-root` prints
+/// it: the binary owns the rule (`session::sessions_root`), and the child
+/// inherits this process's `XDG_RUNTIME_DIR`, as every command here does.
 fn sessions_root() -> String {
-    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
-        return format!("{xdg}/claude-sessions");
-    }
-    #[cfg(windows)]
-    {
-        let base = std::env::var("LOCALAPPDATA")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned());
-        format!("{base}/claude-ways/sessions")
-    }
-    #[cfg(not(windows))]
-    {
-        let uid = Command::new("id").arg("-u").output().ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|| "0".to_string());
-        format!("/tmp/.claude-sessions-{uid}")
-    }
+    static ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ways")).arg("sessions-root").output().expect("run ways sessions-root");
+        assert!(out.status.success(), "ways sessions-root failed");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    })
+    .clone()
 }
 
 // ── Test infrastructure ────────────────────────────────────────
@@ -1857,8 +1845,8 @@ fn scenario_event_history_is_archived_expired_and_read_back() {
     // Put an old line at the head, plant an archive far past the retention,
     // and release today's claim, as the next day would.
     let current = std::fs::read_to_string(&log).unwrap();
-    std::fs::write(&log, format!("{{\"ts\":\"2001-01-01T00:00:00Z\",\"event\":\"way_fired\",\"way\":\"ancient/way\"}}\n{current}")).unwrap();
-    ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 981_000_000, b"{\"ts\":\"2001-02-01T00:00:00Z\",\"event\":\"way_fired\",\"way\":\"older/way\"}\n").unwrap();
+    std::fs::write(&log, format!("{{\"ts\":\"2001-01-01T00:00:00Z\",\"event\":\"way_fired\",\"way\":\"ancient/way\",\"harness\":\"claude-code\",\"member_id\":\"m\"}}\n{current}")).unwrap();
+    ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 981_000_000, b"{\"ts\":\"2001-02-01T00:00:00Z\",\"event\":\"way_fired\",\"way\":\"older/way\",\"harness\":\"claude-code\",\"member_id\":\"m\"}\n").unwrap();
     let hand_made = state.join("events-preserved-20261005.jsonl.gz");
     std::fs::write(&hand_made, b"not an archive name").unwrap();
     for e in std::fs::read_dir(&state).unwrap().flatten() {
@@ -1896,13 +1884,18 @@ fn scenario_session_dump_does_not_read_archives_older_than_the_session() {
     let state = home.join(".local/state/agent-ways");
     std::fs::create_dir_all(&state).unwrap();
     let fire = |ts: &str, way: &str| {
-        format!("{{\"ts\":\"{ts}\",\"event\":\"way_fired\",\"way\":\"{way}\",\"session\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"trigger\":\"semantic\",\"scope\":\"agent\"}}\n")
+        format!("{{\"ts\":\"{ts}\",\"event\":\"way_fired\",\"way\":\"{way}\",\"session\":\"sim-dump-arch\",\"harness\":\"claude-code\",\"member_id\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"trigger\":\"semantic\",\"scope\":\"agent\"}}\n")
     };
-    let start = "{\"ts\":\"2026-10-01T10:00:00Z\",\"event\":\"session_start\",\"session\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"source\":\"startup\"}\n";
+    let start = "{\"ts\":\"2026-10-01T10:00:00Z\",\"event\":\"session_start\",\"session\":\"sim-dump-arch\",\"harness\":\"claude-code\",\"member_id\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"source\":\"startup\"}\n";
     // An archive from before the session holds a fire for the same id: it is never read.
     ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 1_790_000_000, fire("2026-09-01T10:00:00Z", "ghost/way").as_bytes()).unwrap();
     ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 1_791_000_000, format!("{start}{}", fire("2026-10-01T10:01:00Z", "archived/way")).as_bytes()).unwrap();
-    std::fs::write(state.join("events.jsonl"), fire("2026-10-02T10:00:00Z", "live/way")).unwrap();
+    // A gen1 row names no harness or member id: gen2's readers skip it.
+    //
+    // References:
+    // - ADR-519 item 4: readers skip a row without `harness` and `member_id`.
+    let gen1 = "{\"ts\":\"2026-10-02T09:00:00Z\",\"event\":\"way_fired\",\"way\":\"gen1/way\",\"session\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"trigger\":\"semantic\",\"scope\":\"agent\"}\n";
+    std::fs::write(state.join("events.jsonl"), format!("{gen1}{}", fire("2026-10-02T10:00:00Z", "live/way"))).unwrap();
 
     let out = ways_cmd(&home, &home.join(".cache"), &home.join(".local/state"))
         .args(["session", "dump", "--session", "sim-dump-arch", "--project", "/tmp/p-dump"])
@@ -1911,6 +1904,7 @@ fn scenario_session_dump_does_not_read_archives_older_than_the_session() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("live/way") && text.contains("archived/way"), "the session's own history is read:\n{text}");
     assert!(!text.contains("ghost/way"), "an archive older than the session is not read:\n{text}");
+    assert!(!text.contains("gen1/way"), "a row without harness and member id is not read:\n{text}");
 
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -2631,17 +2625,23 @@ fn scenario_the_way_pulled_event_keeps_its_fields() {
         })
         .collect();
     let proj = project.to_string_lossy();
-    // The event as ways-graph wrote it before pulls joined the decision log.
+    // The event as ways-graph wrote it before pulls joined the decision log,
+    // with the harness and member id every row now carries.
+    //
+    // References:
+    // - ADR-519 item 4: each row carries `harness` and `member_id`.
     let golden = [
         serde_json::json!({
             "ts": "<ts>", "event": "way_pulled", "way": "agentdomain/w", "domain": "agentdomain",
             "window": "first_fire", "scope": "agent", "project": proj, "session": s, "agent_id": "main",
             "token_position": "0", "out_of_band": false, "stamped": true,
+            "harness": "claude-code", "member_id": s,
         }),
         serde_json::json!({
             "ts": "<ts>", "event": "way_pulled", "way": "agentdomain/nothing", "domain": "",
             "window": "none", "scope": "agent", "project": proj, "session": s, "agent_id": "main",
             "reason": "not found", "out_of_band": false, "stamped": false,
+            "harness": "claude-code", "member_id": s,
         }),
     ];
     assert_eq!(events, golden);

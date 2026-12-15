@@ -280,7 +280,7 @@ pub fn secure_dir(dir: &Path) -> Result<(), String> {
         return Err(format!("{} is owned by uid {}, not this user", dir.display(), meta.uid()));
     }
     if meta.mode() & 0o077 != 0 {
-        return Err(format!("{} is mode {:o}; others can reach the socket", dir.display(), meta.mode() & 0o777));
+        return Err(format!("{} is mode {:o}; other users can reach it", dir.display(), meta.mode() & 0o777));
     }
     Ok(())
 }
