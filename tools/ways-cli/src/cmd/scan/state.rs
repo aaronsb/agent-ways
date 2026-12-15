@@ -60,9 +60,22 @@ pub fn state(
     // of any session whose operator paused before typing, because a fresh
     // transcript is tiny. Removed.)
     if !session::core_is_shown(session_id) {
+        let mark = session::deferred::mark();
         let out = capture_show_core(session_id);
-        if !out.is_empty() {
-            budget.admit(&out);
+        // Core is the first unit, admitted whole under Claude Code's cap.
+        // Under a byte cap that it does not fit, it is cut to the room rather
+        // than dropped, so the session never goes without it; a core cut to
+        // nothing is not recorded as shown.
+        let out = if budget.admit(&out) {
+            out
+        } else {
+            let cut = budget.cut_to_fit(&out);
+            budget.admit(&cut);
+            cut
+        };
+        if out.is_empty() {
+            session::deferred::truncate(mark);
+        } else {
             context.push_str(&out);
             context.push_str("\n\n");
             budget.charge("\n\n");

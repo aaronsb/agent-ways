@@ -31,8 +31,8 @@ use ways_hooks::{Call, Lane, Reply};
 
 use super::response;
 use crate::cmd::scan;
-use crate::cmd::show::{self, deferred};
-use crate::session;
+use crate::cmd::show;
+use crate::session::{self, deferred};
 
 /// Runs `lane` for `session` in `project`, as Claude Code's hook for that
 /// lane always has: what the lane shows goes to [`scan::emit_hook_context`].
@@ -99,9 +99,16 @@ pub(super) fn inject() -> Result<()> {
 /// was given, adds nothing and records nothing. Nothing is recorded as
 /// shown here: the writes come back in the reply's commit.
 fn run_call(call: &Call) -> Reply {
+    let empty = Reply { protocol: ways_hooks::PROTOCOL, ..Reply::default() };
+    // A host of another protocol gets an empty reply naming this one, which
+    // it refuses and logs.
+    if call.protocol != ways_hooks::PROTOCOL {
+        eprintln!("ways: a call of protocol {} reached an engine of protocol {}; nothing is injected", call.protocol, ways_hooks::PROTOCOL);
+        return empty;
+    }
     // Every state path is built from the id, so only a plain one is used.
     if !session::is_plain_session_id(&call.session_id) {
-        return Reply::default();
+        return empty;
     }
     crate::hook_deadline::start(std::time::Duration::from_millis(call.deadline_ms));
     // The engine's readers take the project from `CLAUDE_PROJECT_DIR`, as
@@ -115,7 +122,9 @@ fn run_call(call: &Call) -> Reply {
     // - ADR-184 item 6: the project switch.
     let enabled = crate::config::Config::load(&call.project).enabled;
 
-    deferred::begin();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let run = format!("{}-{nanos}", std::process::id());
+    deferred::begin(&call.session_id, &run);
     let mut text = String::new();
     for lane in &call.lanes {
         if lane.injects() && !enabled {
@@ -150,23 +159,16 @@ fn run_call(call: &Call) -> Reply {
         text.push_str(&out);
     }
     let commit = deferred::take().iter().filter_map(|w| serde_json::to_value(w).ok()).collect();
-    Reply { additional_context: Some(text).filter(|t| !t.is_empty()), commit }
+    Reply { protocol: ways_hooks::PROTOCOL, additional_context: Some(text).filter(|t| !t.is_empty()), commit }
 }
 
 /// `ways hook commit`: reads the writes of a [`Reply`]'s commit on stdin and
-/// records them. A write for a session id that is not plain is skipped.
+/// records them ([`show::apply_disclosure`]), once however often it runs.
 pub(super) fn commit() -> Result<()> {
     let mut raw = String::new();
     std::io::stdin().read_to_string(&mut raw)?;
     let writes: Vec<deferred::Disclosure> = serde_json::from_str(&raw)?;
     std::env::remove_var("CLAUDE_AGENT_ID");
-    for write in &writes {
-        let session_id = match write {
-            deferred::Disclosure::Way { session, .. } | deferred::Disclosure::Check { session, .. } | deferred::Disclosure::Core { session } => session,
-        };
-        if session::is_plain_session_id(session_id) {
-            deferred::apply(write);
-        }
-    }
+    show::apply_disclosure(&writes);
     Ok(())
 }

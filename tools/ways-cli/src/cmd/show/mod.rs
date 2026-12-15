@@ -6,7 +6,6 @@
 //!
 //! Replaces: show-way.sh, show-check.sh, show-core.sh
 
-pub(crate) mod deferred;
 mod helpers;
 mod metrics;
 pub mod pull;
@@ -18,6 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use crate::{frontmatter, session};
+use crate::session::deferred;
 use helpers::{extract_attend_signals, check_sections_text, run_macro, MacroRun};
 pub(crate) use helpers::{is_executable, is_project_trusted};
 use crate::frontmatter::body_text;
@@ -183,6 +183,27 @@ impl ContextBudget {
         }
     }
 
+    /// `text` cut to the room left, for a unit that must reach the agent even
+    /// when it does not fit whole, such as the core posture. Under a byte cap
+    /// it is the head of `text` up to the last line break that fits, followed
+    /// by [`CUT_NOTE`], or nothing when not even the note fits; as Claude Code
+    /// keeps the head of an output over its cap as a preview. Otherwise, and
+    /// when `text` fits, `text` as it is. Charges nothing.
+    pub fn cut_to_fit(&self, text: &str) -> String {
+        let room = self.cap.saturating_sub(self.used + self.reserved);
+        if !self.bytes || text.len() <= room {
+            return text.to_string();
+        }
+        let Some(keep) = room.checked_sub(CUT_NOTE.len()) else { return String::new() };
+        let mut end = keep;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let head = &text[..end];
+        let head = head.rfind('\n').map_or(head, |i| &head[..i]);
+        format!("{}{CUT_NOTE}", head.trim_end())
+    }
+
     /// Count a refusal the caller decided without calling `admit` (a static
     /// body that cannot fit is refused before its macro runs).
     pub fn refuse(&mut self) {
@@ -215,6 +236,9 @@ impl ContextBudget {
         self.reserved = 0;
     }
 }
+
+/// What ends a unit [`ContextBudget::cut_to_fit`] cut short.
+pub const CUT_NOTE: &str = "\n\n[Cut to fit this hook's size limit.]";
 
 /// The byte cap the hook budgets of a [`with_byte_cap`] run take; 0 outside
 /// one.
@@ -682,6 +706,45 @@ fn stamp_disclosure(id: &str, session_id: &str, tick: u64) -> u64 {
     epoch
 }
 
+/// Records a deferred run's disclosure (`ways hook commit`), as the show
+/// path records it when it shows a way, a check or the core posture.
+///
+/// Applying a commit is idempotent. The commit's first write names its run,
+/// and a run already applied records nothing again. A way's fire is
+/// re-checked under its lock at the tick it was shown: when another run
+/// recorded it since (two hooks of parallel tool calls that both showed the
+/// way), this one records nothing, so the fire and its count stand once.
+/// A write for a session id that is not plain is skipped.
+pub(crate) fn apply_disclosure(writes: &[deferred::Disclosure]) {
+    use deferred::Disclosure;
+    for write in writes {
+        if !session::is_plain_session_id(write.session()) {
+            continue;
+        }
+        match write {
+            Disclosure::Commit { session: session_id, id } => {
+                if !session::claim_commit(session_id, id) {
+                    return;
+                }
+            }
+            Disclosure::Way { id, session: session_id, tick, curve } => {
+                let lock = session::lock_engagement(id, session_id);
+                if !session::way_fire_outcome(id, session_id, curve, *tick).outcome.is_allowed() {
+                    continue;
+                }
+                session::record_way_fire(id, session_id, curve, *tick);
+                session::refire_count::bump_fire_count(session_id, id);
+                drop(lock);
+                stamp_disclosure(id, session_id, *tick);
+            }
+            Disclosure::Check { id, session: session_id } => {
+                session::bump_check_fires(id, session_id);
+            }
+            Disclosure::Core { session: session_id } => session::stamp_core(session_id),
+        }
+    }
+}
+
 /// The least time before the hook's deadline in which a way is still shown:
 /// what writing its record and the envelope take.
 const SHOW_MARGIN: std::time::Duration = std::time::Duration::from_millis(250);
@@ -973,6 +1036,12 @@ pub fn check_within(
     let domain = id.split('/').next().unwrap_or(id);
     let discarded = crate::cmd::scan::discard::reason(id);
 
+    // One output carries a check once: a deferred run that already queued
+    // it (a second path of one patch) holds it.
+    if deferred::check_fires_pending(id, session_id) > 0 {
+        return Ok(String::new());
+    }
+
     // Scope check
     let scope = session::detect_scope(session_id);
 
@@ -989,7 +1058,7 @@ pub fn check_within(
 
     // Epoch distance
     let epoch = session::get_epoch(session_id);
-    let way_has_fired = session::way_is_shown(id, session_id) || deferred::way_pending(id, session_id);
+    let way_has_fired = session::way_is_shown(id, session_id);
     let epoch_distance = if way_has_fired {
         session::epoch_distance(id, session_id).min(30)
     } else {

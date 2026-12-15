@@ -29,9 +29,10 @@ use harness_api::{HookEvent, HookOutput};
 use hook_host::{Deadline, Operation, Part};
 use serde_json::{json, Value};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 /// The operations of `agent-ways-codex`, as its `main.rs` lists them.
 static OPERATIONS: [Operation; 2] = [ways_guidance, attend_not_yet];
@@ -44,30 +45,50 @@ fn attend_not_yet(_: &HookEvent, _: &Deadline, budget: usize) -> Part {
     Part::new(HookOutput::new(budget))
 }
 
+/// One test's home, project, runtime directory and corpus, under a base
+/// directory of its own that is removed when the test ends. Codex's host
+/// runs in this process and reaches `ways` through the process's
+/// environment, so a fixture holds a lock for its test's whole run and sets
+/// the environment under it: the tests of this file run one at a time.
 struct Fixture {
-    home: PathBuf,
+    _serial: std::sync::MutexGuard<'static, ()>,
+    base: PathBuf,
     project: PathBuf,
 }
 
 /// The corpus: a core posture and one way per lane. `paired/txt` matches
 /// both files of the patch; `paired/one` and `paired/two` one each.
-const WAYS: [(&str, &str); 5] = [
+/// `paired/chk` and its check match a `.chk` file.
+const WAYS: [(&str, &str); 6] = [
     ("paired/probe", "pattern: \\bprobe\\b"),
     ("paired/printenv", "commands: ^printenv\\b"),
     ("paired/txt", "files: \\.txt$"),
     ("paired/one", "files: one\\.txt$"),
     ("paired/two", "files: two\\.txt$"),
+    ("paired/chk", "files: \\.chk$"),
 ];
 
 const CORE: &str = "Paired fixture core posture.";
 
-/// One home, project and corpus for the whole file. Codex's host runs in
-/// this process and reaches `ways` through the process's environment, so
-/// the environment is set once, here, for every test.
-fn fixture() -> &'static Fixture {
-    static FIXTURE: OnceLock<Fixture> = OnceLock::new();
-    FIXTURE.get_or_init(|| {
-        let base = std::env::temp_dir().join(format!("ways-codex-paired-{}", std::process::id()));
+/// What ends a core posture the engine cut to the budget.
+const CUT_NOTE: &str = "[Cut to fit this hook's size limit.]";
+
+/// The check beside `paired/chk`.
+const CHECK: &str = "Check marker chk.";
+
+impl Fixture {
+    /// The small fixture core and no macro.
+    fn new() -> Fixture {
+        Fixture::with_core(&format!("---\nname: core\n---\n{CORE}\n"), None)
+    }
+
+    /// `core` as `core.md`, and a `macro.sh` that prints `macro_bytes`
+    /// bytes, as the shipped one prints the ways table.
+    fn with_core(core: &str, macro_bytes: Option<usize>) -> Fixture {
+        static SERIAL: Mutex<()> = Mutex::new(());
+        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::temp_dir().join(format!("ways-codex-paired-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&base);
         let home = base.join("home");
         let project = base.join("project");
@@ -75,7 +96,16 @@ fn fixture() -> &'static Fixture {
         std::fs::write(project.join(".claude/ways.yaml"), "").unwrap();
         let ways = home.join(".claude/hooks/ways");
         std::fs::create_dir_all(&ways).unwrap();
-        std::fs::write(ways.join("core.md"), format!("---\nname: core\n---\n{CORE}\n")).unwrap();
+        std::fs::write(ways.join("core.md"), core).unwrap();
+        if let Some(n) = macro_bytes {
+            let script = ways.join("macro.sh");
+            std::fs::write(&script, format!("#!/bin/sh\nhead -c {n} /dev/zero | tr '\\0' 'm'\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
         for (id, trigger) in WAYS {
             let name = id.rsplit('/').next().unwrap();
             let dir = ways.join(id);
@@ -86,9 +116,13 @@ fn fixture() -> &'static Fixture {
             )
             .unwrap();
         }
+        std::fs::write(ways.join("paired/chk/chk.check.md"), format!("---\nfiles: \\.chk$\nscope: agent\n---\n## check\n{CHECK}\n")).unwrap();
+        let runtime = base.join("run");
+        std::fs::create_dir_all(&runtime).unwrap();
         let vars = [
             ("HOME", home.clone()),
             ("USERPROFILE", home.clone()),
+            ("XDG_RUNTIME_DIR", runtime),
             ("XDG_CACHE_HOME", home.join(".cache")),
             ("XDG_STATE_HOME", home.join(".local/state")),
             ("XDG_CONFIG_HOME", home.join(".config")),
@@ -102,30 +136,40 @@ fn fixture() -> &'static Fixture {
         for var in ["CLAUDE_AGENT_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "WAYS_AGENT_SOCK", "WAYS_CLAUDE_BIN"] {
             std::env::remove_var(var);
         }
-        Fixture { home, project }
-    })
-}
-
-/// A session id of its own for each side of each pair, its state cleared.
-fn session(tag: &str) -> String {
-    let id = format!("paired-{tag}-{}", std::process::id());
-    let runtime = std::env::var("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
-    for root in [runtime.join("claude-sessions"), std::env::temp_dir().join(format!(".claude-sessions-{}", uid()))] {
-        let _ = std::fs::remove_dir_all(root.join(&id));
+        Fixture { _serial: serial, base, project }
     }
-    id
+
+    /// The way's fire count for `session`'s main agent.
+    fn fire_count(&self, session: &str, way: &str) -> u64 {
+        let path = self.base.join(format!("home/.local/state/agent-ways/refire-counts/{session}/main.json"));
+        let counts: Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+        counts[way].as_u64().unwrap_or(0)
+    }
+
+    /// The check's fire count for `session`'s main agent.
+    fn check_count(&self, session: &str, check: &str) -> u64 {
+        let path = self.base.join(format!("run/claude-sessions/{session}/check-fires/{check}/.value"));
+        std::fs::read_to_string(path).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+    }
 }
 
-fn uid() -> String {
-    Command::new("id").arg("-u").output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).map(|s| s.trim().to_string()).unwrap_or_default()
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+/// A session id for one side of one pair.
+fn session(tag: &str) -> String {
+    format!("paired-{tag}")
 }
 
 /// A Codex fixture payload, in this fixture's project and `session`.
-fn codex_payload(name: &str, session: &str) -> Vec<u8> {
+fn codex_payload(f: &Fixture, name: &str, session: &str) -> Vec<u8> {
     let path = format!("{}/../harness-codex/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
     let mut v: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     v["session_id"] = json!(session);
-    v["cwd"] = json!(fixture().project.to_str().unwrap());
+    v["cwd"] = json!(f.project.to_str().unwrap());
     serde_json::to_vec(&v).unwrap()
 }
 
@@ -148,8 +192,8 @@ fn codex_context(payload: &[u8]) -> String {
 
 /// The guidance Claude Code receives from the hook `script` (a `ways hook`
 /// event) for `payload`, empty for none.
-fn claude_hook(script: &str, payload: Value) -> String {
-    let project = &fixture().project;
+fn claude_hook(f: &Fixture, script: &str, payload: Value) -> String {
+    let project = &f.project;
     let mut child = Command::new(env!("CARGO_BIN_EXE_ways"))
         .args(["hook", script])
         .current_dir(project)
@@ -173,13 +217,13 @@ fn claude_hook(script: &str, payload: Value) -> String {
 
 /// The contexts of several Claude Code hooks, joined as Codex's host joins
 /// its lanes.
-fn claude(hooks: &[(&str, Value)]) -> String {
-    hooks.iter().map(|(script, payload)| claude_hook(script, payload.clone())).filter(|c| !c.is_empty()).collect::<Vec<_>>().join(ways_hooks::SEPARATOR)
+fn claude(f: &Fixture, hooks: &[(&str, Value)]) -> String {
+    hooks.iter().map(|(script, payload)| claude_hook(f, script, payload.clone())).filter(|c| !c.is_empty()).collect::<Vec<_>>().join(ways_hooks::SEPARATOR)
 }
 
 /// A Claude Code payload for `session` in the fixture's project.
-fn claude_payload(session: &str, fields: Value) -> Value {
-    let mut v = json!({ "session_id": session, "cwd": fixture().project.to_str().unwrap() });
+fn claude_payload(f: &Fixture, session: &str, fields: Value) -> Value {
+    let mut v = json!({ "session_id": session, "cwd": f.project.to_str().unwrap() });
     v.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
     v
 }
@@ -194,30 +238,65 @@ fn count(text: &str, needle: &str) -> usize {
 
 #[test]
 fn a_session_start_shows_the_same_core_posture() {
+    let f = Fixture::new();
     let (c, x) = (session("start-claude"), session("start-codex"));
     let start = json!({ "hook_event_name": "SessionStart", "source": "startup" });
-    let claude = claude(&[("session-start", claude_payload(&c, start.clone())), ("state", claude_payload(&c, start))]);
-    let codex = codex_context(&codex_payload("session-start", &x));
+    let claude = claude(&f, &[("session-start", claude_payload(&f, &c, start.clone())), ("state", claude_payload(&f, &c, start))]);
+    let codex = codex_context(&codex_payload(&f, "session-start", &x));
     assert!(codex.contains(CORE), "{codex}");
     assert_eq!(codex, claude);
 }
 
+/// The shipped core posture, with a ways table the size the shipped macro
+/// prints, fits Codex's 7,500 bytes whole, as Claude Code shows it.
+#[test]
+fn the_shipped_core_posture_reaches_codex_whole() {
+    let f = Fixture::with_core(&shipped_core(), Some(1_495));
+    let (c, x) = (session("shipped-claude"), session("shipped-codex"));
+    let start = json!({ "hook_event_name": "SessionStart", "source": "startup" });
+    let claude = claude(&f, &[("session-start", claude_payload(&f, &c, start.clone())), ("state", claude_payload(&f, &c, start))]);
+    let codex = codex_context(&codex_payload(&f, "session-start", &x));
+    assert!(codex.contains("# Core Ways of Working") && !codex.contains(CUT_NOTE), "{codex}");
+    assert!(codex.len() <= harness_codex::BUDGET_BYTES, "{} bytes", codex.len());
+    assert_eq!(codex, claude);
+}
+
+/// A core posture over Codex's budget is cut to it rather than dropped, and
+/// recorded as shown, so the next event does not try it again.
+#[test]
+fn a_core_posture_over_the_budget_is_cut_and_recorded() {
+    let f = Fixture::with_core(&shipped_core(), Some(3_000));
+    let x = session("over-codex");
+    let start = codex_context(&codex_payload(&f, "session-start", &x));
+    assert!(start.starts_with("mmm") && start.contains("# Core Ways of Working") && start.ends_with(CUT_NOTE), "{start}");
+    assert!(start.len() <= harness_codex::BUDGET_BYTES, "{} bytes", start.len());
+    let prompt = codex_context(&codex_payload(&f, "prompt-submit", &x));
+    assert!(!prompt.contains("# Core Ways of Working"), "core was recorded: {prompt}");
+    assert_eq!(count(&prompt, &marker("paired/probe")), 1, "the prompt has the room: {prompt}");
+}
+
+fn shipped_core() -> String {
+    std::fs::read_to_string(format!("{}/../../hooks/ways/core.md", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
 #[test]
 fn the_prompt_lane_fires_the_same_way() {
+    let f = Fixture::new();
     let (c, x) = (session("prompt-claude"), session("prompt-codex"));
     let prompt = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "probe" });
-    let claude = claude(&[("prompt", claude_payload(&c, prompt.clone())), ("state", claude_payload(&c, prompt))]);
-    let codex = codex_context(&codex_payload("prompt-submit", &x));
+    let claude = claude(&f, &[("state", claude_payload(&f, &c, prompt.clone())), ("prompt", claude_payload(&f, &c, prompt))]);
+    let codex = codex_context(&codex_payload(&f, "prompt-submit", &x));
     assert_eq!(count(&codex, &marker("paired/probe")), 1, "{codex}");
     assert_eq!(codex, claude);
 }
 
 #[test]
 fn the_command_lane_fires_the_same_way() {
+    let f = Fixture::new();
     let (c, x) = (session("command-claude"), session("command-codex"));
     let bash = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "printenv CODEX_THREAD_ID" } });
-    let claude = claude(&[("command", claude_payload(&c, bash))]);
-    let codex = codex_context(&codex_payload("pre-exec-command", &x));
+    let claude = claude(&f, &[("command", claude_payload(&f, &c, bash))]);
+    let codex = codex_context(&codex_payload(&f, "pre-exec-command", &x));
     assert_eq!(count(&codex, &marker("paired/printenv")), 1, "{codex}");
     assert_eq!(codex, claude);
 }
@@ -227,18 +306,72 @@ fn the_command_lane_fires_the_same_way() {
 /// second file fires, and a way that matches both fires once.
 #[test]
 fn a_two_file_patch_runs_the_file_lane_once_per_path() {
+    let f = Fixture::new();
     let (c, x) = (session("file-claude"), session("file-codex"));
-    let project = &fixture().project;
     let edit = |name: &str| {
-        let path = project.join(name);
-        claude_payload(&c, json!({ "hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": { "file_path": path.to_str().unwrap() } }))
+        let path = f.project.join(name);
+        claude_payload(&f, &c, json!({ "hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": { "file_path": path.to_str().unwrap() } }))
     };
-    let claude = claude(&[("file", edit("one.txt")), ("file", edit("two.txt"))]);
-    let codex = codex_context(&codex_payload("pre-apply-patch", &x));
+    let claude = claude(&f, &[("file", edit("one.txt")), ("file", edit("two.txt"))]);
+    let codex = codex_context(&codex_payload(&f, "pre-apply-patch", &x));
     for (id, n) in [("paired/one", 1), ("paired/two", 1), ("paired/txt", 1)] {
         assert_eq!(count(&codex, &marker(id)), n, "{id} in {codex}");
     }
     assert_eq!(codex, claude);
+}
+
+/// A check that matches both files of one patch is shown once in its
+/// output, with its way. Claude Code, which edits the two files in two
+/// tool calls, may show the check on each; one patch is one call.
+#[test]
+fn a_check_matching_both_paths_of_a_patch_appears_once() {
+    let f = Fixture::new();
+    let x = session("check-codex");
+    let mut v: Value = serde_json::from_slice(&codex_payload(&f, "pre-apply-patch", &x)).unwrap();
+    v["tool_input"]["command"] = json!("*** Begin Patch\n*** Add File: a.chk\n+a\n*** Add File: b.chk\n+b\n*** End Patch");
+    let codex = codex_context(&serde_json::to_vec(&v).unwrap());
+    assert_eq!(count(&codex, CHECK), 1, "{codex}");
+    assert_eq!(count(&codex, &marker("paired/chk")), 1, "{codex}");
+    assert_eq!(f.check_count(&x, "paired/chk"), 1);
+}
+
+/// Two hooks of parallel tool calls can both show a way before either
+/// records it; their commits record its fire once. A commit applied twice
+/// records nothing the second time.
+#[test]
+fn overlapping_injects_and_a_replayed_commit_record_once() {
+    let f = Fixture::new();
+    let x = session("overlap-codex");
+    let call = ways_hooks::Call {
+        protocol: ways_hooks::PROTOCOL,
+        session_id: x.clone(),
+        project: f.project.to_str().unwrap().to_string(),
+        lanes: vec![ways_hooks::Lane::File { path: f.project.join("a.chk").to_str().unwrap().to_string() }],
+        budget_bytes: harness_codex::BUDGET_BYTES,
+        deadline_ms: 5_000,
+    };
+    let inject = || -> ways_hooks::Reply { serde_json::from_slice(&engine("inject", &serde_json::to_vec(&call).unwrap())).unwrap() };
+    let (first, second) = (inject(), inject());
+    for reply in [&first, &second] {
+        assert_eq!(count(reply.additional_context.as_deref().unwrap_or_default(), &marker("paired/chk")), 1, "{reply:?}");
+    }
+    let commit = |reply: &ways_hooks::Reply| engine("commit", &serde_json::to_vec(&reply.commit).unwrap());
+    commit(&first);
+    commit(&second);
+    assert_eq!(f.fire_count(&x, "paired/chk"), 1, "the way's fire is recorded once");
+    let checks = f.check_count(&x, "paired/chk");
+    commit(&first);
+    assert_eq!(f.fire_count(&x, "paired/chk"), 1, "a replayed commit records no fire");
+    assert_eq!(f.check_count(&x, "paired/chk"), checks, "a replayed commit counts no check");
+}
+
+/// Runs `ways hook <verb>` on `input` and returns its stdout.
+fn engine(verb: &str, input: &[u8]) -> Vec<u8> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ways")).args(["hook", verb]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "ways hook {verb}");
+    out.stdout
 }
 
 /// A Stop, a Stop that re-enters a continued turn and a finished tool get
@@ -246,10 +379,11 @@ fn a_two_file_patch_runs_the_file_lane_once_per_path() {
 /// for the tool, whatever matched before.
 #[test]
 fn a_stop_a_reentry_and_a_finished_tool_inject_nothing() {
+    let f = Fixture::new();
     let x = session("after-codex");
-    assert_eq!(codex(&codex_payload("stop-initial", &x)), "{}\n");
-    assert_eq!(codex(&codex_payload("stop-reentry", &x)), "{}\n");
-    assert_eq!(codex(&codex_payload("post-exec-command", &x)), "");
+    assert_eq!(codex(&codex_payload(&f, "stop-initial", &x)), "{}\n");
+    assert_eq!(codex(&codex_payload(&f, "stop-reentry", &x)), "{}\n");
+    assert_eq!(codex(&codex_payload(&f, "post-exec-command", &x)), "");
 }
 
 /// The host records a way as shown only once it has written the output: a
@@ -257,6 +391,7 @@ fn a_stop_a_reentry_and_a_finished_tool_inject_nothing() {
 /// held after that, and a compaction resets it, as for Claude Code.
 #[test]
 fn disclosure_is_recorded_after_the_write_and_reset_by_a_compaction() {
+    let f = Fixture::new();
     let x = session("commit-codex");
     struct Broken;
     impl Write for Broken {
@@ -267,7 +402,7 @@ fn disclosure_is_recorded_after_the_write_and_reset_by_a_compaction() {
             Ok(())
         }
     }
-    let prompt = codex_payload("prompt-submit", &x);
+    let prompt = codex_payload(&f, "prompt-submit", &x);
     assert!(harness_codex::host().run(&prompt[..], Broken, &OPERATIONS).is_err());
     let probe = marker("paired/probe");
     assert_eq!(count(&codex_context(&prompt), &probe), 1, "nothing was recorded for the failed write");
@@ -275,16 +410,9 @@ fn disclosure_is_recorded_after_the_write_and_reset_by_a_compaction() {
     assert_eq!(count(&again, &probe), 0, "the written way is held: {again}");
     assert!(!again.contains(CORE), "the core posture is held as well: {again}");
 
-    let mut compact: Value = serde_json::from_slice(&codex_payload("session-start", &x)).unwrap();
+    let mut compact: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
     compact["source"] = json!("compact");
     let after = codex_context(&serde_json::to_vec(&compact).unwrap());
     assert!(after.contains(CORE), "a compaction shows the core posture again: {after}");
     assert_eq!(count(&codex_context(&prompt), &probe), 1, "and lets the way fire again");
-}
-
-/// Keeps the fixture's base directory from outliving the run.
-#[test]
-fn zz_the_fixture_lives_under_the_temp_dir() {
-    let f = fixture();
-    assert!(f.home.starts_with(std::env::temp_dir()) && Path::new(&f.project).is_dir());
 }
