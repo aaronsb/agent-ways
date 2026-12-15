@@ -31,12 +31,12 @@ pub(crate) fn projects_base() -> std::path::PathBuf {
     claude_sessions::ClaudeDir::user().projects_dir()
 }
 
-/// The name of a project's signal tray, `claude_sessions::attend_key`: the
+/// The name of a project's signal tray, `attend_presence::key::attend_key`: the
 /// project slug, so the project-liveness lookup that reaps trays reads the
 /// project directory from it (ADR-136 Decision 3), and a hash of the full
 /// path, so two projects with one slug never share a tray.
 pub(crate) fn encode_project(path: &str) -> String {
-    claude_sessions::attend_key(path)
+    attend_presence::key::attend_key(path)
 }
 
 /// Delegate to the canonical identity derivation (issue #378). No

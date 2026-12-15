@@ -211,7 +211,7 @@ impl Fixture {
     }
 
     pub fn project_tray(&self) -> String {
-        claude_sessions::attend_key(&self.origin)
+        attend_presence::key::attend_key(&self.origin)
     }
 
     pub fn heartbeat(&self, sid: &str) -> PathBuf {
@@ -480,7 +480,7 @@ impl Peer {
     }
 
     pub fn tray(&self, f: &Fixture) -> PathBuf {
-        f.signals().join(claude_sessions::attend_key(&self.cwd))
+        f.signals().join(attend_presence::key::attend_key(&self.cwd))
     }
 }
 

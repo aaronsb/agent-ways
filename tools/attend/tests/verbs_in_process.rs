@@ -292,7 +292,7 @@ mod reply {
         drop(peer);
         let sent = result.expect("a directed reply").sent;
         assert_eq!((sent.scope, sent.to.as_str()), ("directed", "peer-sess"));
-        let tray = f.signals().join(claude_sessions::attend_key(&peer_cwd));
+        let tray = f.signals().join(attend_presence::key::attend_key(&peer_cwd));
         assert!(tray.join(format!("{}.signal", sent.id)).is_file());
         assert!(open_tray(&f).is_empty());
     }

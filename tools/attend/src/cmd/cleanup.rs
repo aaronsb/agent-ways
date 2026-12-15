@@ -20,7 +20,7 @@
 //!     `~/.claude/projects` only when the user deletes it, long after
 //!     delivery latency. A person tray itself is never reaped.
 //!
-//! A tray is named by `claude_sessions::attend_key`: the project slug, `-`,
+//! A tray is named by `attend_presence::key::attend_key`: the project slug, `-`,
 //! and a hash of the path. The slug part is what liveness checks.
 //!
 //! The same sweep removes the messages a delete marked (ADR-404 D3e), with
@@ -59,7 +59,7 @@ pub(crate) struct CleanupStats {
 /// The tray's slug part names it, exactly or, for a slug Claude Code
 /// truncated, by its 200-character prefix.
 fn project_dir(projects: &Path, tray: &str) -> Option<PathBuf> {
-    let slug = claude_sessions::attend_key_slug(tray)?;
+    let slug = attend_presence::key::attend_key_slug(tray)?;
     let exact = projects.join(slug);
     if exact.is_dir() {
         return Some(exact);
@@ -315,7 +315,7 @@ mod tests {
         signal(&base.join("-srv-my proj"), "m1.signal");
         let stats = run_cleanup_in(&base, &projects, false, false);
         assert_eq!(stats.removed, 1);
-        assert!(!base.join(claude_sessions::attend_key("/srv/my proj")).exists());
+        assert!(!base.join(attend_presence::key::attend_key("/srv/my proj")).exists());
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -326,7 +326,7 @@ mod tests {
         let (root, _base, projects) = fixture("long-live");
         let project = format!("/srv/{}", "b".repeat(250));
         std::fs::create_dir_all(projects.join(claude_sessions::project_slug(&project))).unwrap();
-        assert!(tray_live(&projects, &claude_sessions::attend_key(&project)));
+        assert!(tray_live(&projects, &attend_presence::key::attend_key(&project)));
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn a_marked_tray_message_is_removed_after_the_session_limit() {
         let (root, base, projects) = fixture("mark-sessions");
-        let tray = base.join(claude_sessions::attend_key("/srv/live"));
+        let tray = base.join(attend_presence::key::attend_key("/srv/live"));
         std::fs::create_dir_all(&tray).unwrap();
         for name in ["marked.signal", "from-gone.signal"] {
             std::fs::write(tray.join(name), "claude:gone|gone|/srv/gone|to:someone|hi\n").unwrap();
@@ -463,8 +463,8 @@ mod tests {
     fn a_dead_projects_key_tray_is_reaped_and_a_live_one_kept() {
         let (root, base, projects) = fixture("keys");
         std::fs::create_dir_all(projects.join("-srv-live")).unwrap();
-        let live = base.join(claude_sessions::attend_key("/srv/live"));
-        let dead = base.join(claude_sessions::attend_key("/srv/dead"));
+        let live = base.join(attend_presence::key::attend_key("/srv/live"));
+        let dead = base.join(attend_presence::key::attend_key("/srv/dead"));
         signal(&live, "a.signal");
         signal(&dead, "b.signal");
         run_cleanup_in(&base, &projects, false, false);

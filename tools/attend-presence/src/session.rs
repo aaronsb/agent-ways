@@ -564,24 +564,10 @@ fn fixture_temp_dir_for(tmp: PathBuf, fallback: &Path) -> PathBuf {
     fallback.to_path_buf()
 }
 
-/// The sessions directories a session record can be in: the config
-/// directory this process runs under (`CLAUDE_CONFIG_DIR`, which Claude Code
-/// passes to what it runs), then `~/.claude`.
+/// The sessions directories a session record can be in:
+/// [`claude_sessions::sessions_dirs`].
 pub fn sessions_dirs() -> Vec<PathBuf> {
-    sessions_dirs_for(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref().map(Path::new), &claude_sessions::home_dir())
-}
-
-/// [`sessions_dirs`] for a given `CLAUDE_CONFIG_DIR` and home.
-pub fn sessions_dirs_for(config_dir: Option<&Path>, home: &Path) -> Vec<PathBuf> {
-    let default = claude_sessions::ClaudeDir::at(home.join(".claude")).sessions_dir();
-    let mut out = Vec::new();
-    if let Some(d) = config_dir.filter(|d| !d.as_os_str().is_empty()) {
-        out.push(claude_sessions::ClaudeDir::at(d).sessions_dir());
-    }
-    if !out.contains(&default) {
-        out.push(default);
-    }
-    out
+    claude_sessions::sessions_dirs()
 }
 
 #[cfg(test)]
@@ -743,18 +729,6 @@ mod tests {
         let parent = crate::process::parent_pid(std::process::id()).expect("a parent pid");
         write_session(&dir, "sess-parent", parent, "/via/hop");
         assert_eq!(find_session_in(&dir, std::process::id()), Some(("sess-parent".to_string(), parent)));
-    }
-
-    #[test]
-    fn the_config_dir_is_read_before_home() {
-        let home = Path::new("/home/u");
-        assert_eq!(sessions_dirs_for(None, home), vec![PathBuf::from("/home/u/.claude/sessions")]);
-        assert_eq!(
-            sessions_dirs_for(Some(Path::new("/t/claude-b")), home),
-            vec![PathBuf::from("/t/claude-b/sessions"), PathBuf::from("/home/u/.claude/sessions")]
-        );
-        assert_eq!(sessions_dirs_for(Some(Path::new("/home/u/.claude")), home), vec![PathBuf::from("/home/u/.claude/sessions")]);
-        assert_eq!(sessions_dirs_for(Some(Path::new("")), home), vec![PathBuf::from("/home/u/.claude/sessions")]);
     }
 
     /// A session under a non-default config directory resolves to itself,

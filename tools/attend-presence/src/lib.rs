@@ -11,7 +11,9 @@
 //! - [`alive`]: the one predicate for "is this member live", and [`gone`]
 //!   for "has this session gone for good".
 //! - [`enrollment`]: whether a session enrolled in attend (#720).
-//! - [`cache`]: attend's cache root, under `XDG_CACHE_HOME`.
+//! - [`cache`]: attend's cache root, under `XDG_CACHE_HOME`, and its
+//!   durable root under `XDG_STATE_HOME`.
+//! - [`key`]: the name of a project's tray and instance registry.
 //! - [`process`]: a pid's parent and command line.
 //!
 //! Formerly the `attend-session` and `attend-heartbeat` crates (#701,
@@ -20,6 +22,7 @@
 pub mod cache;
 pub mod enrollment;
 pub mod heartbeat;
+pub mod key;
 pub mod process;
 pub mod session;
 

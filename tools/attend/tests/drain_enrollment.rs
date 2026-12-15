@@ -42,7 +42,7 @@ fn fixture(tag: &str) -> PathBuf {
     attend_groups::Groups::new(&signals, "").create("side", None).unwrap();
     let trays = [
         ("_broadcast".to_string(), "open-msg"),
-        (claude_sessions::attend_key(ORIGIN), "project-msg"),
+        (attend_presence::key::attend_key(ORIGIN), "project-msg"),
         ("@side".to_string(), "channel-msg"),
     ];
     for (tray, body) in trays {
