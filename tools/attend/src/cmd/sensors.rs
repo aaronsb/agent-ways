@@ -76,7 +76,7 @@ fn target(given: Option<&str>, verb: &str, json: bool) -> Option<String> {
         }
         Some(id) => Some(id.to_string()),
         None => {
-            let ident = attend_presence::session::identity();
+            let ident = crate::util::own_session();
             ident.session_resolved.then(|| ident.session_id.clone())
         }
     }

@@ -1,0 +1,17 @@
+[package]
+name = "harness-claude"
+version = "0.1.0"
+edition = "2021"
+description = "Claude Code's adapter: resolves a process to its Claude Code session through the session records"
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "harness_claude"
+path = "src/lib.rs"
+
+[dependencies]
+# The record walk, the process inspection and the identity tuple, until
+# they move here (ADR-420 increment 3).
+attend-presence = { path = "../attend-presence" }
+claude-sessions = { path = "../claude-sessions" }
+harness-api = { path = "../harness-api" }

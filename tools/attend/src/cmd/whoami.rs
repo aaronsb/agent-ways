@@ -20,7 +20,7 @@
 //! from `--machine` so the key contract stays free of ordinals.
 
 pub(crate) fn cmd_whoami(machine: bool, display: bool) {
-    let ident = attend_presence::session::identity();
+    let ident = crate::util::own_session();
 
     if machine {
         for line in machine_lines(&ident) {
@@ -87,6 +87,8 @@ mod tests {
             session_resolved: true,
             origin_resolved: true,
             claude_pid: None,
+            harness: None,
+            unbound: None,
         };
         let lines = machine_lines(&ident);
         assert_eq!(

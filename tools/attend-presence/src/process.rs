@@ -375,24 +375,54 @@ pub fn is_claude(pid: u32) -> bool {
 /// Names compare case-sensitively: the desktop app's own executable,
 /// `Claude.app/Contents/MacOS/Claude`, is not Claude Code.
 pub fn is_claude_argv(args: &[String]) -> bool {
-    let unix = |s: &str| s.replace('\\', "/");
-    let base = |s: &str| {
-        let b = std::path::Path::new(&unix(s)).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        b.trim_end_matches(".exe").trim_end_matches(".cmd").to_string()
-    };
     let Some(program) = args.first() else { return false };
-    if base(program) == "claude" || unix(program).contains("/claude/versions/") {
+    if base_name(program) == "claude" || unix_path(program).contains("/claude/versions/") {
         return true;
     }
-    if !matches!(base(program).as_str(), "node" | "bun" | "deno") {
-        return false;
+    let Some(script) = interpreted_script(args) else { return false };
+    base_name(&script) == "claude" || script.contains("@anthropic-ai/claude-code/") || script.contains("@anthropic-ai/claude-agent-sdk/cli.js")
+}
+
+fn unix_path(s: &str) -> String {
+    s.replace('\\', "/")
+}
+
+/// The file name of `s`, without a Windows `.exe` or `.cmd`.
+fn base_name(s: &str) -> String {
+    let b = std::path::Path::new(&unix_path(s)).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    b.trim_end_matches(".exe").trim_end_matches(".cmd").to_string()
+}
+
+/// The script a node, bun or deno command line runs: the first argument
+/// that is not an interpreter flag. `None` for any other program.
+fn interpreted_script(args: &[String]) -> Option<String> {
+    if !matches!(base_name(args.first()?).as_str(), "node" | "bun" | "deno") {
+        return None;
     }
-    // The script is the first argument that is not an interpreter flag.
-    let Some(script) = args.iter().skip(1).find(|a| !a.starts_with('-')) else { return false };
-    let script = unix(script);
-    base(&script) == "claude"
-        || script.contains("@anthropic-ai/claude-code/")
-        || script.contains("@anthropic-ai/claude-agent-sdk/cli.js")
+    args.iter().skip(1).find(|a| !a.starts_with('-')).map(|s| unix_path(s))
+}
+
+/// The harness of a [`harness_api::Descriptor`] whose program `pid` runs
+/// ([`runs_described_argv`]); `None` for any other process, Claude Code
+/// included.
+pub fn described_harness(pid: u32) -> Option<harness_api::HarnessKind> {
+    let args = argv(pid)?;
+    harness_api::DESCRIPTORS.iter().find(|d| runs_described_argv(&args, d)).map(|d| d.harness)
+}
+
+/// Whether a command line runs the program descriptor `d` names, not one
+/// that merely mentions it: the program's file name is `d.program`
+/// (`codex`), or node, bun or deno runs a script named so or one under
+/// `d.package` (`@openai/codex/bin/codex.js`). A helper with a longer name,
+/// such as `codex-code-mode-host`, is not the harness.
+pub fn runs_described_argv(args: &[String], d: &harness_api::Descriptor) -> bool {
+    let Some(program) = args.first() else { return false };
+    if base_name(program) == d.program {
+        return true;
+    }
+    interpreted_script(args).is_some_and(|script| {
+        base_name(&script).trim_end_matches(".js") == d.program || script.contains(&format!("{}/", d.package))
+    })
 }
 
 /// The nearest ancestor of `pid` that is the Claude Code program itself,
@@ -478,6 +508,31 @@ mod tests {
 
         assert_eq!(parse_procargs2(&buf(0, "/bin/x", &[])), None, "no arguments");
         assert_eq!(parse_procargs2(&[1, 0]), None, "short");
+    }
+
+    /// The Codex CLI, installed natively or from npm, runs Codex; its
+    /// helpers, a shell that names it and Claude Code do not.
+    #[test]
+    fn a_codex_command_line_is_told_from_one_that_mentions_it() {
+        let codex = harness_api::HarnessKind::Codex.descriptor().unwrap();
+        let v = |s: &[&str]| s.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        for yes in [
+            v(&["codex", "resume", "019b"]),
+            v(&["/home/u/.codex/packages/app-server-daemon/releases/0.177.4/bin/codex", "app-server", "--listen", "unix://"]),
+            v(&["node", "/usr/lib/node_modules/@openai/codex/bin/codex.js", "exec"]),
+            v(&["node", "/usr/bin/codex"]),
+        ] {
+            assert!(runs_described_argv(&yes, codex), "{yes:?}");
+        }
+        for no in [
+            v(&["/home/u/.codex/bin/codex-code-mode-host", "--listen", "grpc+stdio://"]),
+            v(&["bash", "-c", "codex exec x"]),
+            v(&["python3", "/home/u/attend-codex-poc/attend_mcp.py"]),
+            v(&["claude", "--resume"]),
+            v(&[]),
+        ] {
+            assert!(!runs_described_argv(&no, codex), "{no:?}");
+        }
     }
 
     #[test]

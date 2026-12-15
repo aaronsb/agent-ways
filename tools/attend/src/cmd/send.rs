@@ -177,6 +177,10 @@ fn fail(e: &SendError, json: bool, usage: &str) -> ! {
     if json {
         crate::cmd::print_json_error(e, &e.to_string());
     }
+    if let SendError::UnboundSession { reason } = e {
+        eprintln!("attend: {reason}");
+        std::process::exit(agent_settings::exit::REJECTED);
+    }
     match e {
         SendError::InvalidReId => {
             eprintln!("attend message send: --re signal id must be non-empty and match [A-Za-z0-9_-]+");
@@ -234,6 +238,7 @@ fn fail(e: &SendError, json: bool, usage: &str) -> ! {
         | SendError::ParentRoomUnknown
         | SendError::SystemNotice
         | SendError::BareReplyToNotice => eprintln!("attend message reply: {e}"),
+        SendError::UnboundSession { .. } => unreachable!("an unbound session is refused above"),
         SendError::OwnProject { .. } | SendError::ProjectPath { .. } | SendError::NotWritten { .. } | SendError::TooLong { .. } => {
             eprintln!("error: {e}")
         }

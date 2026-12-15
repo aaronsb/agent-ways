@@ -31,6 +31,19 @@
 //! Fallbacks are explicit and flagged (`resolved: false`): no session
 //! record → `pid-<pid>` + process cwd. Callers that require a real
 //! session (registry, groups) can branch on `resolved`.
+//!
+//! This walk is Claude Code's resolver. `harness-claude` wraps it as the
+//! Claude Code adapter's Discover, and the `attend` binary composes it with
+//! the generic resolver of [`crate::registry`], which binds another
+//! harness's tool shell; [`identity_of`] maps that answer to the tuple. The
+//! walk itself, [`sessions_dirs`] and the record lookups below move into
+//! `harness-claude` in the third increment, with the roster that reads
+//! them: today `running_sessions`, `has_exited`, `gone` and the enrollment
+//! key read them from this crate.
+//!
+//! References:
+//! - ADR-420 item 1: the record walk is Claude Code's adapter.
+//! - ADR-420 item 8: the increments.
 
 use std::collections::HashMap;
 #[cfg(test)]
@@ -42,14 +55,17 @@ use std::path::{Path, PathBuf};
 /// + Greek ordinal) is presentation layered on top and never a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionIdentity {
-    /// Claude Code session UID, or `pid-<pid>` when unresolved.
+    /// The session's member id: a Claude Code session's own id, or the
+    /// member id attend's registry gave a session of another harness;
+    /// `pid-<pid>` when no session owns the process.
     pub session_id: String,
     /// The session's ROOT path — the record's cwd normalized through
     /// [`normalize_origin`] (managed-worktree hops stripped), or the
     /// resolved process's own cwd when unresolved (empty when unreadable). One session record = one persona
     /// at one root (issue #394).
     pub origin_path: String,
-    /// True iff `session_id` came from a real session record.
+    /// True iff `session_id` names a session: a Claude Code session record
+    /// or a binding in attend's registry owns the process.
     pub session_resolved: bool,
     /// True iff `origin_path` came from that record's `cwd` field.
     /// Distinct from `session_resolved` so "no session at all" and
@@ -57,6 +73,15 @@ pub struct SessionIdentity {
     pub origin_resolved: bool,
     /// The Claude Code process whose session record matched, when one did.
     pub claude_pid: Option<u32>,
+    /// The harness the process runs in: the session's, when one owns the
+    /// process, or the identified harness whose session could not be bound
+    /// ([`Self::unbound`]); `None` for a process in no harness.
+    pub harness: Option<harness_api::HarnessKind>,
+    /// Why a process in an identified harness could not be bound to one of
+    /// its sessions; `None` when a session owns the process or it runs in
+    /// no harness. Such a process may act neither as a session nor as the
+    /// person at the machine.
+    pub unbound: Option<String>,
 }
 
 impl SessionIdentity {
@@ -65,6 +90,22 @@ impl SessionIdentity {
     /// whoami's fallback warning) branch on this.
     pub fn resolved(&self) -> bool {
         self.session_resolved && self.origin_resolved
+    }
+
+    /// Why this process must not act, as a session or as the person: it
+    /// runs in an identified harness ([`Self::harness`]) and no session of
+    /// it owns the process. `None` for a bound session and for a process
+    /// in no harness.
+    ///
+    /// References:
+    /// - ADR-420 item 2, Discover: only "no harness" acts as the person.
+    pub fn refusal(&self) -> Option<&str> {
+        match (&self.unbound, self.harness) {
+            _ if self.session_resolved => None,
+            (Some(why), _) => Some(why),
+            (None, Some(_)) => Some("this process runs in an agent harness whose session is not bound"),
+            (None, None) => None,
+        }
     }
 
     /// The key of the Claude Code process this session runs in:
@@ -157,27 +198,74 @@ pub fn identity_in(dir: &Path, pid: u32) -> SessionIdentity {
 /// pid winning, with the ancestry walk stopping at a Claude Code process
 /// `is_claude` recognizes (see [`find_session_in_dirs`]).
 pub fn identity_in_dirs(dirs: &[PathBuf], pid: u32, is_claude: impl Fn(u32) -> bool) -> SessionIdentity {
-    session_identity_in_dirs(dirs, pid, is_claude).unwrap_or_else(|| SessionIdentity {
+    session_identity_in_dirs(dirs, pid, is_claude).unwrap_or_else(|| unresolved(pid))
+}
+
+/// The flagged fallback for a process no session owns: `pid-<pid>` and the
+/// process's own cwd.
+fn unresolved(pid: u32) -> SessionIdentity {
+    SessionIdentity {
         session_id: format!("pid-{pid}"),
         origin_path: process_cwd(pid),
         session_resolved: false,
         origin_resolved: false,
         claude_pid: None,
-    })
+        harness: None,
+        unbound: None,
+    }
+}
+
+/// The identity tuple of `pid` for a resolver's answer: a bound session's
+/// member id and the origin it registered with, both resolved. Any other
+/// answer gives the flagged fallback; for an identified harness whose
+/// session cannot be bound it carries the harness and the reason, so
+/// [`SessionIdentity::refusal`] refuses it.
+pub fn identity_of(resolution: &harness_api::Resolution, pid: u32) -> SessionIdentity {
+    use harness_api::Resolution::*;
+    let unbound = match resolution {
+        Bound(s) => {
+            return SessionIdentity {
+                session_id: s.member_id.to_string(),
+                origin_path: s.origin.clone(),
+                session_resolved: true,
+                origin_resolved: true,
+                claude_pid: None,
+                harness: Some(s.harness),
+                unbound: None,
+            }
+        }
+        NoHarness => None,
+        Unbound { reason, .. } | Stale { reason, .. } => Some(reason.clone()),
+        Ambiguous { harness, candidates } => {
+            let ids: Vec<&str> = candidates.iter().map(|c| c.as_str()).collect();
+            Some(format!("this shell's evidence fits several {harness} sessions ({}); attend will not pick one", ids.join(", ")))
+        }
+    };
+    SessionIdentity { harness: resolution.harness(), unbound, ..unresolved(pid) }
 }
 
 /// [`session_identity_for_pid`] against arbitrary sessions directories.
 /// The process's cwd is read only when the record has none.
-fn session_identity_in_dirs(dirs: &[PathBuf], pid: u32, is_claude: impl Fn(u32) -> bool) -> Option<SessionIdentity> {
-    let (sid, claude_pid) = find_session_in_dirs(dirs, pid, is_claude)?;
-    let origin = dirs.iter().find_map(|d| origin_path_in(d, &sid));
-    let origin_resolved = origin.is_some();
-    Some(SessionIdentity {
-        origin_path: origin.unwrap_or_else(|| process_cwd(pid)),
-        session_id: sid,
-        session_resolved: true,
-        origin_resolved,
-        claude_pid: Some(claude_pid),
+pub fn session_identity_in_dirs(dirs: &[PathBuf], pid: u32, is_claude: impl Fn(u32) -> bool) -> Option<SessionIdentity> {
+    owner_in_dirs(dirs, pid, is_claude).session()
+}
+
+/// What the record walk found for `pid` ([`walk_in_dirs`]), with a found
+/// session's identity. The process's cwd is read only when the record has
+/// none.
+pub fn owner_in_dirs(dirs: &[PathBuf], pid: u32, is_claude: impl Fn(u32) -> bool) -> Walk<SessionIdentity> {
+    walk_in_dirs(dirs, pid, is_claude).map(|(sid, claude_pid)| {
+        let origin = dirs.iter().find_map(|d| origin_path_in(d, &sid));
+        let origin_resolved = origin.is_some();
+        SessionIdentity {
+            origin_path: origin.unwrap_or_else(|| process_cwd(pid)),
+            session_id: sid,
+            session_resolved: true,
+            origin_resolved,
+            claude_pid: Some(claude_pid),
+            harness: Some(harness_api::HarnessKind::ClaudeCode),
+            unbound: None,
+        }
     })
 }
 
@@ -211,32 +299,83 @@ pub fn find_session_in(dir: &Path, own_pid: u32) -> Option<(String, u32)> {
 /// not a record names it. That process is the session `own_pid` runs in;
 /// when no record names it (its config directory is one this process cannot
 /// see), the session is unresolved rather than taken for an outer session
-/// further up, which would send as that session and read its messages.
+/// further up, which would send as that session and read its messages. It
+/// stops with none, too, at a process of another harness
+/// ([`crate::process::described_harness`]), such as `codex exec` run from a
+/// Claude Code tool shell: the nearest harness owns the caller.
 ///
 /// A process a sensor command started never resolves, whatever records it
 /// finds: [`started_by_sensor_command`] is checked first, over the whole
 /// ancestry.
 pub fn find_session_in_dirs(dirs: &[PathBuf], own_pid: u32, is_claude: impl Fn(u32) -> bool) -> Option<(String, u32)> {
+    walk_in_dirs(dirs, own_pid, is_claude).session()
+}
+
+/// [`walk`] from `own_pid` over the records in `dirs`, with why it
+/// stopped. A process a sensor command started reaches nothing.
+pub fn walk_in_dirs(dirs: &[PathBuf], own_pid: u32, is_claude: impl Fn(u32) -> bool) -> Walk<(String, u32)> {
+    if started_by_sensor_command(own_pid) {
+        return Walk::Root;
+    }
     let mut pid_to_session: HashMap<u32, String> = HashMap::new();
     for dir in dirs {
         for r in claude_sessions::read_session_records(dir) {
             pid_to_session.entry(r.pid).or_insert(r.session_id);
         }
     }
-    if pid_to_session.is_empty() || started_by_sensor_command(own_pid) {
-        return None;
-    }
-    walk(own_pid, &pid_to_session, crate::process::parent_pid, is_claude)
+    walk(own_pid, &pid_to_session, crate::process::parent_pid, is_claude, crate::process::described_harness)
 }
 
-/// Climb from `own_pid` by `parent`, at most 15 steps, and return the
-/// first pid `records` names with its session. Stop with none at a Claude
-/// Code process no record names, or at pid 1.
-pub fn walk(own_pid: u32, records: &HashMap<u32, String>, parent: impl Fn(u32) -> Option<u32>, is_claude: impl Fn(u32) -> bool) -> Option<(String, u32)> {
+/// Where a climb up a process's ancestry stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Walk<S> {
+    /// A Claude Code session record names an ancestor: the session.
+    Session(S),
+    /// A process of another harness came first; that harness owns the
+    /// caller, and its own evidence decides which session.
+    Harness(harness_api::HarnessKind),
+    /// A Claude Code process no record names, pid 1, or the step limit.
+    Root,
+}
+
+impl<S> Walk<S> {
+    pub fn session(self) -> Option<S> {
+        match self {
+            Walk::Session(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn map<T>(self, f: impl FnOnce(S) -> T) -> Walk<T> {
+        match self {
+            Walk::Session(s) => Walk::Session(f(s)),
+            Walk::Harness(h) => Walk::Harness(h),
+            Walk::Root => Walk::Root,
+        }
+    }
+}
+
+/// Climb from `own_pid` by `parent`, at most 15 steps, to the first pid
+/// `records` names, with its session. Stop at a process of another harness
+/// (`described`), and with nothing at a Claude Code process no record
+/// names, or at pid 1.
+///
+/// References:
+/// - ADR-420 item 2, Discover: the nearest harness process owns the caller.
+pub fn walk(
+    own_pid: u32,
+    records: &HashMap<u32, String>,
+    parent: impl Fn(u32) -> Option<u32>,
+    is_claude: impl Fn(u32) -> bool,
+    described: impl Fn(u32) -> Option<harness_api::HarnessKind>,
+) -> Walk<(String, u32)> {
     let mut pid = own_pid;
     for _ in 0..15 {
         if let Some(sid) = records.get(&pid) {
-            return Some((sid.clone(), pid));
+            return Walk::Session((sid.clone(), pid));
+        }
+        if let Some(h) = described(pid) {
+            return Walk::Harness(h);
         }
         if is_claude(pid) || pid <= 1 {
             break;
@@ -246,7 +385,7 @@ pub fn walk(own_pid: u32, records: &HashMap<u32, String>, parent: impl Fn(u32) -
             _ => break,
         }
     }
-    None
+    Walk::Root
 }
 
 /// The most ancestors [`host_above`] reads.
@@ -564,24 +703,10 @@ fn fixture_temp_dir_for(tmp: PathBuf, fallback: &Path) -> PathBuf {
     fallback.to_path_buf()
 }
 
-/// The sessions directories a session record can be in: the config
-/// directory this process runs under (`CLAUDE_CONFIG_DIR`, which Claude Code
-/// passes to what it runs), then `~/.claude`.
+/// The sessions directories a session record can be in:
+/// [`claude_sessions::sessions_dirs`].
 pub fn sessions_dirs() -> Vec<PathBuf> {
-    sessions_dirs_for(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref().map(Path::new), &claude_sessions::home_dir())
-}
-
-/// [`sessions_dirs`] for a given `CLAUDE_CONFIG_DIR` and home.
-pub fn sessions_dirs_for(config_dir: Option<&Path>, home: &Path) -> Vec<PathBuf> {
-    let default = claude_sessions::ClaudeDir::at(home.join(".claude")).sessions_dir();
-    let mut out = Vec::new();
-    if let Some(d) = config_dir.filter(|d| !d.as_os_str().is_empty()) {
-        out.push(claude_sessions::ClaudeDir::at(d).sessions_dir());
-    }
-    if !out.contains(&default) {
-        out.push(default);
-    }
-    out
+    claude_sessions::sessions_dirs()
 }
 
 #[cfg(test)]
@@ -615,6 +740,28 @@ mod tests {
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         TestDir(p)
+    }
+
+    /// Codex run from a Claude Code tool shell (10 Claude Code, 20 its tool
+    /// shell, 30 codex, 40 Codex's tool shell): the caller under Codex is
+    /// not the Claude Code session; the registry's resolver decides it. A
+    /// Claude Code session started from a Codex shell (30 codex, 40 its
+    /// shell, 50 claude, 60 its tool shell) stays Claude Code's.
+    #[test]
+    fn the_nearest_harness_process_owns_the_caller() {
+        use harness_api::HarnessKind::Codex;
+        let tree = |pairs: &[(u32, u32)]| pairs.iter().copied().collect::<HashMap<u32, u32>>();
+        let codex_in_claude = tree(&[(10, 1), (20, 10), (30, 20), (40, 30)]);
+        let claude_in_codex = tree(&[(30, 1), (40, 30), (50, 40), (60, 50)]);
+        let described = |p: u32| (p == 30).then_some(Codex);
+        let walk_in = |t: &HashMap<u32, u32>, own: u32, claude: u32| {
+            let records = HashMap::from([(claude, "sess-claude".to_string())]);
+            walk(own, &records, |p| t.get(&p).copied(), |p| p == claude, described)
+        };
+        assert_eq!(walk_in(&codex_in_claude, 40, 10), Walk::Harness(Codex), "Codex is met before Claude Code");
+        assert_eq!(walk_in(&codex_in_claude, 20, 10), Walk::Session(("sess-claude".to_string(), 10)), "Claude Code's own tool shell");
+        assert_eq!(walk_in(&claude_in_codex, 60, 50), Walk::Session(("sess-claude".to_string(), 50)), "Claude Code inside Codex stays Claude Code");
+        assert_eq!(walk_in(&tree(&[(7, 1)]), 7, 10), Walk::Root, "a person's shell");
     }
 
     /// Whether a host is above `own` in a process tree of each pid's
@@ -743,18 +890,6 @@ mod tests {
         let parent = crate::process::parent_pid(std::process::id()).expect("a parent pid");
         write_session(&dir, "sess-parent", parent, "/via/hop");
         assert_eq!(find_session_in(&dir, std::process::id()), Some(("sess-parent".to_string(), parent)));
-    }
-
-    #[test]
-    fn the_config_dir_is_read_before_home() {
-        let home = Path::new("/home/u");
-        assert_eq!(sessions_dirs_for(None, home), vec![PathBuf::from("/home/u/.claude/sessions")]);
-        assert_eq!(
-            sessions_dirs_for(Some(Path::new("/t/claude-b")), home),
-            vec![PathBuf::from("/t/claude-b/sessions"), PathBuf::from("/home/u/.claude/sessions")]
-        );
-        assert_eq!(sessions_dirs_for(Some(Path::new("/home/u/.claude")), home), vec![PathBuf::from("/home/u/.claude/sessions")]);
-        assert_eq!(sessions_dirs_for(Some(Path::new("")), home), vec![PathBuf::from("/home/u/.claude/sessions")]);
     }
 
     /// A session under a non-default config directory resolves to itself,

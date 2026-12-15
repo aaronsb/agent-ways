@@ -382,7 +382,7 @@ pub(crate) fn scan_pending(
 /// References:
 /// - ADR-401, The system sender: an event-lane signal lapses unread.
 pub(crate) fn cmd_lapse_events() {
-    let ident = attend_presence::session::identity();
+    let ident = crate::util::own_session();
     if !ident.resolved() || !crate::util::adopt_previous_enrollment(&ident) {
         println!("0 notices lapsed");
         return;
@@ -459,7 +459,7 @@ pub(crate) fn cmd_inbox_drain(format: &str, wake: bool) {
     // Resolved-gate (ADR-172 Decision 4): marking consumption under a
     // pid-fallback identity would alias sessions and corrupt the shared
     // seen-set. Under unresolved identity the drain marks nothing.
-    let ident = attend_presence::session::identity();
+    let ident = crate::util::own_session();
     if !ident.resolved() {
         if !hook_mode {
             eprintln!("(identity unresolved — the drain delivers and marks nothing)");

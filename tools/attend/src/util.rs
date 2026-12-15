@@ -31,12 +31,12 @@ pub(crate) fn projects_base() -> std::path::PathBuf {
     claude_sessions::ClaudeDir::user().projects_dir()
 }
 
-/// The name of a project's signal tray, `claude_sessions::attend_key`: the
+/// The name of a project's signal tray, `attend_presence::key::attend_key`: the
 /// project slug, so the project-liveness lookup that reaps trays reads the
 /// project directory from it (ADR-136 Decision 3), and a hash of the full
 /// path, so two projects with one slug never share a tray.
 pub(crate) fn encode_project(path: &str) -> String {
-    claude_sessions::attend_key(path)
+    attend_presence::key::attend_key(path)
 }
 
 /// Delegate to the canonical identity derivation (issue #378). No
@@ -58,13 +58,70 @@ pub(crate) fn cache_lapsed(ident: &Session) -> bool {
 /// The identity of the session this process runs in, as one value.
 pub(crate) type Session = attend_presence::session::SessionIdentity;
 
-/// This process's session, resolved now by process ancestry (ADR-171).
-/// Not the memoized `attend_presence::session::identity()`: a library
-/// caller outlives one verb, and `/clear` can give its session a new id
-/// between two calls. A verb resolves this once at its start and hands the
-/// same value to every helper, so one call never mixes two ids.
+/// Resolve process `pid`: this binary's composition root, the one place
+/// that chooses adapters. Claude Code's resolver is asked first, and a
+/// session it finds is taken whole, with the fields only its record walk
+/// knows (its process, whether the record gave the origin). Otherwise the
+/// generic resolver binds a harness's tool shell through its descriptor and
+/// attend's registry, and its answer maps to the identity tuple
+/// ([`compose`]). A process in an identified harness whose session cannot
+/// be bound gets a tuple that carries the reason ([`Session::refusal`]), so
+/// nothing acts on it as the person at the machine.
+///
+/// References:
+/// - ADR-420 item 1: only a binary's composition root chooses adapters.
+/// - ADR-420 item 2, Discover: Claude Code first, then the descriptors.
+pub(crate) fn resolve(pid: u32) -> Session {
+    let found = harness_claude::ClaudeCode::user().find(pid);
+    compose(found, pid, || harness_api::resolve_first(&[&attend_presence::registry::Registered::user()], pid))
+}
+
+/// The identity of `pid` from what the Claude Code walk found and, when it
+/// found no session, the descriptor resolvers' answer (`registered`). A
+/// walk that stopped at another harness's process makes that harness the
+/// caller's: its evidence must bind a session of it. With no such
+/// evidence, as in a Codex hook process, which has no `CODEX_THREAD_ID`,
+/// or evidence of another harness, the caller is unbound in that harness,
+/// never the person.
+///
+/// References:
+/// - ADR-420 item 2, Discover: conflicting evidence selects no session.
+pub(crate) fn compose(found: attend_presence::session::Walk<Session>, pid: u32, registered: impl FnOnce() -> harness_api::Resolution) -> Session {
+    use attend_presence::session::Walk;
+    use harness_api::Resolution;
+    let seen = match found {
+        Walk::Session(session) => return session,
+        Walk::Harness(h) => Some(h),
+        Walk::Root => None,
+    };
+    let answer = match (seen, registered()) {
+        (Some(h), answer) if answer.harness() != Some(h) => {
+            let why = match (answer.harness(), h.descriptor()) {
+                (Some(other), _) => format!("its shell names a {other} session"),
+                (None, Some(d)) => format!("{} is unset", d.session_var),
+                (None, None) => "its shell names no session".to_string(),
+            };
+            Resolution::Unbound { harness: h, reason: format!("this process runs under {h}, and nothing binds it to one of its sessions: {why}") }
+        }
+        (_, answer) => answer,
+    };
+    attend_presence::session::identity_of(&answer, pid)
+}
+
+/// This process's session, resolved now ([`resolve`]). Not the memoized
+/// [`own_session`]: a library caller outlives one verb, and `/clear` can
+/// give its session a new id between two calls. A verb resolves this once
+/// at its start and hands the same value to every helper, so one call
+/// never mixes two ids.
 pub(crate) fn current_session() -> Session {
-    attend_presence::session::identity_for_pid(std::process::id())
+    resolve(std::process::id())
+}
+
+/// This process's session, resolved once for the process's lifetime, for a
+/// one-shot command.
+pub(crate) fn own_session() -> Session {
+    static OWN: std::sync::OnceLock<Session> = std::sync::OnceLock::new();
+    OWN.get_or_init(current_session).clone()
 }
 
 /// The channel membership view for session `me`.
@@ -252,4 +309,34 @@ pub(crate) fn count_signals(dir: &std::path::Path) -> usize {
 pub(crate) fn get_groups() -> groups::Groups {
     let session_id = own_session_id().unwrap_or_else(|| format!("pid-{}", std::process::id()));
     groups::Groups::new(&signals_base(), &session_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use attend_presence::session::Walk;
+    use harness_api::{HarnessKind, MemberId, NativeId, Resolution, SessionRef};
+
+    fn bound(h: HarnessKind) -> Resolution {
+        let native_id = NativeId::new("thread-1").unwrap();
+        Resolution::Bound(SessionRef { harness: h, member_id: MemberId::derive(h, &native_id), native_id, origin: "/w".into() })
+    }
+
+    /// A walk that stopped at a Codex process makes the caller Codex's:
+    /// with no variable, as in a hook, it is unbound, never the person; a
+    /// registered thread binds; an unregistered one stays unbound. With no
+    /// harness seen, the resolvers' answer stands.
+    #[test]
+    fn a_walk_stopped_at_codex_leaves_the_caller_codexs() {
+        let under = |answer: Resolution| compose(Walk::Harness(HarnessKind::Codex), 1, move || answer);
+        let hook = under(Resolution::NoHarness);
+        assert_eq!((hook.session_resolved, hook.harness), (false, Some(HarnessKind::Codex)));
+        assert!(hook.refusal().is_some_and(|r| r.contains("CODEX_THREAD_ID")), "{hook:?}");
+        assert!(under(bound(HarnessKind::Codex)).session_resolved);
+        let unbound = under(Resolution::Unbound { harness: HarnessKind::Codex, reason: "not registered".into() });
+        assert_eq!(unbound.refusal(), Some("not registered"));
+        let person = compose(Walk::Root, 1, || Resolution::NoHarness);
+        assert_eq!((person.harness, person.refusal()), (None, None), "a person's shell");
+        assert!(compose(Walk::Root, 1, || bound(HarnessKind::Codex)).session_resolved, "a sandbox that hides its host");
+    }
 }

@@ -1,0 +1,563 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! attend's registry of sessions, for every harness.
+//!
+//! A session registers with its harness, its native id and the directory
+//! it works in. attend gives it a member id ([`member_id`]) and keeps a
+//! record of the binding: harness, native id, the origin fixed at the first
+//! registration, and when attend first saw it. The record is the reverse
+//! index and the collision check, and it lives under attend's durable root
+//! ([`crate::cache::durable_dir`]) so a cleared cache keeps every session's
+//! id and origin. The spike wrote the same record under `<cache>/harness`;
+//! it is read where no durable record stands, and adopted at the next
+//! registration.
+//!
+//! Each registration takes the next connection generation of its member,
+//! kept in a lease under the cache, which is disposable. An end names the
+//! generation it ends, and an end from an older attachment is ignored, so a
+//! late exit cannot end a session that was resumed in the meantime.
+//!
+//! A registered session of a harness other than Claude Code is live while
+//! its heartbeat is within [`GRACE`]. A Claude Code session's liveness does
+//! not change: its sensor host's heartbeat and its process answer for it.
+//!
+//! [`Registered`] is the generic resolver: it reads each harness's
+//! [`harness_api::Descriptor`], the variable a tool shell names its session
+//! by, and binds the shell through this registry. It never reads the
+//! working directory.
+//!
+//! References:
+//! - ADR-420 item 2: Discover's answers, the descriptor, the generation.
+//! - ADR-420 item 3: member ids, the mapping record and the collision check.
+//! - ADR-420 item 4: the binding under the state directory; leases under
+//!   the cache.
+//! - ADR-420 item 8: the spike branch, whose records stay readable.
+
+use harness_api::{Discover, HarnessKind, IdError, MemberId, NativeId, Resolution, SessionRef};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long a registered session of a harness other than Claude Code stays
+/// live after its last heartbeat. Its hooks run only while it works, so a
+/// session waiting for its operator touches nothing; 30 minutes holds its
+/// name through an ordinary pause.
+pub const GRACE: Duration = Duration::from_secs(30 * 60);
+
+/// The member id of session `native_id` of `harness`: a Claude Code
+/// session's own id, which must be UUID-shaped, or [`MemberId::derive`] for
+/// any other harness.
+///
+/// References:
+/// - ADR-420 item 3: Claude Code ids are unchanged.
+pub fn member_id(harness: HarnessKind, native_id: &NativeId) -> Result<MemberId, IdError> {
+    match harness {
+        HarnessKind::ClaudeCode => MemberId::parse(native_id.as_str()),
+        _ => Ok(MemberId::derive(harness, native_id)),
+    }
+}
+
+/// What attend records for a registered session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub member_id: MemberId,
+    pub harness: HarnessKind,
+    pub native_id: NativeId,
+    /// The normalized origin, fixed at the first registration.
+    pub origin: String,
+    /// When attend first saw the session, in seconds since the epoch.
+    pub first_seen: u64,
+}
+
+impl Record {
+    fn render(&self) -> String {
+        format!("harness {}\nnative {}\norigin {}\nfirst_seen {}\n", self.harness, self.native_id, self.origin, self.first_seen)
+    }
+
+    /// The record for `member_id` in `text`, in the spike's line format,
+    /// which this keeps.
+    fn parse(member_id: &MemberId, text: &str) -> Option<Self> {
+        let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(' '));
+        Some(Record {
+            member_id: member_id.clone(),
+            harness: field("harness")?.parse().ok()?,
+            native_id: NativeId::new(field("native")?).ok()?,
+            origin: field("origin")?.to_string(),
+            first_seen: field("first_seen")?.parse().ok()?,
+        })
+    }
+
+    fn names(&self, harness: HarnessKind, native_id: &NativeId) -> bool {
+        self.harness == harness && &self.native_id == native_id
+    }
+
+    pub fn session(&self) -> SessionRef {
+        SessionRef { harness: self.harness, native_id: self.native_id.clone(), member_id: self.member_id.clone(), origin: self.origin.clone() }
+    }
+}
+
+/// Why a registration or an end was refused.
+#[derive(Debug)]
+pub enum RegisterError {
+    Id(IdError),
+    /// The working directory is empty or holds a control character.
+    BadOrigin,
+    /// The member id is already mapped to another (harness, native id).
+    Collision(Record),
+    /// An end names a session that never registered.
+    NotRegistered,
+    /// The durable record of the member id does not parse. It is left as it
+    /// is: rewriting it could lose the first origin it holds.
+    Corrupt(PathBuf),
+    Io(io::Error),
+}
+
+impl std::fmt::Display for RegisterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Id(e) => write!(f, "{e}"),
+            Self::BadOrigin => f.write_str("the working directory is empty or holds a control character"),
+            Self::Collision(r) => write!(f, "member id {} already maps to {} session {}; refusing to map it to another", r.member_id, r.harness, r.native_id),
+            Self::NotRegistered => f.write_str("no such session has registered"),
+            Self::Corrupt(path) => write!(f, "the registry record {} does not parse; fix or remove it, then register again", path.display()),
+            Self::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl From<io::Error> for RegisterError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<IdError> for RegisterError {
+    fn from(e: IdError) -> Self {
+        Self::Id(e)
+    }
+}
+
+/// A member's presence lease: the generation of its latest registration,
+/// and whether that attachment has ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lease {
+    pub generation: u64,
+    pub ended: bool,
+}
+
+impl Lease {
+    fn parse(text: &str) -> Lease {
+        let generation = text.lines().find_map(|l| l.strip_prefix("generation ")?.parse().ok()).unwrap_or(0);
+        Lease { generation, ended: text.lines().any(|l| l == "ended") }
+    }
+
+    fn render(&self) -> String {
+        format!("generation {}\n{}", self.generation, if self.ended { "ended\n" } else { "" })
+    }
+}
+
+/// What an end did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// The attachment of this generation ended.
+    Ended(u64),
+    /// The end named an older attachment than the current one, and was
+    /// ignored.
+    Ignored { current: u64 },
+}
+
+/// Where the registry lives: the durable records, the leases, and the
+/// spike's records.
+#[derive(Clone, Debug)]
+pub struct Registry {
+    members: PathBuf,
+    leases: PathBuf,
+    spike: PathBuf,
+    heartbeats: PathBuf,
+}
+
+impl Registry {
+    /// The registry under attend's durable and cache roots.
+    pub fn user() -> Self {
+        Self::at(&crate::cache::durable_dir(), &crate::cache::dir())
+    }
+
+    /// The registry with its durable root at `durable` and its cache root
+    /// at `cache`.
+    pub fn at(durable: &Path, cache: &Path) -> Self {
+        Self { members: durable.join("members"), leases: cache.join("leases"), spike: cache.join("harness"), heartbeats: cache.join("heartbeat") }
+    }
+
+    /// The record of `member_id`: the durable one, else, where no durable
+    /// file stands, the spike's. A durable file that does not parse gives
+    /// none ([`Self::corrupt`]).
+    pub fn read(&self, member_id: &str) -> Option<Record> {
+        let id = MemberId::parse(member_id).ok()?;
+        let read = |dir: &Path| Record::parse(&id, &std::fs::read_to_string(dir.join(id.as_str())).ok()?);
+        match self.members.join(id.as_str()).exists() {
+            true => read(&self.members),
+            false => read(&self.spike),
+        }
+    }
+
+    /// The durable file of `member_id`, when it stands and does not parse.
+    pub fn corrupt(&self, member_id: &MemberId) -> Option<PathBuf> {
+        let path = self.members.join(member_id.as_str());
+        (path.exists() && self.read(member_id.as_str()).is_none()).then_some(path)
+    }
+
+    /// The lease of `member_id`; the default when none is kept.
+    pub fn lease(&self, member_id: &MemberId) -> Lease {
+        std::fs::read_to_string(self.leases.join(member_id.as_str())).map(|t| Lease::parse(&t)).unwrap_or_default()
+    }
+
+    /// Register session `native_id` of `harness`, working at `cwd`: record
+    /// the binding unless one stands, and take the next generation. A
+    /// resume finds its record and keeps the origin and first sighting
+    /// recorded then; a record only the spike wrote is copied to the
+    /// durable root as it is. A member id mapped to another pair is
+    /// refused.
+    pub fn register(&self, harness: HarnessKind, native_id: &str, cwd: &str) -> Result<(Record, u64), RegisterError> {
+        let native_id = NativeId::new(native_id)?;
+        if cwd.trim().is_empty() || cwd.chars().any(char::is_control) {
+            return Err(RegisterError::BadOrigin);
+        }
+        let id = member_id(harness, &native_id)?;
+        std::fs::create_dir_all(&self.members)?;
+        std::fs::create_dir_all(&self.leases)?;
+        let _lock = agent_settings::writer::Lock::acquire(&self.members.join(".edit"))?;
+        let durable = self.members.join(id.as_str());
+        if let Some(path) = self.corrupt(&id) {
+            return Err(RegisterError::Corrupt(path));
+        }
+        let record = match self.read(id.as_str()) {
+            Some(r) if !r.names(harness, &native_id) => return Err(RegisterError::Collision(r)),
+            Some(r) => r,
+            None => Record { member_id: id.clone(), harness, native_id, origin: crate::session::normalize_origin(cwd), first_seen: now_secs() },
+        };
+        if !durable.exists() {
+            agent_settings::writer::write_atomic(&durable, record.render())?;
+        }
+        let lease = Lease { generation: self.lease(&id).generation + 1, ended: false };
+        agent_settings::writer::write_atomic(&self.leases.join(id.as_str()), lease.render())?;
+        Ok((record, lease.generation))
+    }
+
+    /// End session `native_id` of `harness`: the attachment of
+    /// `generation`, or the current one when none is named. An end for
+    /// another generation than the current one is ignored. A session of a
+    /// harness other than Claude Code loses its heartbeat, so it is no
+    /// longer live; a Claude Code session's liveness stays with its process.
+    pub fn end(&self, harness: HarnessKind, native_id: &str, generation: Option<u64>) -> Result<End, RegisterError> {
+        let native_id = NativeId::new(native_id)?;
+        let id = member_id(harness, &native_id)?;
+        std::fs::create_dir_all(&self.members)?;
+        let _lock = agent_settings::writer::Lock::acquire(&self.members.join(".edit"))?;
+        if !self.read(id.as_str()).is_some_and(|r| r.names(harness, &native_id)) {
+            return Err(RegisterError::NotRegistered);
+        }
+        let lease = self.lease(&id);
+        let generation = generation.unwrap_or(lease.generation);
+        if generation != lease.generation {
+            return Ok(End::Ignored { current: lease.generation });
+        }
+        std::fs::create_dir_all(&self.leases)?;
+        agent_settings::writer::write_atomic(&self.leases.join(id.as_str()), Lease { generation, ended: true }.render())?;
+        if harness != HarnessKind::ClaudeCode {
+            crate::heartbeat::clear_in(&self.heartbeats, id.as_str())?;
+        }
+        Ok(End::Ended(generation))
+    }
+
+    /// The registered sessions of harnesses other than Claude Code whose
+    /// heartbeat is within [`GRACE`], durable and spike records alike.
+    pub fn live(&self) -> Vec<Record> {
+        let mut ids: Vec<String> = [&self.members, &self.spike]
+            .iter()
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flat_map(|entries| entries.flatten().filter_map(|e| e.file_name().into_string().ok()))
+            .filter(|id| self.is_fresh(id))
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids.iter().filter_map(|id| self.read(id)).filter(|r| r.harness != HarnessKind::ClaudeCode).collect()
+    }
+
+    /// Whether `member_id` is a registered session of a harness other than
+    /// Claude Code whose heartbeat is within [`GRACE`].
+    pub fn is_live(&self, member_id: &str) -> bool {
+        self.is_fresh(member_id) && self.read(member_id).is_some_and(|r| r.harness != HarnessKind::ClaudeCode)
+    }
+
+    fn is_fresh(&self, member_id: &str) -> bool {
+        crate::heartbeat::is_fresh_in(&self.heartbeats, member_id, GRACE)
+    }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// [`Registry::is_live`] in attend's own registry.
+pub fn is_live(member_id: &str) -> bool {
+    Registry::user().is_live(member_id)
+}
+
+/// The generic resolver: binds this process's tool shell to a registered
+/// session through each harness's descriptor. Only this process's own
+/// environment can be read, so any other pid finds no harness here.
+pub struct Registered {
+    registry: Registry,
+    env: fn(&str) -> Option<String>,
+    sensor_started: fn(u32) -> bool,
+}
+
+impl Registered {
+    /// Over attend's registry and this process's environment.
+    pub fn user() -> Self {
+        Self { registry: Registry::user(), env: |var| std::env::var(var).ok(), sensor_started: crate::session::started_by_sensor_command }
+    }
+
+    /// Over `registry`, reading variables through `env`, with no sensor
+    /// command above.
+    pub fn with(registry: Registry, env: fn(&str) -> Option<String>) -> Self {
+        Self { registry, env, sensor_started: |_| false }
+    }
+
+    /// With `sensor_started` saying whether a sensor command started a pid.
+    pub fn with_sensor_check(self, sensor_started: fn(u32) -> bool) -> Self {
+        Self { sensor_started, ..self }
+    }
+
+    /// What harness `harness`'s shell variable, holding `native`, binds to.
+    fn bind(&self, harness: HarnessKind, var: &str, native: &str) -> Resolution {
+        let unbound = |reason: String| Resolution::Unbound { harness, reason };
+        let Ok(native_id) = NativeId::new(native) else { return unbound(format!("{var} holds no session id")) };
+        let Ok(id) = member_id(harness, &native_id) else { return unbound(format!("{var} holds no session id")) };
+        if let Some(path) = self.registry.corrupt(&id) {
+            return Resolution::Stale { harness, reason: format!("the registry record {} of {harness} session {native_id} does not parse", path.display()) };
+        }
+        match self.registry.read(id.as_str()) {
+            None => unbound(format!(
+                "this shell is {harness} session {native_id} ({var}), which has not registered with attend; run `attend session register --harness {harness} --session {native_id} --cwd <dir>` first"
+            )),
+            Some(r) if !r.names(harness, &native_id) => Resolution::Stale { harness, reason: format!("member id {id} is mapped to {} session {}", r.harness, r.native_id) },
+            Some(_) if self.registry.lease(&id).ended => Resolution::Stale {
+                harness,
+                reason: format!("{harness} session {native_id} has ended; register it again with `attend session register` to send as it"),
+            },
+            Some(r) => Resolution::Bound(r.session()),
+        }
+    }
+}
+
+impl Discover for Registered {
+    /// The session the first set descriptor variable names. A process a
+    /// sensor command started finds no harness here, as the Claude Code
+    /// walk finds none for it. Claude Code's resolver is asked first, so a
+    /// Claude Code session's shell that inherited the variable stays the
+    /// Claude Code session's.
+    fn resolve(&self, pid: u32) -> Resolution {
+        if pid != std::process::id() || (self.sensor_started)(pid) {
+            return Resolution::NoHarness;
+        }
+        harness_api::DESCRIPTORS
+            .iter()
+            .find_map(|d| (self.env)(d.session_var).filter(|v| !v.trim().is_empty()).map(|v| self.bind(d.harness, d.session_var, &v)))
+            .unwrap_or(Resolution::NoHarness)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The member the live Codex session took under the spike, and its
+    /// thread.
+    const SPIKE_MEMBER: &str = "6a6c93a6-4e04-5393-8b21-fc6fadddd562";
+    const SPIKE_THREAD: &str = "01a276ed-7985-7fd3-949a-40ceeb61a9d6";
+
+    struct Dirs(PathBuf);
+
+    impl Drop for Dirs {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp(tag: &str) -> (Dirs, Registry) {
+        let root = std::env::temp_dir().join(format!("attend-registry-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let registry = Registry::at(&root.join("state"), &root.join("cache"));
+        (Dirs(root), registry)
+    }
+
+    fn codex(id: &str) -> MemberId {
+        MemberId::derive(HarnessKind::Codex, &NativeId::new(id).unwrap())
+    }
+
+    /// The id a Codex thread is known by is the one the spike gave it, and
+    /// a Claude Code session keeps its own id.
+    #[test]
+    fn member_ids_match_the_spike_and_keep_claude_code_ids() {
+        let native = NativeId::new("019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f").unwrap();
+        assert_eq!(member_id(HarnessKind::Codex, &native).unwrap().as_str(), "91b9ebeb-0514-5cfc-b0ac-6e0480b5d52f");
+        assert_eq!(codex("t").as_str(), "274ec726-2eac-5e41-9527-1c12a18e508c", "the spike's own pinned id");
+        assert_eq!(codex(SPIKE_THREAD).as_str(), SPIKE_MEMBER, "the live Codex session's id under the spike");
+        let claude = NativeId::new("0b6f3a52-91c4-4d0e-8f7a-2c5d1e9b7a60").unwrap();
+        assert_eq!(member_id(HarnessKind::ClaudeCode, &claude).unwrap().as_str(), claude.as_str());
+        assert!(member_id(HarnessKind::ClaudeCode, &NativeId::new("sess-1").unwrap()).is_err());
+    }
+
+    /// A resume from another directory keeps the id, the origin and the
+    /// first sighting, and takes the next generation.
+    #[test]
+    fn a_resume_from_another_directory_keeps_the_first_origin() {
+        let (_d, reg) = temp("resume");
+        let (first, g1) = reg.register(HarnessKind::Codex, "thread-1", "/w/proj/.claude/worktrees/x").unwrap();
+        assert_eq!(first.origin, "/w/proj", "normalized like a Claude Code origin");
+        let (again, g2) = reg.register(HarnessKind::Codex, "thread-1", "/elsewhere").unwrap();
+        assert_eq!(again, first);
+        assert_eq!((g1, g2), (1, 2));
+    }
+
+    /// The durable record outlives the cache: leases go, the binding stays.
+    #[test]
+    fn the_binding_survives_a_cleared_cache() {
+        let (d, reg) = temp("cleared");
+        let (first, _) = reg.register(HarnessKind::Codex, "thread-1", "/w/proj").unwrap();
+        std::fs::remove_dir_all(d.0.join("cache")).unwrap();
+        let (again, generation) = reg.register(HarnessKind::Codex, "thread-1", "/elsewhere").unwrap();
+        assert_eq!(again.origin, "/w/proj");
+        assert_eq!(again.first_seen, first.first_seen);
+        assert_eq!(generation, 1, "the generation starts again with the lease");
+    }
+
+    /// A record only the spike wrote, under `<cache>/harness`, is read, and
+    /// a registration copies it to the durable root with its origin.
+    #[test]
+    fn a_spike_record_is_read_and_adopted() {
+        let (d, reg) = temp("spike");
+        let spike = d.0.join("cache/harness");
+        std::fs::create_dir_all(&spike).unwrap();
+        std::fs::write(spike.join(SPIKE_MEMBER), format!("harness codex\nnative {SPIKE_THREAD}\norigin /w/spiked\nfirst_seen 7\n")).unwrap();
+        assert_eq!(reg.read(SPIKE_MEMBER).map(|r| r.origin), Some("/w/spiked".to_string()));
+        let (r, _) = reg.register(HarnessKind::Codex, SPIKE_THREAD, "/elsewhere").unwrap();
+        assert_eq!((r.member_id.as_str(), r.origin.as_str(), r.first_seen), (SPIKE_MEMBER, "/w/spiked", 7));
+        std::fs::remove_dir_all(&spike).unwrap();
+        assert_eq!(reg.read(SPIKE_MEMBER).map(|r| r.origin), Some("/w/spiked".to_string()), "now durable");
+    }
+
+    #[test]
+    fn a_collision_and_bad_fields_are_refused() {
+        let (d, reg) = temp("collide");
+        let members = d.0.join("state/members");
+        std::fs::create_dir_all(&members).unwrap();
+        std::fs::write(members.join(codex("thread-2").as_str()), "harness codex\nnative someone-else\norigin /w\nfirst_seen 1\n").unwrap();
+        assert!(matches!(reg.register(HarnessKind::Codex, "thread-2", "/w"), Err(RegisterError::Collision(r)) if r.native_id.as_str() == "someone-else"));
+        assert!(matches!(reg.register(HarnessKind::Codex, "", "/w"), Err(RegisterError::Id(_))));
+        assert!(matches!(reg.register(HarnessKind::Codex, "t", ""), Err(RegisterError::BadOrigin)));
+        assert!(matches!(reg.register(HarnessKind::ClaudeCode, "sess-1", "/w"), Err(RegisterError::Id(IdError::NotUuidShaped(_)))));
+    }
+
+    /// A late end from an older attachment does not end the session a
+    /// resume registered since; an end of the current one does.
+    #[test]
+    fn a_late_end_from_an_older_generation_is_ignored() {
+        let (_d, reg) = temp("late-end");
+        let id = codex("thread-3");
+        reg.register(HarnessKind::Codex, "thread-3", "/w").unwrap();
+        reg.register(HarnessKind::Codex, "thread-3", "/w").unwrap();
+        assert_eq!(reg.end(HarnessKind::Codex, "thread-3", Some(1)).unwrap(), End::Ignored { current: 2 });
+        assert!(!reg.lease(&id).ended);
+        assert_eq!(reg.end(HarnessKind::Codex, "thread-3", None).unwrap(), End::Ended(2));
+        assert!(reg.lease(&id).ended);
+        assert!(matches!(reg.end(HarnessKind::Codex, "never", None), Err(RegisterError::NotRegistered)));
+        let (_, g3) = reg.register(HarnessKind::Codex, "thread-3", "/w").unwrap();
+        assert_eq!((g3, reg.lease(&id).ended), (3, false), "a registration after an end starts a new attachment");
+    }
+
+    /// A registered Codex session stays live through a quiet stretch longer
+    /// than the sensor host's grace, up to [`GRACE`]; an end takes its
+    /// heartbeat, and a Claude Code record never answers here.
+    #[test]
+    fn a_registered_session_is_live_within_the_longer_grace() {
+        let (d, reg) = temp("live");
+        let id = codex("thread-l");
+        reg.register(HarnessKind::Codex, "thread-l", "/w").unwrap();
+        let beat = d.0.join("cache/heartbeat");
+        std::fs::create_dir_all(&beat).unwrap();
+        let age = |ago: Duration| {
+            let f = std::fs::File::create(beat.join(id.as_str())).unwrap();
+            f.set_modified(std::time::SystemTime::now() - ago).unwrap();
+        };
+        age(Duration::from_secs(600));
+        assert!(reg.is_live(id.as_str()), "ten quiet minutes");
+        assert_eq!(reg.live().iter().map(|r| &r.member_id).collect::<Vec<_>>(), [&id]);
+        age(GRACE + Duration::from_secs(60));
+        assert!(!reg.is_live(id.as_str()) && reg.live().is_empty(), "past the grace");
+        age(Duration::ZERO);
+        reg.end(HarnessKind::Codex, "thread-l", None).unwrap();
+        assert!(!reg.is_live(id.as_str()), "an end takes the heartbeat");
+        let claude = "0b6f3a52-91c4-4d0e-8f7a-2c5d1e9b7a60";
+        reg.register(HarnessKind::ClaudeCode, claude, "/w").unwrap();
+        std::fs::File::create(beat.join(claude)).unwrap();
+        assert!(!reg.is_live(claude), "a Claude Code session's liveness stays with its process");
+    }
+
+    /// A durable record that does not parse refuses a registration, naming
+    /// the file, and leaves it as it is; a shell naming it is stale, not
+    /// bound to the spike's record behind it.
+    #[test]
+    fn a_corrupt_record_is_refused_and_kept() {
+        let (d, reg) = temp("corrupt");
+        let id = codex("thread-k");
+        for dir in ["state/members", "cache/harness"] {
+            std::fs::create_dir_all(d.0.join(dir)).unwrap();
+        }
+        let durable = d.0.join("state/members").join(id.as_str());
+        std::fs::write(&durable, "harness codex\nnative thread-k\n").unwrap();
+        std::fs::write(d.0.join("cache/harness").join(id.as_str()), "harness codex\nnative thread-k\norigin /w\nfirst_seen 1\n").unwrap();
+        assert!(matches!(reg.register(HarnessKind::Codex, "thread-k", "/w"), Err(RegisterError::Corrupt(p)) if p == durable));
+        assert_eq!(std::fs::read_to_string(&durable).unwrap(), "harness codex\nnative thread-k\n", "left as it was");
+        assert_eq!(reg.read(id.as_str()), None);
+        let shell = Registered::with(reg, |v| (v == "CODEX_THREAD_ID").then(|| "thread-k".to_string())).resolve(std::process::id());
+        assert!(matches!(shell, Resolution::Stale { reason, .. } if reason.contains("does not parse")));
+    }
+
+    /// A process a sensor command started is not bound to the registered
+    /// thread its variable names; the same shell without the sensor binds.
+    #[test]
+    fn a_sensor_commands_process_binds_no_thread() {
+        let (d, reg) = temp("sensor");
+        reg.register(HarnessKind::Codex, "thread-n", "/w").unwrap();
+        let at = |sensor: fn(u32) -> bool| {
+            Registered::with(Registry::at(&d.0.join("state"), &d.0.join("cache")), |v| (v == "CODEX_THREAD_ID").then(|| "thread-n".to_string()))
+                .with_sensor_check(sensor)
+                .resolve(std::process::id())
+        };
+        assert!(matches!(at(|_| false), Resolution::Bound(_)), "the positive control");
+        assert_eq!(at(|_| true), Resolution::NoHarness);
+    }
+
+    /// A shell with no descriptor's variable finds no harness; one naming an
+    /// unregistered session is unbound; a registered one binds to its
+    /// member and origin; an ended one is stale; another pid is not read.
+    #[test]
+    fn the_descriptor_resolver_gives_each_answer() {
+        let (d, reg) = temp("resolve");
+        let at = |env: fn(&str) -> Option<String>| Registered::with(Registry::at(&d.0.join("state"), &d.0.join("cache")), env).resolve(std::process::id());
+        assert_eq!(at(|_| None), Resolution::NoHarness);
+        assert_eq!(at(|v| (v == "CODEX_THREAD_ID").then(|| " ".to_string())), Resolution::NoHarness, "an empty variable is unset");
+        assert!(matches!(at(|v| (v == "CODEX_THREAD_ID").then(|| "thread-4".to_string())), Resolution::Unbound { harness: HarnessKind::Codex, reason } if reason.contains("has not registered")));
+        reg.register(HarnessKind::Codex, "thread-4", "/w/codex-proj").unwrap();
+        let bound = at(|v| (v == "CODEX_THREAD_ID").then(|| "thread-4".to_string()));
+        assert_eq!(bound.session().map(|s| (s.member_id.clone(), s.origin.as_str())), Some((codex("thread-4"), "/w/codex-proj")));
+        reg.end(HarnessKind::Codex, "thread-4", None).ok();
+        assert!(matches!(at(|v| (v == "CODEX_THREAD_ID").then(|| "thread-4".to_string())), Resolution::Stale { .. }));
+        let other = Registered::with(reg, |_| Some("thread-4".to_string())).resolve(1);
+        assert_eq!(other, Resolution::NoHarness, "another process's environment is not ours to read");
+    }
+}

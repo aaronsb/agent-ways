@@ -211,7 +211,7 @@ impl Fixture {
     }
 
     pub fn project_tray(&self) -> String {
-        claude_sessions::attend_key(&self.origin)
+        attend_presence::key::attend_key(&self.origin)
     }
 
     pub fn heartbeat(&self, sid: &str) -> PathBuf {
@@ -262,6 +262,9 @@ impl Fixture {
             .env_remove(attend_presence::session::SENSOR_HOST_VAR)
             .current_dir(&self.origin)
             .stdin(Stdio::null());
+        for d in harness_api::DESCRIPTORS {
+            c.env_remove(d.session_var);
+        }
         c
     }
 
@@ -480,7 +483,7 @@ impl Peer {
     }
 
     pub fn tray(&self, f: &Fixture) -> PathBuf {
-        f.signals().join(claude_sessions::attend_key(&self.cwd))
+        f.signals().join(attend_presence::key::attend_key(&self.cwd))
     }
 }
 

@@ -215,12 +215,12 @@ impl Groups {
     }
 
     /// Every directory this member receives from, in a fixed order: the
-    /// project tray of `origin` (named by `claude_sessions::attend_key`),
+    /// project tray of `origin` (named by `attend_presence::key::attend_key`),
     /// `#open`, then each joined channel. The one receive set the drain,
     /// `attend message inbox`, `attend peer status` and the peers sensor all read.
     pub fn receive_dirs(&self, origin: &str) -> Vec<ReceiveDir> {
         let mut dirs = vec![
-            ReceiveDir { path: self.base.join(claude_sessions::attend_key(origin)), room: Room::Project },
+            ReceiveDir { path: self.base.join(attend_presence::key::attend_key(origin)), room: Room::Project },
             ReceiveDir { path: self.base.join(BROADCAST_DIR), room: Room::Open },
         ];
         dirs.extend(

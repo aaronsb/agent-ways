@@ -13,7 +13,7 @@
 //! ## Storage
 //!
 //! `<attend cache>/instances/<attend-key>.yaml` — one file per cwd, named
-//! by `claude_sessions::attend_key` like the cwd's signal tray. Schema:
+//! by `attend_presence::key::attend_key` like the cwd's signal tray. Schema:
 //!
 //! ```yaml
 //! <bare-session-uuid>:
@@ -285,10 +285,10 @@ impl Registry {
     }
 
     /// Path to the registry file for a cwd, named by
-    /// `claude_sessions::attend_key`: the project slug and a hash of the
+    /// `attend_presence::key::attend_key`: the project slug and a hash of the
     /// path, so two projects with one slug never share a name pool.
     pub fn path_for(&self, cwd: &str) -> PathBuf {
-        self.base_dir.join(format!("{}.yaml", claude_sessions::attend_key(cwd)))
+        self.base_dir.join(format!("{}.yaml", attend_presence::key::attend_key(cwd)))
     }
 
     /// Look up the instance assigned to `session_id` in `cwd`. Read

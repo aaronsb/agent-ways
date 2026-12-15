@@ -11,7 +11,11 @@
 //! - [`alive`]: the one predicate for "is this member live", and [`gone`]
 //!   for "has this session gone for good".
 //! - [`enrollment`]: whether a session enrolled in attend (#720).
-//! - [`cache`]: attend's cache root, under `XDG_CACHE_HOME`.
+//! - [`cache`]: attend's cache root, under `XDG_CACHE_HOME`, and its
+//!   durable root under `XDG_STATE_HOME`.
+//! - [`key`]: the name of a project's tray and instance registry.
+//! - [`registry`]: attend's record of every registered session, of any
+//!   harness, and the generic resolver for a harness's tool shell.
 //! - [`process`]: a pid's parent and command line.
 //!
 //! Formerly the `attend-session` and `attend-heartbeat` crates (#701,
@@ -20,7 +24,9 @@
 pub mod cache;
 pub mod enrollment;
 pub mod heartbeat;
+pub mod key;
 pub mod process;
+pub mod registry;
 pub mod session;
 
 /// Serializes the tests that point `HOME` or `XDG_CACHE_HOME` elsewhere.
@@ -36,11 +42,19 @@ pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// (attend-chat heartbeats the username while open) and sessions on another
 /// host; the process arms cover a running Claude session whose heartbeat
 /// lapsed, between attend's ticks or through a turn longer than the grace.
+/// A registered session of another harness is live while its heartbeat is
+/// within [`registry::GRACE`], which is longer, since its hooks run only at
+/// turns ([`registry::is_live`]).
 /// Pass an empty set where no process scan is available.
+///
+/// References:
+/// - ADR-420 item 4: presence for a harness with no heartbeat owner; the
+///   lease model replaces this rule in increment 3.
 pub fn alive(member_id: &str, running: &std::collections::HashSet<String>) -> bool {
     running.contains(member_id)
         || heartbeat::is_fresh(member_id, heartbeat::DEFAULT_GRACE)
         || enrollment::process_is_live(member_id)
+        || registry::is_live(member_id)
 }
 
 /// How much later than its record's `startedAt` a session's process may

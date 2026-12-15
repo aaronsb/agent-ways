@@ -152,10 +152,10 @@ pub fn broadcast_dir() -> PathBuf {
 }
 
 /// Encode a cwd path into the signal directory name the peer sensor
-/// scans: `claude_sessions::attend_key`, the one name `attend` and the
+/// scans: `attend_presence::key::attend_key`, the one name `attend` and the
 /// sensor use too.
 pub fn encode_cwd(path: &str) -> String {
-    claude_sessions::attend_key(path)
+    attend_presence::key::attend_key(path)
 }
 
 /// Directory that delivers signals to the claude session rooted at
