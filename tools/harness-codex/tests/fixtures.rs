@@ -145,3 +145,50 @@ fn context_renders_under_the_native_event_name() {
         assert_eq!(render(&kind, &HookOutput::new(harness_codex::BUDGET_BYTES)).unwrap(), None, "{name}: empty writes nothing");
     }
 }
+
+/// A Stop must say whether it re-enters. The initial Stop fixture with the
+/// flag removed, and with it null, is refused.
+#[test]
+fn a_stop_without_its_flag_is_refused() {
+    let mut native: serde_json::Value = serde_json::from_slice(&raw("stop-initial")).unwrap();
+    native["stop_hook_active"] = serde_json::Value::Null;
+    let err = decode(native.to_string().as_bytes()).unwrap_err();
+    assert!(err.to_string().contains("stop_hook_active"), "{err}");
+    native.as_object_mut().unwrap().remove("stop_hook_active");
+    let err = decode(native.to_string().as_bytes()).unwrap_err();
+    assert!(err.to_string().contains("stop_hook_active"), "{err}");
+}
+
+mod through_the_host {
+    use super::*;
+    use hook_host::{Deadline, Operation, Part};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static OFFERED: AtomicUsize = AtomicUsize::new(0);
+
+    /// Offers one framed message on any Stop, and records it as offered
+    /// in its commit.
+    fn drain(_: &HookEvent, _: &Deadline, _: usize) -> Part {
+        let out = HookOutput { additional_context: None, block_reason: Some("[#codex-poc] Chaucer: hello".to_string()), budget_bytes: 0 };
+        Part::with_commit(out, || {
+            OFFERED.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+
+    static OPS: [Operation; 1] = [drain];
+
+    fn run(name: &str) -> String {
+        let mut out = Vec::new();
+        harness_codex::host().run(&raw(name)[..], &mut out, &OPS).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    /// One test, so the two runs share the counter in a known order.
+    #[test]
+    fn only_the_initial_stop_delivers_and_records_an_offer() {
+        assert_eq!(run("stop-initial"), "{\"decision\":\"block\",\"reason\":\"[#codex-poc] Chaucer: hello\"}\n");
+        assert_eq!(OFFERED.load(Ordering::SeqCst), 1);
+        assert_eq!(run("stop-reentry"), "{}\n", "a re-entered Stop never blocks");
+        assert_eq!(OFFERED.load(Ordering::SeqCst), 1, "the re-entry offered nothing, so it records nothing");
+    }
+}

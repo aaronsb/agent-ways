@@ -34,11 +34,12 @@ pub const HOST_NAME: &str = "agent-ways-codex";
 /// payload carries whole file contents, so the cap is generous.
 pub const MAX_INPUT_BYTES: usize = 8 * 1024 * 1024;
 
-/// How long the Codex host may run on one event. Codex's own default hook
-/// timeout is 600 seconds. The activation plan that registers this host,
-/// not built yet (#1475), is to register a 10-second timeout, and this
-/// deadline sits a second inside it, as the `ways` hooks keep for Claude
-/// Code.
+/// How long the Codex host waits for the shared operations on one event.
+/// Codex's own default hook timeout is 600 seconds. The activation plan
+/// that registers this host, not built yet (#1475), must register a
+/// 10-second timeout, and this deadline sits a second inside it, as the
+/// `ways` hooks keep for Claude Code. It bounds only the wait for the
+/// operations: reading stdin and writing stdout block outside it.
 ///
 /// References:
 /// - ADR-420 item 7: the Codex activation plan registers the host's hooks.
@@ -46,11 +47,13 @@ pub const DEADLINE: Duration = Duration::from_secs(9);
 
 /// The most bytes of text the Codex host puts in one hook output.
 ///
-/// Codex's hooks documentation says Codex "limits each model-visible
-/// hook-output message to roughly 2,500 tokens" by default, and saves a
-/// longer one to disk with a preview in its place. At about three bytes a
-/// token, which suits dense text such as code and paths, that is 7,500
-/// bytes. The figure is an estimate from that page, not a measurement.
+/// This is a conservative policy, not a proven limit. Codex's hooks
+/// documentation says Codex "limits each model-visible hook-output message
+/// to roughly 2,500 tokens" by default, and saves a longer one to disk with
+/// a preview in its place. The Codex session measured codex-cli 0.177.4:
+/// about 7,500 ASCII bytes arrived intact as additionalContext on
+/// SessionStart, UserPromptSubmit and PostToolUse and as a Stop reason,
+/// while of a 16 KiB message only about 4,920 bytes at each end survived.
 pub const BUDGET_BYTES: usize = 7_500;
 
 /// Why a Codex hook payload could not be decoded.
@@ -125,8 +128,13 @@ struct Payload {
 ///
 /// Codex's `session_id` is the thread id and becomes the event's native
 /// id. `turn_id` is kept where Codex sends it, which is every event but
-/// SessionStart. A Stop without `stop_hook_active` reads as a first Stop,
-/// as attend's drain reads Claude Code's payload.
+/// SessionStart. A Stop must say whether it re-enters: a Stop whose
+/// `stop_hook_active` is missing or null is refused, since reading it as a
+/// first Stop would let a drain deliver again on every re-entry.
+///
+/// References:
+/// - ADR-420 item 5: the adapter reports `stop_hook_active` and the core's
+///   re-entry guard reads it.
 pub fn decode(raw: &[u8]) -> Result<HookEvent, DecodeError> {
     let p: Payload = serde_json::from_slice(raw).map_err(DecodeError::Json)?;
     let missing = |field| DecodeError::MissingField { event: p.hook_event_name.clone(), field };
@@ -145,7 +153,7 @@ pub fn decode(raw: &[u8]) -> Result<HookEvent, DecodeError> {
                 HookEventKind::PostTool { tool_name, tool_input }
             }
         }
-        "Stop" => HookEventKind::Stop { stop_hook_active: p.stop_hook_active.unwrap_or(false) },
+        "Stop" => HookEventKind::Stop { stop_hook_active: p.stop_hook_active.ok_or_else(|| missing("stop_hook_active"))? },
         "PreCompact" => HookEventKind::PreCompact,
         other => return Err(DecodeError::UnknownEvent(other.to_string())),
     };
@@ -176,10 +184,12 @@ pub fn native_event_name(kind: &HookEventKind) -> &'static str {
 }
 
 /// The most bytes Codex takes in this event's output. PreCompact takes no
-/// text, so its budget is zero.
+/// text, and a Stop that re-enters a turn a Stop hook continued delivers
+/// nothing, so both budgets are zero: the host then drops any text an
+/// operation returns for them, with its commit.
 pub fn budget_bytes(kind: &HookEventKind) -> usize {
     match kind {
-        HookEventKind::PreCompact => 0,
+        HookEventKind::PreCompact | HookEventKind::Stop { stop_hook_active: true } => 0,
         _ => BUDGET_BYTES,
     }
 }
@@ -195,7 +205,11 @@ pub fn budget_bytes(kind: &HookEventKind) -> usize {
 /// - Stop takes `{"decision": "block", "reason": <text>}` at the top level.
 ///   Codex gives the reason to the next model request, which continues the
 ///   turn. A Stop that delivers nothing writes `{}`: Codex treats a Stop
-///   hook's empty or plain-text stdout as invalid.
+///   hook's empty or plain-text stdout as invalid. A Stop that re-enters
+///   (`stop_hook_active`) always writes `{}`; a reason handed to it is
+///   dropped and logged, so a continuation cannot be continued again.
+///
+/// An empty string is no text: it renders as if absent.
 ///
 /// An output this adapter does not render is an error and writes nothing:
 /// a block reason on any event but Stop (Codex's tool denial,
@@ -208,25 +222,32 @@ pub fn budget_bytes(kind: &HookEventKind) -> usize {
 pub fn render(kind: &HookEventKind, out: &HookOutput) -> Result<Option<Value>, RenderError> {
     let event = native_event_name(kind);
     let unsupported = |field| RenderError { event, field };
+    let context = out.additional_context.as_deref().filter(|t| !t.is_empty());
+    let reason = out.block_reason.as_deref().filter(|t| !t.is_empty());
     match kind {
-        HookEventKind::Stop { .. } => {
-            if out.additional_context.is_some() {
+        HookEventKind::Stop { stop_hook_active } => {
+            if context.is_some() {
                 return Err(unsupported("additional_context"));
             }
-            Ok(Some(match &out.block_reason {
+            Ok(Some(match reason {
+                Some(_) if *stop_hook_active => {
+                    hook_host::log(HOST_NAME, "a block reason on a re-entered Stop was dropped");
+                    json!({})
+                }
                 Some(reason) => json!({ "decision": "block", "reason": reason }),
                 None => json!({}),
             }))
         }
-        HookEventKind::PreCompact => match out.is_empty() {
-            true => Ok(None),
-            false => Err(unsupported(if out.block_reason.is_some() { "block_reason" } else { "additional_context" })),
+        HookEventKind::PreCompact => match (context, reason) {
+            (None, None) => Ok(None),
+            (_, Some(_)) => Err(unsupported("block_reason")),
+            (Some(_), None) => Err(unsupported("additional_context")),
         },
         _ => {
-            if out.block_reason.is_some() {
+            if reason.is_some() {
                 return Err(unsupported("block_reason"));
             }
-            Ok(out.additional_context.as_ref().map(|context| {
+            Ok(context.map(|context| {
                 json!({ "hookSpecificOutput": { "hookEventName": event, "additionalContext": context } })
             }))
         }
@@ -276,10 +297,12 @@ pub fn host() -> Host<DecodeError, RenderError> {
 /// Codex reads exit 0 as success, and exit 2 as a block with the reason on
 /// stderr. The host never blocks by exit code: it blocks only through the
 /// rendered output. Every host error exits 1, with the error on stderr and
-/// nothing on stdout, so Codex reports a hook failure and carries on.
-/// Codex's hooks documentation defines no general meaning for exit codes
-/// other than 0 and 2; that it reports 1 as a failure without blocking is
-/// read from its SessionEnd section and not yet observed for other events.
+/// nothing on stdout, so Codex reports a hook failure and carries on. A
+/// panic exits 1 as well, through the panic hook the host binary installs
+/// with [`hook_host::exit_on_panic`]. Codex's hooks documentation defines
+/// no general meaning for exit codes other than 0 and 2. The Codex session
+/// observed exit 1 as non-blocking on codex-cli 0.177.4: a PreToolUse hook
+/// that exited 1 let the command run.
 pub fn exit_code(result: &Result<(), HostError>) -> i32 {
     match result {
         Ok(()) => 0,
@@ -309,8 +332,8 @@ mod tests {
         assert!(matches!(decode(b"not json"), Err(DecodeError::Json(_))));
         let blank = r#"{"session_id":" ","cwd":"/c","hook_event_name":"PreCompact"}"#;
         assert!(matches!(decode(blank.as_bytes()), Err(DecodeError::SessionId(IdError::EmptyNativeId))));
-        let stop = decode(raw("Stop", "").as_bytes()).unwrap();
-        assert_eq!(stop.kind, HookEventKind::Stop { stop_hook_active: false });
+        assert!(matches!(decode(raw("Stop", "").as_bytes()), Err(DecodeError::MissingField { field: "stop_hook_active", .. })));
+        assert!(matches!(decode(raw("Stop", r#","stop_hook_active":null"#).as_bytes()), Err(DecodeError::MissingField { field: "stop_hook_active", .. })));
     }
 
     #[test]
@@ -324,6 +347,23 @@ mod tests {
         assert_eq!(render(&HookEventKind::PreCompact, &context), Err(RenderError { event: "PreCompact", field: "additional_context" }));
         assert_eq!(render(&HookEventKind::PreCompact, &HookOutput::new(0)), Ok(None));
         assert_eq!(budget_bytes(&HookEventKind::PreCompact), 0);
+    }
+
+    #[test]
+    fn an_empty_string_renders_as_no_text() {
+        let empty = HookOutput { additional_context: Some(String::new()), block_reason: Some(String::new()), budget_bytes: 100 };
+        assert_eq!(render(&HookEventKind::Stop { stop_hook_active: false }, &empty), Ok(Some(json!({}))));
+        assert_eq!(render(&HookEventKind::PromptSubmit { prompt: "p".into() }, &empty), Ok(None));
+        assert_eq!(render(&HookEventKind::PreCompact, &empty), Ok(None));
+    }
+
+    #[test]
+    fn a_reentered_stop_never_blocks() {
+        let reentry = HookEventKind::Stop { stop_hook_active: true };
+        let blocked = HookOutput { additional_context: None, block_reason: Some("again".into()), budget_bytes: 100 };
+        assert_eq!(render(&reentry, &blocked), Ok(Some(json!({}))));
+        assert_eq!(budget_bytes(&reentry), 0);
+        assert_eq!(budget_bytes(&HookEventKind::Stop { stop_hook_active: false }), BUDGET_BYTES);
     }
 
     #[test]
