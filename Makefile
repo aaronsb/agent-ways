@@ -474,8 +474,10 @@ clean:
 # build targets pointing operators here when they update.
 #
 # Removes from the cache: instances/ (per-cwd session naming, ADR-129),
-# heartbeat/ (liveness sidecars, ADR-129), leases, enrollment and the
-# keepwarm ledger. Removes from the state directory: signals/ (peer
+# heartbeat/ (liveness sidecars, ADR-129), leases, enrollment, the
+# keepwarm ledger, and any gen1 signals/ and state/ left in the cache
+# (the message store before it moved; that data is not carried over).
+# Removes from the state directory: signals/ (peer
 # messages, _groups.yaml channel membership, tombstones) and state/
 # (seen-sets, drain checkpoints, last-inbound reply targets). Leaves
 # members/ (the member registry) and last-build-status in place.
@@ -486,8 +488,11 @@ clean:
 # The guard's pgrep reads every command line, the recipe's own shell's
 # among them, so the recipe never spells the phrase it looks for whole:
 # the shell assembles it from $$p when it runs.
-purge-attend-state: ATTEND_CACHE = $(or $(filter /%,$(XDG_CACHE_HOME)),$(HOME)/.cache)/attend
-purge-attend-state: ATTEND_STATE = $(or $(filter /%,$(XDG_STATE_HOME)),$(HOME)/.local/state)/attend
+#
+# The shell resolves both roots, as attend's cache.rs does: an absolute
+# XDG value wins, anything else falls back under $HOME. Make's own
+# functions split words on spaces, so a path with a space would resolve
+# to the wrong directory there.
 purge-attend-state:
 	@p=attend; if pgrep -f "$$p sensor host" >/dev/null 2>&1; then \
 		echo ""; \
@@ -499,7 +504,10 @@ purge-attend-state:
 		echo "         Aborting."; \
 		exit 1; \
 	fi
-	@echo "Wiping $(ATTEND_CACHE)/ (peers, instances, heartbeats, enrollment)"
-	@echo "    and $(ATTEND_STATE)/signals/ and state/ (messages, channels, seen-sets)"
-	@rm -rf "$(ATTEND_CACHE)" "$(ATTEND_STATE)/signals" "$(ATTEND_STATE)/state"
+	@c=$${XDG_CACHE_HOME:-}; case "$$c" in /*) ;; *) c="$$HOME/.cache";; esac; \
+	s=$${XDG_STATE_HOME:-}; case "$$s" in /*) ;; *) s="$$HOME/.local/state";; esac; \
+	echo "Wiping $$c/attend/ (peers, instances, heartbeats, enrollment,"; \
+	echo "    and any gen1 signals/ and state/ left in the cache)"; \
+	echo "    and $$s/attend/signals/ and state/ (messages, channels, seen-sets)"; \
+	rm -rf "$$c/attend" "$$s/attend/signals" "$$s/attend/state"
 	@echo "Done. Next attend launch starts from a clean slate."

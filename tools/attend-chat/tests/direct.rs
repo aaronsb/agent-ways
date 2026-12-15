@@ -31,7 +31,7 @@ fn base() -> &'static Path {
         support::hold_name(&format!("claude:{PEER_SID}"), PEER_CWD);
         support::seat(PEER_SID, PEER_CWD);
     });
-    // The fixture root holds the signals base under its cache.
+    // The fixture root holds the signals base under its state root.
     Box::leak(signal::signals_base().into_boxed_path())
 }
 

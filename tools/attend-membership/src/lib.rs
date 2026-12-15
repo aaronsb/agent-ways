@@ -42,7 +42,8 @@ pub struct Bus {
 }
 
 impl Bus {
-    /// This host's bus, under attend's cache.
+    /// This host's bus: the message store and seen-sets under attend's
+    /// state root, and the enrollment records under its cache.
     pub fn here() -> Self {
         Bus {
             signals: attend_presence::cache::signals_dir(),

@@ -8,7 +8,7 @@
 //! and the reader in `watcher::spawn_watcher`; it's the one thing that
 //! would catch wire-format drift between the two without a human
 //! reading both files. We keep everything inside a temp `$HOME` so
-//! the real signal cache stays untouched.
+//! the real message store stays untouched.
 
 use std::fs;
 use std::path::PathBuf;

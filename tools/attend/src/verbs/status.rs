@@ -50,7 +50,10 @@ pub struct Status {
     /// Keepwarm's one-line state (ADR-182).
     pub keepwarm: String,
     pub channels: Vec<JoinedChannel>,
+    /// The cache root: presence, heartbeats, instances, enrollment.
     pub cache: PathBuf,
+    /// The state root: the message store and the seen-sets.
+    pub state: PathBuf,
 }
 
 pub fn status() -> Status {
@@ -63,6 +66,7 @@ pub fn status() -> Status {
         keepwarm: keepwarm_line(&me),
         channels: groups.my_groups().into_iter().map(|(name, pinned)| JoinedChannel { name, pinned }).collect(),
         cache: attend_presence::cache::dir(),
+        state: attend_presence::cache::durable_dir(),
     }
 }
 

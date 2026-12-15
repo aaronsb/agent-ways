@@ -150,6 +150,20 @@ check "and wipes the attend cache" "no" "$(exists "$WORK/purge-cache/attend")"
 check "and wipes the message store" "no" "$(exists "$WORK/purge-state/attend/signals")"
 check "and wipes the seen-sets" "no" "$(exists "$WORK/purge-state/attend/state")"
 check "and keeps the member registry" "yes" "$(exists "$WORK/purge-state/attend/members")"
+# XDG roots with a space resolve whole. A split on the space would land on
+# the decoys at the first word, which must survive.
+SPC="$WORK/c space/cache" SPS="$WORK/s space/state"
+mkdir -p "$SPC/attend/heartbeat" "$SPS/attend/signals" "$SPS/attend/state" "$SPS/attend/members" \
+    "$WORK/c/attend/heartbeat" "$WORK/s/attend/signals" "$WORK/s/attend/state"
+PATH="$WORK/purgebin:$PATH" XDG_CACHE_HOME="$SPC" XDG_STATE_HOME="$SPS" make -s -C "$ROOT" purge-attend-state >/dev/null 2>&1
+check "purge-attend-state proceeds with spaced XDG roots" "0" "$?"
+check "and wipes the spaced attend cache" "no" "$(exists "$SPC/attend")"
+check "and wipes the spaced message store" "no" "$(exists "$SPS/attend/signals")"
+check "and wipes the spaced seen-sets" "no" "$(exists "$SPS/attend/state")"
+check "and keeps the spaced member registry" "yes" "$(exists "$SPS/attend/members")"
+check "and leaves the cache decoy at the split path" "yes" "$(exists "$WORK/c/attend/heartbeat")"
+check "and leaves the message-store decoy at the split path" "yes" "$(exists "$WORK/s/attend/signals")"
+check "and leaves the seen-set decoy at the split path" "yes" "$(exists "$WORK/s/attend/state")"
 mkdir -p "$WORK/purge-cache/attend/heartbeat" "$WORK/purge-state/attend/signals"
 (exec -a "attend sensor host" sleep 30) &
 live=$!
