@@ -38,9 +38,9 @@ impl Fx {
         let proj = home.join("my_proj").display().to_string();
         let mut log = String::new();
         for (id, day) in [(OLD, "01"), (NEW, "02")] {
-            log += &format!("{{\"ts\":\"2026-07-{day}T10:00:00Z\",\"event\":\"session_start\",\"session\":\"{id}\",\"project\":\"{proj}\"}}\n");
-            log += &format!("{{\"ts\":\"2026-07-{day}T10:00:01Z\",\"event\":\"way_fired\",\"session\":\"{id}\",\"way\":\"softwaredev/code/testing\",\"trigger\":\"keyword\"}}\n");
-            log += &format!("{{\"ts\":\"2026-07-{day}T10:01:00Z\",\"event\":\"way_fired\",\"session\":\"{id}\",\"way\":\"softwaredev/docs/adr\",\"trigger\":\"file\"}}\n");
+            log += &format!("{{\"ts\":\"2026-07-{day}T10:00:00Z\",\"event\":\"session_start\",\"session\":\"{id}\",\"harness\":\"claude-code\",\"member_id\":\"{id}\",\"project\":\"{proj}\"}}\n");
+            log += &format!("{{\"ts\":\"2026-07-{day}T10:00:01Z\",\"event\":\"way_fired\",\"session\":\"{id}\",\"harness\":\"claude-code\",\"member_id\":\"{id}\",\"way\":\"softwaredev/code/testing\",\"trigger\":\"keyword\"}}\n");
+            log += &format!("{{\"ts\":\"2026-07-{day}T10:01:00Z\",\"event\":\"way_fired\",\"session\":\"{id}\",\"harness\":\"claude-code\",\"member_id\":\"{id}\",\"way\":\"softwaredev/docs/adr\",\"trigger\":\"file\"}}\n");
         }
         std::fs::write(home.join(".local/state/agent-ways/events.jsonl"), log).unwrap();
         // Claude Code's transcript of the newer session only, in the
@@ -215,7 +215,7 @@ fn non_ascii_session_ids_do_not_panic() {
     let log = fx.home().join(".local/state/agent-ways/events.jsonl");
     let proj = fx.home().join("my_proj").display().to_string();
     let mut text = std::fs::read_to_string(&log).unwrap();
-    text += &format!("{{\"ts\":\"2026-07-03T10:00:00Z\",\"event\":\"session_start\",\"session\":\"{odd}\",\"project\":\"{proj}\"}}\n");
+    text += &format!("{{\"ts\":\"2026-07-03T10:00:00Z\",\"event\":\"session_start\",\"session\":\"{odd}\",\"harness\":\"claude-code\",\"member_id\":\"{odd}\",\"project\":\"{proj}\"}}\n");
     std::fs::write(&log, text).unwrap();
 
     let (out, err, code) = fx.run(&["session", "list"]);

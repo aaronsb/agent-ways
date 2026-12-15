@@ -38,7 +38,7 @@ use std::sync::Mutex;
 static OPERATIONS: [Operation; 2] = [ways_guidance, attend_not_yet];
 
 fn ways_guidance(event: &HookEvent, deadline: &Deadline, budget: usize) -> Part {
-    ways_hooks::inject(&harness_codex::map_tools(event), deadline, budget)
+    ways_hooks::inject(harness_api::HarnessKind::Codex, &harness_codex::map_tools(event), deadline, budget)
 }
 
 fn attend_not_yet(_: &HookEvent, _: &Deadline, budget: usize) -> Part {
@@ -149,6 +149,17 @@ impl Fixture {
         let path = self.base.join(format!("home/.local/state/agent-ways/refire-counts/{session}/main.json"));
         let counts: Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
         counts[way].as_u64().unwrap_or(0)
+    }
+
+    /// The rows of the log `name` (`events` or `decisions`) about `session`.
+    fn rows(&self, name: &str, session: &str) -> Vec<Value> {
+        let path = self.base.join(format!("home/.local/state/agent-ways/{name}.jsonl"));
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| v["session"].as_str() == Some(session))
+            .collect()
     }
 
     /// The check's fire count for `session`'s main agent.
@@ -324,6 +335,33 @@ fn the_prompt_lane_fires_the_same_way() {
     assert_eq!(codex, claude);
 }
 
+/// Each side's log rows name its harness and its member id: a Claude Code
+/// session's own id, and the id derived from a Codex thread's.
+///
+/// References:
+/// - ADR-519 item 4: each row of the event and decision logs carries
+///   `harness` and `member_id`.
+#[test]
+fn each_side_logs_its_harness_and_member_id() {
+    let f = Fixture::new();
+    let c = "6a6c93a6-4e04-4393-8b21-fc6fadddd562".to_string();
+    let x = session("rows-codex");
+    let prompt = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "probe" });
+    claude(&f, &[("state", claude_payload(&f, &c, prompt.clone())), ("prompt", claude_payload(&f, &c, prompt))]);
+    codex_context(&codex_payload(&f, "prompt-submit", &x));
+    let derived = harness_api::MemberId::derive(harness_api::HarnessKind::Codex, &harness_api::NativeId::new(x.clone()).unwrap()).to_string();
+    for (session, harness, member) in [(c.as_str(), "claude-code", c.as_str()), (x.as_str(), "codex", derived.as_str())] {
+        for log in ["events", "decisions"] {
+            let rows = f.rows(log, session);
+            assert!(!rows.is_empty(), "{harness} wrote no {log} rows");
+            for row in rows {
+                assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some(harness), Some(member)), "{log}: {row}");
+            }
+        }
+        assert!(f.rows("events", session).iter().any(|r| r["event"] == "way_fired"), "{harness} logged no fire");
+    }
+}
+
 #[test]
 fn the_command_lane_fires_the_same_way() {
     let f = Fixture::new();
@@ -378,6 +416,7 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
     let x = session("overlap-codex");
     let call = ways_hooks::Call {
         protocol: ways_hooks::PROTOCOL,
+        harness: Some(harness_api::HarnessKind::Codex),
         session_id: x.clone(),
         project: f.project.to_str().unwrap().to_string(),
         lanes: vec![ways_hooks::Lane::File { path: f.project.join("a.chk").to_str().unwrap().to_string() }],

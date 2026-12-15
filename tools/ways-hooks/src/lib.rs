@@ -35,7 +35,7 @@
 //! - ADR-420 item 6: the matching engine does not change, and the budget
 //!   comes from the adapter.
 
-use harness_api::{HookEvent, HookEventKind, StartSource};
+use harness_api::{HarnessKind, HookEvent, HookEventKind, StartSource};
 use hook_host::{Deadline, Part};
 /// The text between two lanes' contributions to one output, the separator
 /// hook-host puts between two operations'.
@@ -168,6 +168,14 @@ pub struct Call {
     /// [`PROTOCOL`], as the host knows it; 0 when absent.
     #[serde(default)]
     pub protocol: u32,
+    /// The harness the host serves. The engine's log rows name it, with the
+    /// session's member id derived from it; a call that names none writes
+    /// rows that carry neither.
+    ///
+    /// References:
+    /// - ADR-519 item 4: each log row carries `harness` and `member_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<HarnessKind>,
     /// The harness's native id for the session.
     pub session_id: String,
     /// The project the ways run in: the directory the harness reported.
@@ -225,7 +233,9 @@ const STDERR_CAP: usize = 8 * 1024;
 /// The engine not found, of another [`PROTOCOL`], not finishing in time,
 /// or answering with something unreadable adds nothing: the failure is
 /// logged, and the guidance waits for a later event.
-pub fn inject(events: &[HookEvent], deadline: &Deadline, budget: usize) -> Part {
+///
+/// `harness` is the harness the host serves, which the call names.
+pub fn inject(harness: HarnessKind, events: &[HookEvent], deadline: &Deadline, budget: usize) -> Part {
     let empty = || Part::new(harness_api::HookOutput::new(budget));
     let Some(first) = events.first() else { return empty() };
     if matches!(first.kind, HookEventKind::SessionStart { source: StartSource::Startup }) {
@@ -238,6 +248,7 @@ pub fn inject(events: &[HookEvent], deadline: &Deadline, budget: usize) -> Part 
     let wait = deadline.within(deadline.remaining(), RESERVE + COMMIT_RESERVE);
     let call = Call {
         protocol: PROTOCOL,
+        harness: Some(harness),
         session_id: first.session_id.as_str().to_string(),
         project: first.cwd.clone(),
         lanes,
@@ -430,11 +441,11 @@ mod tests {
     fn the_engine_is_refused_or_cut_off_and_nothing_is_added() {
         std::env::set_var("WAYS_BIN", "/nonexistent/ways");
         let deadline = Deadline::after(Duration::from_secs(5));
-        let part = inject(&[event(HookEventKind::Stop { stop_hook_active: false })], &deadline, 100);
+        let part = inject(HarnessKind::Codex, &[event(HookEventKind::Stop { stop_hook_active: false })], &deadline, 100);
         assert!(part.output.is_empty() && part.commit.is_none());
         // A lane to run and no engine: logged, nothing added.
         let prompt = [event(HookEventKind::PromptSubmit { prompt: "x".into() })];
-        let part = inject(&prompt, &deadline, 100);
+        let part = inject(HarnessKind::Codex, &prompt, &deadline, 100);
         assert!(part.output.is_empty() && part.commit.is_none());
 
         #[cfg(unix)]
@@ -450,27 +461,32 @@ mod tests {
             };
             // An engine of another protocol is refused.
             stub("other", r#"printf '%s' '{"protocol":2,"additional_context":"x","commit":[{"w":1}]}'"#);
-            let part = inject(&prompt, &deadline, 100);
+            let part = inject(HarnessKind::Codex, &prompt, &deadline, 100);
             assert!(part.output.is_empty() && part.commit.is_none(), "{:?}", part.output);
             // An engine past the deadline is cut off well inside it.
             stub("slow", "sleep 5");
             let started = Instant::now();
-            let part = inject(&prompt, &Deadline::after(Duration::from_millis(2_500)), 100);
+            let part = inject(HarnessKind::Codex, &prompt, &Deadline::after(Duration::from_millis(2_500)), 100);
             assert!(part.output.is_empty() && part.commit.is_none());
             assert!(started.elapsed() < Duration::from_millis(1_500), "waited {:?}", started.elapsed());
             // This protocol is taken.
             stub("same", &format!(r#"printf '%s' '{{"protocol":{PROTOCOL},"additional_context":"x"}}'"#));
-            assert_eq!(inject(&prompt, &deadline, 100).output.additional_context.as_deref(), Some("x"));
+            assert_eq!(inject(HarnessKind::Codex, &prompt, &deadline, 100).output.additional_context.as_deref(), Some("x"));
             std::fs::remove_dir_all(&dir).ok();
         }
     }
 
     #[test]
     fn a_call_and_a_reply_keep_their_wire_shape() {
-        let call = Call { protocol: PROTOCOL, session_id: "s".into(), project: "/p".into(), lanes: vec![Lane::File { path: "/p/a".into() }], budget_bytes: 10, deadline_ms: 5 };
+        let call = Call { protocol: PROTOCOL, harness: Some(HarnessKind::Codex), session_id: "s".into(), project: "/p".into(), lanes: vec![Lane::File { path: "/p/a".into() }], budget_bytes: 10, deadline_ms: 5 };
         let wire = serde_json::to_value(&call).unwrap();
         assert_eq!(wire["lanes"][0], json!({"lane": "file", "path": "/p/a"}));
-        assert_eq!(serde_json::from_value::<Call>(wire).unwrap(), call);
+        assert_eq!(wire["harness"], "codex");
+        assert_eq!(serde_json::from_value::<Call>(wire.clone()).unwrap(), call);
+        // A call that names no harness reads as one of none.
+        let mut bare = wire;
+        bare.as_object_mut().unwrap().remove("harness");
+        assert_eq!(serde_json::from_value::<Call>(bare).unwrap().harness, None);
         let reply: Reply = serde_json::from_str(r#"{"additional_context":null}"#).unwrap();
         assert_eq!(reply, Reply::default());
         assert_eq!(reply.protocol, 0, "a reply that names no protocol is of none, and refused");

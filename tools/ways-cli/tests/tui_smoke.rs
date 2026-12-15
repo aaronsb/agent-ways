@@ -77,9 +77,9 @@ impl Fx {
         let mut log = String::new();
         for (id, ago) in [("aaaaaaaa-0000-4000-8000-000000000001", 2), (SESSION, 1)] {
             let at = |secs: u64| agent_fmt::when::utc_iso(now - ago * 86_400 + secs);
-            log += &format!("{{\"ts\":\"{}\",\"event\":\"session_start\",\"session\":\"{id}\",\"project\":\"{proj}\"}}\n", at(0));
-            log += &format!("{{\"ts\":\"{}\",\"event\":\"way_fired\",\"session\":\"{id}\",\"project\":\"{proj}\",\"way\":\"softwaredev/code/testing\",\"trigger\":\"keyword\"}}\n", at(1));
-            log += &format!("{{\"ts\":\"{}\",\"event\":\"way_fired\",\"session\":\"{id}\",\"project\":\"{proj}\",\"way\":\"softwaredev/docs/adr\",\"trigger\":\"file\"}}\n", at(60));
+            log += &format!("{{\"ts\":\"{}\",\"event\":\"session_start\",\"session\":\"{id}\",\"harness\":\"claude-code\",\"member_id\":\"{id}\",\"project\":\"{proj}\"}}\n", at(0));
+            log += &format!("{{\"ts\":\"{}\",\"event\":\"way_fired\",\"session\":\"{id}\",\"harness\":\"claude-code\",\"member_id\":\"{id}\",\"project\":\"{proj}\",\"way\":\"softwaredev/code/testing\",\"trigger\":\"keyword\"}}\n", at(1));
+            log += &format!("{{\"ts\":\"{}\",\"event\":\"way_fired\",\"session\":\"{id}\",\"harness\":\"claude-code\",\"member_id\":\"{id}\",\"project\":\"{proj}\",\"way\":\"softwaredev/docs/adr\",\"trigger\":\"file\"}}\n", at(60));
         }
         std::fs::write(home.join(".local/state/agent-ways/events.jsonl"), log).unwrap();
         let harness = Harness::new(root.join("th"));

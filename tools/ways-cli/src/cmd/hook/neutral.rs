@@ -110,6 +110,9 @@ fn run_call(call: &Call) -> Reply {
     if !session::is_plain_session_id(&call.session_id) {
         return empty;
     }
+    // The rows the lanes log name the harness the call names, and the
+    // session's member id in it.
+    session::set_hook_harness(call.harness, Some(&call.session_id));
     crate::hook_deadline::start(std::time::Duration::from_millis(call.deadline_ms));
     // The engine's readers take the project from `CLAUDE_PROJECT_DIR`, as
     // they do under Claude Code; the call carries the harness's own value.

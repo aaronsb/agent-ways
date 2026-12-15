@@ -14,6 +14,8 @@ The `ways` binary appends one JSON object per line to `$XDG_STATE_HOME/agent-way
 
 Every value is a string, numbers included. Every line has `ts` (UTC, ISO 8601) and `event`. A field is left out when it has no value; an empty string means the value was computed and was empty.
 
+A line about a session also has `harness` and `member_id`, and so does each record of `decisions.jsonl`. The readers read only the lines that have both, so a line gen1 wrote to the same file is not read.
+
 A write that finds the file past 32 MiB compacts it to its most recent 24 MiB, cut at a line boundary. `judge_call` lines from the dropped part are carried forward, so judge spend history survives. When the carried lines leave too little to free, the compaction is skipped until the file has grown further, so the file can sit above 32 MiB for a while.
 
 ## Common fields
@@ -25,7 +27,9 @@ A write that finds the file past 32 MiB compacts it to its most recent 24 MiB, c
 | `trigger` | The channel that matched; see [Trigger values](#trigger-values) |
 | `scope` | Who received it: `agent`, `subagent`, `teammate` |
 | `project` | Project directory |
-| `session` | Claude Code session id. Subagent hooks report the parent's session. |
+| `session` | The harness's id for the session: Claude Code's session id, Codex's thread id. Subagent hooks report the parent's session. |
+| `harness` | The harness the session runs in: `claude-code` or `codex`. A hook names its own; a command run by hand takes the harness whose tool shell names the session, else `claude-code` |
+| `member_id` | attend's id for the session: a Claude Code session's own id, and for another harness an id derived from the harness and `session` |
 | `agent_id` | The agent the event concerns: `main`, or the subagent's id |
 | `model` | Model id the receiving agent ran, read from its transcript. `unknown` when none was resolved. |
 | `hook` | The hook event that ran the gate: `UserPromptSubmit` |
@@ -236,3 +240,4 @@ See [stats.md](../hooks-and-ways/stats.md) for the summary reports built on this
 ## References
 
 - ADR-712: every candidate in every lane and agent thread is judged, after the refire check and before the fire is recorded. It retired `gate_capped`.
+- ADR-519 item 4: each line of the event log and the decision log carries `harness` and `member_id`, and the readers skip a line without them.

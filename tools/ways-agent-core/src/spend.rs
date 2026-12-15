@@ -310,9 +310,14 @@ pub fn render_text(calls: &[Call], by: By, log_from: Option<&str>) -> String {
     out
 }
 
-/// Read every events log source; unreadable files are skipped.
+/// Read every events log source; unreadable files are skipped, and so is a
+/// row that names no harness and member id, as a gen1 row in the shared
+/// log does.
+///
+/// References:
+/// - ADR-519 item 4: readers skip a row without `harness` and `member_id`.
 pub fn load() -> Vec<Call> {
-    ways_core::paths::events_log_sources().iter().filter_map(|p| ways_core::event_archive::read_source(p)).flat_map(|t| parse_log(&t)).collect()
+    ways_core::paths::events_log_sources().iter().filter_map(|p| ways_core::event_archive::read_member_rows(p)).flat_map(|t| parse_log(&t)).collect()
 }
 
 #[cfg(test)]

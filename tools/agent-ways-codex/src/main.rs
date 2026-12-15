@@ -36,7 +36,7 @@ static OPERATIONS: [Operation; 2] = [ways_guidance, attend_not_yet];
 /// The ways engine's injection, on the event as Codex's tool mapping turns
 /// it into the tools the engine reads.
 fn ways_guidance(event: &HookEvent, deadline: &Deadline, budget: usize) -> Part {
-    ways_hooks::inject(&harness_codex::map_tools(event), deadline, budget)
+    ways_hooks::inject(harness_api::HarnessKind::Codex, &harness_codex::map_tools(event), deadline, budget)
 }
 
 /// Stands in for attend's drain: it returns an empty output, so a Stop

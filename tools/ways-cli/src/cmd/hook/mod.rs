@@ -95,6 +95,12 @@ pub fn run(event: HookEvent) -> Result<()> {
     std::io::stdin().read_to_string(&mut raw)?;
     let input = HookInput::parse(&raw);
     let common = input.common(crate::util::env_project_dir());
+    // Every row this hook logs is Claude Code's, keyed by its session id,
+    // which is the member id.
+    //
+    // References:
+    // - ADR-519 item 4: each log row carries `harness` and `member_id`.
+    session::set_hook_harness(Some(harness_api::HarnessKind::ClaudeCode), common.session.as_deref());
 
     // The binary's readers take the agent and the project from the
     // environment, as do the macros and postchecks it runs.
