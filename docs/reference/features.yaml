@@ -348,7 +348,7 @@ features:
     feature: Session introspection
     component: ways
     capability: cli
-    does: "`ways session` shows which ways fired in a session, at which turn and token position, with the judge's verdicts and the near misses, as a screen, a live view, a replay or JSON."
+    does: "The ways session commands show which ways fired in a session, at which turn and token position, with the judge's verdicts and the near misses, as a screen, a live view, a replay or JSON."
     adrs: [153, 154, 189]
     status: shipped
     relies_on: [transcript]
@@ -357,7 +357,7 @@ features:
     feature: Fire statistics and tuning
     component: ways
     capability: matching
-    does: "`ways tune` reports how often each way fires and flags ways that fire in sessions outside their domain, from the event log the hooks write."
+    does: "The ways tune commands report how often each way fires and flags ways that fire in sessions outside their domain, from the event log the hooks write."
     adrs: [134]
     status: shipped
     relies_on: [none]
@@ -366,7 +366,7 @@ features:
     feature: Way authoring tools
     component: ways
     capability: authoring
-    does: "`ways author` checks way frontmatter and trigger patterns, repairs hard-wrapped prose, compares a way's required permissions with the settings, scaffolds a new way, and analyses the disclosure tree and way similarity."
+    does: "The ways author commands check way frontmatter and trigger patterns, repair hard-wrapped prose, compare a way's required permissions with the settings, scaffold a new way, and analyse the disclosure tree and way similarity."
     adrs: [100, 105, 110, 116, 155]
     status: shipped
     relies_on: [settings-merge]
@@ -754,7 +754,7 @@ features:
     feature: Projection and repair
     component: install
     capability: install
-    does: "`ways manage repair` links the skills, agents, commands, ways and binaries into each active target and merges the hook entries into its settings, reporting the changes until --commit."
+    does: "Repair (`ways manage repair --commit`) links the skills, agents, commands, ways and binaries into each active target and merges the hook entries into its settings, reporting the changes until --commit."
     adrs: [142, 144, 509, 511]
     status: shipped
     relies_on: [settings-merge, skills-dir, agents-dir, commands-dir, mcp-register, plugin-install]
@@ -764,7 +764,7 @@ features:
     feature: Update
     component: install
     capability: install
-    does: "`ways manage update` previews the new version, its release notes and the local changes, and with --commit pulls the source, refreshes the binaries, rebuilds the corpus and projects again; the ways-update skill drives it."
+    does: "Update (`ways manage update --what-if`) previews the new version, its release notes and the local changes, and with --commit pulls the source, refreshes the binaries, rebuilds the corpus and projects again; the ways-update skill drives it."
     adrs: [146, 150, 509, 511]
     status: shipped
     relies_on: [settings-merge, skills-dir]
@@ -783,7 +783,7 @@ features:
     feature: Uninstall and reinstall
     component: install
     capability: install
-    does: "`ways manage uninstall` removes hooks, permissions, the MCP registration, mods and links from every target and keeps the operator's config and state unless --purge; reinstall stages a fresh copy first."
+    does: "Uninstall (`ways manage uninstall --commit`) removes hooks, permissions, the MCP registration, mods and links from every target and keeps the operator's config and state unless --purge; reinstall stages a fresh copy first."
     adrs: [198, 509, 511]
     status: shipped
     relies_on: [settings-merge, mcp-register, plugin-install]
