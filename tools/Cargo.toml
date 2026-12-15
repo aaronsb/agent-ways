@@ -3,6 +3,7 @@ members = [
     "agent-fmt",
     "agent-identity",
     "harness-api",
+    "harness-claude",
     "sensor-trait",
     "sensor-spec",
     "ways-core",

@@ -47,7 +47,7 @@ use attend_config as config;
 
 use cli::{
     ChannelCmd, ChannelGroup, ChannelListArgs, Cli, Commands, ConfigCmd, InboxArgs, JsonArgs, KeepwarmCmd, ListenCmd,
-    MessageCmd, PeerCmd, ReplyArgs, SendArgs, SensorCmd,
+    MessageCmd, PeerCmd, ReplyArgs, SendArgs, SensorCmd, SessionCmd,
 };
 use sensors::Focus;
 
@@ -122,6 +122,8 @@ pub fn cli_main() {
             Some(PeerCmd::Status(a)) => cmd::status::cmd_status(a.json),
             Some(PeerCmd::Resolve(a)) => cmd::peers::cmd_resolve(&a.target, a.json),
         },
+        Commands::Session { sub: SessionCmd::Register(a) } => cmd::session::cmd_register(a),
+        Commands::Session { sub: SessionCmd::End(a) } => cmd::session::cmd_end(a),
         #[cfg(feature = "sensor-keepwarm")]
         Commands::Keepwarm { sub } => cmd::keepwarm::cmd_keepwarm(sub.unwrap_or(KeepwarmCmd::Status(cli::KeepwarmStatusArgs::default()))),
         // A build without the sensor cannot judge. `check` is polled by a
@@ -187,12 +189,32 @@ fn acts_as_session(command: &Commands) -> bool {
 const RUN_REMOVED: &str =
     "attend run was removed: awareness comes through the attend mod; call attend_listen, or run `ways manage mod check attend` if it is not listed";
 
+/// Refuse a send from a process in an identified harness whose session
+/// cannot be bound, such as a Codex shell whose thread has not registered:
+/// it is an agent, and sending as the person at the machine would put its
+/// words in the operator's mouth. Nothing is written.
+///
+/// References:
+/// - ADR-420 item 2, Discover: only "no harness" sends as the person.
+fn refuse_an_unbound_harness(verb: &str, json: bool) {
+    let caller = util::resolve(std::process::id());
+    let Some(why) = caller.refusal() else { return };
+    if json {
+        let harness = caller.resolution.harness().map(|h| h.to_string());
+        cmd::print_json_error(&serde_json::json!({ "kind": "unbound_session", "harness": harness }), &why);
+    }
+    eprintln!("attend {verb}: {why}");
+    std::process::exit(agent_settings::exit::REJECTED);
+}
+
 fn send(a: SendArgs) {
+    refuse_an_unbound_harness("message send", a.json);
     cmd::send::reject_flag_like("message send", cmd::send::SEND_FLAGS, &a.message, a.json);
     cmd::send::cmd_send(a.to, a.channel, a.re, a.message, a.json);
 }
 
 fn reply(a: ReplyArgs) {
+    refuse_an_unbound_harness("message reply", a.json);
     cmd::send::reject_flag_like("message reply", cmd::send::REPLY_FLAGS, &a.message, a.json);
     cmd::send::cmd_reply(a.re, a.to, a.channel, a.message, a.json);
 }

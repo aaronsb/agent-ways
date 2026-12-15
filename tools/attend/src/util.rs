@@ -58,13 +58,65 @@ pub(crate) fn cache_lapsed(ident: &Session) -> bool {
 /// The identity of the session this process runs in, as one value.
 pub(crate) type Session = attend_presence::session::SessionIdentity;
 
-/// This process's session, resolved now by process ancestry (ADR-171).
-/// Not the memoized `attend_presence::session::identity()`: a library
-/// caller outlives one verb, and `/clear` can give its session a new id
-/// between two calls. A verb resolves this once at its start and hands the
-/// same value to every helper, so one call never mixes two ids.
+/// Who a process is: the resolvers' answer, and the identity tuple it maps
+/// to.
+pub(crate) struct Caller {
+    pub(crate) resolution: harness_api::Resolution,
+    pub(crate) session: Session,
+}
+
+impl Caller {
+    /// Why this process may neither act as a session nor as the person at
+    /// the machine: it runs in an identified harness whose session cannot
+    /// be bound. `None` for a bound session and for a process in no
+    /// harness.
+    pub(crate) fn refusal(&self) -> Option<String> {
+        use harness_api::Resolution::*;
+        match &self.resolution {
+            _ if self.session.session_resolved => None,
+            NoHarness | Bound(_) => None,
+            Unbound { reason, .. } | Stale { reason, .. } => Some(reason.clone()),
+            Ambiguous { harness, candidates } => {
+                let ids: Vec<&str> = candidates.iter().map(|c| c.as_str()).collect();
+                Some(format!("this shell's evidence fits several {harness} sessions ({}); attend will not pick one", ids.join(", ")))
+            }
+        }
+    }
+}
+
+/// Resolve process `pid`: this binary's composition root, the one place
+/// that chooses adapters. Claude Code's resolver is asked first, and a
+/// session it finds is taken whole, with the fields only its record walk
+/// knows (its process, whether the record gave the origin). Otherwise the
+/// generic resolver binds a harness's tool shell through its descriptor and
+/// attend's registry, and its answer maps to the identity tuple.
+///
+/// References:
+/// - ADR-420 item 1: only a binary's composition root chooses adapters.
+/// - ADR-420 item 2, Discover: Claude Code first, then the descriptors.
+pub(crate) fn resolve(pid: u32) -> Caller {
+    let claude = harness_claude::ClaudeCode::user();
+    if let Some(session) = claude.identity(pid) {
+        return Caller { resolution: harness_claude::ClaudeCode::answer(&session), session };
+    }
+    let resolution = harness_api::resolve_first(&[&attend_presence::registry::Registered::user()], pid);
+    Caller { session: attend_presence::session::identity_of(&resolution, pid), resolution }
+}
+
+/// This process's session, resolved now ([`resolve`]). Not the memoized
+/// [`own_session`]: a library caller outlives one verb, and `/clear` can
+/// give its session a new id between two calls. A verb resolves this once
+/// at its start and hands the same value to every helper, so one call
+/// never mixes two ids.
 pub(crate) fn current_session() -> Session {
-    attend_presence::session::identity_for_pid(std::process::id())
+    resolve(std::process::id()).session
+}
+
+/// This process's session, resolved once for the process's lifetime, for a
+/// one-shot command.
+pub(crate) fn own_session() -> Session {
+    static OWN: std::sync::OnceLock<Session> = std::sync::OnceLock::new();
+    OWN.get_or_init(current_session).clone()
 }
 
 /// The channel membership view for session `me`.

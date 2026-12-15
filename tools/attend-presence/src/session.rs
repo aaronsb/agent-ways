@@ -31,6 +31,19 @@
 //! Fallbacks are explicit and flagged (`resolved: false`): no session
 //! record → `pid-<pid>` + process cwd. Callers that require a real
 //! session (registry, groups) can branch on `resolved`.
+//!
+//! This walk is Claude Code's resolver. `harness-claude` wraps it as the
+//! Claude Code adapter's Discover, and the `attend` binary composes it with
+//! the generic resolver of [`crate::registry`], which binds another
+//! harness's tool shell; [`identity_of`] maps that answer to the tuple. The
+//! walk itself, [`sessions_dirs`] and the record lookups below move into
+//! `harness-claude` in the third increment, with the roster that reads
+//! them: today `running_sessions`, `has_exited`, `gone` and the enrollment
+//! key read them from this crate.
+//!
+//! References:
+//! - ADR-420 item 1: the record walk is Claude Code's adapter.
+//! - ADR-420 item 8: the increments.
 
 use std::collections::HashMap;
 #[cfg(test)]
@@ -57,6 +70,9 @@ pub struct SessionIdentity {
     pub origin_resolved: bool,
     /// The Claude Code process whose session record matched, when one did.
     pub claude_pid: Option<u32>,
+    /// The harness the session runs in; `None` when no session owns the
+    /// process.
+    pub harness: Option<harness_api::HarnessKind>,
 }
 
 impl SessionIdentity {
@@ -157,18 +173,37 @@ pub fn identity_in(dir: &Path, pid: u32) -> SessionIdentity {
 /// pid winning, with the ancestry walk stopping at a Claude Code process
 /// `is_claude` recognizes (see [`find_session_in_dirs`]).
 pub fn identity_in_dirs(dirs: &[PathBuf], pid: u32, is_claude: impl Fn(u32) -> bool) -> SessionIdentity {
-    session_identity_in_dirs(dirs, pid, is_claude).unwrap_or_else(|| SessionIdentity {
-        session_id: format!("pid-{pid}"),
-        origin_path: process_cwd(pid),
-        session_resolved: false,
-        origin_resolved: false,
-        claude_pid: None,
-    })
+    session_identity_in_dirs(dirs, pid, is_claude).unwrap_or_else(|| unresolved(pid))
+}
+
+/// The flagged fallback for a process no session owns: `pid-<pid>` and the
+/// process's own cwd.
+fn unresolved(pid: u32) -> SessionIdentity {
+    SessionIdentity { session_id: format!("pid-{pid}"), origin_path: process_cwd(pid), session_resolved: false, origin_resolved: false, claude_pid: None, harness: None }
+}
+
+/// The identity tuple of `pid` for a resolver's answer: a bound session's
+/// member id and the origin it registered with, both resolved; the flagged
+/// fallback for any other answer. A caller that must not act as the person
+/// for an identified harness reads the answer itself
+/// ([`harness_api::Resolution::acts_as_person`]).
+pub fn identity_of(resolution: &harness_api::Resolution, pid: u32) -> SessionIdentity {
+    match resolution.session() {
+        Some(s) => SessionIdentity {
+            session_id: s.member_id.to_string(),
+            origin_path: s.origin.clone(),
+            session_resolved: true,
+            origin_resolved: true,
+            claude_pid: None,
+            harness: Some(s.harness),
+        },
+        None => unresolved(pid),
+    }
 }
 
 /// [`session_identity_for_pid`] against arbitrary sessions directories.
 /// The process's cwd is read only when the record has none.
-fn session_identity_in_dirs(dirs: &[PathBuf], pid: u32, is_claude: impl Fn(u32) -> bool) -> Option<SessionIdentity> {
+pub fn session_identity_in_dirs(dirs: &[PathBuf], pid: u32, is_claude: impl Fn(u32) -> bool) -> Option<SessionIdentity> {
     let (sid, claude_pid) = find_session_in_dirs(dirs, pid, is_claude)?;
     let origin = dirs.iter().find_map(|d| origin_path_in(d, &sid));
     let origin_resolved = origin.is_some();
@@ -178,6 +213,7 @@ fn session_identity_in_dirs(dirs: &[PathBuf], pid: u32, is_claude: impl Fn(u32) 
         session_resolved: true,
         origin_resolved,
         claude_pid: Some(claude_pid),
+        harness: Some(harness_api::HarnessKind::ClaudeCode),
     })
 }
 

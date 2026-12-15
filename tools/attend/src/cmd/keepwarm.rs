@@ -29,7 +29,7 @@ const SETTINGS_KEPT_SECS: u64 = 300;
 const SETTINGS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
-    let ident = attend_presence::session::identity();
+    let ident = crate::util::own_session();
     if let KeepwarmCmd::Check(args) = &sub {
         return check(&ident, args);
     }
@@ -444,7 +444,7 @@ fn named(id: &str, json: bool) -> attend_presence::session::SessionIdentity {
         eprintln!("keepwarm status: {why}");
         std::process::exit(agent_settings::exit::REJECTED);
     };
-    attend_presence::session::SessionIdentity { session_id: id.to_string(), origin_path, session_resolved: true, origin_resolved: true, claude_pid: None }
+    attend_presence::session::SessionIdentity { session_id: id.to_string(), origin_path, session_resolved: true, origin_resolved: true, claude_pid: None, harness: None }
 }
 
 /// Writes the wrap's reply, read on stdin, to `path` (ADR-414 item 6): the

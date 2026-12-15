@@ -262,6 +262,9 @@ impl Fixture {
             .env_remove(attend_presence::session::SENSOR_HOST_VAR)
             .current_dir(&self.origin)
             .stdin(Stdio::null());
+        for d in harness_api::DESCRIPTORS {
+            c.env_remove(d.session_var);
+        }
         c
     }
 

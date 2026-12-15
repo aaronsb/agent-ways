@@ -546,10 +546,17 @@ fn resolve_project(me: &Session, path: &str) -> Result<Dest, SendError> {
 /// Session `me` as it sends, and as it adds a member (attend-membership).
 /// The wire identity rides its origin path (issue #378), the session
 /// record's, so a stray shell `cd` can't relabel what it sends. An
-/// unresolved session sends as the person at the machine.
+/// unresolved session sends as the person at the machine. `from`'s prefix
+/// names the harness the session runs in (`codex:<member id>`), as the
+/// prefix names the writer.
+///
+/// References:
+/// - ADR-420 item 3: `from_kind: agent`, `from_id: <member id>`, and the
+///   harness's prefix on `from`.
 pub(crate) fn actor(me: &Session) -> attend_membership::Actor {
     let self_id = me.session_resolved.then(|| me.session_id.clone());
     let (sender_id, source_kind) = agent_identity::signal::identify_sender(self_id.clone());
+    let source_kind = me.harness.filter(|_| me.session_resolved).map_or(source_kind, |h| h.prefix());
     let member_id = self_id.unwrap_or_else(agent_identity::signal::human_member_id);
     attend_membership::Actor {
         name: crate::util::you_are(me).unwrap_or_else(|| member_id.clone()),

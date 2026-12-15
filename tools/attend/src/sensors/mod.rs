@@ -174,7 +174,7 @@ impl Hosted {
 /// state. The last poll is this session's own, or with no session id the
 /// newest of any session in the project.
 pub fn catalog(cfg: &Config, project: &str) -> Vec<Hosted> {
-    let ident = attend_presence::session::identity();
+    let ident = crate::util::own_session();
     catalog_for(cfg, project, ident.session_resolved.then_some(ident.session_id.as_str()))
 }
 

@@ -183,6 +183,8 @@ dependencies = [
  "clap",
  "clap-markdown",
  "claude-sessions",
+ "harness-api",
+ "harness-claude",
  "libc",
  "regex",
  "sensor-keepwarm",
@@ -272,6 +274,7 @@ version = "0.1.0"
 dependencies = [
  "agent-settings",
  "claude-sessions",
+ "harness-api",
  "libc",
 ]
 
@@ -765,6 +768,15 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "harness-claude"
+version = "0.1.0"
+dependencies = [
+ "attend-presence",
+ "claude-sessions",
+ "harness-api",
 ]
 
 [[package]]

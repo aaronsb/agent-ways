@@ -30,7 +30,7 @@ pub(crate) struct Cli {
     pub(crate) command: Option<Commands>,
 }
 
-/// The eight top-level commands. The one-release aliases of the old flat
+/// The nine top-level commands. The one-release aliases of the old flat
 /// verbs were removed by issue #982, and `run` by #1316: awareness reaches
 /// a session only through the attend mod.
 #[derive(Subcommand)]
@@ -78,6 +78,12 @@ pub(crate) enum Commands {
 
         #[command(subcommand)]
         sub: Option<PeerCmd>,
+    },
+
+    /// Register and end a session of any agent harness in attend's registry
+    Session {
+        #[command(subcommand)]
+        sub: SessionCmd,
     },
 
     /// Keep the prompt cache warm across idle stretches (ADR-182; default: status)
@@ -267,6 +273,65 @@ pub(crate) enum ChannelCmd {
 
     /// List available scenes
     Scenes,
+}
+
+/// Subcommands for `attend session`.
+///
+/// References:
+/// - ADR-420 items 2 to 4: the registry, member ids, generations.
+#[derive(Subcommand)]
+pub(crate) enum SessionCmd {
+    /// Give a session a member id and a name, and take a new connection generation
+    ///
+    /// A Claude Code session's member id is its session id; a session of any
+    /// other harness gets a version-5 UUID over the harness and its native
+    /// id, so a resume gets the same id. attend records the binding with the
+    /// origin `--cwd` names, fixed at the first registration, touches the
+    /// session's heartbeat, and takes a name in the origin's instance
+    /// registry, so a second live session there gets the next suffix. Run it
+    /// from the harness's session-start hook. Prints the member id, the name
+    /// and the generation.
+    Register(SessionRegisterArgs),
+    /// End a registered session's attachment
+    ///
+    /// Without `--generation` the current attachment ends. With it, an end
+    /// for an older attachment is ignored, so a late exit cannot end a
+    /// session that was resumed since.
+    End(SessionEndArgs),
+}
+
+/// What `attend session register` registers.
+#[derive(Args)]
+pub(crate) struct SessionRegisterArgs {
+    /// The harness: `claude-code` or `codex`
+    #[arg(long)]
+    pub(crate) harness: String,
+    /// The harness's own id for the session (Codex: the thread id)
+    #[arg(long)]
+    pub(crate) session: String,
+    /// The session's working directory, an absolute path; its origin
+    #[arg(long)]
+    pub(crate) cwd: String,
+    /// Print the result as one JSON document
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+/// What `attend session end` ends.
+#[derive(Args)]
+pub(crate) struct SessionEndArgs {
+    /// The harness: `claude-code` or `codex`
+    #[arg(long)]
+    pub(crate) harness: String,
+    /// The harness's own id for the session
+    #[arg(long)]
+    pub(crate) session: String,
+    /// The generation `attend session register` gave the attachment that ends
+    #[arg(long)]
+    pub(crate) generation: Option<u64>,
+    /// Print the result as one JSON document
+    #[arg(long)]
+    pub(crate) json: bool,
 }
 
 /// Subcommands for `attend peer`. With no subcommand, defaults to `list`.
@@ -1171,13 +1236,17 @@ mod tests {
         }
     }
 
-    /// `attend` has the eight groups and nothing else: the old flat verbs'
-    /// aliases were removed by #982, and `run` by #1316.
+    /// `attend` has the nine groups and nothing else: the old flat verbs'
+    /// aliases were removed by #982, and `run` by #1316. `session` holds
+    /// the registry's verbs.
+    ///
+    /// References:
+    /// - ADR-420 item 4: attend's registry.
     #[test]
-    fn help_lists_the_eight_commands() {
+    fn help_lists_the_nine_commands() {
         let cli = Cli::command();
         let shown: Vec<&str> = cli.get_subcommands().filter(|c| !c.is_hide_set()).map(|c| c.get_name()).collect();
-        assert_eq!(shown, ["listen", "message", "channel", "peer", "keepwarm", "chat", "sensor", "config"]);
+        assert_eq!(shown, ["listen", "message", "channel", "peer", "session", "keepwarm", "chat", "sensor", "config"]);
     }
 
     /// The help states the limits the code applies.
