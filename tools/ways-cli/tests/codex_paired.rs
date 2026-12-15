@@ -336,7 +336,9 @@ fn the_prompt_lane_fires_the_same_way() {
 }
 
 /// Each side's log rows name its harness and its member id: a Claude Code
-/// session's own id, and the id derived from a Codex thread's.
+/// session's own id, and the id derived from a Codex thread's. Each side's
+/// hook also records its harness in the session's runtime folder, where a
+/// process with no hook of its own reads it.
 ///
 /// References:
 /// - ADR-519 item 4: each row of the event and decision logs carries
@@ -359,6 +361,8 @@ fn each_side_logs_its_harness_and_member_id() {
             }
         }
         assert!(f.rows("events", session).iter().any(|r| r["event"] == "way_fired"), "{harness} logged no fire");
+        let recorded = std::fs::read_to_string(f.base.join(format!("run/agent-ways/sessions/{session}/harness"))).unwrap_or_default();
+        assert_eq!(recorded, harness, "the runtime folder's record of {session}");
     }
 }
 

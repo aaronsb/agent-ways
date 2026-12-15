@@ -188,6 +188,10 @@ mod tests {
         let row = stamped(json!({"event": "way_fired", "session": CLAUDE}), Some(&hook), &no_env);
         assert_eq!(row["harness"], "claude-code");
         assert_eq!(row["member_id"], CLAUDE);
+        // A row of the hook that names no session, such as
+        // `judge_detach_failed`, takes the hook's.
+        let row = stamped(json!({"event": "judge_detach_failed", "reason": "spawn"}), Some(&hook), &no_env);
+        assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("claude-code"), Some(CLAUDE)));
     }
 
     #[test]
