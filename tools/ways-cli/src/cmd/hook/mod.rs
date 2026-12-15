@@ -11,6 +11,7 @@
 //! so a Claude Code mod can call the same logic later without a shell hook.
 
 mod input;
+mod neutral;
 mod post_tool;
 mod pre_compact;
 mod response;
@@ -70,6 +71,8 @@ pub(crate) fn deadline_for(event: HookEvent) -> std::time::Duration {
         | HookEvent::SessionStart
         | HookEvent::TasksActive
         | HookEvent::PreCompact => Duration::from_secs(9),
+        // The call names its own deadline; the commit is not bounded here.
+        HookEvent::Inject | HookEvent::Commit => Duration::from_secs(9),
     }
 }
 
@@ -79,6 +82,13 @@ pub fn run(event: HookEvent) -> Result<()> {
     if event == HookEvent::PreCompact {
         pre_compact::run();
         return Ok(());
+    }
+    // Another harness's host serves its own payload; these read a neutral
+    // call and keep their own deadline.
+    match event {
+        HookEvent::Inject => return neutral::inject(),
+        HookEvent::Commit => return neutral::commit(),
+        _ => {}
     }
     crate::hook_deadline::start(deadline_for(event));
     let mut raw = String::new();
@@ -127,17 +137,18 @@ pub fn run(event: HookEvent) -> Result<()> {
 
     match request {
         Request::Skip => Ok(()),
-        Request::Prompt { session, query } => {
-            let response = response::read(&session);
-            scan::prompt(&query, &session, project, response.as_deref(), transcript)
+        // The injecting lanes take Claude Code's payload as a neutral event,
+        // and run the lane this hook serves among those the event runs.
+        Request::Prompt { session, .. } | Request::Command { session, .. } | Request::File { session, .. } => {
+            let lane = input.neutral(event, &session).into_iter().flat_map(|e| ways_hooks::lanes(&e)).find(|l| Some(l.name()) == input::lane_name(event));
+            match lane {
+                Some(lane) => neutral::run_lane(&lane, &session, &project_dir, transcript),
+                None => Ok(()),
+            }
         }
         Request::State { session, hook_event, query } => {
-            scan::state(&session, project, transcript, &hook_event, query.as_deref())
+            neutral::run_lane(&ways_hooks::Lane::State { hook_event, prompt: query }, &session, &project_dir, transcript)
         }
-        Request::Command { session, command, description } => {
-            scan::command(&command, description.as_deref(), &session, project, transcript)
-        }
-        Request::File { session, path } => scan::file(&path, &session, project, transcript),
         Request::Tool { session, tool, hook_event } => scan::tool(&tool, &hook_event, &session, project, transcript),
         Request::Task { session, query, team, .. } => scan::task(&query, &session, project, team.as_deref()),
         Request::PostTool { session, hook_event } => {
@@ -186,33 +197,7 @@ pub fn run(event: HookEvent) -> Result<()> {
             Ok(())
         }
         Request::SessionStart { session, source } => {
-            if let Some(sid) = &session {
-                crate::cmd::reset::clear_session(sid);
-                // The clear ends this window's fire clocks; the fire counts
-                // stay, and a compaction moves the epoch to mark the new
-                // window. A resume clears the clocks the same way, keeps the
-                // counts, and leaves the epoch where it was.
-                //
-                // References:
-                // - ADR-711: the fire count survives compaction, and fire rows
-                //   carry the compaction epoch.
-                if source == "compact" {
-                    session::refire_count::bump_compaction_epoch(sid);
-                }
-            }
-            session::prune_subagent_switches(SUBAGENT_SWITCH_MAX_AGE);
-            session::refire_count::prune(SUBAGENT_SWITCH_MAX_AGE);
-            session::judge_jobs::prune(SUBAGENT_SWITCH_MAX_AGE);
-            // The row names its source and the epoch it opens, so a reading
-            // of the log can tell a resume from a compaction.
-            let epoch = session.as_deref().map(session::refire_count::compaction_epoch).unwrap_or(0).to_string();
-            session::log_event(&[
-                ("event", "session_start"),
-                ("project", common.project.as_deref().unwrap_or("unknown")),
-                ("session", session.as_deref().unwrap_or("unknown")),
-                ("source", if source.is_empty() { "unknown" } else { &source }),
-                ("compaction_epoch", &epoch),
-            ]);
+            neutral::reset(session.as_deref(), &source, common.project.as_deref());
             Ok(())
         }
         Request::TasksActive { session } => {

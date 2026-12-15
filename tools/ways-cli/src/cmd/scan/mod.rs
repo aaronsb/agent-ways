@@ -365,6 +365,10 @@ fn capped_span(s: &str) -> String {
 /// [`ContextBudget`]; over that cap Claude Code replaces the string with a
 /// file path and a 2,000-character preview.
 pub(crate) fn emit_hook_context(hook_event: &str, context: &str) {
+    if let Some(captured) = captured().as_mut() {
+        captured.push_str(context);
+        return;
+    }
     let payload = serde_json::json!({
         "hookSpecificOutput": {
             "hookEventName": hook_event,
@@ -372,6 +376,23 @@ pub(crate) fn emit_hook_context(hook_event: &str, context: &str) {
         }
     });
     println!("{payload}");
+}
+
+/// The context of the capture in progress; `None` outside one.
+static CAPTURED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn captured() -> std::sync::MutexGuard<'static, Option<String>> {
+    CAPTURED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs a lane with its context kept rather than printed: what the lane
+/// would hand [`emit_hook_context`] is returned, for a host that renders its
+/// harness's output itself. A lane emits at most once.
+pub(crate) fn capture_hook_context(lane: impl FnOnce() -> Result<()>) -> Result<String> {
+    *captured() = Some(String::new());
+    let ran = lane();
+    let context = captured().take().unwrap_or_default();
+    ran.map(|()| context)
 }
 
 #[cfg(test)]
