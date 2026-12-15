@@ -245,6 +245,19 @@ fn an_unbound_shells_json_refusal_is_one_document() {
     assert!(v["message"].as_str().is_some_and(|m| m.contains("has not registered")), "{v}");
 }
 
+/// With `--json`, a send from an unbound shell, which its verb refuses,
+/// names the harness as the gate's refusal does.
+#[test]
+fn an_unbound_shells_json_send_refusal_names_the_harness() {
+    let f = Fixture::new("harness-unbound-send-json");
+    let env: [(&str, &OsStr); 1] = [(THREAD_VAR, OsStr::new("thread-unknown"))];
+    let out = f.without_session(|| f.attend_with(&["message", "send", "--json", "who am i"], &env));
+    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(v["error"]["kind"].as_str(), Some("unbound_session"), "{v}");
+    assert_eq!(v["error"]["harness"].as_str(), Some("codex"), "{v}");
+}
+
 // Naming a session to add reads the process scan, which the peers sensor
 // carries; the marker test needs a live sensor host.
 #[cfg(all(unix, feature = "sensor-peers"))]

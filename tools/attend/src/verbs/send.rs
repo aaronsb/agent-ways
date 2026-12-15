@@ -146,8 +146,9 @@ pub enum SendError {
     /// No tray took the signal, so nothing went out.
     NotWritten { error: String },
     /// This process runs in an agent harness whose session cannot be bound,
-    /// so it may send neither as a session nor as the person.
-    UnboundSession { reason: String },
+    /// so it may send neither as a session nor as the person. `harness`
+    /// names that harness, as the gate's refusal does.
+    UnboundSession { reason: String, harness: Option<harness_api::HarnessKind> },
 }
 
 impl std::fmt::Display for SendError {
@@ -210,7 +211,7 @@ impl std::fmt::Display for SendError {
                 "the newest delivery was a notice from attend, which takes no reply; pass --re with the ~id of the message you are answering, or use attend message send"
             ),
             Self::NotWritten { error } => write!(f, "the message could not be written: {error}"),
-            Self::UnboundSession { reason } => f.write_str(reason),
+            Self::UnboundSession { reason, .. } => f.write_str(reason),
         }
     }
 }
@@ -583,7 +584,7 @@ pub(crate) fn actor(me: &Session) -> Result<attend_membership::Actor, String> {
 
 /// [`SendError::UnboundSession`] for a process [`actor`] would refuse.
 fn refuse_unbound(me: &Session) -> Result<(), SendError> {
-    me.refusal().map_or(Ok(()), |why| Err(SendError::UnboundSession { reason: why.to_string() }))
+    me.refusal().map_or(Ok(()), |why| Err(SendError::UnboundSession { reason: why.to_string(), harness: me.harness }))
 }
 
 /// The one live session `to` names, by name or id, as its id, name and
@@ -618,7 +619,7 @@ fn write(me: &Session, dest: &Dest, req: &SendRequest) -> Result<Sent, SendError
         Dest::Sessions { cwd, ids } => (base.join(encode_project(cwd)), "directed", ids.join(",")),
         Dest::Person(member) => (attend_groups::person_dir(&base, member), "directed", member.clone()),
     };
-    let actor = actor(me).map_err(|reason| SendError::UnboundSession { reason })?;
+    let actor = actor(me).map_err(|reason| SendError::UnboundSession { reason, harness: me.harness })?;
     // The envelope (ADR-401): the sender's kind and canonical id, resolved
     // here, never supplied by the caller, and who the message is for.
     let envelope = agent_identity::Envelope {
