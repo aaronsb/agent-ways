@@ -564,24 +564,37 @@ fn fixture_temp_dir_for(tmp: PathBuf, fallback: &Path) -> PathBuf {
     fallback.to_path_buf()
 }
 
-/// The sessions directories a session record can be in: the config
-/// directory this process runs under (`CLAUDE_CONFIG_DIR`, which Claude Code
-/// passes to what it runs), then `~/.claude`.
-pub fn sessions_dirs() -> Vec<PathBuf> {
-    sessions_dirs_for(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref().map(Path::new), &claude_sessions::home_dir())
+/// The Claude Code config directories a session can run under: the one this
+/// process runs under (`CLAUDE_CONFIG_DIR`, which Claude Code passes to what
+/// it runs), then `~/.claude`. Session records and transcripts are read from
+/// each, so a session under a relocated config directory has an identity and
+/// is a peer to the others.
+pub fn claude_dirs() -> Vec<claude_sessions::ClaudeDir> {
+    claude_dirs_for(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref().map(Path::new), &claude_sessions::home_dir())
 }
 
-/// [`sessions_dirs`] for a given `CLAUDE_CONFIG_DIR` and home.
-pub fn sessions_dirs_for(config_dir: Option<&Path>, home: &Path) -> Vec<PathBuf> {
-    let default = claude_sessions::ClaudeDir::at(home.join(".claude")).sessions_dir();
+/// [`claude_dirs`] for a given `CLAUDE_CONFIG_DIR` and home.
+pub fn claude_dirs_for(config_dir: Option<&Path>, home: &Path) -> Vec<claude_sessions::ClaudeDir> {
+    let default = claude_sessions::ClaudeDir::at(home.join(".claude"));
     let mut out = Vec::new();
     if let Some(d) = config_dir.filter(|d| !d.as_os_str().is_empty()) {
-        out.push(claude_sessions::ClaudeDir::at(d).sessions_dir());
+        out.push(claude_sessions::ClaudeDir::at(d));
     }
     if !out.contains(&default) {
         out.push(default);
     }
     out
+}
+
+/// The sessions directories a session record can be in: `sessions/` under
+/// each of [`claude_dirs`].
+pub fn sessions_dirs() -> Vec<PathBuf> {
+    claude_dirs().iter().map(claude_sessions::ClaudeDir::sessions_dir).collect()
+}
+
+/// [`sessions_dirs`] for a given `CLAUDE_CONFIG_DIR` and home.
+pub fn sessions_dirs_for(config_dir: Option<&Path>, home: &Path) -> Vec<PathBuf> {
+    claude_dirs_for(config_dir, home).iter().map(claude_sessions::ClaudeDir::sessions_dir).collect()
 }
 
 #[cfg(test)]
