@@ -45,6 +45,11 @@ When a request has more than one reading, ask if the readings would lead to subs
 
 Doubt is the signal to ask, and it holds under a grant of trust. Doubt is evidence stacking up against the claims the work rests on: checks that fail where they should pass, measurements that move the wrong way, review findings that keep coming back. While an evaluation loop shows the work moving toward the agreed outcome, and each fix changes the approach while the outcome stays put, doubt is low. Low doubt lets you keep going without asking on a call that commits the project to nothing new, and on any call a grant covers. A call that commits the project (choices(meta)) with no grant still goes to the operator, in your reply first, then over attend, and through the question tool only when it blocks the work (choices/interview). A check counts as evidence once you have seen it fail: plant a defect, watch the check go red, remove the plant, watch it go green. When fixes start changing the outcome itself, by weakening a check, narrowing the scope or redefining done, doubt is high: stop and ask, even under a grant.
 
+## Project files
+
+<!-- Transition notice for the move of project files from .claude/ to .agents/. A later release removes this section once projects have moved their files. -->
+This version of agent-ways reads a project's ways and settings only from its `.agents/` folder. When the project has `.claude/ways/` or `.claude/ways.yaml` and no `.agents/` folder, tell the user that agent-ways ignores those files. To move them, the user runs `$XDG_DATA_HOME/agent-ways/scripts/migrate-to-agents` from the project root, which previews the move, and then runs it again with `--apply`.
+
 ## Language
 
 All file output (commit messages, comments, documentation, PR descriptions) must be in English regardless of interface language setting.
