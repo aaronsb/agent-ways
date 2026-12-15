@@ -46,6 +46,8 @@ command-describer = { path = "../command-describer" }
 # The neutral hook event, and the ways lanes it runs (ADR-420 item 1); the
 # same rule a thin host of another harness links.
 harness-api = { path = "../harness-api" }
+# attend's member records, which name the harness of a handoff's session.
+attend-presence = { path = "../attend-presence" }
 ways-hooks = { path = "../ways-hooks" }
 
 [target.'cfg(windows)'.dependencies]
