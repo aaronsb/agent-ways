@@ -259,7 +259,7 @@ mod tests {
 
     /// A signal on `channel`, from the session `from`.
     fn on(channel: Channel, from: &str) -> Signal {
-        Signal { id: "s".into(), from: format!("claude:{from}"), project: String::new(), cwd: String::new(), reply_to: None, message: String::new(), ts: 0, channel, tray: String::new(), beside_post: false }
+        Signal { id: "s".into(), from: format!("claude:{from}"), project: String::new(), cwd: String::new(), reply_to: None, message: String::new(), ts: 0, channel, tray: String::new(), beside_post: false, sender: None }
     }
 
     fn visible_in(channel: &Channel, tab: &Tab) -> bool {

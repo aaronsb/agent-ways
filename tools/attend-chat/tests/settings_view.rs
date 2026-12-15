@@ -85,6 +85,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
         channel: Channel::Open,
         tray: String::new(),
         beside_post: false,
+        sender: None,
     });
 
     // The list: every setting with its value and the layer it comes from.

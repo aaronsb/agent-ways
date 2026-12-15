@@ -2,18 +2,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! Sender-chip rendering: pure display facts derived from a wire
-//! `from`/`project`/`cwd` triple.
+//! Sender-chip rendering: pure display facts derived from a signal's
+//! sender and its `from`/`project`/`cwd` fields.
 //!
 //! No IO, no state — everything here is a function of the inputs plus
 //! an `instances` cache (read by `with_instance` for the per-session
 //! suffix). The chip the renderer ultimately draws is a function of
 //! `ChipInfo`.
 
-use agent_identity::{Identity, PaletteEntry, Style};
+use agent_identity::signal::Kind;
+use agent_identity::{Identity, PaletteEntry, Sender, Style};
 use agent_theme::ColorDepth;
 use attend_instances::SnapshotCache;
 use agent_tui::ratatui::style::Color;
+use crate::signal::Signal;
 
 /// Display-layer facts for one signal's sender chip.
 pub struct ChipInfo {
@@ -23,8 +25,8 @@ pub struct ChipInfo {
     pub secondary: String,
     pub palette: PaletteEntry,
     pub style: Style,
-    /// Session UUID for claude senders, `None` for humans or
-    /// unknown prefixes. The chip's group-glyph decoration cross-
+    /// The member id of an agent sender, of any harness; `None` for
+    /// humans, attend itself, or unknown prefixes. The chip's group-glyph decoration cross-
     /// references this against `_groups.yaml` membership; for
     /// humans the render call site derives a username membership
     /// key from the wire `from` instead (ADR-170).
@@ -35,14 +37,14 @@ pub struct ChipInfo {
 /// categorical colour, the same for every sensor and scope.
 pub const ATTEND_PALETTE: PaletteEntry = agent_identity::RICH_PALETTE[agent_identity::CATEGORICAL[0]];
 
-/// Derive the chip from the wire `from`/`project`/`cwd` triple.
+/// Derive the chip for signal `sig`, its sender read from the line's
+/// typed `from_kind` and `from_id` first ([`Signal::sender`]).
 ///
-/// Claudes get a stable nickname keyed on their full cwd path (see
+/// Agents get a stable nickname keyed on their full cwd path (see
 /// `agent_identity::Identity::for_cwd`) plus an instance suffix
-/// resolved through `instances` (ADR-129). Humans keep their
-/// username but still pick up a color + style from the identity
-/// table so the avatar is visually consistent everywhere the same
-/// user shows up. A `system:` sender is attend itself, named
+/// resolved through `instances`, whichever harness they run in. Humans keep their username but still pick up a color + style
+/// from the identity table so the avatar is visually consistent
+/// everywhere the same user shows up. attend itself is named
 /// `attend (<sensor>)` in [`ATTEND_PALETTE`].
 ///
 /// `instances` is a per-render cache that collapses repeat lookups
@@ -50,9 +52,31 @@ pub const ATTEND_PALETTE: PaletteEntry = agent_identity::RICH_PALETTE[agent_iden
 /// the top of a render pass and pass it through to every chip.
 ///
 /// This function never touches the wire format — identity is pure
-/// receiver-side rendering. If the signal's `from` doesn't match a
-/// known prefix, we fall through to showing the raw value.
+/// receiver-side rendering. A sender whose kind cannot be told shows
+/// its raw `from`.
+///
+/// References:
+/// - ADR-129: the instance suffix.
+/// - ADR-420 item 3: readers take the typed fields first.
+pub fn chip_of(sig: &Signal, caps: ColorDepth, instances: &SnapshotCache) -> ChipInfo {
+    chip(sig.sender(), &sig.from, &sig.project, &sig.cwd, caps, instances)
+}
+
+/// Derive the chip for a sender known only by its wire `from`, as
+/// [`chip_of`] does for a signal: the sender is what
+/// `agent_identity::signal::legacy_sender` reads from `from`.
 pub fn chip_for(
+    from: &str,
+    project: &str,
+    cwd: &str,
+    caps: ColorDepth,
+    instances: &SnapshotCache,
+) -> ChipInfo {
+    chip(agent_identity::signal::legacy_sender(from), from, project, cwd, caps, instances)
+}
+
+fn chip(
+    sender: Option<Sender>,
     from: &str,
     project: &str,
     cwd: &str,
@@ -67,53 +91,63 @@ pub fn chip_for(
         scope_segment.to_string()
     };
 
-    if let Some(uuid) = from.strip_prefix("claude:") {
-        // For claude senders the cwd is the stable identity key. We
-        // don't hash the session UUID — two sequential claudes in the
-        // same dir wear the same nickname stem, with a per-session
-        // instance suffix (ADR-129) appended to disambiguate.
-        let id = Identity::for_cwd(cwd, caps);
-        let display = with_instance(id.nickname, cwd, uuid, instances);
-        ChipInfo {
-            primary: display.clone(),
-            secondary: scope.clone(),
-            palette: id.palette,
-            style: id.style,
-            session_id: Some(uuid.to_string()),
+    match sender {
+        Some(Sender { kind: Kind::Agent, id: member }) => {
+            // For agent senders the cwd is the stable identity key. We
+            // don't hash the member id — two sequential sessions in the
+            // same dir wear the same nickname stem, with a per-session
+            // instance suffix appended to disambiguate.
+            //
+            // References:
+            // - ADR-129: the instance suffix.
+            let id = Identity::for_cwd(cwd, caps);
+            let display = with_instance(id.nickname, cwd, &member, instances);
+            ChipInfo {
+                primary: display,
+                secondary: scope,
+                palette: id.palette,
+                style: id.style,
+                session_id: Some(member),
+            }
         }
-    } else if let Some(sensor) = from.strip_prefix(agent_identity::signal::SYSTEM_PREFIX) {
-        // attend itself: named as attend with its sensor, in one colour,
-        // never as a person or an agent.
-        ChipInfo {
-            primary: agent_identity::signal::system_label(sensor),
-            secondary: scope.clone(),
-            palette: ATTEND_PALETTE,
-            style: Style::default(),
-            session_id: None,
+        Some(Sender { kind: Kind::System, id: sensor }) => {
+            // attend itself: named as attend with its sensor, in one colour,
+            // never as a person or an agent.
+            let sensor = from.strip_prefix(agent_identity::signal::SYSTEM_PREFIX).unwrap_or(&sensor);
+            ChipInfo {
+                primary: agent_identity::signal::system_label(sensor),
+                secondary: scope,
+                palette: ATTEND_PALETTE,
+                style: Style::default(),
+                session_id: None,
+            }
         }
-    } else if let Some(rest) = from.strip_prefix("external:") {
-        // Strip the terminal suffix ("aaron@kitty" → "aaron") so the
-        // chip reads as the human, not their terminal emulator.
-        let username = rest.split('@').next().unwrap_or(rest);
-        let id = Identity::for_user(username, &scope, caps);
-        ChipInfo {
-            primary: username.to_string(),
-            secondary: scope.clone(),
-            palette: id.palette,
-            style: id.style,
-            session_id: None,
+        Some(Sender { kind: Kind::Human, id: member }) => {
+            // The username as the person typed it, from `from`; the
+            // terminal suffix goes ("aaron@kitty" → "aaron") so the chip
+            // reads as the human, not their terminal emulator.
+            let username = from.strip_prefix("external:").map_or(member.as_str(), |rest| rest.split('@').next().unwrap_or(rest));
+            let id = Identity::for_user(username, &scope, caps);
+            ChipInfo {
+                primary: username.to_string(),
+                secondary: scope,
+                palette: id.palette,
+                style: id.style,
+                session_id: None,
+            }
         }
-    } else {
-        // Unknown sender kind — key the color off the raw `from` so
-        // different unknowns at least colorise differently instead of
-        // all landing on a default.
-        let id = Identity::for_user(from, &scope, caps);
-        ChipInfo {
-            primary: from.to_string(),
-            secondary: scope.clone(),
-            palette: id.palette,
-            style: id.style,
-            session_id: None,
+        None => {
+            // Unknown sender kind — key the color off the raw `from` so
+            // different unknowns at least colorise differently instead of
+            // all landing on a default.
+            let id = Identity::for_user(from, &scope, caps);
+            ChipInfo {
+                primary: from.to_string(),
+                secondary: scope,
+                palette: id.palette,
+                style: id.style,
+                session_id: None,
+            }
         }
     }
 }

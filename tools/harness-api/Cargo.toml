@@ -1,0 +1,17 @@
+[package]
+name = "harness-api"
+version = "0.1.0"
+edition = "2021"
+description = "Value types every agent harness shares with attend and the ways engine: harness kind, ids, session references, delivery states and neutral hook events"
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "harness_api"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# The raw tool input a hook event carries.
+serde_json = "1"
+# Version-5 member ids only; pulls sha1_smol.
+uuid = { version = "1", default-features = false, features = ["v5"] }

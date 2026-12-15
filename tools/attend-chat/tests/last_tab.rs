@@ -191,6 +191,7 @@ fn dm(id: &str, ts: u64) -> Signal {
         channel: Channel::Person,
         tray: String::new(),
         beside_post: false,
+        sender: None,
     }
 }
 

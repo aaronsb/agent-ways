@@ -57,6 +57,7 @@ fn signal(i: usize, sid: &str, cwd: &str, channel: Channel) -> Signal {
         channel,
         tray: String::new(),
         beside_post: false,
+        sender: None,
     }
 }
 

@@ -406,6 +406,25 @@ mod reply {
         assert_eq!(read(&f.signals().join("@deploy"), &sent.id).0.as_deref(), Some("peer-sess"));
     }
 
+    /// The last-inbound record's typed sender names the agent, even under a
+    /// `from` prefix no reader knows: a reply to it, with the parent's file
+    /// gone, reaches the agent's live session by its member id.
+    ///
+    /// References:
+    /// - ADR-420 item 3: readers take the typed fields first.
+    #[test]
+    fn a_reply_goes_by_the_recorded_typed_sender() {
+        const MEMBER: &str = "6a6c93a6-4e04-5393-8b21-fc6fadddd562";
+        let f = Fixture::new("addr-typed-sender");
+        let _env = enter(&f);
+        let peer = Peer::start(&f, MEMBER, "laterproj");
+        let typed = agent_identity::Sender { kind: agent_identity::signal::Kind::Agent, id: MEMBER.to_string() };
+        sensor_peers::last_inbound::record_sender(&f.sid, "gone-1-1", &Said::Open, &format!("later:{MEMBER}"), Some(&typed));
+        let sent = reply("got it").expect("a reply").sent;
+        assert_eq!((sent.scope, sent.to.as_str()), ("directed", MEMBER));
+        assert_eq!(read(&peer.tray(&f), &sent.id).0.as_deref(), Some(MEMBER));
+    }
+
     /// A reply to a person reached through `#open` is written to their tray
     /// whether or not anything of theirs is live.
     #[test]

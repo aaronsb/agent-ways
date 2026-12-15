@@ -35,17 +35,32 @@ pub struct Signal {
     /// send (`@Name #channel`): the post shows it in the operator view, so
     /// this copy shows only in the DM views.
     pub beside_post: bool,
+    /// The sender's kind and id as the line's `from_kind` and `from_id`
+    /// tags give them, read when the file is parsed. `None` for a local
+    /// block, and for a signal built without them, whose sender
+    /// [`Signal::sender`] reads from `from`.
+    pub sender: Option<agent_identity::Sender>,
 }
 
 impl Signal {
-    /// The sender's membership id (ADR-170): a claude's session id, a
-    /// human's sanitized username. `None` for a local notice.
+    /// Who sent this: the typed sender read from the line, else the one
+    /// `from` names (`agent_identity::signal::legacy_sender`).
+    ///
+    /// References:
+    /// - ADR-420 item 3: readers take the typed fields first.
+    pub fn sender(&self) -> Option<agent_identity::Sender> {
+        self.sender.clone().or_else(|| agent_identity::signal::legacy_sender(&self.from))
+    }
+
+    /// The sender's membership id: an agent session's member id, of any
+    /// harness, or a person's sanitized username. `None` for a local notice
+    /// and for attend's own reports.
+    ///
+    /// References:
+    /// - ADR-170: membership ids.
     pub fn sender_member(&self) -> Option<String> {
-        if let Some(sid) = self.from.strip_prefix("claude:") {
-            return Some(sid.to_string());
-        }
-        let rest = self.from.strip_prefix("external:")?;
-        Some(agent_identity::sanitize_id_component(rest.split('@').next().unwrap_or(rest)))
+        use agent_identity::signal::Kind;
+        self.sender().filter(|s| matches!(s.kind, Kind::Agent | Kind::Human)).map(|s| s.id)
     }
 
     /// Whether this is a direct message between the person at the chat and
@@ -216,6 +231,7 @@ pub fn parse_file(path: &Path, own: &Own) -> Option<Signal> {
         channel: channel_for_path(path, own, mine, parsed.to.unwrap_or("")),
         tray,
         beside_post: false,
+        sender: parsed.sender(),
     })
 }
 
@@ -309,6 +325,7 @@ pub fn compose_status_block(kind: &str, body: &str) -> Signal {
         channel: Channel::Info,
         tray: String::new(),
         beside_post: false,
+        sender: None,
     }
 }
 
@@ -487,11 +504,41 @@ mod tests {
         assert!(sig.reply_to.is_none());
     }
 
+    /// A direct message to the person from an agent of another harness is
+    /// a DM with that agent: its sender comes from the line's typed tags,
+    /// whatever `from`'s prefix. A line without the tags reads its sender
+    /// from `from`, as before.
+    ///
+    /// References:
+    /// - ADR-420 item 3: readers take the typed fields first.
+    #[test]
+    fn a_dm_from_an_agent_of_another_harness_is_a_dm_with_it() {
+        const MEMBER: &str = "91b9ebeb-0514-5cfc-b0ac-6e0480b5d52f";
+        let d = tempdir_like();
+        let me = human_member_id();
+        let person = d.join(attend_groups::PEOPLE_DIR).join(&me);
+        fs::create_dir_all(&person).unwrap();
+        for (name, from) in [("codex", format!("codex:{MEMBER}")), ("later", format!("later:{MEMBER}"))] {
+            let env = agent_identity::Envelope { from_kind: Some("agent"), from_id: Some(MEMBER), on_behalf_of: None, to: Some(&me) };
+            let line = agent_identity::signal::format_tagged(&from, "codexproj", "/work/codexproj", &env, None, "hello");
+            let sig = parse_file(&tmp_signal(&person, name, &line), &own()).unwrap();
+            assert_eq!(sig.channel, Channel::Person, "{from}");
+            assert_eq!(sig.sender_member().as_deref(), Some(MEMBER), "{from}");
+            assert!(sig.is_dm_with(MEMBER), "{from}");
+        }
+        let untagged = parse_file(&tmp_signal(&person, "untagged", &format!("codex:{MEMBER}|codexproj|/work/codexproj|hi")), &own()).unwrap();
+        assert!(untagged.is_dm_with(MEMBER));
+        let claude = parse_file(&tmp_signal(&person, "claude", "claude:s1|p|/x|hi"), &own()).unwrap();
+        assert!(claude.is_dm_with("s1"));
+        let unknown = parse_file(&tmp_signal(&person, "unknown", &format!("later:{MEMBER}|p|/x|hi")), &own()).unwrap();
+        assert_eq!(unknown.sender_member(), None, "an unknown prefix without the tags names no member");
+    }
+
     /// An agent's own DMs: every direct message it sent or received, the
     /// person's among them, and no channel post.
     #[test]
     fn an_agents_dms_are_those_it_sent_or_received() {
-        let on = |from: &str, channel: Channel| Signal { id: "s".into(), from: format!("claude:{from}"), project: String::new(), cwd: String::new(), reply_to: None, message: String::new(), ts: 0, channel, tray: String::new(), beside_post: false };
+        let on = |from: &str, channel: Channel| Signal { id: "s".into(), from: format!("claude:{from}"), project: String::new(), cwd: String::new(), reply_to: None, message: String::new(), ts: 0, channel, tray: String::new(), beside_post: false, sender: None };
         let me = |channel: Channel| Signal { from: "external:aaron@pts".into(), ..on("x", channel) };
         assert!(on("a1", Channel::Person).is_dm_of("a1"), "to the person");
         assert!(me(Channel::Sent("a2,a1".into())).is_dm_of("a1"), "from the person");
@@ -512,7 +559,7 @@ mod tests {
     /// beside a channel post of the same send is marked by the post.
     #[test]
     fn the_copies_of_one_send_are_one_send() {
-        let sent = |tray: &str, to: &str, ts: u64| Signal { id: format!("{tray}-{ts}"), from: "external:aaron@pts".into(), project: String::new(), cwd: String::new(), reply_to: None, message: "hi".into(), ts, channel: Channel::Sent(to.into()), tray: tray.into(), beside_post: false };
+        let sent = |tray: &str, to: &str, ts: u64| Signal { id: format!("{tray}-{ts}"), from: "external:aaron@pts".into(), project: String::new(), cwd: String::new(), reply_to: None, message: "hi".into(), ts, channel: Channel::Sent(to.into()), tray: tray.into(), beside_post: false, sender: None };
         assert!(sent("-a", "s1,s2", 100).same_send(&sent("-b", "s1,s2", 101)), "two trays, one send");
         assert!(!sent("-a", "s1,s2", 100).same_send(&sent("-a", "s1,s2", 101)), "the same tray again: a resend");
         assert!(!sent("-a", "s1,s2", 100).same_send(&sent("-b", "s1,s2", 160)), "sent again later");

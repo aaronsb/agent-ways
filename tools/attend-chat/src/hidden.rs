@@ -155,7 +155,7 @@ mod tests {
     use crate::signal::Channel;
 
     fn sig(id: &str, ts: u64, channel: Channel) -> Signal {
-        Signal { id: id.into(), from: "claude:a1".into(), project: String::new(), cwd: String::new(), reply_to: None, message: String::new(), ts, channel, tray: "t".into(), beside_post: false }
+        Signal { id: id.into(), from: "claude:a1".into(), project: String::new(), cwd: String::new(), reply_to: None, message: String::new(), ts, channel, tray: "t".into(), beside_post: false, sender: None }
     }
 
     #[test]

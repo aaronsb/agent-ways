@@ -6,6 +6,7 @@ description = "discovers Claude Code sessions and reports their presence"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+agent-identity = { path = "../agent-identity" }
 attend-groups = { path = "../attend-groups" }
 attend-presence = { path = "../attend-presence" }
 claude-sessions = { path = "../claude-sessions" }

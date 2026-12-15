@@ -109,6 +109,7 @@ fn a_direct_message_shows_in_merged_and_the_senders_view_only() {
         channel: Channel::Person,
         tray: String::new(),
         beside_post: false,
+        sender: None,
     });
     for tab in [Tab::Merged, Tab::Dm(PEER_SID.into())] {
         assert!(attend_chat::tabs::shows(&c.signals()[0], &tab), "{tab:?}");

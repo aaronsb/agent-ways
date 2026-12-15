@@ -35,6 +35,7 @@ fn sig(sid: &str, cwd: &str, ago: u64, channel: Channel) -> Signal {
         channel,
         tray: String::new(),
         beside_post: false,
+        sender: None,
     }
 }
 

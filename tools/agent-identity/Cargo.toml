@@ -13,3 +13,5 @@ path = "src/lib.rs"
 # Terminal colour depth and the ANSI output (ADR-504 §6). agent-theme never
 # depends on this crate.
 agent-theme = { path = "../agent-theme" }
+# The harness prefixes `legacy_sender` reads in a line's `from` (ADR-420).
+harness-api = { path = "../harness-api" }

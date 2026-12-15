@@ -32,7 +32,7 @@ use agent_tui::wrap::str_width;
 
 use super::sidebar::{channel_items, ChannelItem};
 use super::ChatPane;
-use crate::chip::{chip_for, Seen};
+use crate::chip::{chip_of, Seen};
 use crate::groups::{ChannelRow, Invites};
 use crate::signal::{Channel, Signal};
 use crate::tabs::Tab;
@@ -162,7 +162,7 @@ pub(super) fn dm_who<'a>(
 
 /// A signal with nothing in it, to ask how a sender would be drawn.
 fn empty() -> Signal {
-    Signal { id: String::new(), from: String::new(), project: String::new(), cwd: String::new(), reply_to: None, message: String::new(), ts: 0, channel: Channel::Info, tray: String::new(), beside_post: false }
+    Signal { id: String::new(), from: String::new(), project: String::new(), cwd: String::new(), reply_to: None, message: String::new(), ts: 0, channel: Channel::Info, tray: String::new(), beside_post: false, sender: None }
 }
 
 /// How the strip lays its chips out in `width` columns on the rows it is
@@ -305,7 +305,7 @@ impl ChatPane {
                 let person = Person { member: &me, from: &from };
                 let instances = &world.instances;
                 let look = |s: &Signal| {
-                    let c = chip_for(&s.from, &s.project, &s.cwd, depth, instances);
+                    let c = chip_of(s, depth, instances);
                     (c.primary, c.palette, c.style)
                 };
                 let name = |m: &str| self.dm_name(m);
@@ -319,7 +319,7 @@ impl ChatPane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chip::KnownIdentity;
+    use crate::chip::{chip_for, KnownIdentity};
     use agent_theme::ColorDepth;
 
     fn seen(name: &str, member: &str, live: bool, claude: bool) -> Seen {

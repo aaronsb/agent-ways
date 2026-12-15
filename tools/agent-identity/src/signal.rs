@@ -121,8 +121,7 @@ pub const SYSTEM_KIND: &str = "system";
 
 impl ParsedSignal<'_> {
     /// The canonical sender id: the `from_id` tag, or for a record without
-    /// it, derived from `from`: a `claude:` sender's session id, an
-    /// `external:` sender's user part as a member id (ADR-170).
+    /// it, the id [`legacy_sender`] reads from `from`, else `from` itself.
     pub fn sender_id(&self) -> String {
         if let Some(id) = self.from_id {
             return id.to_string();
@@ -130,19 +129,38 @@ impl ParsedSignal<'_> {
         derived_sender_id(&self.from)
     }
 
-    /// The sender's kind: the `from_kind` tag, or from `from`'s prefix.
-    /// `None` for a prefix no attend writes. A `from_kind:system` tag counts
-    /// only when `from` starts `system:` too, since one writer sets both; on
-    /// any other line the kind comes from `from`'s prefix.
+    /// The sender's kind: the `from_kind` tag, or for a line without it,
+    /// the kind [`legacy_sender`] reads from `from`'s prefix. `None` for a
+    /// prefix no attend writes. A `from_kind:system` tag counts only when
+    /// `from` starts `system:` too, since one writer sets both; on any other
+    /// line the kind comes from `from`'s prefix.
     pub fn sender_kind(&self) -> Option<Kind> {
         match self.from_kind {
             Some("human") => Some(Kind::Human),
             Some("agent") => Some(Kind::Agent),
             Some(SYSTEM_KIND) if self.from.starts_with(SYSTEM_PREFIX) => Some(Kind::System),
-            _ if self.from.starts_with("claude:") => Some(Kind::Agent),
-            _ if self.from.starts_with("external:") => Some(Kind::Human),
-            _ if self.from.starts_with(SYSTEM_PREFIX) => Some(Kind::System),
+            _ => legacy_sender(&self.from).map(|s| s.kind),
+        }
+    }
+
+    /// The sender as kind and id together. An accepted `from_kind` tag
+    /// gives the kind, with the id from `from_id`. Otherwise, when the tag
+    /// is missing or refused, both come from `from` through
+    /// [`legacy_sender`], so a reader never pairs one source's kind with
+    /// the other's id. `None` when the kind cannot be told.
+    ///
+    /// References:
+    /// - ADR-420 item 3: readers take the typed fields first.
+    pub fn sender(&self) -> Option<Sender> {
+        let typed = match self.from_kind {
+            Some("human") => Some(Kind::Human),
+            Some("agent") => Some(Kind::Agent),
+            Some(SYSTEM_KIND) if self.from.starts_with(SYSTEM_PREFIX) => Some(Kind::System),
             _ => None,
+        };
+        match typed {
+            Some(kind) => Some(Sender { kind, id: self.sender_id() }),
+            None => legacy_sender(&self.from),
         }
     }
 
@@ -227,18 +245,50 @@ pub fn sent_by(re: &str, sender: &str) -> bool {
     !stem.is_empty() && re.strip_prefix(&stem).is_some_and(|rest| rest.starts_with('-'))
 }
 
-/// The sender id a record without `from_id` carries in `from`.
-pub fn derived_sender_id(from: &str) -> String {
-    if let Some(sid) = from.strip_prefix("claude:") {
-        return sid.to_string();
+/// Who sent a signal: their kind and their canonical id, a session's member
+/// id, a person's member id or a sensor's name.
+///
+/// References:
+/// - ADR-401: `from_kind` and `from_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sender {
+    pub kind: Kind,
+    pub id: String,
+}
+
+/// The sender a line with no `from_kind` or `from_id` tag names in `from`
+/// alone. This is the one place a reader turns `from`'s prefix into a
+/// sender; a reader takes the typed tags first and comes here only for a
+/// line or a record written without them.
+///
+/// - `<harness prefix>:<id>`, where the prefix is any harness's
+///   (`claude:`, `codex:`), is an agent with that id.
+/// - `external:<user>@<terminal>` is a person, whose id is the user part as
+///   a member id.
+/// - `system:<sensor>` is attend itself, by the sensor's name.
+///
+/// Any other prefix gives `None`.
+///
+/// References:
+/// - ADR-170: a person's member id is their sanitized username.
+/// - ADR-401: the prefix of `from` names the writer.
+/// - ADR-420 item 3: readers take the typed fields first, and the fallback
+///   for a line without them lives in one function.
+pub fn legacy_sender(from: &str) -> Option<Sender> {
+    if let Some((_, id)) = harness_api::HarnessKind::split_from(from) {
+        return Some(Sender { kind: Kind::Agent, id: id.to_string() });
     }
     if let Some(rest) = from.strip_prefix("external:") {
-        return crate::sanitize_id_component(rest.split('@').next().unwrap_or(rest));
+        let id = crate::sanitize_id_component(rest.split('@').next().unwrap_or(rest));
+        return Some(Sender { kind: Kind::Human, id });
     }
-    if let Some(sensor) = from.strip_prefix(SYSTEM_PREFIX) {
-        return sensor.to_string();
-    }
-    from.to_string()
+    from.strip_prefix(SYSTEM_PREFIX).map(|sensor| Sender { kind: Kind::System, id: sensor.to_string() })
+}
+
+/// The sender id a record without `from_id` carries in `from`: the id
+/// [`legacy_sender`] reads, or `from` itself for a prefix it does not know.
+pub fn derived_sender_id(from: &str) -> String {
+    legacy_sender(from).map_or_else(|| from.to_string(), |s| s.id)
 }
 
 /// How a reader names the sender of a system signal from `sensor`: as
@@ -1043,6 +1093,33 @@ mod tests {
         assert_eq!(project_label("/home/u/proj/"), "proj");
         assert_eq!(project_label(""), "?");
         assert_eq!(project_label("/"), "?");
+    }
+
+    /// A line from a harness other than Claude Code reads as an agent with
+    /// its member id: by the typed tags first, and by `from`'s prefix on a
+    /// line without them. The tags name the sender even under a prefix no
+    /// harness writes yet; without them such a line names no kind.
+    #[test]
+    fn a_sender_reads_from_the_tags_first_and_from_the_prefix_after() {
+        const MEMBER: &str = "91b9ebeb-0514-5cfc-b0ac-6e0480b5d52f";
+        let agent = |id: &str| Some(Sender { kind: Kind::Agent, id: id.to_string() });
+        let tagged = format!("codex:{MEMBER}|p|/x|from_kind:agent|from_id:{MEMBER}|to:me|hi");
+        assert_eq!(parse_signal(&tagged).unwrap().sender(), agent(MEMBER));
+        assert_eq!(parse_signal("codex:m-1|p|/x|hi").unwrap().sender(), agent("m-1"));
+        assert_eq!(parse_signal("later:x|p|/x|from_kind:agent|from_id:m-2|hi").unwrap().sender(), agent("m-2"));
+        // A refused tag (`system` on a line `from` does not mark as
+        // attend's) leaves kind and id both to `from`, never mixed.
+        let refused = parse_signal("claude:A|p|/x|from_kind:system|from_id:git|hi").unwrap();
+        assert_eq!(refused.sender(), agent("A"));
+        let unknown = parse_signal("later:x|p|/x|hi").unwrap();
+        assert_eq!((unknown.sender(), unknown.sender_id()), (None, "later:x".to_string()));
+
+        assert_eq!(legacy_sender("claude:sid-1"), agent("sid-1"));
+        assert_eq!(legacy_sender("codex:m-1"), agent("m-1"));
+        assert_eq!(legacy_sender("external:aaron@kitty"), Some(Sender { kind: Kind::Human, id: "aaron".to_string() }));
+        assert_eq!(legacy_sender("system:git"), Some(Sender { kind: Kind::System, id: "git".to_string() }));
+        assert_eq!(legacy_sender("later:x"), None);
+        assert_eq!(derived_sender_id("codex:m-1"), "m-1");
     }
 
     #[test]

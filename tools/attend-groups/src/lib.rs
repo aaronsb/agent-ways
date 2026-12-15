@@ -171,22 +171,18 @@ fn normalize_description(text: &str) -> Result<Option<String>, String> {
     Ok((!t.is_empty()).then(|| t.to_string()))
 }
 
-/// Member-kind discriminator (#406). Agent ids are Claude Code session
-/// UUIDs (8-4-4-4-12 hex) or the `pid-<n>` unresolved fallback; human
-/// ids are ADR-170 sanitized usernames, which are neither. Encoded
-/// once, here, next to the member-identity documentation — every
-/// policy that distinguishes the kinds must call this, not re-derive
-/// the shape.
+/// Member-kind discriminator (#406). Agent ids are member ids, which are
+/// UUID-shaped (8-4-4-4-12 hex) for every harness: a Claude Code session's
+/// id, or the id derived for a session of another harness. The `pid-<n>`
+/// unresolved fallback is an agent too. Human ids are sanitized usernames,
+/// which are neither. Every policy that distinguishes the kinds calls this;
+/// the UUID shape itself is `harness_api::is_member_id_shape`.
+///
+/// References:
+/// - ADR-170: a person's member id is their sanitized username.
+/// - ADR-420 item 3: member ids stay UUID-shaped, so this keeps working.
 pub fn is_agent_member(id: &str) -> bool {
-    if id.starts_with("pid-") {
-        return true;
-    }
-    let parts: Vec<&str> = id.split('-').collect();
-    parts.len() == 5
-        && [8usize, 4, 4, 4, 12]
-            .iter()
-            .zip(&parts)
-            .all(|(len, p)| p.len() == *len && p.bytes().all(|b| b.is_ascii_hexdigit()))
+    id.starts_with("pid-") || harness_api::is_member_id_shape(id)
 }
 
 impl Groups {

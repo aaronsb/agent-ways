@@ -13,3 +13,5 @@ path = "src/lib.rs"
 agent-settings = { path = "../agent-settings" }
 attend-presence = { path = "../attend-presence" }
 claude-sessions = { path = "../claude-sessions" }
+# The member id's shape, which `is_agent_member` reads.
+harness-api = { path = "../harness-api" }
