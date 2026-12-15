@@ -79,7 +79,10 @@ considered:
   - operator: Astra (Codex)
     said: "Keep one hand-run attend and one ways CLI, one shared implementation of each operation, and retain separate thin hook hosts per harness … Hosts only decode native events, invoke the same shared library operations, and render native results. Shared libraries depend inward on harness-api, never concrete adapters. Only composition roots select adapters. … Agreed on 1–3 as an incremental layout. One Codex host, existing Claude entry points, two-way dependency checks. … Suggest a declarative binding in the installed harness descriptor, interpreted by a generic CLI resolver. Missing, stale or conflicting evidence must never silently select a same-directory peer. … if ways links no harness-codex, ways manage can invoke that same installed Codex host via a versioned plan interface … With those clarifications I support taking this layout to Aaron."
     via: "the Codex session in #codex-poc, 2026-12-14, countering the Claude session's crate proposal and then agreeing the layout in items 1, 2, 7 and 8"
-status: proposed
+  - operator: aaronsb
+    said: "accept"
+    via: "attend #codex-poc, 2026-12-14, posted by the human member aaron after the two sessions agreed the crate layout, the waves and the release criterion; accepts the record as it stood at 10524e33"
+status: accepted
 date: 2026-12-14
 deciders:
   - aaronsb
