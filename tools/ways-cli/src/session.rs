@@ -11,6 +11,13 @@
 //! `%LOCALAPPDATA%/agent-ways/sessions/` on Windows ([`sessions_root`]). Way
 //! IDs map directly to paths (no dash-encoding). This module owns all reads
 //! and writes to session state.
+//!
+//! Each session's folder is named by the harness's native session id. Naming
+//! it by attend's member id instead is separate work.
+//!
+//! References:
+//! - ADR-519 item 4: the root's location; the item also keys each session's
+//!   folder by member id, which this module does not do yet.
 
 use std::path::{Path, PathBuf};
 
@@ -52,8 +59,10 @@ fn runtime_sessions_root(xdg: Option<String>) -> Option<String> {
 /// read nor removed.
 ///
 /// References:
-/// - ADR-519 item 4: the runtime folder, and its fallback without the
-///   harness name.
+/// - ADR-519 item 4: the runtime folder's location, and its fallback
+///   without the harness name. The item keys each session's folder by
+///   member id; the folders under this root are still keyed by the native
+///   session id.
 /// - ADR-519 item 5: gen2 reads no gen1 location.
 pub fn sessions_root() -> String {
     // 1. XDG_RUNTIME_DIR (already per-user, no UID needed) — wins on any platform.
