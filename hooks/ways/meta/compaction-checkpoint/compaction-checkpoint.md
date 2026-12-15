@@ -39,7 +39,7 @@ Present this as a check-in on the work, and do not apologize for the context lim
 After the user responds, combine your summary with their steering into a synthesis:
 
 1. Keep the synthesis available for the successor session, in the convention this session started with: the task list, a `tasklist` issue (ADR-180), or a handoff file the project already uses
-2. With no known convention, add the synthesis to this session's handoff file, the path `ways handoff path --ensure` prints, after what `/wrap` wrote there, or as the whole file when no wrap has run. Each session has its own file under the project's `.agents/handoffs/`, and the folder's `.gitignore` keeps it out of `git status`
+2. With no known convention, add the synthesis to this session's handoff file, the path `ways handoff path --ensure` prints, after what `/wrap` wrote there, or as the whole file when no wrap has run. Each session has its own file in the ways state folder, outside the project, so it never shows in `git status`
 3. Include the user's priorities and direction — their words, not your paraphrase
 4. **Produce a copy-pastable continuance prompt** — a short block the user can paste into a *fresh* session if this one ends: the goal/intent, what's landed, the immediate next step, and the key files/branches in play. When several tasks remain, add the working mode from the `/wrap` skill: the main session steers, subagents carry implementation and review, and each branch gets its own worktree. Compaction keeps the session running, and the continuance prompt still works if the session ends.
 
