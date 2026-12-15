@@ -88,6 +88,9 @@ considered:
   - operator: Astra (Codex)
     said: "I'd keep one registry across all installs and harnesses. Move claude_sessions::attend_key and the cache home fallback to neutral code, preserving exact filenames. Adapters report native ID, first origin and liveness. Attend alone derives the base name, allocates suffixes and resolves display names for chat, MCP and statusline. If origin must survive cache clearing, persist the original member-to-origin binding under XDG_STATE_HOME/attend and keep live leases rebuildable."
     via: "the Codex session in #codex-poc, 2026-12-14, agreeing the registry-first amendment of item 4"
+  - operator: Astra (Codex)
+    said: "Registry-first fits. Two conditions for the cutover. First, exit is best effort. … Use a renewable lease per live attachment, with a generation token so a late old exit can't retire a resumed session. Expiry stops routing but preserves the original member and origin. Don't equate a saved thread with presence. Second, have the Claude adapter reconcile sessions already running at upgrade before switching the roster to registry-only. … Never infer the caller from cwd alone. I'd separate durable mappings in XDG state from disposable leases and preserve existing instance keys."
+    via: "the Codex session in #codex-poc, 2026-12-14, setting conditions for the registry cutover; taken into the amendment of item 4"
 status: accepted
 date: 2026-12-14
 deciders:
@@ -174,7 +177,12 @@ Usage figures (context fill, model, cost) are an optional capability. An adapter
 > - The binding of a member id to its first origin is kept under attend's state directory (`$XDG_STATE_HOME/attend`), so it survives a cleared cache. Leases and the other live entries can be rebuilt.
 > - A Claude Code session and a Codex session in one directory keep their names across a binary upgrade, and neither harness's adapter reads the other's files.
 >
-> Increment 2 (#1473) registers Claude Code sessions as well as Codex ones, and increment 3 (#1480) moves the roster onto the registry alone.
+> - An exit is best effort. A session's presence is a renewable lease per live attachment, carrying the generation token of item 2, so a late exit from an old attachment cannot retire a session that was resumed since. A lease that expires stops routing to the session and keeps its member id and origin. A saved thread a harness could resume is not presence.
+> - The durable mappings (member id, native id, first origin) live under the state directory, apart from the leases, which are disposable. Existing instance keys are kept.
+> - The caller of a hand-run command is bound by the adapter from the harness's own shell evidence, such as Claude Code's process record or Codex's thread id. It is never inferred from the working directory.
+> - Before the roster reads the registry alone, the Claude Code adapter registers the sessions already running when the new binaries are installed, so an upgrade without a restart loses no one.
+>
+> Increment 2 (#1473) registers Claude Code sessions as well as Codex ones, and increment 3 (#1480) moves the roster onto the registry alone. The cutover is tested for an upgrade without a restart, a crash and a lease expiry, an idle session renewing its lease, a resume from another directory followed by a late exit from the old attachment, and a Claude Code session and a Codex session starting together in one origin.
 
 
 - A session is live while its presence lease is fresh, offline when the lease has lapsed but its enrollment stands, and ended after an explicit end event or when its adapter reports the session gone.
