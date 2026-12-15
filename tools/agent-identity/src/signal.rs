@@ -143,11 +143,25 @@ impl ParsedSignal<'_> {
         }
     }
 
-    /// The sender as kind and id together, the typed tags first
-    /// ([`ParsedSignal::sender_kind`], [`ParsedSignal::sender_id`]). `None`
-    /// when the kind cannot be told.
+    /// The sender as kind and id together. An accepted `from_kind` tag
+    /// gives the kind, with the id from `from_id`. Otherwise, when the tag
+    /// is missing or refused, both come from `from` through
+    /// [`legacy_sender`], so a reader never pairs one source's kind with
+    /// the other's id. `None` when the kind cannot be told.
+    ///
+    /// References:
+    /// - ADR-420 item 3: readers take the typed fields first.
     pub fn sender(&self) -> Option<Sender> {
-        self.sender_kind().map(|kind| Sender { kind, id: self.sender_id() })
+        let typed = match self.from_kind {
+            Some("human") => Some(Kind::Human),
+            Some("agent") => Some(Kind::Agent),
+            Some(SYSTEM_KIND) if self.from.starts_with(SYSTEM_PREFIX) => Some(Kind::System),
+            _ => None,
+        };
+        match typed {
+            Some(kind) => Some(Sender { kind, id: self.sender_id() }),
+            None => legacy_sender(&self.from),
+        }
     }
 
     /// The lane this signal rides: its `lane:` tag, else the event lane for
@@ -1093,6 +1107,10 @@ mod tests {
         assert_eq!(parse_signal(&tagged).unwrap().sender(), agent(MEMBER));
         assert_eq!(parse_signal("codex:m-1|p|/x|hi").unwrap().sender(), agent("m-1"));
         assert_eq!(parse_signal("later:x|p|/x|from_kind:agent|from_id:m-2|hi").unwrap().sender(), agent("m-2"));
+        // A refused tag (`system` on a line `from` does not mark as
+        // attend's) leaves kind and id both to `from`, never mixed.
+        let refused = parse_signal("claude:A|p|/x|from_kind:system|from_id:git|hi").unwrap();
+        assert_eq!(refused.sender(), agent("A"));
         let unknown = parse_signal("later:x|p|/x|hi").unwrap();
         assert_eq!((unknown.sender(), unknown.sender_id()), (None, "later:x".to_string()));
 
