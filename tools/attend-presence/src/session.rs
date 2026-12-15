@@ -648,20 +648,13 @@ pub fn started_at_in(dir: &Path, session_id: &str) -> Option<std::time::SystemTi
         .map(|ms| std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms))
 }
 
-/// A session's ROOT path — the identity anchor (ADR-171, issue #394).
-/// The session record's `cwd` field follows the session into managed
-/// worktrees (`<root>/.claude/worktrees/<name>`), but a hop must not
-/// change the session's persona: the phantom-agent bug was precisely
-/// a hop minting sibling roster entries. Strip the managed-worktree
-/// suffix; every other cwd passes through unchanged.
-pub fn normalize_origin(cwd: &str) -> String {
-    match cwd.find("/.claude/worktrees/") {
-        // idx == 0 would leave an empty root — a pathological cwd like
-        // "/.claude/worktrees/x" is passed through rather than emptied.
-        Some(idx) if idx > 0 => cwd[..idx].to_string(),
-        _ => cwd.to_string(),
-    }
-}
+/// A session's ROOT path, the identity anchor (issue #394): the
+/// managed-worktree suffix cut off. It lives in `harness_api::project`, so
+/// the ways engine counts a session's project as attend does.
+///
+/// References:
+/// - ADR-171: a session's identity anchor cuts the managed-worktree suffix.
+pub use harness_api::project::normalize_origin;
 
 /// Whether [`normalize_origin`] leaves `path` as it is: no managed-worktree
 /// segment in it. A fixture that stands up session projects checks its roots
@@ -1113,30 +1106,6 @@ mod tests {
 #[cfg(test)]
 mod origin_tests {
     use super::*;
-
-    #[test]
-    fn normalize_strips_managed_worktree_suffix() {
-        assert_eq!(
-            normalize_origin("/home/a/proj/.claude/worktrees/feature-x"),
-            "/home/a/proj"
-        );
-        assert_eq!(
-            normalize_origin("/home/a/proj/.claude/worktrees/x/nested/dir"),
-            "/home/a/proj"
-        );
-    }
-
-    #[test]
-    fn normalize_passes_ordinary_paths_through() {
-        assert_eq!(normalize_origin("/home/a/proj"), "/home/a/proj");
-        assert_eq!(normalize_origin("/home/a/.claude"), "/home/a/.claude");
-        // Pathological root-level worktree path stays untouched rather
-        // than normalizing to the empty string.
-        assert_eq!(
-            normalize_origin("/.claude/worktrees/x"),
-            "/.claude/worktrees/x"
-        );
-    }
 
     #[test]
     fn a_fixture_temp_dir_is_never_under_a_managed_worktree() {

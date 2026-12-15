@@ -27,6 +27,9 @@
 //!   which exited, with the [`Presence`] the core gives a session from it.
 //! - [`Usage`]: the optional capability that gives a session's
 //!   [`TurnUsage`], the tokens and model of its newest turn.
+//! - [`project`]: the origin a session counts as having started in, and
+//!   attend's key for a project, which names its tray and its handoffs
+//!   folder for every harness. Pure functions over a path string.
 //!
 //! This crate does no I/O: it reads no file and no environment variable,
 //! and it starts no process. It holds no adapter either. Code that knows a
@@ -39,6 +42,7 @@
 //! - ADR-420 item 1: the crate kinds, and what `harness-api` holds.
 //! - ADR-420 item 2: the capabilities the traits will carry.
 //! - ADR-420 item 3: member ids and their derivation.
+//! - ADR-420 item 4: attend's project key, in harness-neutral code.
 
 mod delivery;
 mod descriptor;
@@ -47,6 +51,7 @@ mod harness;
 mod hook;
 mod id;
 mod lifecycle;
+pub mod project;
 mod session;
 mod usage;
 

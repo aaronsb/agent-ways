@@ -87,7 +87,7 @@ pub fn is_member_name(id: &str) -> bool {
 
 /// The project a session that started in `start` works in: `start` with a
 /// managed worktree cut back to its main checkout
-/// (`attend_presence::session::normalize_origin`), then the project root
+/// (`harness_api::project::normalize_origin`), then the project root
 /// enclosing that ([`crate::util::project_root_of`]), else that directory
 /// itself, so a session outside any project keys its handoffs by where it
 /// started. `None` for a relative or empty `start`.
@@ -98,7 +98,7 @@ pub fn project_root(start: &Path) -> Option<PathBuf> {
     if !start.is_absolute() {
         return None;
     }
-    let start = PathBuf::from(attend_presence::session::normalize_origin(&start.to_string_lossy()));
+    let start = PathBuf::from(harness_api::project::normalize_origin(&start.to_string_lossy()));
     Some(crate::util::project_root_of(&start).unwrap_or(start))
 }
 
@@ -106,7 +106,7 @@ pub fn project_root(start: &Path) -> Option<PathBuf> {
 /// ([`project_root`]): the name of its folder under [`root`], and of the
 /// project's tray in attend.
 pub fn project_key(start: &Path) -> Option<String> {
-    let key = attend_presence::key::attend_key(&project_root(start)?.to_string_lossy());
+    let key = harness_api::project::attend_key(&project_root(start)?.to_string_lossy());
     (!key.is_empty()).then_some(key)
 }
 
@@ -685,7 +685,7 @@ mod tests {
         let repo = base.join("repo");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::create_dir_all(repo.join("src/deep")).unwrap();
-        let key = attend_presence::key::attend_key(&repo.to_string_lossy());
+        let key = harness_api::project::attend_key(&repo.to_string_lossy());
         assert_eq!(project_key(&repo).as_deref(), Some(key.as_str()));
         let a = path_in(&under, &repo.join("src/deep"), "aaaaaaaa-0000-0000-0000-000000000001").unwrap();
         let b = path_in(&under, &repo, "bbbbbbbb-0000-0000-0000-000000000002").unwrap();
