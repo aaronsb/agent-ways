@@ -62,7 +62,8 @@ pub struct Identity {
 /// ADR-187 item 5). `None` when no ancestor is a Claude Code session, as under
 /// a bare shell: the tools then act without a session and say so.
 pub fn identity() -> Option<Identity> {
-    let records = claude_sessions::read_session_records(&claude_sessions::ClaudeDir::user().sessions_dir());
+    // The config directory this process runs under, then `~/.claude` (#1469).
+    let records: Vec<_> = claude_sessions::sessions_dirs().iter().flat_map(|d| claude_sessions::read_session_records(d)).collect();
     identity_in(&records, std::process::id(), attend_presence::process::parent_pid, std::env::var("CLAUDE_PROJECT_DIR").ok())
 }
 
