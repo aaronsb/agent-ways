@@ -87,6 +87,7 @@ dependencies = [
  "harness-codex",
  "hook-host",
  "serde_json",
+ "ways-hooks",
 ]
 
 [[package]]
@@ -2229,7 +2230,10 @@ dependencies = [
  "claude-sessions",
  "command-describer",
  "glob",
+ "harness-api",
  "harness-claude",
+ "harness-codex",
+ "hook-host",
  "libc",
  "memchr",
  "regex",
@@ -2243,6 +2247,7 @@ dependencies = [
  "walkdir",
  "ways-agent-core",
  "ways-core",
+ "ways-hooks",
  "windows-sys 0.61.2",
 ]
 
@@ -2310,6 +2315,16 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "walkdir",
+]
+
+[[package]]
+name = "ways-hooks"
+version = "0.1.0"
+dependencies = [
+ "harness-api",
+ "hook-host",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
