@@ -487,10 +487,11 @@ mod tests {
         // `set_var` is !Send on some platforms but this test is
         // single-threaded; Cargo isolates by default.
         std::env::set_var("HOME", &*home);
-        // The attend cache follows XDG_CACHE_HOME first: point it into the
-        // temp home too, or a runner's own setting sends the write to the
-        // real cache.
+        // The message store follows XDG_STATE_HOME first: point it into
+        // the temp home too, or a runner's own setting sends the write to
+        // the real store.
         std::env::set_var("XDG_CACHE_HOME", home.join(".cache"));
+        std::env::set_var("XDG_STATE_HOME", home.join(".local").join("state"));
 
         let filename = write_broadcast("round-trip body").unwrap();
         let path = broadcast_dir().join(&filename);
@@ -622,10 +623,12 @@ mod tests {
 
     #[test]
     fn cwd_dir_is_under_signals_base() {
-        // Point $HOME at a temp dir so signals_base resolves there.
+        // Point $HOME and the state home at a temp dir so signals_base
+        // resolves there.
         let _env = crate::test_dir::env_lock();
         let home = tempdir_like();
         std::env::set_var("HOME", &*home);
+        std::env::set_var("XDG_STATE_HOME", home.join(".local").join("state"));
         let d = cwd_dir("/home/aaron/proj");
         assert!(
             d.starts_with(signals_base()),

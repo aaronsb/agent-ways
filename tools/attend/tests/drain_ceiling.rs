@@ -20,7 +20,7 @@ fn an_unwritable_state_dir_cannot_loop_the_stop_hook() {
     let f = Fixture::new("ceiling");
     f.ok(&["channel", "join", "side"]);
     f.put("_broadcast", "other-1-old", "old backlog", 30 * MINUTE);
-    let state = f.cache().join("state");
+    let state = f.durable().join("state");
     std::fs::create_dir_all(&state).unwrap();
     std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o555)).unwrap();
 

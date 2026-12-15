@@ -105,7 +105,7 @@ The action potential model parameters. Governs per-sensor refractory behavior. S
 
 ### `cleanup`
 
-Background signal-file cleanup. Prevents the signals base from accumulating indefinitely. Scoped strictly to `~/.cache/attend/signals/`; never touches ways data or anything else.
+Background signal-file cleanup. Prevents the signals base from accumulating indefinitely. Scoped strictly to `$XDG_STATE_HOME/attend/signals/`; never touches ways data or anything else.
 
 Reaping is by **project liveness** (ADR-136), not by age: a signal is removed when the project that owns it is gone, mirroring Claude Code's notion of a live project. A project-tray signal belongs to the recipient's project; a `#open` or channel signal belongs to the sender's. There is no age cutoff and no `retention` dial. See [`signals.md`](signals.md#the-full-lifecycle).
 

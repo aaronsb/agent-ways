@@ -206,8 +206,13 @@ impl Fixture {
         self.home.join(".cache").join("attend")
     }
 
+    /// attend's durable root: the message store and the seen-sets.
+    pub fn durable(&self) -> PathBuf {
+        self.home.join("state").join("attend")
+    }
+
     pub fn signals(&self) -> PathBuf {
-        self.cache().join("signals")
+        self.durable().join("signals")
     }
 
     pub fn project_tray(&self) -> String {
@@ -219,7 +224,7 @@ impl Fixture {
     }
 
     pub fn state_file(&self, sid: &str) -> PathBuf {
-        self.cache().join("state").join(format!("{sid}.state"))
+        self.durable().join("state").join(format!("{sid}.state"))
     }
 
     pub fn marker(&self, sid: &str) -> PathBuf {

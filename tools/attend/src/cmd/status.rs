@@ -64,7 +64,10 @@ pub(crate) fn cmd_status(json: bool) {
 
     t.print();
     // Printed whole, outside the table, which would cut a long path.
+    // Presence lives in the cache and messages in the state root, so a
+    // split between two processes shows only when both are named.
     println!("cache: {}", s.cache.display());
+    println!("state: {}", s.state.display());
 }
 
 /// What a row says when no Claude Code session record names the host.

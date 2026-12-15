@@ -43,7 +43,7 @@ attend channel dissolve deploy             # remove the channel for every member
 
 ## On disk
 
-Membership lives in `_groups.yaml` at the root of the signals base (`$XDG_CACHE_HOME/attend/signals/`):
+Membership lives in `_groups.yaml` at the root of the signals base (`$XDG_STATE_HOME/attend/signals/`):
 
 ```yaml
 deploy:

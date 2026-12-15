@@ -141,17 +141,36 @@ done
 exit \$found
 PGREP
 chmod +x "$WORK/purgebin/pgrep"
-purge() { PATH="$WORK/purgebin:$PATH" XDG_CACHE_HOME="$WORK/purge-cache" make -s -C "$ROOT" purge-attend-state >/dev/null 2>&1; }
-mkdir -p "$WORK/purge-cache/attend/signals"
+purge() { PATH="$WORK/purgebin:$PATH" XDG_CACHE_HOME="$WORK/purge-cache" XDG_STATE_HOME="$WORK/purge-state" make -s -C "$ROOT" purge-attend-state >/dev/null 2>&1; }
+exists() { [[ -e $1 ]] && echo yes || echo no; }
+mkdir -p "$WORK/purge-cache/attend/heartbeat" "$WORK/purge-state/attend/signals" "$WORK/purge-state/attend/state" "$WORK/purge-state/attend/members"
 purge
 check "purge-attend-state proceeds with no sensor host" "0" "$?"
-check "and wipes the attend cache" "no" "$([[ -e $WORK/purge-cache/attend ]] && echo yes || echo no)"
-mkdir -p "$WORK/purge-cache/attend/signals"
+check "and wipes the attend cache" "no" "$(exists "$WORK/purge-cache/attend")"
+check "and wipes the message store" "no" "$(exists "$WORK/purge-state/attend/signals")"
+check "and wipes the seen-sets" "no" "$(exists "$WORK/purge-state/attend/state")"
+check "and keeps the member registry" "yes" "$(exists "$WORK/purge-state/attend/members")"
+# XDG roots with a space resolve whole. A split on the space would land on
+# the decoys at the first word, which must survive.
+SPC="$WORK/c space/cache" SPS="$WORK/s space/state"
+mkdir -p "$SPC/attend/heartbeat" "$SPS/attend/signals" "$SPS/attend/state" "$SPS/attend/members" \
+    "$WORK/c/attend/heartbeat" "$WORK/s/attend/signals" "$WORK/s/attend/state"
+PATH="$WORK/purgebin:$PATH" XDG_CACHE_HOME="$SPC" XDG_STATE_HOME="$SPS" make -s -C "$ROOT" purge-attend-state >/dev/null 2>&1
+check "purge-attend-state proceeds with spaced XDG roots" "0" "$?"
+check "and wipes the spaced attend cache" "no" "$(exists "$SPC/attend")"
+check "and wipes the spaced message store" "no" "$(exists "$SPS/attend/signals")"
+check "and wipes the spaced seen-sets" "no" "$(exists "$SPS/attend/state")"
+check "and keeps the spaced member registry" "yes" "$(exists "$SPS/attend/members")"
+check "and leaves the cache decoy at the split path" "yes" "$(exists "$WORK/c/attend/heartbeat")"
+check "and leaves the message-store decoy at the split path" "yes" "$(exists "$WORK/s/attend/signals")"
+check "and leaves the seen-set decoy at the split path" "yes" "$(exists "$WORK/s/attend/state")"
+mkdir -p "$WORK/purge-cache/attend/heartbeat" "$WORK/purge-state/attend/signals"
 (exec -a "attend sensor host" sleep 30) &
 live=$!
 purge
 check "purge-attend-state refuses while a sensor host is live" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"
-check "and keeps the attend cache" "yes" "$([[ -e $WORK/purge-cache/attend ]] && echo yes || echo no)"
+check "and keeps the attend cache" "yes" "$(exists "$WORK/purge-cache/attend")"
+check "and keeps the message store" "yes" "$(exists "$WORK/purge-state/attend/signals")"
 kill "$live" 2>/dev/null
 wait "$live" 2>/dev/null
 

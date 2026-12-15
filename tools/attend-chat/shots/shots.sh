@@ -381,7 +381,7 @@ fixture() { # kind
     t=$((t + 1))
   done
   rm -rf "$F"
-  local cache=$F/cache/attend sig=$F/cache/attend/signals now shape=round
+  local cache=$F/cache/attend sig=$F/state/attend/signals now shape=round
   [ "$1" = plain ] && shape=plain
   mkdir -p "$sig/_broadcast" "$sig/@deploy" "$sig/@infra" "$cache/heartbeat" "$F/home/.claude/sessions" \
     "$F/config/agent-ways" "$F/config/attend" "$F/work/alpha" "$F/work/beta" "$F/work/gamma"
@@ -641,7 +641,7 @@ step() { # name step
     gone:*) poll "$n" "'$arg' to go" lacks "$arg"; return ;;
     resize:*) resize "$n" "$arg" ;;
     newdm:*)
-      local tray=$F/cache/attend/signals/_people/operator
+      local tray=$F/state/attend/signals/_people/operator
       mkdir -p "$tray"
       printf '%s|%s|%s|%s\n' "claude:$A" alpha "$F/work/alpha" "$arg" > "$tray/new-$(date +%s%N).signal" ;;
     pause:*) sleep "$arg"; return ;;
@@ -653,7 +653,7 @@ step() { # name step
       return ;;
     down:) $TH down "$n" >/dev/null; SESSION= DOWNED=1; return ;;
     chat:) $TH send "$n" -l "$BIN/attend-chat"; $TH send "$n" Enter; return ;;
-    sent:*) poll_file "$F/cache/attend/signals/_broadcast" "$arg"; return ;;
+    sent:*) poll_file "$F/state/attend/signals/_broadcast" "$arg"; return ;;
     kept:*) poll_file "$F/state/attend-chat/unsent" "$arg"; return ;;
     chmod:*) mkdir -p "$F/state/attend-chat/unsent"; chmod "$arg" "$F/state/attend-chat/unsent"; return ;;
     paste:*) $TH send "$n" -l $'\e[200~'"$(printf '%b' "$arg")"$'\e[201~' ;;

@@ -79,9 +79,9 @@ help:
 	@echo "  make cut-release  Open one version-bump PR for one or more components (COMPONENT=\"ways attend\" LEVEL=patch)"
 	@echo "  make publish-release  After the bump PR merges: tag + publish each (COMPONENT=\"ways attend\" [PUSH=1])"
 	@echo "  make clean        Remove build artifacts"
-	@echo "  make purge-attend-state  Wipe all attend runtime cache (peers, signals,"
-	@echo "                           channels, instance names, heartbeats, sensor"
-	@echo "                           checkpoints). Manual recovery only — never"
+	@echo "  make purge-attend-state  Wipe attend's runtime cache (peers, instance"
+	@echo "                           names, heartbeats) and its messages, channels"
+	@echo "                           and seen-sets. Manual recovery only — never"
 	@echo "                           invoked by setup or update."
 	@echo ""
 
@@ -334,8 +334,8 @@ explainer-stills:
 _attend_state_hint:
 	@echo ""
 	@echo "  Note: if you are updating from an older attend, consider"
-	@echo "        \`make purge-attend-state\` to reset cached runtime"
-	@echo "        state for consistency. Skip it on a fresh install."
+	@echo "        \`make purge-attend-state\` to reset attend's runtime"
+	@echo "        state and messages. Skip it on a fresh install."
 
 # Refresh the way-embed binary through the way-embed sub-Makefile's
 # rebuild-binary target (download-first, source build as the fallback).
@@ -465,16 +465,22 @@ clean:
 	cargo clean --manifest-path tools/Cargo.toml 2>/dev/null || true
 	rm -rf dist/ site/ $(DOCS_VENV)/
 
-# Wipe all attend / attend-chat runtime cache state under
-# $XDG_CACHE_HOME/attend/ (~/.cache/attend/ by default). Recovery target only — NEVER a dependency of
-# setup, update-binaries, or any rebuild target.
+# Wipe attend / attend-chat runtime state: everything under
+# $XDG_CACHE_HOME/attend/ (~/.cache/attend/ by default), and the message
+# store and seen-sets under $XDG_STATE_HOME/attend/ (~/.local/state/attend/
+# by default, ADR-519 item 2). Recovery target only — NEVER a dependency
+# of setup, update-binaries, or any rebuild target.
 # An advisory hint is printed at the end of attend / attend-chat
 # build targets pointing operators here when they update.
 #
-# Removes: signals (peer messages), _groups.yaml (channel
-# membership), state/ (sensor checkpoints), instances/ (per-cwd
-# session naming, ADR-129), heartbeat/ (liveness sidecars,
-# ADR-129), last_inbound (reply targeting).
+# Removes from the cache: instances/ (per-cwd session naming, ADR-129),
+# heartbeat/ (liveness sidecars, ADR-129), leases, enrollment, the
+# keepwarm ledger, and any gen1 signals/ and state/ left in the cache
+# (the message store before it moved; that data is not carried over).
+# Removes from the state directory: signals/ (peer
+# messages, _groups.yaml channel membership, tombstones) and state/
+# (seen-sets, drain checkpoints, last-inbound reply targets). Leaves
+# members/ (the member registry) and last-build-status in place.
 #
 # Does NOT touch ~/.claude/sessions/*.json or ~/.claude/projects/ —
 # those are Claude Code's own session state, owned outside attend.
@@ -482,7 +488,11 @@ clean:
 # The guard's pgrep reads every command line, the recipe's own shell's
 # among them, so the recipe never spells the phrase it looks for whole:
 # the shell assembles it from $$p when it runs.
-purge-attend-state: ATTEND_CACHE = $(or $(filter /%,$(XDG_CACHE_HOME)),$(HOME)/.cache)/attend
+#
+# The shell resolves both roots, as attend's cache.rs does: an absolute
+# XDG value wins, anything else falls back under $HOME. Make's own
+# functions split words on spaces, so a path with a space would resolve
+# to the wrong directory there.
 purge-attend-state:
 	@p=attend; if pgrep -f "$$p sensor host" >/dev/null 2>&1; then \
 		echo ""; \
@@ -494,6 +504,10 @@ purge-attend-state:
 		echo "         Aborting."; \
 		exit 1; \
 	fi
-	@echo "Wiping $(ATTEND_CACHE)/ (peers, signals, channels, instances, heartbeats, sensor state)"
-	@rm -rf "$(ATTEND_CACHE)"
+	@c=$${XDG_CACHE_HOME:-}; case "$$c" in /*) ;; *) c="$$HOME/.cache";; esac; \
+	s=$${XDG_STATE_HOME:-}; case "$$s" in /*) ;; *) s="$$HOME/.local/state";; esac; \
+	echo "Wiping $$c/attend/ (peers, instances, heartbeats, enrollment,"; \
+	echo "    and any gen1 signals/ and state/ left in the cache)"; \
+	echo "    and $$s/attend/signals/ and state/ (messages, channels, seen-sets)"; \
+	rm -rf "$$c/attend" "$$s/attend/signals" "$$s/attend/state"
 	@echo "Done. Next attend launch starts from a clean slate."

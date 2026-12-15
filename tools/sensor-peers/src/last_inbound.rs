@@ -22,7 +22,7 @@
 //! - ADR-420 item 3: a stored record keeps the sender's typed kind and id,
 //!   not only `from`.
 //!
-//! Path: `~/.cache/attend/state/<session_id>.last-inbound`
+//! Path: `$XDG_STATE_HOME/attend/state/<session_id>.last-inbound`
 //!
 //! # What is recorded
 //!
