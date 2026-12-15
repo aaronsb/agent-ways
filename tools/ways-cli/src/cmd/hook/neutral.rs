@@ -1,0 +1,174 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! The ways engine's lanes as one harness-neutral operation.
+//!
+//! [`run_lane`] runs one of the engine's lanes (ways-hooks' [`Lane`]) for a
+//! session in a project. It is the operation every harness's ways hooks
+//! reach:
+//!
+//! - Claude Code's hooks run one lane per script: `ways hook prompt` decodes
+//!   its payload into a neutral event, takes the lane the script serves
+//!   from [`ways_hooks::lanes`], and prints what the lane emits.
+//! - A thin host of another harness, such as Codex's `agent-ways-codex`,
+//!   sends every lane of one event in a [`Call`] to `ways hook inject`
+//!   ([`inject`]). The lanes run here under the byte budget the host's
+//!   adapter set, their text comes back in a [`Reply`] for the host to
+//!   render, and the disclosure they would record comes back with it, for
+//!   `ways hook commit` ([`commit`]) to record once the host has written
+//!   the output.
+//!
+//! References:
+//! - ADR-420 item 1: thin hosts decode, call the same shared operation, and
+//!   render; commits run after the output is written.
+//! - ADR-420 item 6: the matching engine does not change, and the budget
+//!   comes from the adapter.
+
+use anyhow::Result;
+use std::io::Read;
+use ways_hooks::{Call, Lane, Reply};
+
+use super::response;
+use crate::cmd::scan;
+use crate::cmd::show;
+use crate::session::{self, deferred};
+
+/// Runs `lane` for `session` in `project`, as Claude Code's hook for that
+/// lane always has: what the lane shows goes to [`scan::emit_hook_context`].
+pub(super) fn run_lane(lane: &Lane, session: &str, project: &str, transcript: Option<&str>) -> Result<()> {
+    let project = Some(project);
+    match lane {
+        Lane::Reset { source } => {
+            reset(Some(session), source, project);
+            Ok(())
+        }
+        Lane::State { hook_event, prompt } => scan::state(session, project, transcript, hook_event, prompt.as_deref()),
+        Lane::Prompt { query } => {
+            let response = response::read(session);
+            scan::prompt(query, session, project, response.as_deref(), transcript)
+        }
+        Lane::Command { command, description } => scan::command(command, description.as_deref(), session, project, transcript),
+        Lane::File { path } => scan::file(path, session, project, transcript),
+    }
+}
+
+/// The session-start upkeep: clears this session's disclosure state and
+/// logs the start. `project` names the start's project in the log.
+pub(super) fn reset(session: Option<&str>, source: &str, project: Option<&str>) {
+    if let Some(sid) = session {
+        crate::cmd::reset::clear_session(sid);
+        // The clear ends this window's fire clocks; the fire counts
+        // stay, and a compaction moves the epoch to mark the new
+        // window. A resume clears the clocks the same way, keeps the
+        // counts, and leaves the epoch where it was.
+        //
+        // References:
+        // - ADR-711: the fire count survives compaction, and fire rows
+        //   carry the compaction epoch.
+        if source == "compact" {
+            session::refire_count::bump_compaction_epoch(sid);
+        }
+    }
+    session::prune_subagent_switches(super::SUBAGENT_SWITCH_MAX_AGE);
+    session::refire_count::prune(super::SUBAGENT_SWITCH_MAX_AGE);
+    session::judge_jobs::prune(super::SUBAGENT_SWITCH_MAX_AGE);
+    // The row names its source and the epoch it opens, so a reading
+    // of the log can tell a resume from a compaction.
+    let epoch = session.map(session::refire_count::compaction_epoch).unwrap_or(0).to_string();
+    session::log_event(&[
+        ("event", "session_start"),
+        ("project", project.unwrap_or("unknown")),
+        ("session", session.unwrap_or("unknown")),
+        ("source", if source.is_empty() { "unknown" } else { source }),
+        ("compaction_epoch", &epoch),
+    ]);
+}
+
+/// `ways hook inject`: reads a [`Call`] on stdin and prints its [`Reply`].
+pub(super) fn inject() -> Result<()> {
+    let mut raw = String::new();
+    std::io::stdin().read_to_string(&mut raw)?;
+    let call: Call = serde_json::from_str(&raw)?;
+    println!("{}", serde_json::to_string(&run_call(&call))?);
+    Ok(())
+}
+
+/// Runs the call's lanes in order, each under the bytes the earlier ones
+/// left, and joins their text. A lane that fails, or returns more than it
+/// was given, adds nothing and records nothing. Nothing is recorded as
+/// shown here: the writes come back in the reply's commit.
+fn run_call(call: &Call) -> Reply {
+    let empty = Reply { protocol: ways_hooks::PROTOCOL, ..Reply::default() };
+    // A host of another protocol gets an empty reply naming this one, which
+    // it refuses and logs.
+    if call.protocol != ways_hooks::PROTOCOL {
+        eprintln!("ways: a call of protocol {} reached an engine of protocol {}; nothing is injected", call.protocol, ways_hooks::PROTOCOL);
+        return empty;
+    }
+    // Every state path is built from the id, so only a plain one is used.
+    if !session::is_plain_session_id(&call.session_id) {
+        return empty;
+    }
+    crate::hook_deadline::start(std::time::Duration::from_millis(call.deadline_ms));
+    // The engine's readers take the project from `CLAUDE_PROJECT_DIR`, as
+    // they do under Claude Code; the call carries the harness's own value.
+    // The caller is the session's main agent.
+    std::env::set_var("CLAUDE_PROJECT_DIR", &call.project);
+    std::env::remove_var("CLAUDE_AGENT_ID");
+    // A project with `enabled: false` injects nothing; the reset still runs.
+    //
+    // References:
+    // - ADR-184 item 6: the project switch.
+    let enabled = crate::config::Config::load(&call.project).enabled;
+
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let run = format!("{}-{nanos}", std::process::id());
+    deferred::begin(&call.session_id, &run);
+    let mut text = String::new();
+    for lane in &call.lanes {
+        if lane.injects() && !enabled {
+            continue;
+        }
+        let joint = if text.is_empty() { 0 } else { ways_hooks::SEPARATOR.len() };
+        let room = call.budget_bytes.saturating_sub(text.len() + joint);
+        if lane.injects() && room == 0 {
+            continue;
+        }
+        let mark = deferred::mark();
+        let ran = show::with_byte_cap(room, || scan::capture_hook_context(|| run_lane(lane, &call.session_id, &call.project, None)));
+        let out = match ran {
+            Ok(out) if out.len() <= room => out,
+            Ok(out) => {
+                eprintln!("ways: the {} lane returned {} bytes, over the {room} it had; it adds nothing", lane.name(), out.len());
+                deferred::truncate(mark);
+                continue;
+            }
+            Err(e) => {
+                eprintln!("ways: the {} lane failed: {e}", lane.name());
+                deferred::truncate(mark);
+                continue;
+            }
+        };
+        if out.is_empty() {
+            continue;
+        }
+        if joint > 0 {
+            text.push_str(ways_hooks::SEPARATOR);
+        }
+        text.push_str(&out);
+    }
+    let commit = deferred::take().iter().filter_map(|w| serde_json::to_value(w).ok()).collect();
+    Reply { protocol: ways_hooks::PROTOCOL, additional_context: Some(text).filter(|t| !t.is_empty()), commit }
+}
+
+/// `ways hook commit`: reads the writes of a [`Reply`]'s commit on stdin and
+/// records them ([`show::apply_disclosure`]), once however often it runs.
+pub(super) fn commit() -> Result<()> {
+    let mut raw = String::new();
+    std::io::stdin().read_to_string(&mut raw)?;
+    let writes: Vec<deferred::Disclosure> = serde_json::from_str(&raw)?;
+    std::env::remove_var("CLAUDE_AGENT_ID");
+    show::apply_disclosure(&writes);
+    Ok(())
+}

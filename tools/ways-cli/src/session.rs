@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod deferred;
 mod engagement;
 pub mod judge_jobs;
 mod log;
@@ -140,8 +141,9 @@ fn ensure_parent(path: &Path) {
 /// Check if a way has been shown for the current agent.
 /// Subagent markers use agent_id — a subagent firing a way does NOT
 /// prevent the main agent (or other subagents) from also getting it.
+/// In a deferred run a way queued as shown counts as shown.
 pub fn way_is_shown(way_id: &str, session_id: &str) -> bool {
-    way_marker_path(way_id, session_id).exists()
+    way_marker_path(way_id, session_id).exists() || deferred::way_pending(way_id, session_id)
 }
 
 /// Write the way marker with token position, scope, and agent_id.
@@ -565,9 +567,10 @@ pub fn bump_check_fires(way_id: &str, session_id: &str) -> u64 {
     bump_count(&check_count_path("check-fires", way_id, session_id))
 }
 
-/// Get current fire count without incrementing.
+/// Get current fire count without incrementing. In a deferred run the fires
+/// it has queued count.
 pub fn get_check_fires(way_id: &str, session_id: &str) -> u64 {
-    read_u64_path(&check_count_path("check-fires", way_id, session_id))
+    read_u64_path(&check_count_path("check-fires", way_id, session_id)) + deferred::check_fires_pending(way_id, session_id)
 }
 
 /// [`bump_check_fires`] for a check discarded with its switched-off way,
@@ -593,6 +596,21 @@ fn bump_count(path: &Path) -> u64 {
 }
 
 // ── Core marker ─────────────────────────────────────────────────
+
+/// Claims the deferred run `id` for its commit: true the first time, false
+/// once it was claimed, so a commit applied twice records once. An id that
+/// is not plain is never claimed.
+pub fn claim_commit(session_id: &str, id: &str) -> bool {
+    if !is_plain_session_id(id) {
+        return false;
+    }
+    let path = session_dir(session_id).join("commits").join(id);
+    ensure_parent(&path);
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(_) => true,
+        Err(e) => e.kind() != std::io::ErrorKind::AlreadyExists,
+    }
+}
 
 pub fn stamp_core(session_id: &str) {
     let path = session_dir(session_id).join("core");

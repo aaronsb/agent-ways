@@ -13,9 +13,11 @@ pub mod pull;
 use anyhow::Result;
 use serde_json::json;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use crate::{frontmatter, session};
+use crate::session::deferred;
 use helpers::{extract_attend_signals, check_sections_text, run_macro, MacroRun};
 pub(crate) use helpers::{is_executable, is_project_trusted};
 use crate::frontmatter::body_text;
@@ -119,10 +121,17 @@ pub fn static_way_body(content: &str) -> String {
 /// The first unit is always admitted, even when it alone is over the cap.
 /// Dropping it would withhold that way on every match for good; admitting it
 /// gets Claude Code's file-plus-preview handling, the result before the budget.
+///
+/// A budget under a byte cap ([`with_byte_cap`]) counts bytes and admits no
+/// unit over its cap, the first included: the host that set it drops an
+/// output over its cap whole.
 #[derive(Debug)]
 pub struct ContextBudget {
     used: usize,
     cap: usize,
+    /// Counts bytes rather than UTF-16 code units, and holds the first unit
+    /// to the cap as well.
+    bytes: bool,
     /// Room held back for text that must follow the next admitted body.
     reserved: usize,
     /// Units refused in this invocation. Callers read it to tell a withhold
@@ -132,27 +141,39 @@ pub struct ContextBudget {
 
 impl ContextBudget {
     pub fn new(cap: usize) -> Self {
-        Self { used: 0, cap, reserved: 0, refusals: 0 }
+        Self { used: 0, cap, bytes: false, reserved: 0, refusals: 0 }
     }
 
-    /// A budget sized to Claude Code's hook `additionalContext` cap.
+    /// A budget sized to the hook's cap: Claude Code's `additionalContext`
+    /// cap, or the byte cap a [`with_byte_cap`] run set.
     pub fn hook() -> Self {
-        Self::new(HOOK_CONTEXT_CAP)
+        match HOOK_BYTE_CAP.load(Ordering::SeqCst) {
+            0 => Self::new(HOOK_CONTEXT_CAP),
+            cap => Self { bytes: true, ..Self::new(cap) },
+        }
+    }
+
+    fn measure(&self, text: &str) -> usize {
+        if self.bytes {
+            text.len()
+        } else {
+            context_chars(text)
+        }
     }
 
     fn fits_chars(&self, n: usize) -> bool {
-        self.used == 0 || self.used + n + self.reserved <= self.cap
+        (self.used == 0 && !self.bytes) || self.used + n + self.reserved <= self.cap
     }
 
     /// Whether `text` would be admitted now. Charges nothing.
     pub fn fits(&self, text: &str) -> bool {
-        self.fits_chars(context_chars(text))
+        self.fits_chars(self.measure(text))
     }
 
     /// Admit `text` whole if it fits, and charge it. A refusal is counted and
     /// leaves the budget open for later, smaller units.
     pub fn admit(&mut self, text: &str) -> bool {
-        let n = context_chars(text);
+        let n = self.measure(text);
         if self.fits_chars(n) {
             self.used += n;
             true
@@ -160,6 +181,27 @@ impl ContextBudget {
             self.refusals += 1;
             false
         }
+    }
+
+    /// `text` cut to the room left, for a unit that must reach the agent even
+    /// when it does not fit whole, such as the core posture. Under a byte cap
+    /// it is the head of `text` up to the last line break that fits, followed
+    /// by [`CUT_NOTE`], or nothing when not even the note fits; as Claude Code
+    /// keeps the head of an output over its cap as a preview. Otherwise, and
+    /// when `text` fits, `text` as it is. Charges nothing.
+    pub fn cut_to_fit(&self, text: &str) -> String {
+        let room = self.cap.saturating_sub(self.used + self.reserved);
+        if !self.bytes || text.len() <= room {
+            return text.to_string();
+        }
+        let Some(keep) = room.checked_sub(CUT_NOTE.len()) else { return String::new() };
+        let mut end = keep;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let head = &text[..end];
+        let head = head.rfind('\n').map_or(head, |i| &head[..i]);
+        format!("{}{CUT_NOTE}", head.trim_end())
     }
 
     /// Count a refusal the caller decided without calling `admit` (a static
@@ -175,12 +217,12 @@ impl ContextBudget {
 
     /// Charge text the caller adds between admitted bodies (separators).
     pub fn charge(&mut self, text: &str) {
-        self.used += context_chars(text);
+        self.used += self.measure(text);
     }
 
     /// Hold back room for `text`, which must follow the next admitted body.
     pub fn reserve(&mut self, text: &str) {
-        self.reserved = context_chars(text);
+        self.reserved = self.measure(text);
     }
 
     /// Spend the reservation: the body it was held for was admitted.
@@ -193,6 +235,27 @@ impl ContextBudget {
     pub fn cancel_reservation(&mut self) {
         self.reserved = 0;
     }
+}
+
+/// What ends a unit [`ContextBudget::cut_to_fit`] cut short.
+pub const CUT_NOTE: &str = "\n\n[Cut to fit this hook's size limit.]";
+
+/// The byte cap the hook budgets of a [`with_byte_cap`] run take; 0 outside
+/// one.
+static HOOK_BYTE_CAP: AtomicUsize = AtomicUsize::new(0);
+
+/// Runs `f` with every hook budget it opens ([`ContextBudget::hook`]) capped
+/// at `cap` bytes, for a harness whose hook output is limited in bytes and
+/// whose limit its adapter supplies.
+///
+/// References:
+/// - ADR-420 item 6: each harness's hook output carries its own size limit,
+///   read from the adapter.
+pub(crate) fn with_byte_cap<R>(cap: usize, f: impl FnOnce() -> R) -> R {
+    HOOK_BYTE_CAP.store(cap.max(1), Ordering::SeqCst);
+    let out = f();
+    HOOK_BYTE_CAP.store(0, Ordering::SeqCst);
+    out
 }
 
 /// Why a matched way or check was not shown.
@@ -643,6 +706,51 @@ fn stamp_disclosure(id: &str, session_id: &str, tick: u64) -> u64 {
     epoch
 }
 
+/// Records a deferred run's disclosure (`ways hook commit`), as the show
+/// path records it when it shows a way, a check or the core posture.
+///
+/// Applying a commit is idempotent. The commit's first write names its run,
+/// and a run already applied records nothing again. A way's fire is
+/// re-checked under its lock at the tick it was shown: when another run
+/// recorded it since (two hooks of parallel tool calls that both showed the
+/// way), this one records nothing, so the fire and its count stand once.
+/// A check's count is re-checked the same way, against the count its run
+/// decided on. A write for a session id that is not plain is skipped.
+pub(crate) fn apply_disclosure(writes: &[deferred::Disclosure]) {
+    use deferred::Disclosure;
+    for write in writes {
+        if !session::is_plain_session_id(write.session()) {
+            continue;
+        }
+        match write {
+            Disclosure::Commit { session: session_id, id } => {
+                if !session::claim_commit(session_id, id) {
+                    return;
+                }
+            }
+            Disclosure::Way { id, session: session_id, tick, curve } => {
+                let lock = session::lock_engagement(id, session_id);
+                if !session::way_fire_outcome(id, session_id, curve, *tick).outcome.is_allowed() {
+                    continue;
+                }
+                session::record_way_fire(id, session_id, curve, *tick);
+                session::refire_count::bump_fire_count(session_id, id);
+                drop(lock);
+                stamp_disclosure(id, session_id, *tick);
+            }
+            Disclosure::Check { id, session: session_id, seen } => {
+                // Under the way's lock: another run that showed the check on
+                // the same count recorded it already.
+                let _lock = session::lock_engagement(id, session_id);
+                if session::get_check_fires(id, session_id) == *seen {
+                    session::bump_check_fires(id, session_id);
+                }
+            }
+            Disclosure::Core { session: session_id } => session::stamp_core(session_id),
+        }
+    }
+}
+
 /// The least time before the hook's deadline in which a way is still shown:
 /// what writing its record and the envelope take.
 const SHOW_MARGIN: std::time::Duration = std::time::Duration::from_millis(250);
@@ -690,6 +798,10 @@ pub fn way_scored(
     else {
         return Ok(Shown::held(ShowOutcome::NotFireable));
     };
+    // Shown earlier in this deferred run: held, as a recorded fire would be.
+    if deferred::way_pending(id, session_id) {
+        return Ok(Shown::held(ShowOutcome::HeldRefire));
+    }
     // One transcript read per fire: the same tick feeds the fast-path decision,
     // the re-check under the lock, the recorded fire, and the stamps below.
     let token_pos = session::get_token_position(session_id);
@@ -760,10 +872,22 @@ pub fn way_scored(
             return Ok(Shown::held(ShowOutcome::HeldContextCap));
         }
     }
-    session::record_way_fire(id, session_id, &curve, token_pos);
-    // The fire counts toward n under the way's lock, as the clock does, so
-    // two hooks that both pass the re-check cannot both count it.
-    let n = session::refire_count::bump_fire_count(session_id, id);
+    // A deferred run queues the fire for its commit; n is then the count the
+    // commit will reach.
+    let deferring = deferred::defer(deferred::Disclosure::Way {
+        id: id.to_string(),
+        session: session_id.to_string(),
+        tick: token_pos,
+        curve: curve.clone(),
+    });
+    let n = if deferring {
+        fires + 1
+    } else {
+        session::record_way_fire(id, session_id, &curve, token_pos);
+        // The fire counts toward n under the way's lock, as the clock does, so
+        // two hooks that both pass the re-check cannot both count it.
+        session::refire_count::bump_fire_count(session_id, id)
+    };
     drop(lock);
     let shown = RefireState {
         tick: token_pos,
@@ -773,7 +897,7 @@ pub fn way_scored(
     };
     let is_redisclosure = decision.outcome.is_redisclosure();
 
-    let epoch = stamp_disclosure(id, session_id, token_pos);
+    let epoch = if deferring { session::get_epoch(session_id) } else { stamp_disclosure(id, session_id, token_pos) };
 
     // Tree disclosure tracking
     let (tree_depth, parent_id, parent_epoch, epoch_from_parent) =
@@ -918,6 +1042,12 @@ pub fn check_within(
     let domain = id.split('/').next().unwrap_or(id);
     let discarded = crate::cmd::scan::discard::reason(id);
 
+    // One output carries a check once: a deferred run that already queued
+    // it (a second path of one patch) holds it.
+    if deferred::check_fires_pending(id, session_id) > 0 {
+        return Ok(String::new());
+    }
+
     // Scope check
     let scope = session::detect_scope(session_id);
 
@@ -1034,8 +1164,11 @@ pub fn check_within(
 
     output.push_str(&sections);
 
-    // Bump fire count
-    session::bump_check_fires(id, session_id);
+    // Bump fire count, or queue it in a deferred run.
+    // A queued check is held above, so `fire_count` is the recorded count.
+    if !deferred::defer(deferred::Disclosure::Check { id: id.to_string(), session: session_id.to_string(), seen: fire_count }) {
+        session::bump_check_fires(id, session_id);
+    }
 
     // Log
     let anchored = if include_anchor { "true" } else { "false" };
@@ -1113,8 +1246,10 @@ pub fn core(session_id: &str) -> Result<String> {
     // Update status from cache
     output.push_str(&update_status_text());
 
-    // Stamp core marker
-    session::stamp_core(session_id);
+    // Stamp core marker, or queue it in a deferred run.
+    if !deferred::defer(deferred::Disclosure::Core { session: session_id.to_string() }) {
+        session::stamp_core(session_id);
+    }
 
     Ok(output)
 }

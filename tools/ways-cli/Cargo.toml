@@ -43,6 +43,10 @@ agent-tui = { path = "../agent-tui" }
 # Splits a Bash call into segments; the `commands:` lane matches each
 # operative segment (ADR-188 item 3a).
 command-describer = { path = "../command-describer" }
+# The neutral hook event, and the ways lanes it runs (ADR-420 item 1); the
+# same rule a thin host of another harness links.
+harness-api = { path = "../harness-api" }
+ways-hooks = { path = "../ways-hooks" }
 
 [target.'cfg(windows)'.dependencies]
 # Process liveness for `ways projects relocate` (OpenProcess + GetExitCodeProcess),
@@ -57,3 +61,7 @@ libc = "0.2"
 # tests/tui_smoke.rs drives the screens in a real tmux pane. Its binary is
 # built separately (cargo build -p tui-harness); the library finds it.
 tui-harness = { path = "../tui-harness" }
+# tests/codex_paired.rs composes Codex's host in process and runs it
+# against this binary; dev-dependencies never reach the `ways` binary.
+harness-codex = { path = "../harness-codex" }
+hook-host = { path = "../hook-host" }
