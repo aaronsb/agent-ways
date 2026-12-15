@@ -14,7 +14,7 @@
 #      the sensor's store; `fire --commit` does.
 #   4. Set `enabled: true`. `attend sensor list` shows its state.
 #
-# A command file in a project's .claude/attend/sensors/ runs code the
+# A command file in a project's .agents/attend/sensors/ runs code the
 # repository's author chose, so it loads only when that project is listed in
 # attend.project_sensors in $XDG_CONFIG_HOME/attend/config.yaml. Until then
 # `attend sensor list` shows it as refused.
