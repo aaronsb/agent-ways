@@ -1,0 +1,143 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
+# Move a project's agent-ways files from .claude/ into .agents/. gen2 reads
+# a project's ways, settings and sensor specs only from .agents/, and has no
+# fallback to .claude/.
+#
+# Run it from the project's root. It previews by default and moves nothing;
+# --apply moves. It needs no agent-ways binary.
+#
+#   .claude/ways/            -> .agents/ways/
+#   .claude/.ways-embed      -> .agents/.ways-embed
+#   .claude/ways.yaml        -> .agents/ways.yaml
+#   .claude/attend.yaml      -> .agents/attend.yaml
+#   .claude/attend/sensors/  -> .agents/attend/sensors/
+#
+# A file git tracks moves with `git mv`, any other with `mv`. A file whose
+# destination already exists is reported and left where it is. The wrap's
+# handoff, .claude/handoff.wrap.md, is session data and stays. Exits 1 when
+# any move failed, 2 on a usage error.
+#
+# References:
+# - ADR-519 item 1: the project root is .agents/, and this script moves a
+#   project's files there.
+
+set -u
+
+usage() {
+    echo "usage: migrate-to-agents [--apply]"
+    echo "  run from a project's root; without --apply it prints the moves and makes none"
+}
+
+apply=0
+for arg in "$@"; do
+    case "$arg" in
+        --apply) apply=1 ;;
+        -h | --help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+
+in_git=0
+if command -v git >/dev/null 2>&1 && [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
+    in_git=1
+fi
+
+failed=0
+moved=0
+skipped=0
+planned=0
+
+tracked() {
+    [ "$in_git" = 1 ] && git ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+}
+
+# Move one file (or a symlink, moved as itself) from $1 to $2.
+move_one() {
+    src=$1
+    dst=$2
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+        echo "skip     $src: $dst already exists"
+        skipped=$((skipped + 1))
+        return
+    fi
+    if tracked "$src"; then tool="git mv"; else tool="mv"; fi
+    planned=$((planned + 1))
+    if [ "$apply" = 0 ]; then
+        echo "would    $tool $src -> $dst"
+        return
+    fi
+    ok=0
+    if mkdir -p "$(dirname "$dst")"; then
+        if [ "$tool" = "git mv" ]; then
+            git mv -- "$src" "$dst" </dev/null && ok=1
+        else
+            mv -- "$src" "$dst" </dev/null && ok=1
+        fi
+    fi
+    if [ "$ok" = 1 ]; then
+        echo "moved    $tool $src -> $dst"
+        moved=$((moved + 1))
+    else
+        echo "FAILED   $tool $src -> $dst" >&2
+        failed=$((failed + 1))
+    fi
+}
+
+# Move every file under the directory $1 to the same place under $2, then
+# remove the directories the moves left empty.
+move_tree() {
+    from=$1
+    to=$2
+    list=$(mktemp) || { echo "FAILED   cannot make a temporary file" >&2; failed=$((failed + 1)); return; }
+    find "$from" ! -type d > "$list"
+    while IFS= read -r f; do
+        move_one "$f" "$to${f#"$from"}"
+    done < "$list"
+    rm -f "$list"
+    if [ "$apply" = 1 ]; then
+        find "$from" -depth -type d -empty -exec rmdir {} \; 2>/dev/null
+    fi
+}
+
+# Move the item $1 (a file or a directory) to $2.
+move_item() {
+    if [ -d "$1" ] && [ ! -L "$1" ]; then
+        move_tree "$1" "$2"
+    elif [ -e "$1" ] || [ -L "$1" ]; then
+        move_one "$1" "$2"
+    fi
+}
+
+if [ ! -d .claude ]; then
+    echo "no .claude/ here: nothing to move (run this from the project's root)"
+    exit 0
+fi
+
+move_item .claude/ways .agents/ways
+move_item .claude/.ways-embed .agents/.ways-embed
+move_item .claude/ways.yaml .agents/ways.yaml
+move_item .claude/attend.yaml .agents/attend.yaml
+move_item .claude/attend/sensors .agents/attend/sensors
+if [ "$apply" = 1 ] && [ -d .claude/attend ]; then
+    rmdir .claude/attend 2>/dev/null
+fi
+
+if [ -e .claude/handoff.wrap.md ]; then
+    echo "leave    .claude/handoff.wrap.md: session data, which gen2 does not read"
+fi
+
+if [ "$apply" = 0 ]; then
+    if [ "$planned" = 0 ]; then
+        echo "nothing to move"
+    else
+        echo "$planned to move, $skipped skipped; run again with --apply to move them"
+    fi
+    exit 0
+fi
+
+echo "$moved moved, $skipped skipped, $failed failed"
+[ "$failed" = 0 ]

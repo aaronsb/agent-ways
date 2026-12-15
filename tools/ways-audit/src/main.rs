@@ -119,7 +119,7 @@ fn main() -> Result<()> {
         Command::Matrix => matrix::run(&manifest, json),
         Command::Lint => {
             // A project's ways resolve their relative policy URIs against the
-            // project root: <root>/.claude/ways → <root>.
+            // project root: <root>/.agents/ways → <root>.
             let project_root = ways_dir.as_deref().map(std::path::Path::new).and_then(|d| d.parent()?.parent());
             lint::run(&manifest, project_root, json)
         }

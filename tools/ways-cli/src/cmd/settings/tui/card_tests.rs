@@ -69,7 +69,7 @@ fn with_user(home: &Path, name: &str, text: &str) -> Vec<Layer> {
 
 /// A project's sensor file for `name` under `home`.
 fn project_file(home: &Path, name: &str, text: &str) -> Layer {
-    file_layer(name, From::Project, Some(&home.join(format!("proj/.claude/attend/sensors/{name}.yaml"))), text)
+    file_layer(name, From::Project, Some(&home.join(format!("proj/.agents/attend/sensors/{name}.yaml"))), text)
 }
 
 /// attend's user file at `home`, holding `text`.
@@ -194,7 +194,7 @@ fn a_project_mcp_sensor_is_refused_until_the_project_is_trusted() {
     layers.push(project_file(&h, "inbox", "kind: mcp\nserver: slack\ntool: list_unread\n"));
     let tab = sensors_tab(&h, || Attend::Absent, &layers);
     let c = &card(&tab, "inbox").item;
-    assert_eq!((c.origin, c.kind, c.path.as_deref()), (Origin::Project, Some(ItemKind::Mcp), Some(Path::new("~/proj/.claude/attend/sensors/inbox.yaml"))));
+    assert_eq!((c.origin, c.kind, c.path.as_deref()), (Origin::Project, Some(ItemKind::Mcp), Some(Path::new("~/proj/.agents/attend/sensors/inbox.yaml"))));
     assert_eq!(c.state, sensor(SensorState::Refused));
     assert!(c.detail.as_deref().is_some_and(|w| w.contains("attend.project_sensors")), "{:?}", c.detail);
     assert_eq!(c.source.as_deref(), Some("slack list_unread"));
@@ -220,7 +220,7 @@ fn a_user_switch_under_a_project_sensor_lists_ahead_of_its_origin() {
     let tab = sensors_tab(&h, || Attend::Absent, &layers);
     let c = &card(&tab, "inbox").item;
     let user = Override { origin: Origin::User, how: How::Extends, path: "~/.config/attend/sensors/inbox.yaml".into() };
-    assert_eq!((c.origin, c.path.as_deref(), c.overrides.as_slice()), (Origin::Project, Some(Path::new("~/proj/.claude/attend/sensors/inbox.yaml")), std::slice::from_ref(&user)));
+    assert_eq!((c.origin, c.path.as_deref(), c.overrides.as_slice()), (Origin::Project, Some(Path::new("~/proj/.agents/attend/sensors/inbox.yaml")), std::slice::from_ref(&user)));
     assert_eq!(c.state, sensor(SensorState::Off), "the user's switch is in effect");
     let v = serde_json::to_value(c).unwrap();
     assert_eq!((v["origin"].as_str(), v["overrides"][0]["origin"].as_str(), v["overrides"][0]["how"].as_str()), (Some("project"), Some("user"), Some("extends")));
@@ -250,7 +250,7 @@ fn a_file_over_a_shipped_sensor_reads_builtin_extended_by_it() {
     let mut layers = with_user(&h, "git", "enabled: false\n");
     layers.push(project_file(&h, "git", "interval: 90\n"));
     let git = card(&sensors_tab(&h, || Attend::Absent, &layers), "git").item.clone();
-    let project = Override { origin: Origin::Project, how: How::Extends, path: "~/proj/.claude/attend/sensors/git.yaml".into() };
+    let project = Override { origin: Origin::Project, how: How::Extends, path: "~/proj/.agents/attend/sensors/git.yaml".into() };
     assert_eq!((git.origin, git.overrides), (Origin::Builtin, vec![user, project]));
     let _ = std::fs::remove_dir_all(&h);
 }
@@ -438,7 +438,7 @@ fn a_project_sensor_s_rows_write_to_its_file_but_its_switch() {
         node.children.iter().find(|n| n.name == key).and_then(|n| n.setting.as_ref()).and_then(|s| s.store.clone()).unwrap_or_else(|| panic!("{sensor}.{key} has no store"))
     };
     let disk = store("disk", "interval");
-    assert_eq!((disk.layer.as_str(), disk.file.as_path()), ("project", h.join("proj/.claude/attend/sensors/disk.yaml").as_path()));
+    assert_eq!((disk.layer.as_str(), disk.file.as_path()), ("project", h.join("proj/.agents/attend/sensors/disk.yaml").as_path()));
     assert_eq!(store("disk", "threshold").layer, "project");
     // Switching a project's sensor off is each operator's own.
     assert_eq!(store("disk", "enabled").layer, "user");

@@ -92,8 +92,8 @@ impl Fixture {
         let _ = std::fs::remove_dir_all(&base);
         let home = base.join("home");
         let project = base.join("project");
-        std::fs::create_dir_all(project.join(".claude")).unwrap();
-        std::fs::write(project.join(".claude/ways.yaml"), "").unwrap();
+        std::fs::create_dir_all(project.join(".agents")).unwrap();
+        std::fs::write(project.join(".agents/ways.yaml"), "").unwrap();
         let ways = home.join(".claude/hooks/ways");
         std::fs::create_dir_all(&ways).unwrap();
         std::fs::write(ways.join("core.md"), core).unwrap();

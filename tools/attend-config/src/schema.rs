@@ -3,7 +3,7 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! attend's sections and keys (ADR-503 §1, §13). The user file
-//! (`~/.config/attend/config.yaml`) and a project's `.claude/attend.yaml`
+//! (`~/.config/attend/config.yaml`) and a project's `.agents/attend.yaml`
 //! take the same keys; the project's are layered on top.
 //!
 //! Sensors are files of their own (ADR-403), loaded by [`crate::sensors`];
@@ -98,7 +98,7 @@ const RETIRED: &[(&str, &str)] = &[
 /// Where the sensor file for `name` goes, for a file at `scope`.
 fn sensor_file(name: &str, scope: LayerScope) -> String {
     match scope {
-        LayerScope::Project => format!(".claude/attend/sensors/{name}.yaml"),
+        LayerScope::Project => format!(".agents/attend/sensors/{name}.yaml"),
         _ => format!("$XDG_CONFIG_HOME/attend/sensors/{name}.yaml"),
     }
 }
@@ -341,7 +341,7 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::List,
         default: DefaultValue::Yaml("[]"),
         scope: Scope::User,
-        doc: "Projects whose .claude/attend/sensors/ command and mcp files run.",
+        doc: "Projects whose .agents/attend/sensors/ command and mcp files run.",
         long: "Such a file runs code the repository's author chose, so it is refused until its project is listed here. Each entry is a project directory; ~, $HOME and $XDG_* are expanded. A project's file may override a crate sensor's fields without it. Only the user file holds this key.",
         ..BASE
     },

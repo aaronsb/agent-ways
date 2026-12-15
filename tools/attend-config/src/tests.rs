@@ -109,8 +109,8 @@ fn each_old_sensor_key_names_the_file_and_field_to_write() {
 #[test]
 fn a_project_file_s_old_keys_name_the_project_s_sensor_file() {
     let m = messages(&layer(LayerScope::Project, "sensors:\n  -processes:\n  git:\n    threshold: 3.0\n"));
-    assert!(m.iter().any(|x| x.contains("sensors.-processes: retired by ADR-403; write `enabled: false` in .claude/attend/sensors/processes.yaml")), "{m:?}");
-    assert!(m.iter().any(|x| x.contains("sensors.git.threshold: retired by ADR-403; write `threshold: 3.0` in .claude/attend/sensors/git.yaml")), "{m:?}");
+    assert!(m.iter().any(|x| x.contains("sensors.-processes: retired by ADR-403; write `enabled: false` in .agents/attend/sensors/processes.yaml")), "{m:?}");
+    assert!(m.iter().any(|x| x.contains("sensors.git.threshold: retired by ADR-403; write `threshold: 3.0` in .agents/attend/sensors/git.yaml")), "{m:?}");
 }
 
 #[test]

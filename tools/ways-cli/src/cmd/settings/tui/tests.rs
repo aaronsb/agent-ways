@@ -339,7 +339,7 @@ fn the_project_flow_queues_init_and_the_checkbox_adds_enable() {
     press(&mut app, &[KeyCode::Char(' '), KeyCode::Right]);
     let t = text(&mut app);
     // The MEMORY.md line names a long path; init_preview's own test checks it.
-    for want in ["ways init --project", ".claude/ways/", ".claude/.gitignore", "_template.md"] {
+    for want in ["ways init --project", ".agents/ways/", ".agents/ways.yaml", ".agents/.gitignore", "_template.md"] {
         assert!(t.contains(want), "{want}:\n{t}");
     }
     press(&mut app, &[KeyCode::Right]);
@@ -396,7 +396,7 @@ fn the_tabs_are_the_registry_roots_with_a_toggle_per_corpus_way() {
     let s = one.setting.as_ref().expect("a way is a toggle");
     assert_eq!((s.value.as_str(), s.store.as_ref().map(|st| st.key.as_str())), ("true", Some("ways.project.a/one")));
     assert_eq!(one.children[0].name, "two", "a way with ways under it is both a toggle and a group");
-    assert!(PathBuf::from(&s.store.as_ref().unwrap().file).ends_with("work/current/.claude/ways.yaml"), "a toggle writes the project file");
+    assert!(PathBuf::from(&s.store.as_ref().unwrap().file).ends_with("work/current/.agents/ways.yaml"), "a toggle writes the project file");
     assert!(r[3].children.iter().any(|n| n.name == "targets" && !n.actions.is_empty()));
     assert!(r.iter().all(|t| t.children.iter().all(|n| n.name != "theme")), "the theme keys belong to the theme tab");
     // The theme section is declared once, in agent-theme, and its shapes are the screens' own.
@@ -417,8 +417,8 @@ fn the_ways_tab_lists_every_scope_each_way_once_where_it_wins() {
     way("corpus", "a/one", "");
     way("corpus", "b/three", "");
     way(".config/agent-ways/ways", "b/three", "vocabulary: mine\n");
-    way("work/current/.claude/ways", "api/dual", "pattern: \\bapi\\b\nmacro: prepend\n");
-    fx.file("work/current/.claude/ways/api/dual/macro.sh", "#!/bin/sh\n# says what the API is\ncurl -s localhost/api\n");
+    way("work/current/.agents/ways", "api/dual", "pattern: \\bapi\\b\nmacro: prepend\n");
+    fx.file("work/current/.agents/ways/api/dual/macro.sh", "#!/bin/sh\n# says what the API is\ncurl -s localhost/api\n");
     let r = roots(&fx);
     let project = r[0].children.iter().find(|n| n.name == "project").unwrap();
     let names: Vec<&str> = project.children.iter().map(|n| n.name.as_str()).collect();
@@ -451,7 +451,7 @@ fn a_project_without_ways_says_how_to_add_them() {
 fn a_way_file_is_found_by_its_frontmatter_whatever_its_name() {
     let fx = Fixture::home();
     fx.file("corpus/a/one/one.md", "---\ndescription: one\n---\n");
-    fx.file("work/current/.claude/ways/api/dual/way.md", "---\ndescription: named way.md\nscope: agent, subagent\n---\n");
+    fx.file("work/current/.agents/ways/api/dual/way.md", "---\ndescription: named way.md\nscope: agent, subagent\n---\n");
     let r = roots(&fx);
     let project = r[0].children.iter().find(|n| n.name == "project").unwrap();
     let dual = &section(project, "this project").children[0].children[0];
@@ -462,9 +462,9 @@ fn a_way_file_is_found_by_its_frontmatter_whatever_its_name() {
 fn a_switch_for_a_way_no_root_holds_is_listed_as_not_found() {
     let fx = Fixture::home();
     fx.file("corpus/a/one/one.md", "---\ndescription: one\n---\n");
-    fx.file("work/current/.claude/ways.yaml", "ways:\n  gone/old: false\n");
+    fx.file("work/current/.agents/ways.yaml", "ways:\n  gone/old: false\n");
     // The project's file only: the user layer would read this machine's config.
-    let file = fx.root.join("work/current/.claude/ways.yaml");
+    let file = fx.root.join("work/current/.agents/ways.yaml");
     let project = agent_settings::Layer::read(&ways_core::settings::SCHEMA, "project", ways_core::settings::FILE, agent_settings::LayerScope::Project, &file);
     let ctx = Ctx {
         project: fx.root.join("work/current"),
@@ -517,10 +517,10 @@ fn known(fx: &Fixture, rel: &str, ways: &[&str]) -> PathBuf {
     // Serialized, not formatted: a Windows path's backslashes need escaping.
     let index = serde_json::json!({ "originalPath": path }).to_string();
     fx.file(&format!(".claude/projects/{}/sessions-index.json", claude_sessions::project_slug(&path)), &index);
-    fx.dir(&format!("{rel}/.claude/ways"));
+    fx.dir(&format!("{rel}/.agents/ways"));
     for id in ways {
         let name = id.rsplit('/').next().unwrap();
-        fx.file(&format!("{rel}/.claude/ways/{id}/{name}.md"), &format!("---\ndescription: {name} of {rel}\n---\n"));
+        fx.file(&format!("{rel}/.agents/ways/{id}/{name}.md"), &format!("---\ndescription: {name} of {rel}\n---\n"));
     }
     dir
 }
@@ -566,7 +566,7 @@ fn the_view_action_switches_between_this_project_and_every_known_one() {
     let other = section(others(&r), "other");
     assert!(!other.section, "a project's name is part of its ways' keys");
     assert_eq!(other.columns, Some(("way".into(), "enabled".into())));
-    assert!(other.doc.contains("writes ~/work/other/.claude/ways.yaml"), "{}", other.doc);
+    assert!(other.doc.contains("writes ~/work/other/.agents/ways.yaml"), "{}", other.doc);
     assert_eq!(other.about, "2 ways, 0 switched off as loaded.");
     let keys: Vec<String> = agent_tui::tree::keyed(&r).into_iter().map(|(_, k)| k).collect();
     assert!(keys.contains(&"ways.project.other.api.dual.deep".to_string()), "{keys:?}");
@@ -579,24 +579,24 @@ fn the_view_action_switches_between_this_project_and_every_known_one() {
 fn another_project_s_switch_reads_and_writes_that_project_s_file() {
     let fx = Fixture::home();
     let other = known(&fx, "work/other", &["api/dual", "api/rest"]);
-    fx.file("work/other/.claude/ways.yaml", "ways:\n  api/rest: false\n");
+    fx.file("work/other/.agents/ways.yaml", "ways:\n  api/rest: false\n");
     let mut ways = Ways::new(ctx_of(&fx));
     ways.view("projects", &[]).unwrap();
     let r = ways.build(&[]);
     let api = &section(others(&r), "other").children[0];
     let (dual, rest) = (&api.children[0], &api.children[1]);
-    let file = other.join(".claude/ways.yaml");
+    let file = other.join(".agents/ways.yaml");
     let st = rest.setting.as_ref().unwrap();
     assert_eq!((st.value.as_str(), st.default.as_deref()), ("false", Some("true")), "the value is that project's");
     assert_eq!(dual.setting.as_ref().unwrap().value, "true", "absent means on");
     let store = st.store.as_ref().unwrap();
-    assert_eq!((store.file.as_path(), store.key.as_str(), store.shown.as_str()), (file.as_path(), "ways.project.api/rest", "~/work/other/.claude/ways.yaml"));
-    assert!(rest.about.contains("from       another project") && rest.about.contains("root       ~/work/other/.claude/ways"), "{}", rest.about);
+    assert_eq!((store.file.as_path(), store.key.as_str(), store.shown.as_str()), (file.as_path(), "ways.project.api/rest", "~/work/other/.agents/ways.yaml"));
+    assert!(rest.about.contains("from       another project") && rest.about.contains("root       ~/work/other/.agents/ways"), "{}", rest.about);
     // The write lands in that project's file, never this one's.
     let dstore = dual.setting.as_ref().unwrap().store.clone().unwrap();
     ways.write(&file, &[Write { store: &dstore, value: "false", loaded: "true" }]).expect("another project's file takes the write");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "ways:\n  api/rest: false\n  api/dual: false\n");
-    assert!(!fx.root.join("work/current/.claude/ways.yaml").exists());
+    assert!(!fx.root.join("work/current/.agents/ways.yaml").exists());
     // An outside change to that file is caught against the file itself.
     let e = ways.write(&file, &[Write { store: &dstore, value: "true", loaded: "true" }]).expect_err("it is false on disk now");
     assert!(e.contains("ways.project.api/dual is false on disk"), "{e}");
@@ -630,7 +630,7 @@ fn projects_of_one_name_are_told_apart_by_their_parent() {
     known(&fx, "a/app", &["x/y"]);
     known(&fx, "b/app", &["x/y"]);
     known(&fx, "c/api", &["x/y"]);
-    fx.file("work/current/.claude/ways/api/dual/dual.md", "---\ndescription: d\n---\n");
+    fx.file("work/current/.agents/ways/api/dual/dual.md", "---\ndescription: d\n---\n");
     let mut ways = Ways::new(ctx_of(&fx));
     ways.view("projects", &[]).unwrap();
     let r = ways.build(&[]);
@@ -687,10 +687,10 @@ fn a_write_to_a_ways_yaml_no_known_project_owns_is_refused() {
     let fx = Fixture::home();
     known(&fx, "work/other", &["api/dual"]);
     let mut ways = Ways::new(ctx_of(&fx));
-    let file = fx.root.join("stray/.claude/ways.yaml");
+    let file = fx.root.join("stray/.agents/ways.yaml");
     let st = agent_tui::tree::Setting::new(agent_tui::tree::Kind::Bool, "true", "default").store("project", file.clone(), "ways.project.api/dual").store.unwrap();
     let e = ways.write(&file, &[Write { store: &st, value: "false", loaded: "true" }]).expect_err("no known project owns it");
-    assert!(e.contains("stray/.claude/ways.yaml is the ways.yaml of neither this project nor one Claude Code knows"), "{e}");
+    assert!(e.contains("stray/.agents/ways.yaml is the ways.yaml of neither this project nor one Claude Code knows"), "{e}");
     assert!(!file.exists());
 }
 
@@ -698,7 +698,7 @@ fn a_write_to_a_ways_yaml_no_known_project_owns_is_refused() {
 fn a_write_of_a_way_toggle_with_a_mixed_segment_is_refused() {
     let fx = Fixture::home();
     let mut ways = Ways::new(ctx_of(&fx));
-    let file = fx.root.join("stray/.claude/ways.yaml");
+    let file = fx.root.join("stray/.agents/ways.yaml");
     let st = agent_tui::tree::Setting::new(agent_tui::tree::Kind::Bool, "true", "default").store("project", file.clone(), "ways.project.doc*").store.unwrap();
     let e = ways.write(&file, &[Write { store: &st, value: "false", loaded: "true" }]).expect_err("a mixed segment is refused");
     assert_eq!(e, format!("ways.project.doc*: {}", crate::cmd::toggle_check::MIXED_WILDCARD));
@@ -930,8 +930,8 @@ fn a_pattern_switch_shows_its_ways_off_and_is_not_listed_as_not_found() {
         let name = id.rsplit('/').next().unwrap();
         fx.file(&format!("corpus/{id}/{name}.md"), &format!("---\ndescription: {name}\n---\n"));
     }
-    fx.file("work/current/.claude/ways.yaml", "ways:\n  a/**: false\n  a/two: true\n");
-    let file = fx.root.join("work/current/.claude/ways.yaml");
+    fx.file("work/current/.agents/ways.yaml", "ways:\n  a/**: false\n  a/two: true\n");
+    let file = fx.root.join("work/current/.agents/ways.yaml");
     let project = agent_settings::Layer::read(&ways_core::settings::SCHEMA, "project", ways_core::settings::FILE, agent_settings::LayerScope::Project, &file);
     let ctx = Ctx {
         project: fx.root.join("work/current"),
@@ -974,7 +974,7 @@ fn the_mod_tab_opened_without_a_project_writes_the_user_file() {
     let ways = Ways::new(ctx);
     let tabs = ways.build(&[]);
     let tab = tabs.iter().find(|t| t.name == "mod").expect("the mod tab");
-    let project_file = fx.root.join("work/current/.claude/ways.yaml");
+    let project_file = fx.root.join("work/current/.agents/ways.yaml");
     for key in ["listening", "keepwarm"] {
         let store = leaf(tab, key).and_then(|n| n.setting.as_ref()).and_then(|s| s.store.clone()).unwrap();
         assert_ne!(store.file, project_file, "{key} goes to the user file");
@@ -1002,7 +1002,7 @@ fn child_writes_how_this_project_starts() {
     std::fs::write(&user, "# the user's own\n").unwrap();
     let tabs = ways.build(&ways.layers());
     let tab = tabs.iter().find(|t| t.name == "mod").expect("the mod tab");
-    let project_file = ways.ctx.project.join(".claude/ways.yaml");
+    let project_file = ways.ctx.project.join(".agents/ways.yaml");
     let store_of = |name: &str| leaf(tab, name).and_then(|n| n.setting.as_ref()).and_then(|s| s.store.clone()).unwrap_or_else(|| panic!("{name}"));
     for key in ["listening", "keepwarm"] {
         assert_eq!(store_of(key).file, project_file, "{key} goes to this project's ways.yaml");

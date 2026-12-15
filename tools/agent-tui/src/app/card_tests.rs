@@ -77,11 +77,11 @@ fn each_override_follows_the_origin_on_a_row_of_its_own() {
     c.item.origin = Origin::Builtin;
     c.item.overrides = vec![
         Override { origin: Origin::User, how: How::Extends, path: "~/.config/attend/sensors/git.yaml".into() },
-        Override { origin: Origin::Project, how: How::Replaces, path: "~/proj/.claude/attend/sensors/git.yaml".into() },
+        Override { origin: Origin::Project, how: How::Replaces, path: "~/proj/.agents/attend/sensors/git.yaml".into() },
     ];
     let lines = card_lines(&c, 60);
     let t = text(&lines);
-    assert_eq!(&t[3..7], ["origin    builtin", "override  user extends · ~/.config/attend/sensors/git.yaml", "override  project replaces · ~/proj/.claude/attend/sensors/git.yaml", "kind      command"]);
+    assert_eq!(&t[3..7], ["origin    builtin", "override  user extends · ~/.config/attend/sensors/git.yaml", "override  project replaces · ~/proj/.agents/attend/sensors/git.yaml", "kind      command"]);
     assert_eq!((lines[3].spans[1].content.as_ref(), lines[3].spans[1].style), ("builtin", theme::info()));
     assert_eq!((lines[4].spans[1].content.as_ref(), lines[4].spans[1].style), ("user", origin_style(Origin::User)));
 }

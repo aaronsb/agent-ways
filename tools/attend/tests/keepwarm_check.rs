@@ -269,7 +269,7 @@ fn a_legacy_keepwarm_yaml_opt_out_is_honoured_for_one_release() {
 
 /// The project's `keepwarm.yaml` in the fixture project.
 fn project_keepwarm(w: &Warm, text: &str) {
-    let dir = std::path::Path::new(&w.f.origin).join(".claude").join("attend").join("sensors");
+    let dir = std::path::Path::new(&w.f.origin).join(".agents").join("attend").join("sensors");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("keepwarm.yaml"), text).unwrap();
 }
@@ -290,7 +290,7 @@ fn the_legacy_files_resolve_enabled_project_over_user() {
     let out = off.run(&["keepwarm", "check"]);
     assert!(out.stdout.is_empty(), "the project's opt-out holds: {}", String::from_utf8_lossy(&out.stdout));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("config/attend/sensors/keepwarm.yaml and ") && err.contains("proj/.claude/attend/sensors/keepwarm.yaml no longer switch keepwarm"), "{err}");
+    assert!(err.contains("config/attend/sensors/keepwarm.yaml and ") && err.contains("proj/.agents/attend/sensors/keepwarm.yaml no longer switch keepwarm"), "{err}");
 
     let on = Warm::new("kw-legacy-proj-on");
     on.f.sensor("keepwarm", "enabled: false\n");
@@ -401,12 +401,12 @@ fn status_says_armed_and_shows_the_mod_setting_in_a_mod_host() {
     assert!(w.run(&["listen", "on", "--host", "mod"]).status.success());
     std::fs::write(
         w.f.home.join("settings.json"),
-        r#"{"view":"effective","keys":{"mods.attend.keepwarm":{"value":"off","default":"on","layer":"project","file":"/p/.claude/ways.yaml"}}}"#,
+        r#"{"view":"effective","keys":{"mods.attend.keepwarm":{"value":"off","default":"on","layer":"project","file":"/p/.agents/ways.yaml"}}}"#,
     )
     .unwrap();
     let text = card(&w);
     let line = text.lines().find(|l| l.starts_with("mod setting")).unwrap_or_else(|| panic!("{text}"));
-    assert_eq!(line, "mod setting mods.attend.keepwarm off (from /p/.claude/ways.yaml); the mod never runs the keepwarm check in this session");
+    assert_eq!(line, "mod setting mods.attend.keepwarm off (from /p/.agents/ways.yaml); the mod never runs the keepwarm check in this session");
 }
 
 /// `check --policy --json`: the keepalive policy's decision (ADR-414 item

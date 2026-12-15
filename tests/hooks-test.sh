@@ -282,8 +282,8 @@ way "$CORE" postdom/fires agent "# Fires body"
 postcheck "$CORE/postdom/fires" "echo \"\$WAYS_SESSIONS_ROOT\" > \"$WORK/postcheck-root\"; exit 0"
 way "$CORE" postdom/shadowed agent "# Core shadowed body"
 postcheck "$CORE/postdom/shadowed" "exit 0"
-way "$PROJ/.claude/ways" postdom/shadowed agent "# Project shadowed body"
-postcheck "$PROJ/.claude/ways/postdom/shadowed" "exit 1"
+way "$PROJ/.agents/ways" postdom/shadowed agent "# Project shadowed body"
+postcheck "$PROJ/.agents/ways/postdom/shadowed" "exit 1"
 post() {  # session event
     jq -cn --arg s "$1" --arg e "$2" --arg c "$PROJ" '{session_id:$s,hook_event_name:$e,cwd:$c,tool_name:"Bash"}' \
         | bash "$HOOKS/check-post.sh"
@@ -299,7 +299,7 @@ mv "$CORE" "$WORK/core-real" && ln -s "$WORK/core-real" "$CORE"
 out=$(post sess-post-2 PostToolUse)
 check "post-tool finds postchecks under a symlinked core root" "yes" "$(grep -q 'Fires body' <<< "$out" && echo yes || echo no)"
 rm "$CORE" && mv "$WORK/core-real" "$CORE"
-rm -rf "$CORE/postdom" "$PROJ/.claude/ways/postdom"
+rm -rf "$CORE/postdom" "$PROJ/.agents/ways/postdom"
 
 # One broken way does not stop the scan: aa/broken has no `refire:` (an
 # error on the fire path), and zz/ok after it still fires.
@@ -326,8 +326,8 @@ rm -rf "$CORE/hangdom"
 
 # A project-local postcheck is project code, gated like a project macro: it
 # runs only for a project listed in ~/.claude/trusted-project-macros.
-way "$PROJ/.claude/ways" projdom/local agent "# Project local body"
-postcheck "$PROJ/.claude/ways/projdom/local" "touch \"$WORK/project-postcheck-ran\"; exit 0"
+way "$PROJ/.agents/ways" projdom/local agent "# Project local body"
+postcheck "$PROJ/.agents/ways/projdom/local" "touch \"$WORK/project-postcheck-ran\"; exit 0"
 rm -f "$WORK/project-postcheck-ran" "$HOME/.claude/trusted-project-macros"
 out=$(post sess-post-3 PostToolUse)
 check "an untrusted project's postcheck does not run" "absent" "$([[ -e $WORK/project-postcheck-ran ]] && echo present || echo absent)"
@@ -335,7 +335,7 @@ echo "$PROJ" > "$HOME/.claude/trusted-project-macros"
 out=$(post sess-post-4 PostToolUse)
 check "a trusted project's postcheck runs" "present" "$([[ -e $WORK/project-postcheck-ran ]] && echo present || echo absent)"
 check "a trusted project's postcheck fires its way" "yes" "$(grep -q 'Project local body' <<< "$out" && echo yes || echo no)"
-rm -rf "$PROJ/.claude/ways/projdom" "$HOME/.claude/trusted-project-macros" "$WORK/project-postcheck-ran"
+rm -rf "$PROJ/.agents/ways/projdom" "$HOME/.claude/trusted-project-macros" "$WORK/project-postcheck-ran"
 
 # The tool lane (ADR-704): check-tool.sh fires a `tool_name:` way on its tool
 # and on the events its `tool_event:` lists, in the envelope of the real event.

@@ -7,7 +7,7 @@ agent-tui frame 100x30
 |│     language                  auto                  ││type     bool (Enter toggles)              │|
 |│     default_scope             agent                 ││default  true                              │|
 |│     disabled_domains          []                    ││from     default                           │|
-|│     event_retention_days      365                   ││writes   ~/proj/.claude/ways.yaml          │|
+|│     event_retention_days      365                   ││writes   ~/proj/.agents/ways.yaml          │|
 |│     decision_retention_turns  50000                 ││[ways.project.api/dual]                    │|
 |│ ▾ project · way               enabled               ││                                           │|
 |│   ▾ this project                                    ││                                           │|
@@ -19,7 +19,7 @@ agent-tui frame 100x30
 |│                                                     ││write.                                     │|
 |│                                                     ││                                           │|
 |│                                                     ││from       this project                    │|
-|│                                                     ││root       ~/proj/.claude/ways             │|
+|│                                                     ││root       ~/proj/.agents/ways             │|
 |│                                                     ││file       api/dual/dual.md                │|
 |│                                                     ││vocabulary endpoint read write mode        │|
 |│                                                     ││pattern    \bapi\b                         │|

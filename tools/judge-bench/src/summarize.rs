@@ -6,7 +6,7 @@
 //! written by a model from the way's whole body (#1420).
 //!
 //! `summarize` collects every way the requests in its directories judge,
-//! resolves each to the file the scan read (the project's `.claude/ways/`
+//! resolves each to the file the scan read (the project's `.agents/ways/`
 //! first), and asks [`MODEL`] at effort `medium` for [`INSTRUCTION`] over
 //! the body with its frontmatter removed. Each summary is one line of
 //! `summaries.jsonl` in the first directory, keyed by the way file's path,

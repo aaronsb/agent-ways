@@ -107,7 +107,7 @@ usage: attend-chat [--snap WxH [--keys \"KEYS\"]] [--depth DEPTH]
   reach the tabs, and whether the mouse starts on, are attend.chat.* settings:
   /config lists and sets them, as does `ways settings`. ≡ → Settings lists
   them with mods.attend.listening and mods.attend.keepwarm, and sets each one
-  where you pick: the user file, or a project's .claude/ways.yaml.
+  where you pick: the user file, or a project's .agents/ways.yaml.
 
   --snap WxH     print one frame at W by H in agent-tui's frame format, headless
   --keys KEYS    keys for --snap, space separated (`text:hi enter tab esc alt-1 ctrl-3 f2` …),

@@ -135,7 +135,7 @@ pub enum Kind {
     User,
     /// A target's own config; the target's directory.
     Target(PathBuf),
-    /// A project's `.claude/ways.yaml`; the project's root.
+    /// A project's `.agents/ways.yaml`; the project's root.
     Project(PathBuf),
     /// Any other file, read with `--file`: moved by hand.
     Other,
@@ -200,7 +200,7 @@ fn holds(path: &Path, m: &Move) -> Option<Option<usize>> {
 }
 
 /// Each old section the one file `path` holds: a project's
-/// `.claude/ways.yaml`, a target's config, the user config, or any other
+/// `.agents/ways.yaml`, a target's config, the user config, or any other
 /// file, each with the fix command for its kind.
 pub fn held_by(path: &Path) -> Vec<Held> {
     let found: Vec<(&'static Move, Option<usize>)> = MOVES.iter().filter_map(|m| holds(path, m).map(|line| (*m, line))).collect();
@@ -213,7 +213,7 @@ pub fn held_by(path: &Path) -> Vec<Held> {
         Kind::User
     } else if let Some(t) = targets().into_iter().find(|t| canon(&t.config_path()) == me) {
         Kind::Target(t.dir())
-    } else if path.file_name().is_some_and(|n| n == "ways.yaml") && path.parent().and_then(Path::file_name).is_some_and(|n| n == ".claude") {
+    } else if path.file_name().is_some_and(|n| n == "ways.yaml") && path.parent().and_then(Path::file_name).is_some_and(|n| n == ways_core::paths::PROJECT_DIR) {
         // The root as a person types it, never canonicalize's verbatim form.
         Kind::Project(ways_core::util::strip_verbatim(me.parent().and_then(Path::parent).unwrap_or(Path::new(""))))
     } else {
@@ -223,7 +223,7 @@ pub fn held_by(path: &Path) -> Vec<Held> {
 }
 
 /// Every file that holds an old section: the user config, each target's
-/// config, the project `project` names, and the `.claude/ways.yaml` of
+/// config, the project `project` names, and the `.agents/ways.yaml` of
 /// every project Claude Code knows (`ways projects`), each file once and
 /// each section in it once.
 pub fn files_holding(project: Option<&Path>) -> Vec<Held> {

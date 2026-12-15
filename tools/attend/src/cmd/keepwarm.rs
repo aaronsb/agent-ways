@@ -884,8 +884,8 @@ mod tests {
     fn the_mod_setting_line_names_the_value_and_where_it_came_from() {
         assert_eq!(mod_setting_line(Some(&settings("on", "default", None))), "mod setting mods.attend.keepwarm on (default)");
         assert_eq!(
-            mod_setting_line(Some(&settings("off", "project", Some("/p/.claude/ways.yaml")))),
-            "mod setting mods.attend.keepwarm off (from /p/.claude/ways.yaml); the mod never runs the keepwarm check in this session"
+            mod_setting_line(Some(&settings("off", "project", Some("/p/.agents/ways.yaml")))),
+            "mod setting mods.attend.keepwarm off (from /p/.agents/ways.yaml); the mod never runs the keepwarm check in this session"
         );
         assert_eq!(
             mod_setting_line(None),

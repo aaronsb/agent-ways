@@ -148,9 +148,8 @@ os.makedirs(os.path.join(HOME, ".claude/projects/-home-dev-scratch"), exist_ok=T
 
 # The shop on disk, for the settings screens: `ways settings --project`
 # takes a directory that exists inside a project. It sits in the fixture home
-# as ~/shop, a project root by its CLAUDE.md beside .claude/.
-os.makedirs(os.path.join(HOME, "shop/.claude"), exist_ok=True)
-open(os.path.join(HOME, "shop/CLAUDE.md"), "w").close()
+# as ~/shop, a project root by its .agents/ folder (ADR-519).
+os.makedirs(os.path.join(HOME, "shop/.agents"), exist_ok=True)
 
 # The shipped ways, so the why view shows a way's text.
 os.makedirs(os.path.join(HOME, ".claude/hooks"), exist_ok=True)

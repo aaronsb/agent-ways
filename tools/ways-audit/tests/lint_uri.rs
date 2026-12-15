@@ -57,10 +57,10 @@ impl Fx {
         self.run(&["--global", "--json", "lint"], cwd, None)
     }
 
-    /// A project under HOME whose `.claude/ways` holds the claimed way.
+    /// A project under HOME whose `.agents/ways` holds the claimed way.
     fn project(&self) -> PathBuf {
         let proj = self.home().join("proj");
-        let way = proj.join(".claude/ways/dom/claimed");
+        let way = proj.join(".agents/ways/dom/claimed");
         std::fs::create_dir_all(&way).unwrap();
         let shipped = self.home().join(".claude/hooks/ways/dom/claimed");
         for f in ["claimed.md", "provenance.yaml"] {

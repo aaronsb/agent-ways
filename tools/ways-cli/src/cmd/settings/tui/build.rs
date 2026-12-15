@@ -229,7 +229,7 @@ impl WayScope {
     fn doc(self, ctx: &Ctx) -> String {
         let home = &ctx.home;
         match self {
-            WayScope::Project => format!("The ways of this project, in {}/.claude/ways/. They shadow a user or shipped way of the same id.", tilde(&ctx.project, home)),
+            WayScope::Project => format!("The ways of this project, in {}/.agents/ways/. They shadow a user or shipped way of the same id.", tilde(&ctx.project, home)),
             WayScope::User => format!("Your own ways, in {}. They survive updates and shadow a shipped way of the same id.", tilde(&ctx.user_ways, home)),
             WayScope::Shipped => "The ways agent-ways ships.".into(),
             WayScope::Missing => "Switches this project's ways.yaml names for ways no root holds any more.".into(),
@@ -623,7 +623,7 @@ impl Ways {
             Action::new("projects: this one", "view: this project's ways").doc("Lists this project's ways again, beside your own and the shipped ones.")
         } else {
             Action::new("projects: all", "view: every known project's ways")
-                .doc("Lists the ways of every project Claude Code knows on this machine, a group per project under this one's. A switch there writes that project's .claude/ways.yaml.")
+                .doc("Lists the ways of every project Claude Code knows on this machine, a group per project under this one's. A switch there writes that project's .agents/ways.yaml.")
         };
         vec![
             Action::new("set up", "guided: pick a project, preview what `ways init` writes there").arg(Arg::Flow("setup".into())),
@@ -635,7 +635,7 @@ impl Ways {
     fn no_project_ways(&self) -> Node {
         Node::leaf(
             "(no project ways)",
-            "A project's ways are markdown files at .claude/ways/<domain>/<name>/<name>.md in its root. `ways init` sets up .claude/ for a project; `ways author template` writes a way.",
+            "A project's ways are markdown files at .agents/ways/<domain>/<name>/<name>.md in its root. `ways init` sets up .agents/ for a project; `ways author template` writes a way.",
             Setting::new(TKind::ReadOnly, "none · ways init", "project"),
         )
     }

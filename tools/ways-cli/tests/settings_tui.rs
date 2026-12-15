@@ -72,7 +72,7 @@ impl Fx {
         self.file(&format!(".claude/projects/{slug}/sessions-index.json"), &format!("{{\"originalPath\": \"{path}\"}}"));
         for id in ways {
             let name = id.rsplit('/').next().unwrap();
-            self.file(&format!("{rel}/.claude/ways/{id}/{name}.md"), &format!("---\ndescription: the {name} way of {rel}\nvocabulary: {name}\n---\n"));
+            self.file(&format!("{rel}/.agents/ways/{id}/{name}.md"), &format!("---\ndescription: the {name} way of {rel}\nvocabulary: {name}\n---\n"));
         }
     }
 
@@ -205,7 +205,7 @@ fn a_change_applied_in_the_screens_writes_the_bytes_set_writes() {
          / text:incident enter end enter enter w a",
     );
     assert_eq!(left, "nothing pending\n", "every change applied");
-    for rel in [".config/agent-ways/config.yaml", ".config/agent-ways/agent.yaml", "proj/.claude/ways.yaml"] {
+    for rel in [".config/agent-ways/config.yaml", ".config/agent-ways/agent.yaml", "proj/.agents/ways.yaml"] {
         let (a, b) = (cli.read(rel), tui.read(rel));
         assert!(a.is_some(), "{rel} was written by set");
         assert_eq!(b, a, "{rel}: the screens wrote other bytes than `ways settings set`");
@@ -232,14 +232,14 @@ fn a_multi_pick_applied_in_the_screens_writes_the_list_set_writes() {
 #[test]
 fn the_project_s_own_domain_is_picked_into_disabled_domains() {
     let fx = Fx::new();
-    fx.file("proj/.claude/ways/mine/mine.md", "---\ndescription: the mine way\nvocabulary: mine\n---\n");
-    fx.file("proj/.claude/ways.yaml", "enabled: true\n");
+    fx.file("proj/.agents/ways/mine/mine.md", "---\ndescription: the mine way\nvocabulary: mine\n---\n");
+    fx.file("proj/.agents/ways.yaml", "enabled: true\n");
     // itops, mine, softwaredev: the cursor on mine after one down.
     let left = fx.drive("ways", "down down down down down enter down space enter w a");
     assert_eq!(left, "nothing pending\n");
     let cli = Fx::new();
-    cli.file("proj/.claude/ways/mine/mine.md", "---\ndescription: the mine way\nvocabulary: mine\n---\n");
-    cli.file("proj/.claude/ways.yaml", "enabled: true\n");
+    cli.file("proj/.agents/ways/mine/mine.md", "---\ndescription: the mine way\nvocabulary: mine\n---\n");
+    cli.file("proj/.agents/ways.yaml", "enabled: true\n");
     let (_, err, code) = cli.run(&["settings", "set", "ways.disabled_domains", "mine"]);
     assert_eq!(code, 0, "{err}");
     let written = fx.read(".config/agent-ways/config.yaml");
@@ -744,7 +744,7 @@ fn after_an_apply_the_cursor_is_on_the_same_key() {
     let pane = tree_pane(&f).join("
 ");
     assert!(pane.find("itops").unwrap() < pane.find("softwaredev").unwrap(), "{pane}");
-    assert_eq!(fx.read("proj/.claude/ways.yaml").as_deref().map(|t| t.contains("softwaredev/code/testing: false")), Some(true));
+    assert_eq!(fx.read("proj/.agents/ways.yaml").as_deref().map(|t| t.contains("softwaredev/code/testing: false")), Some(true));
 }
 
 #[test]
@@ -902,8 +902,8 @@ fn golden_frames() {
     g.check_text("theme-nord-truecolor", &fx.snap("theme", "down down enter 1", "100x30", "truecolor"));
     // A project way with a macro: its switch above, what it is below.
     let way = Fx::new();
-    way.file("proj/.claude/ways/api/dual/dual.md", "---\ndescription: Two modes for every endpoint, read and write.\nvocabulary: endpoint read write mode\npattern: \\bapi\\b\nmacro: prepend\nrefire: normal\n---\nbody\n");
-    way.file("proj/.claude/ways/api/dual/macro.sh", "#!/bin/sh\n# lists the endpoints\nls src/routes\n");
+    way.file("proj/.agents/ways/api/dual/dual.md", "---\ndescription: Two modes for every endpoint, read and write.\nvocabulary: endpoint read write mode\npattern: \\bapi\\b\nmacro: prepend\nrefire: normal\n---\nbody\n");
+    way.file("proj/.agents/ways/api/dual/macro.sh", "#!/bin/sh\n# lists the endpoints\nls src/routes\n");
     g.check_text("ways-project-way", &way.snap("ways", "end right down down right down", "100x30", "16"));
     // Other projects Claude Code knows: hidden behind a row by default, a
     // group each in the all projects view (picked from the menu).
@@ -911,7 +911,7 @@ fn golden_frames() {
     projects.known("proj", &["api/dual"]);
     projects.known("Projects/gateway", &["api/auth", "api/rate-limit", "deploy/canary"]);
     projects.known("Projects/notes", &["writing/tone"]);
-    projects.file("Projects/gateway/.claude/ways.yaml", "ways:\n  api/rate-limit: false\n");
+    projects.file("Projects/gateway/.agents/ways.yaml", "ways:\n  api/rate-limit: false\n");
     g.check_text("ways-other-projects-hidden", &projects.snap("ways", "end right end", "100x30", "16"));
     let all = "end right a down enter down down down down down down down right down right down down";
     g.check_text("ways-all-projects", &projects.snap("ways", all, "100x30", "16"));

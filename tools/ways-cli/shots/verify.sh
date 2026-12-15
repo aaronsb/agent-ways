@@ -216,8 +216,9 @@ setup_card_replaced_theme() {
 teardown_card_replaced_theme() { rm -f "$F/home/.config/agent-ways/themes/nord.theme"; }
 # The ways tab's toggles: a pattern key, a single-way key, and a `true` that
 # turns one way under the pattern back on.
-SHOP_WAYS="$F/home/$(basename "$P")/.claude/ways.yaml"
+SHOP_WAYS="$F/home/$(basename "$P")/.agents/ways.yaml"
 setup_patterns() {
+  mkdir -p "$(dirname "$SHOP_WAYS")"
   printf 'ways:\n  softwaredev/code/supplychain/**: false\n  softwaredev/code/quality: false\n  softwaredev/code/supplychain/depscan: true\n' >"$SHOP_WAYS"
 }
 teardown_patterns() { rm -f "$SHOP_WAYS"; }

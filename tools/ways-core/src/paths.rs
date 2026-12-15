@@ -248,11 +248,30 @@ pub fn shipped_ways_root() -> PathBuf {
     if projected.is_dir() { projected } else { core_ways_root() }
 }
 
+// --- project (`<project>/.agents`, the project's own files) ---
+
+/// The folder at a project's root that holds its agent-ways files. gen2
+/// reads none of them from `.claude/`.
+///
+/// References:
+/// - ADR-519 item 1: a project's agent-ways files live under `.agents/`.
+pub const PROJECT_DIR: &str = ".agents";
+
+/// A project's agent-ways folder: `<project>/.agents`.
+pub fn project_agents_dir(project: &Path) -> PathBuf {
+    project.join(PROJECT_DIR)
+}
+
+/// A project's own ways: `<project>/.agents/ways`.
+pub fn project_ways_dir(project: &Path) -> PathBuf {
+    project_agents_dir(project).join("ways")
+}
+
 /// The ways roots a session reads, in the engine's order: the project's
-/// `.claude/ways/` when `project` is given and has one, the user's own, then
+/// `.agents/ways/` when `project` is given and has one, the user's own, then
 /// the shipped ways. Only roots that exist are listed.
 pub fn ways_roots(project: Option<&Path>) -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = project.map(|p| p.join(".claude/ways")).into_iter().collect();
+    let mut roots: Vec<PathBuf> = project.map(project_ways_dir).into_iter().collect();
     roots.push(user_ways_root());
     roots.push(shipped_ways_root());
     roots.retain(|r| r.is_dir());
@@ -268,15 +287,16 @@ fn canonical(p: &Path) -> PathBuf {
 
 /// The ways root that holds `path` (a way, or a directory inside a root): the
 /// nearest ancestor that is one of [`ways_roots`], carries [`SCHEMA_FILE`], or
-/// is a `.claude/ways` directory. `None` when `path` sits in no ways root.
+/// is a project's `.agents/ways` directory. `None` when `path` sits in no ways
+/// root.
 pub fn containing_ways_root(path: &Path, project: Option<&Path>) -> Option<PathBuf> {
     let path = canonical(path);
     let known: Vec<PathBuf> = ways_roots(project).iter().map(|r| canonical(r)).collect();
     let start = if path.is_dir() { Some(path.as_path()) } else { path.parent() };
     start?.ancestors().find_map(|dir| {
-        let dotclaude_ways = dir.file_name().is_some_and(|n| n == "ways")
-            && dir.parent().and_then(|p| p.file_name()).is_some_and(|n| n == ".claude");
-        (known.iter().any(|k| k == dir) || dir.join(SCHEMA_FILE).is_file() || dotclaude_ways)
+        let project_ways = dir.file_name().is_some_and(|n| n == "ways")
+            && dir.parent().and_then(|p| p.file_name()).is_some_and(|n| n == PROJECT_DIR);
+        (known.iter().any(|k| k == dir) || dir.join(SCHEMA_FILE).is_file() || project_ways)
             .then(|| dir.to_path_buf())
     })
 }
@@ -395,12 +415,29 @@ mod tests {
     }
 
     #[test]
-    fn a_dotclaude_ways_dir_is_a_non_core_root() {
+    fn a_dotagents_ways_dir_is_a_non_core_root() {
         let d = scratch("project");
-        let root = d.join("proj/.claude/ways");
+        let root = d.join("proj/.agents/ways");
         std::fs::create_dir_all(root.join("x")).unwrap();
         assert_eq!(containing_ways_root(&root.join("x"), None), Some(root.clone()));
         assert!(!is_core_root(&root));
+    }
+
+    #[test]
+    fn a_dotclaude_ways_dir_is_no_ways_root() {
+        let d = scratch("gen1");
+        let old = d.join("proj/.claude/ways");
+        std::fs::create_dir_all(old.join("x")).unwrap();
+        assert_eq!(containing_ways_root(&old.join("x"), None), None);
+        assert_eq!(containing_ways_root(&old.join("x"), Some(&d.join("proj"))), None);
+        assert!(!ways_roots(Some(&d.join("proj"))).contains(&old));
+    }
+
+    #[test]
+    fn project_ways_live_under_dotagents() {
+        let p = Path::new("/p");
+        assert_eq!(project_agents_dir(p), PathBuf::from("/p/.agents"));
+        assert_eq!(project_ways_dir(p), PathBuf::from("/p/.agents/ways"));
     }
 
     #[test]

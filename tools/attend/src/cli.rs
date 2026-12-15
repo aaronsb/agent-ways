@@ -375,7 +375,7 @@ pub(crate) struct ResolveArgs {
 ///
 /// Each sensor is a YAML file (ADR-403): shipped with attend, under
 /// `$XDG_CONFIG_HOME/attend/sensors/`, or in a project's
-/// `.claude/attend/sensors/`, layered by name.
+/// `.agents/attend/sensors/`, layered by name.
 #[derive(Subcommand)]
 pub(crate) enum SensorCmd {
     /// List every sensor the files declare, with its kind, origin, file, source and state

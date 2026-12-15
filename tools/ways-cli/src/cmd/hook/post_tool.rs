@@ -40,7 +40,7 @@ pub struct Root {
 /// project root's postchecks run only when the project is listed in
 /// `paths::trusted_project_macros()`, the gate project macros pass.
 pub fn roots(project_dir: &str) -> Vec<Root> {
-    let project_root = Path::new(project_dir).join(".claude/ways");
+    let project_root = crate::paths::project_ways_dir(Path::new(project_dir));
     let trusted = show::is_project_trusted(project_dir);
     crate::paths::ways_roots(Some(Path::new(project_dir)))
         .into_iter()

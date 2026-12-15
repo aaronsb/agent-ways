@@ -7,7 +7,7 @@
 //! Resolution order (later overrides earlier):
 //!   1. Built-in defaults
 //!   2. $XDG_CONFIG_HOME/agent-ways/config.yaml (user scope)
-//!   3. $PROJECT/.claude/ways.yaml (project scope)
+//!   3. $PROJECT/.agents/ways.yaml (project scope)
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -207,7 +207,7 @@ pub struct Config {
     /// The layer whose `enabled` value applies; `None` when no layer set one.
     pub enabled_layer: Option<LayerScope>,
     /// Disabled ways (e.g., ["itops/incident", "meta/introspection"]) — project scope only.
-    /// Populated exclusively from `{project}/.claude/ways.yaml`. Default-enabled
+    /// Populated exclusively from `{project}/.agents/ways.yaml`. Default-enabled
     /// (absence means the way fires normally). See ADR-131.
     ///
     /// Field is `pub(crate)` (not `pub`) to keep the only legitimate writer

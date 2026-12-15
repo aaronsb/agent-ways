@@ -56,7 +56,7 @@ fn fixture_ways_dir() -> PathBuf {
 /// HOME and every XDG base dir point at the test's own tree, so the binary
 /// never reads the real `~/.claude`, user config, app data, or state. The
 /// working directory and `PWD` point at an empty project dir the test owns:
-/// with `CLAUDE_PROJECT_DIR` unset, project config (`.claude/ways.yaml`) is
+/// with `CLAUDE_PROJECT_DIR` unset, project config (`.agents/ways.yaml`) is
 /// read from `PWD`, so the directory `cargo test` was started in would
 /// otherwise decide which ways are enabled. The variables Claude Code and
 /// agent-ways export into an agent shell are cleared. Callers that need one
@@ -452,9 +452,9 @@ fn scenario_1_ignores_the_invokers_project_config() {
     // disables the way it expects to fire: ways_cmd must not let it through.
     let cwd = sim_root().join("invoker-cwd");
     let _ = std::fs::remove_dir_all(&cwd);
-    std::fs::create_dir_all(cwd.join(".claude")).unwrap();
+    std::fs::create_dir_all(cwd.join(".agents")).unwrap();
     std::fs::write(
-        cwd.join(".claude/ways.yaml"),
+        cwd.join(".agents/ways.yaml"),
         "ways:\n  testdomain/parent/child: false\n",
     )
     .unwrap();
@@ -1312,7 +1312,7 @@ fn scenario_subagent_switch_keeps_ways_from_subagents_only() {
     let home = base.join("home");
     let state = base.join("state");
     let project = base.join("project");
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
     // A way that reaches the main agent and subagents alike.
     let dir = home.join(".claude/hooks/ways/subdomain/w");
     std::fs::create_dir_all(&dir).unwrap();
@@ -1385,7 +1385,7 @@ fn scenario_subagent_switch_keeps_ways_from_subagents_only() {
     assert!(events().lines().any(|l| l.contains("injection_suppressed") && l.contains("\"lane\":\"task\"")));
 
     // The project setting does the same for every session in the project.
-    std::fs::write(project.join(".claude/ways.yaml"), "subagents: false\n").unwrap();
+    std::fs::write(project.join(".agents/ways.yaml"), "subagents: false\n").unwrap();
     let s3 = format!("sim-sub3-{}", std::process::id());
     clean_markers(&s3);
     assert_eq!(hook_command(&home, &state, &project, &s3, Some("a3")), "");
@@ -1430,7 +1430,7 @@ fn per_agent_fixture(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let project = base.join("project");
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
     let ways = home.join(".claude/hooks/ways/agentdomain");
     std::fs::create_dir_all(ways.join("w")).unwrap();
     std::fs::write(
@@ -1755,7 +1755,7 @@ fn scenario_event_log_rotates_old_lines_on_a_scan() {
 
 // ── toggle patterns in a project's ways.yaml ───────────────────
 
-/// Run a prompt scan for `s` in `project`, with its `.claude/ways.yaml`.
+/// Run a prompt scan for `s` in `project`, with its `.agents/ways.yaml`.
 fn scan_in_project(s: &Session, project: &Path, query: &str) {
     s.cmd()
         .args(["scan", "prompt", "--query", query, "--session", &s.id, "--project"])
@@ -1772,15 +1772,15 @@ fn scenario_prefix_toggle_excludes_ways_and_a_way_toggle_overrides_it() {
     let s = Session::new("prefix");
     let project = sim_root().join("project-prefix");
     let _ = std::fs::remove_dir_all(&project);
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
 
-    std::fs::write(project.join(".claude/ways.yaml"), "ways:\n  testdomain/**: false\n").unwrap();
+    std::fs::write(project.join(".agents/ways.yaml"), "ways:\n  testdomain/**: false\n").unwrap();
     scan_in_project(&s, &project, "how do I write a unit test for this module");
     assert_marker_absent("testdomain/parent/child", &s.id);
 
     // An explicit toggle on the way itself overrides the pattern.
     std::fs::write(
-        project.join(".claude/ways.yaml"),
+        project.join(".agents/ways.yaml"),
         "ways:\n  testdomain/**: false\n  testdomain/parent/child: true\n",
     )
     .unwrap();
@@ -1795,14 +1795,14 @@ fn scenario_prefix_toggle_excludes_ways_and_a_way_toggle_overrides_it() {
 fn assert_parent_off_and_child_on(name: &str, ways: &str) {
     let project = sim_root().join(format!("project-{name}"));
     let _ = std::fs::remove_dir_all(&project);
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
 
     let control = Session::new(&format!("{name}-ctl"));
     scan_in_project(&control, &project, "code quality review architecture maintainability coupling");
     assert_marker_exists("testdomain/parent", &control.id);
 
     let s = Session::new(name);
-    std::fs::write(project.join(".claude/ways.yaml"), ways).unwrap();
+    std::fs::write(project.join(".agents/ways.yaml"), ways).unwrap();
     scan_in_project(&s, &project, "code quality review architecture maintainability coupling");
     assert_marker_absent("testdomain/parent", &s.id);
     scan_in_project(&s, &project, "how do I write a unit test for this module");
@@ -2287,7 +2287,7 @@ fn scenario_admission_setting_reaches_the_prompt_and_task_lanes() {
 }
 
 /// `ways author match --project X` reads `matching.admission` from X's
-/// `.claude/ways.yaml`, not from the directory it runs in.
+/// `.agents/ways.yaml`, not from the directory it runs in.
 #[cfg(unix)]
 #[test]
 fn scenario_author_match_reads_admission_for_its_project() {
@@ -2305,10 +2305,10 @@ fn scenario_author_match_reads_admission_for_its_project() {
     install_late_interaction_stub(&cache.join("agent-ways/user"), &ids);
     let state = home.join(".local/state");
     let project = home.join("project-x");
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
     let query = "Please look at the Alpha topic now. Please look at the Beta topic too.";
     let alpha = |yaml: &str| {
-        std::fs::write(project.join(".claude/ways.yaml"), yaml).unwrap();
+        std::fs::write(project.join(".agents/ways.yaml"), yaml).unwrap();
         let out = ways_cmd(&home, &cache, &state)
             .args(["author", "match", "--json", "--project", project.to_str().unwrap(), query])
             .output()
@@ -2674,7 +2674,7 @@ fn scenario_tool_triggers() {
     let state = home.join(".local/state");
     let project = std::env::temp_dir().join(format!("ways-sim-tool-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&project);
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
     let s = format!("sim-tool-{}", std::process::id());
     clean_markers(&s);
     let call = |event: &str, tool: &str, tokens: u64| {

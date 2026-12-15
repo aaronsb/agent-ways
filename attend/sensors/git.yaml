@@ -1,5 +1,5 @@
 # Shipped with attend (ADR-403). A file of the same name under
-# $XDG_CONFIG_HOME/attend/sensors/ or a project's .claude/attend/sensors/
+# $XDG_CONFIG_HOME/attend/sensors/ or a project's .agents/attend/sensors/
 # overrides any field here.
 #
 # git stays compiled until attend hosts command sensors: its poll keeps the

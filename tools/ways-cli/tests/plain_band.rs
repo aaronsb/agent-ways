@@ -246,7 +246,7 @@ fn a_piped_hook_command_under_forced_colour_reads_no_theme() {
     let fifo = home.join(".config/agent-ways/themes/probe.theme");
     let made = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
     assert!(made.success(), "mkfifo {}", fifo.display());
-    let way = home.join(".claude/ways/dom/a");
+    let way = home.join(".agents/ways/dom/a");
     std::fs::create_dir_all(&way).unwrap();
     std::fs::write(way.join("a.md"), "---\ndescription: a way\nvocabulary: alpha beta\nrefire: 0.5\n---\n# A\n\nbody\n").unwrap();
     let show = |session: &str| ["show", "way", "dom/a", "--session", session].map(String::from);

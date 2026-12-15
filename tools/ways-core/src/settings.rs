@@ -3,7 +3,7 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! The ways settings schema (ADR-503 §1): every key of `config.yaml`, of a
-//! target's `config.yaml` and of a project's `.claude/ways.yaml`, with its
+//! target's `config.yaml` and of a project's `.agents/ways.yaml`, with its
 //! type, range, default, scope and help. [`crate::config::Config`] loads
 //! through it, and `ways settings` composes it with the other components'.
 
@@ -41,7 +41,7 @@ const SECTIONS: &[SectionSpec] = &[
         top: &["enabled"],
         per_entry: false, units: &[], entry: None, repair: None,
         columns: None,
-        doc: "Whether ways run at all; false in a project's .claude/ways.yaml switches them off there.",
+        doc: "Whether ways run at all; false in a project's .agents/ways.yaml switches them off there.",
     },
     SectionSpec {
         name: "ways.subagents",
@@ -116,7 +116,7 @@ const SECTIONS: &[SectionSpec] = &[
         top: &["ways"],
         per_entry: true, units: &[], entry: None, repair: None,
         columns: Some(("way", "enabled")),
-        doc: "Per-way switches for one project (ADR-131), in its .claude/ways.yaml. Each entry falls back alone.",
+        doc: "Per-way switches for one project, in its .agents/ways.yaml. Each entry falls back alone.",
     },
     // Not in HOOK_SECTIONS: the attend mod reads its entry through `ways
     // settings list mods.attend`, and reconcile reads each mod's `install`
@@ -188,7 +188,7 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Bool,
         default: DefaultValue::Yaml("true"),
         doc: "Whether hooks inject ways at all.",
-        long: "Set false in a project's .claude/ways.yaml to switch ways off for that project: hooks inject nothing there (ADR-184).",
+        long: "Set false in a project's .agents/ways.yaml to switch ways off for that project: hooks inject nothing there.",
         ..BASE
     },
     KeySpec {
@@ -199,7 +199,7 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Bool,
         default: DefaultValue::Yaml("true"),
         doc: "Whether subagents and teammates get ways.",
-        long: "Set false in a project's .claude/ways.yaml to inject nothing into the agents that project's sessions dispatch; the main agent keeps its ways. `ways session subagents off` does the same for one session (#768).",
+        long: "Set false in a project's .agents/ways.yaml to inject nothing into the agents that project's sessions dispatch; the main agent keeps its ways. `ways session subagents off` does the same for one session (#768).",
         ..BASE
     },
     KeySpec {
@@ -380,7 +380,7 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Choice(&["active", "dormant"]),
         default: DefaultValue::Yaml("dormant"),
         doc: "How a Claude Code session starts: active (listening over attend) or dormant.",
-        long: "dormant is plain Claude Code: the attend mod lists only attend_listen, polls nothing and draws nothing, and a session listens only once the user asks for attend. active listens from session start until Claude Code exits. Set it in a project's .claude/ways.yaml for the projects where several agents work together; the project wins over a target's and the user's file (ADR-406).",
+        long: "dormant is plain Claude Code: the attend mod lists only attend_listen, polls nothing and draws nothing, and a session listens only once the user asks for attend. active listens from session start until Claude Code exits. Set it in a project's .agents/ways.yaml for the projects where several agents work together; the project wins over a target's and the user's file.",
         ..BASE
     },
     KeySpec {
@@ -938,8 +938,8 @@ fn languages(_layers: &[Layer], _: &[String]) -> Result<Vec<String>, String> {
 /// of the user, shipped and projected ways roots that hold a way, as the
 /// engine counts one (a frontmatter fence; a file- or state-triggered way has
 /// no `description:`), and those of
-/// each project the layers carry (`<project>/.claude/ways.yaml` names its
-/// `.claude/ways/`), since the engine honours a project's own domain there.
+/// each project the layers carry (`<project>/.agents/ways.yaml` names its
+/// `.agents/ways/`), since the engine honours a project's own domain there.
 /// So the rule is the layers': a write to a project's file, and a write
 /// from inside that project, see its domains; from another directory they
 /// do not, and a stored item always stays settable.
@@ -1116,7 +1116,7 @@ pub static SCHEMA: Schema = Schema {
 };
 
 /// Keys of both scopes that the settings screens write to the project's
-/// `.claude/ways.yaml`, not the user file: how a project's sessions start
+/// `.agents/ways.yaml`, not the user file: how a project's sessions start
 /// is decided per project, and so is the continuity policy. `ways settings
 /// set` still writes the user file unless `--project` is given.
 ///
@@ -1263,33 +1263,29 @@ fn manage_mode_commit_in(layers: &[Layer]) -> bool {
     agent_settings::load::resolve(spec, &[], layers).value.and_then(|v| v.as_str().map(|s| s == "commit")).unwrap_or(false)
 }
 
-/// The project overlay file of a project directory.
+/// The project overlay file of a project directory: `<project>/.agents/ways.yaml`.
+///
+/// References:
+/// - ADR-519 item 1: a project's agent-ways files live under `.agents/`.
 pub fn project_file(project_dir: &Path) -> PathBuf {
-    project_dir.join(".claude").join("ways.yaml")
+    crate::paths::project_agents_dir(project_dir).join("ways.yaml")
 }
 
 /// The text a new project overlay starts with.
 pub const PROJECT_HEADER: &str = "# Project-scope ways overlay — see ADR-115, ADR-131\n";
 
-/// The project root settings resolve `start` to: the nearest ancestor that
-/// is a project root with the overlays as markers too
-/// ([`crate::util::is_project_root`]), and only when none is, the nearest
-/// git checkout, so a fresh repository takes its first project write. An
-/// outer project wins over a nested checkout. The home directory is never a
-/// project: its `.claude/` is the user's.
+/// The project root settings resolve `start` to
+/// ([`crate::util::project_root_of`]): the nearest ancestor holding a
+/// `.agents/`, else the nearest git checkout, so a fresh repository takes its
+/// first project write. An outer project wins over a nested checkout. The
+/// home directory is never a project.
 pub fn project_root(start: &Path) -> Option<PathBuf> {
-    let home = crate::util::home_dir();
-    let candidates = || start.ancestors().filter(|d| !is_home(d, &home));
-    candidates()
-        .find(|d| crate::util::is_project_root(d, crate::util::SETTINGS_OVERLAYS))
-        .or_else(|| candidates().find(|d| d.join(".git").exists()))
-        .map(Path::to_path_buf)
+    crate::util::project_root_of(start)
 }
 
 /// Whether `dir` is the home directory `home`, which is never a project.
 pub fn is_home(dir: &Path, home: &Path) -> bool {
-    let canon = |q: &Path| std::fs::canonicalize(q).unwrap_or_else(|_| q.to_path_buf());
-    canon(dir) == canon(home)
+    crate::util::is_home(dir, home)
 }
 
 /// A `theme` setting (`active`, `shape`) as the layers resolve it for

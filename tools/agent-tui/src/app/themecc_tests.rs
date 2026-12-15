@@ -191,16 +191,16 @@ fn the_settings_words_win_over_the_theme_s() {
 #[test]
 fn a_project_value_names_its_file_and_a_change_says_the_project_still_wins() {
     let cc = held(true);
-    cc.borrow_mut().render[0].project = Some("~/shop/.claude/ways.yaml".into());
+    cc.borrow_mut().render[0].project = Some("~/shop/.agents/ways.yaml".into());
     let mut app = app_on("tampa", &cc);
     keys(&mut app, &[KeyCode::Char('c')]);
     let t = text(&draw(&mut app, 120, 35));
-    assert!(t.lines().any(|l| l.contains("rail") && l.contains("true  project: ~/shop/.claude/ways.yaml")), "{t}");
+    assert!(t.lines().any(|l| l.contains("rail") && l.contains("true  project: ~/shop/.agents/ways.yaml")), "{t}");
     // The detail pane's text, its rows joined.
     let flat: String = t.lines().filter_map(|l| l.split('│').nth(3)).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ");
-    assert!(flat.contains("project: ~/shop/.claude/ways.yaml sets it; a change here writes the user config, which the project value still overrides"), "{t}");
+    assert!(flat.contains("project: ~/shop/.agents/ways.yaml sets it; a change here writes the user config, which the project value still overrides"), "{t}");
     keys(&mut app, &[KeyCode::Enter]);
-    assert_eq!(app.msg, "mods.ways-theme.rail = false in the user config; project: ~/shop/.claude/ways.yaml still sets true");
+    assert_eq!(app.msg, "mods.ways-theme.rail = false in the user config; project: ~/shop/.agents/ways.yaml still sets true");
     keys(&mut app, &[KeyCode::Down]);
     assert!(!text(&draw(&mut app, 120, 35)).contains("which the project value still overrides"), "a row no project sets says nothing of one");
 }
