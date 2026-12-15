@@ -1,0 +1,9 @@
+{
+  "session_id": "019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f",
+  "transcript_path": "/fixture/sessions/rollout-019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f.jsonl",
+  "cwd": "/workspace/example",
+  "hook_event_name": "SessionStart",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "bypassPermissions",
+  "source": "startup"
+}
