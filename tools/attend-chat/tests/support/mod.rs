@@ -82,6 +82,23 @@ pub fn hold_name(from: &str, cwd: &str) {
     }
 }
 
+/// Put Claude Code session `sid` on attend's roster at `cwd`, as its
+/// adapter's registration does. Its lease is dated an hour back, so its
+/// heartbeat alone says whether it is live, as it did when the chat read
+/// session records.
+///
+/// References:
+/// - ADR-420 item 4: attend-chat's sessions read attend's registry.
+#[allow(dead_code)]
+pub fn seat(sid: &str, cwd: &str) {
+    attend_presence::registry::Registry::user()
+        .register(harness_api::HarnessKind::ClaudeCode, sid, cwd)
+        .expect("the fixture's registry takes the session");
+    let lease = attend_presence::cache::dir().join("leases").join(sid);
+    let file = std::fs::File::options().write(true).open(lease).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+}
+
 #[cfg(unix)]
 fn remove_at_exit() {
     extern "C" fn remove() {

@@ -26,6 +26,10 @@
 //! - ADR-420 item 3: a Claude Code session's member id is its session id.
 //! - ADR-420 item 8: the increments.
 
+mod lifecycle;
+
+pub use lifecycle::ClaudeSessions;
+
 use attend_presence::session::{SessionIdentity, Walk};
 use harness_api::{Discover, HarnessKind, MemberId, NativeId, Resolution, SessionRef};
 use std::path::PathBuf;

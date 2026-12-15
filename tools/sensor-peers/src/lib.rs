@@ -10,8 +10,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::time::Duration;
 
-/// Discovers peer Claude Code sessions by reading ~/.claude/sessions/*.json
-/// and their transcript files. Same discovery pattern as abtop.
+/// Lists the peer sessions on attend's roster, live, of every harness
+/// ([`attend_presence::presence::roster`]), and reads a Claude Code peer's
+/// fill and status from its transcript. A peer of another harness has no
+/// transcript attend reads, so its fill and status are unknown.
 ///
 /// Reports a peer that starts or exits, and a same-project peer whose
 /// context nears compaction. A peer in the same working directory weighs
@@ -24,10 +26,12 @@ use std::time::Duration;
 /// References:
 /// - ADR-416 item 5: the host keeps the presence half of peers, without
 ///   the working and waiting flips.
+/// - ADR-420 item 4: the roster reads attend's registry, never a harness's
+///   session records.
 pub struct PeerSensor {
     /// Our own PID, so we can exclude self
     own_pid: u32,
-    /// Claude Code's config dir: session records and transcripts.
+    /// Claude Code's config dir, where its transcripts are.
     claude: claude_sessions::ClaudeDir,
     /// Previous snapshot: session_id → summary
     prior: HashMap<String, PeerSummary>,
@@ -38,7 +42,7 @@ pub struct PeerSensor {
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 struct PeerSummary {
-    pid: u32,
+    harness: harness_api::HarnessKind,
     cwd: String,
     project_name: String,
     /// Percent of the window used; `None` when the transcript holds no
@@ -65,20 +69,11 @@ impl std::fmt::Display for PeerStatus {
     }
 }
 
-/// Minimal session file structure — matches Claude Code's format.
-/// Only the fields we need; everything else is ignored.
-#[derive(Debug)]
-struct SessionFile {
-    pid: u32,
-    cwd: String,
-    session_id: String,
-}
-
 impl PeerSensor {
     pub fn new() -> Self {
         Self {
             own_pid: std::process::id(),
-            claude: claude_sessions::ClaudeDir::user(),
+            claude: claude_dir(),
             prior: HashMap::new(),
             baseline_established: false,
         }
@@ -106,8 +101,13 @@ impl PeerSensor {
         result
     }
 
-    /// Return the set of live Claude session IDs currently visible to
-    /// the peer sensor. Callers cross-reference this against
+    /// The harness of each live peer, by its member id.
+    pub fn harnesses(&self) -> HashMap<String, harness_api::HarnessKind> {
+        self.discover_peers().into_iter().map(|(id, p)| (id, p.harness)).collect()
+    }
+
+    /// Return the set of live session IDs currently visible to the peer
+    /// sensor, of every harness. Callers cross-reference this against
     /// `_groups.yaml` member lists when they need a liveness-checked
     /// view (channel routing in `attend message send --channel`, etc.) — the
     /// yaml count alone trusts membership records that outlive their session.
@@ -116,40 +116,35 @@ impl PeerSensor {
     }
 
     fn discover_peers(&self) -> HashMap<String, PeerSummary> {
+        let own = own_member(self.own_pid);
         let mut peers = HashMap::new();
 
-        for record in self.claude.session_records() {
-            let Some(sf) = session_file(record) else { continue };
-
-            // Skip our own parent claude process.
-            // attend's parent is claude, so check the ancestry.
-            if attend_presence::process::has_ancestor(self.own_pid, sf.pid) {
+        for member in attend_presence::presence::roster() {
+            if member.presence != harness_api::Presence::Live || own.as_deref() == Some(member.member_id.as_str()) {
                 continue;
             }
-
-            // Check if PID is alive and is a claude process
-            if !attend_presence::process::is_claude(sf.pid) {
-                continue;
-            }
-
-            let project_name = sf.cwd
+            let cwd = member.origin;
+            let project_name = cwd
                 .rsplit(['/', '\\'])
                 .next()
                 .unwrap_or("?")
                 .to_string();
 
             // One lookup per peer per poll: a peer with no transcript yet
-            // would otherwise cost a scan of every project twice.
-            let transcript = self.claude.find_transcript(Some(&sf.cwd), &sf.session_id);
+            // would otherwise cost a scan of every project twice. Only a
+            // Claude Code peer has a transcript attend reads.
+            let transcript = (member.harness == harness_api::HarnessKind::ClaudeCode)
+                .then(|| self.claude.find_transcript(Some(&cwd), &member.member_id))
+                .flatten();
             let (context_percent, model) = transcript
                 .as_deref()
                 .and_then(transcript_summary)
                 .unwrap_or((None, "-".to_string()));
             let status = infer_status(transcript.as_deref());
 
-            peers.insert(sf.session_id, PeerSummary {
-                pid: sf.pid,
-                cwd: sf.cwd,
+            peers.insert(member.member_id, PeerSummary {
+                harness: member.harness,
+                cwd,
                 project_name,
                 context_percent,
                 model,
@@ -349,12 +344,23 @@ fn changes(prior: &HashMap<String, PeerSummary>, current: &HashMap<String, PeerS
     observations
 }
 
-/// The fields this sensor keeps from a session record. Records without a
-/// cwd are skipped. The cwd is the identity root, not the live cwd (#394), so
-/// peer-presence labels agree with the normalized identity everywhere else.
-fn session_file(record: claude_sessions::SessionRecord) -> Option<SessionFile> {
-    let cwd = attend_presence::session::normalize_origin(&record.cwd?);
-    Some(SessionFile { pid: record.pid, cwd, session_id: record.session_id })
+/// The member id of the session this process acts for: the Claude Code
+/// session above it, or the session a harness's tool shell names. Its own
+/// row is left out of the peers.
+fn own_member(pid: u32) -> Option<String> {
+    attend_presence::session::session_identity_for_pid(pid)
+        .map(|i| i.session_id)
+        .or_else(|| harness_api::Discover::resolve(&attend_presence::registry::Registered::user(), pid).session().map(|s| s.member_id.to_string()))
+}
+
+/// The Claude Code config directory transcripts are read from: the one
+/// `CLAUDE_CONFIG_DIR` names, else `~/.claude` (#1469).
+fn claude_dir() -> claude_sessions::ClaudeDir {
+    claude_sessions::sessions_dirs()
+        .first()
+        .and_then(|d| d.parent())
+        .map(claude_sessions::ClaudeDir::at)
+        .unwrap_or_else(claude_sessions::ClaudeDir::user)
 }
 
 #[cfg(test)]
@@ -392,7 +398,7 @@ mod tests {
 
     fn peer(cwd: &str, status: PeerStatus, context_percent: Option<f64>) -> PeerSummary {
         PeerSummary {
-            pid: 42,
+            harness: harness_api::HarnessKind::ClaudeCode,
             cwd: cwd.to_string(),
             project_name: cwd.rsplit('/').next().unwrap().to_string(),
             context_percent,
@@ -440,15 +446,6 @@ mod tests {
             vec![(2.0, "peer proj [/srv/proj] context at 81% — approaching compaction".to_string())],
         );
         assert_eq!(changes(&before, &after, "/srv/other"), Vec::<(f64, String)>::new());
-    }
-
-    #[test]
-    fn pretty_printed_session_record_is_read() {
-        // The sensor's own extractor required `"key":"value"` with no space.
-        let content = "{\n  \"pid\": 42,\n  \"sessionId\": \"s\",\n  \"cwd\": \"/p/.claude/worktrees/w\"\n}";
-        let record = claude_sessions::parse_session_record(content, std::path::Path::new("42.json")).unwrap();
-        let sf = session_file(record).unwrap();
-        assert_eq!((sf.pid, sf.cwd.as_str(), sf.session_id.as_str()), (42, "/p", "s"));
     }
 
     #[test]

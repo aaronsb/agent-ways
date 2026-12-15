@@ -162,6 +162,7 @@ pub(crate) fn cmd_host(a: &HostArgs) {
         let moved = sensors::hosted::move_stores(old, &session);
         emit::log(&format!("moved {moved} sensor store(s) from {old}"));
     }
+    let mut attachment = attach(&session, &focus.working_dir, moved_from);
     let registry = attend_instances::Registry::new();
     let mut instance_held = register(&registry, &focus.working_dir, &session, moved_from);
 
@@ -264,6 +265,7 @@ pub(crate) fn cmd_host(a: &HostArgs) {
             state_store: &state_store,
             instance_registry: &registry,
             instance_held: &mut instance_held,
+            attachment: &mut attachment,
             focus: &focus,
             heartbeat_id: &session,
             cfg: &cfg,
@@ -290,6 +292,55 @@ fn parent_id() -> u32 {
 /// parent's id alone answers.
 fn is_gone(parent: Option<u32>) -> bool {
     parent.is_some_and(|pid| !attend_presence::process::is_running(pid))
+}
+
+/// Register session `session` in attend's registry as a new attachment of
+/// its Claude Code session, end the attachment of the id it had before
+/// `/clear`, which moved on, and register the other Claude Code sessions
+/// already running, so the roster holds them after an upgrade. Returns the
+/// generation the host renews every minute ([`renew`]); `None` when the
+/// registry cannot hold the id.
+///
+/// References:
+/// - ADR-420 item 2, Lifecycle: a registration takes a generation, and a
+///   renewal from an older one renews nothing.
+/// - ADR-420 item 4: reconciliation on sensor-host start.
+fn attach(session: &str, cwd: &str, moved_from: Option<&str>) -> Option<u64> {
+    use attend_presence::registry::Registry;
+    use harness_api::HarnessKind;
+    if let Some(old) = moved_from {
+        let _ = Registry::user().end(HarnessKind::ClaudeCode, old, None);
+    }
+    let attached = Registry::user().register(HarnessKind::ClaudeCode, session, cwd);
+    attend_presence::presence::reconcile();
+    match attached {
+        Ok((_, generation)) => {
+            emit::log(&format!("registered as attachment {generation}"));
+            Some(generation)
+        }
+        Err(e) => {
+            emit::log(&format!("not registered with attend ({e})"));
+            None
+        }
+    }
+}
+
+/// Renew this host's attachment, so its session stays live while it
+/// idles. A later attachment owns the session once it registers, and this
+/// host renews nothing more; an attachment something ended is registered
+/// again, since the host's session still runs.
+pub(super) fn renew(session: &str, cwd: &str, attachment: &mut Option<u64>) {
+    use attend_presence::registry::{Registry, Renew};
+    use harness_api::HarnessKind;
+    let Some(generation) = *attachment else { return };
+    match Registry::user().renew(HarnessKind::ClaudeCode, session, generation) {
+        Ok(Renew::Renewed) | Err(_) => {}
+        Ok(Renew::Superseded { current }) => {
+            emit::log(&format!("attachment {current} registered since; this host renews no more"));
+            *attachment = None;
+        }
+        Ok(Renew::Ended) => *attachment = Registry::user().register(HarnessKind::ClaudeCode, session, cwd).ok().map(|(_, g)| g),
+    }
 }
 
 /// Take or keep session `session`'s instance slot in `cwd`: the bare name

@@ -24,11 +24,45 @@ pub(crate) fn keepwarm_dir() -> std::path::PathBuf {
     attend_presence::cache::dir().join("keepwarm")
 }
 
-/// Claude Code's per-project data dir. A project is "live" iff its
-/// encoded-cwd subdir exists here; message-tray lifetime is bound to it
-/// (ADR-136) rather than to a wall-clock age.
-pub(crate) fn projects_base() -> std::path::PathBuf {
-    claude_sessions::ClaudeDir::user().projects_dir()
+/// Claude Code's per-project data dirs: those of the config directory this
+/// process runs under (`CLAUDE_CONFIG_DIR`) and of `~/.claude` (#1469). A
+/// project whose encoded-cwd subdir exists in one of them is one where
+/// Claude Code keeps a session that may come back, so its message tray
+/// lives, as it does while a registered session of any harness works there
+/// ([`attend_presence::presence::keeps_tray`]).
+///
+/// References:
+/// - ADR-136: tray lifetime follows the project.
+/// - ADR-420 item 4: a tray lives while any adapter has a live or offline
+///   session in its project.
+pub(crate) fn projects_dirs() -> Vec<std::path::PathBuf> {
+    claude_sessions::sessions_dirs().iter().filter_map(|d| d.parent()).map(|root| claude_sessions::ClaudeDir::at(root).projects_dir()).collect()
+}
+
+/// Install the adapters this binary links: Claude Code's, which registers
+/// its running sessions in attend's registry and judges their processes.
+/// The roster and liveness then read the registry.
+///
+/// References:
+/// - ADR-420 item 1: only a binary's composition root chooses adapters.
+/// - ADR-420 item 4: the registry is the one record of every session.
+pub(crate) fn install_adapters() {
+    attend_presence::presence::install(vec![Box::new(harness_claude::ClaudeSessions::user())]);
+}
+
+/// Register the Claude Code session this process runs in, or renew the
+/// attachment that stands, so a session that runs any attend command is on
+/// the roster under its own id and the origin its record gives. A session
+/// of another harness registers through its own hooks; an id the registry
+/// cannot hold is left as it is.
+///
+/// References:
+/// - ADR-420 item 4: every adapter registers its session.
+pub(crate) fn register_own() {
+    let me = current_session();
+    if me.harness == Some(harness_api::HarnessKind::ClaudeCode) && me.resolved() {
+        let _ = attend_presence::registry::Registry::user().ensure(harness_api::HarnessKind::ClaudeCode, &me.session_id, &me.origin_path);
+    }
 }
 
 /// The name of a project's signal tray, `attend_presence::key::attend_key`: the

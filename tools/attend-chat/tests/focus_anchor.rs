@@ -4,7 +4,7 @@
 
 //! The tab bar's focus kept by what it is while channels come and go, and
 //! Add agent to chat's live path: the pick adds a live peer and tells it. In its own file, so its own fixture, which the tests change:
-//! a live claude with a sessions record, #deploy and #infra.
+//! a live claude on attend's roster, #deploy and #infra.
 
 mod support;
 
@@ -23,9 +23,7 @@ fn chat(dry: bool) -> Chat {
         let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
         let work = home.join("work/beta");
         std::fs::create_dir_all(&work).unwrap();
-        std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
-        let record = format!("{{\"pid\":1,\"sessionId\":\"{BETA_SID}\",\"cwd\":\"{}\"}}\n", work.display());
-        std::fs::write(home.join(".claude/sessions/1.json"), record).unwrap();
+        support::seat(BETA_SID, &work.to_string_lossy());
         let g = attend_groups::Groups::new(base, "");
         g.create("deploy", None).unwrap();
         g.create("infra", None).unwrap();

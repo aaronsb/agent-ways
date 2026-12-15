@@ -15,13 +15,12 @@
 //! registration.
 //!
 //! Each registration takes the next connection generation of its member,
-//! kept in a lease under the cache, which is disposable. An end names the
-//! generation it ends, and an end from an older attachment is ignored, so a
-//! late exit cannot end a session that was resumed in the meantime.
-//!
-//! A registered session of a harness other than Claude Code is live while
-//! its heartbeat is within [`GRACE`]. A Claude Code session's liveness does
-//! not change: its sensor host's heartbeat and its process answer for it.
+//! kept in a lease under the cache, which is disposable. A renewal and an
+//! end name the generation they act for, and one from an older attachment
+//! is ignored, so a late exit cannot end a session that was resumed in the
+//! meantime. The lease is fresh while it or the member's heartbeat is
+//! within the harness's [`lease_ttl`]; [`crate::presence`] turns the lease
+//! and the adapters' evidence into live, offline or ended.
 //!
 //! [`Registered`] is the generic resolver: it reads each harness's
 //! [`harness_api::Descriptor`], the variable a tool shell names its session
@@ -41,10 +40,25 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long a registered session of a harness other than Claude Code stays
-/// live after its last heartbeat. Its hooks run only while it works, so a
-/// session waiting for its operator touches nothing; 30 minutes holds its
-/// name through an ordinary pause.
+/// live after its last heartbeat or renewal. Its hooks run only while it
+/// works, so a session waiting for its operator touches nothing; 30 minutes
+/// holds its name through an ordinary pause.
 pub const GRACE: Duration = Duration::from_secs(30 * 60);
+
+/// How long a lease of `harness` stays fresh after its last renewal or
+/// heartbeat: [`GRACE`], or for Claude Code the sensor host's
+/// [`crate::heartbeat::DEFAULT_GRACE`], since its adapter corroborates a
+/// quiet session by its process, so its liveness does not change.
+///
+/// References:
+/// - ADR-420 item 4: the Claude Code adapter derives its lease from the
+///   heartbeat and the process check.
+pub fn lease_ttl(harness: HarnessKind) -> Duration {
+    match harness {
+        HarnessKind::ClaudeCode => crate::heartbeat::DEFAULT_GRACE,
+        _ => GRACE,
+    }
+}
 
 /// The member id of session `native_id` of `harness`: a Claude Code
 /// session's own id, which must be UUID-shaped, or [`MemberId::derive`] for
@@ -158,6 +172,17 @@ impl Lease {
     }
 }
 
+/// What a renewal did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renew {
+    /// The lease of this generation is fresh again.
+    Renewed,
+    /// A later attachment registered since; this one renews nothing.
+    Superseded { current: u64 },
+    /// The attachment has ended; a renewal does not undo an end.
+    Ended,
+}
+
 /// What an end did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
@@ -220,6 +245,22 @@ impl Registry {
     /// durable root as it is. A member id mapped to another pair is
     /// refused.
     pub fn register(&self, harness: HarnessKind, native_id: &str, cwd: &str) -> Result<(Record, u64), RegisterError> {
+        self.attach(harness, native_id, cwd, false).map(|(record, generation, _)| (record, generation))
+    }
+
+    /// Register session `native_id` of `harness` unless its current
+    /// attachment stands, which is renewed instead: a caller that runs
+    /// often, such as each attend command of a session or a roster build,
+    /// keeps the generation a sensor host or a hook registered. The check
+    /// and the registration hold the registry's lock together, so two
+    /// callers that find no attachment register one. Returns the record,
+    /// the generation, and whether this call registered.
+    pub fn ensure(&self, harness: HarnessKind, native_id: &str, cwd: &str) -> Result<(Record, u64, bool), RegisterError> {
+        self.attach(harness, native_id, cwd, true)
+    }
+
+    /// [`Self::register`], or with `keep` [`Self::ensure`], under the lock.
+    fn attach(&self, harness: HarnessKind, native_id: &str, cwd: &str, keep: bool) -> Result<(Record, u64, bool), RegisterError> {
         let native_id = NativeId::new(native_id)?;
         if cwd.trim().is_empty() || cwd.chars().any(char::is_control) {
             return Err(RegisterError::BadOrigin);
@@ -240,9 +281,32 @@ impl Registry {
         if !durable.exists() {
             agent_settings::writer::write_atomic(&durable, record.render())?;
         }
-        let lease = Lease { generation: self.lease(&id).generation + 1, ended: false };
-        agent_settings::writer::write_atomic(&self.leases.join(id.as_str()), lease.render())?;
-        Ok((record, lease.generation))
+        let standing = self.lease(&id);
+        let path = self.leases.join(id.as_str());
+        if keep && standing.generation > 0 && !standing.ended {
+            std::fs::File::options().write(true).open(&path)?.set_modified(std::time::SystemTime::now())?;
+            return Ok((record, standing.generation, false));
+        }
+        let lease = Lease { generation: standing.generation + 1, ended: false };
+        agent_settings::writer::write_atomic(&path, lease.render())?;
+        Ok((record, lease.generation, true))
+    }
+
+    /// Renew the lease of `native_id`'s attachment `generation`: it is
+    /// fresh from now. An older generation, or an ended attachment, renews
+    /// nothing.
+    pub fn renew(&self, harness: HarnessKind, native_id: &str, generation: u64) -> Result<Renew, RegisterError> {
+        let id = member_id(harness, &NativeId::new(native_id)?)?;
+        let lease = self.lease(&id);
+        if lease.generation != generation {
+            return Ok(Renew::Superseded { current: lease.generation });
+        }
+        if lease.ended {
+            return Ok(Renew::Ended);
+        }
+        let file = std::fs::File::options().write(true).open(self.leases.join(id.as_str()))?;
+        file.set_modified(std::time::SystemTime::now())?;
+        Ok(Renew::Renewed)
     }
 
     /// End session `native_id` of `harness`: the attachment of
@@ -271,38 +335,32 @@ impl Registry {
         Ok(End::Ended(generation))
     }
 
-    /// The registered sessions of harnesses other than Claude Code whose
-    /// heartbeat is within [`GRACE`], durable and spike records alike.
-    pub fn live(&self) -> Vec<Record> {
+    /// Every registered session, durable and spike records alike, each
+    /// once.
+    pub fn members(&self) -> Vec<Record> {
         let mut ids: Vec<String> = [&self.members, &self.spike]
             .iter()
             .filter_map(|d| std::fs::read_dir(d).ok())
             .flat_map(|entries| entries.flatten().filter_map(|e| e.file_name().into_string().ok()))
-            .filter(|id| self.is_fresh(id))
+            .filter(|id| harness_api::is_member_id_shape(id))
             .collect();
         ids.sort();
         ids.dedup();
-        ids.iter().filter_map(|id| self.read(id)).filter(|r| r.harness != HarnessKind::ClaudeCode).collect()
+        ids.iter().filter_map(|id| self.read(id)).collect()
     }
 
-    /// Whether `member_id` is a registered session of a harness other than
-    /// Claude Code whose heartbeat is within [`GRACE`].
-    pub fn is_live(&self, member_id: &str) -> bool {
-        self.is_fresh(member_id) && self.read(member_id).is_some_and(|r| r.harness != HarnessKind::ClaudeCode)
-    }
-
-    fn is_fresh(&self, member_id: &str) -> bool {
-        crate::heartbeat::is_fresh_in(&self.heartbeats, member_id, GRACE)
+    /// Whether `record`'s lease is fresh: renewed, or its heartbeat
+    /// touched, within [`lease_ttl`] of its harness.
+    pub fn is_fresh(&self, record: &Record) -> bool {
+        let ttl = lease_ttl(record.harness);
+        let lease = std::fs::metadata(self.leases.join(record.member_id.as_str())).and_then(|m| m.modified()).ok();
+        lease.is_some_and(|t| std::time::SystemTime::now().duration_since(t).map_or(true, |age| age < ttl))
+            || crate::heartbeat::is_fresh_in(&self.heartbeats, record.member_id.as_str(), ttl)
     }
 }
 
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// [`Registry::is_live`] in attend's own registry.
-pub fn is_live(member_id: &str) -> bool {
-    Registry::user().is_live(member_id)
 }
 
 /// The generic resolver: binds this process's tool shell to a registered
@@ -479,32 +537,51 @@ mod tests {
         assert_eq!((g3, reg.lease(&id).ended), (3, false), "a registration after an end starts a new attachment");
     }
 
-    /// A registered Codex session stays live through a quiet stretch longer
-    /// than the sensor host's grace, up to [`GRACE`]; an end takes its
-    /// heartbeat, and a Claude Code record never answers here.
+    /// A Codex lease stays fresh through a quiet stretch longer than the
+    /// sensor host's grace, up to [`GRACE`], by its heartbeat or its
+    /// renewal; a Claude Code lease keeps the sensor host's grace.
     #[test]
-    fn a_registered_session_is_live_within_the_longer_grace() {
-        let (d, reg) = temp("live");
-        let id = codex("thread-l");
-        reg.register(HarnessKind::Codex, "thread-l", "/w").unwrap();
-        let beat = d.0.join("cache/heartbeat");
-        std::fs::create_dir_all(&beat).unwrap();
-        let age = |ago: Duration| {
-            let f = std::fs::File::create(beat.join(id.as_str())).unwrap();
+    fn a_lease_is_fresh_within_its_harnesss_ttl() {
+        let (d, reg) = temp("fresh");
+        let (record, generation) = reg.register(HarnessKind::Codex, "thread-l", "/w").unwrap();
+        let id = record.member_id.clone();
+        let age = |dir: &str, ago: Duration| {
+            let path = d.0.join("cache").join(dir).join(id.as_str());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let f = std::fs::File::options().create(true).truncate(false).write(true).open(path).unwrap();
             f.set_modified(std::time::SystemTime::now() - ago).unwrap();
         };
-        age(Duration::from_secs(600));
-        assert!(reg.is_live(id.as_str()), "ten quiet minutes");
-        assert_eq!(reg.live().iter().map(|r| &r.member_id).collect::<Vec<_>>(), [&id]);
-        age(GRACE + Duration::from_secs(60));
-        assert!(!reg.is_live(id.as_str()) && reg.live().is_empty(), "past the grace");
-        age(Duration::ZERO);
-        reg.end(HarnessKind::Codex, "thread-l", None).unwrap();
-        assert!(!reg.is_live(id.as_str()), "an end takes the heartbeat");
+        age("leases", GRACE + Duration::from_secs(60));
+        age("heartbeat", Duration::from_secs(600));
+        assert!(reg.is_fresh(&record), "ten quiet minutes since the heartbeat");
+        age("heartbeat", GRACE + Duration::from_secs(60));
+        assert!(!reg.is_fresh(&record), "past the grace, both");
+        assert_eq!(reg.renew(HarnessKind::Codex, "thread-l", generation).unwrap(), Renew::Renewed);
+        assert!(reg.is_fresh(&record), "a renewal while idle");
         let claude = "0b6f3a52-91c4-4d0e-8f7a-2c5d1e9b7a60";
-        reg.register(HarnessKind::ClaudeCode, claude, "/w").unwrap();
-        std::fs::File::create(beat.join(claude)).unwrap();
-        assert!(!reg.is_live(claude), "a Claude Code session's liveness stays with its process");
+        let (claude, _) = reg.register(HarnessKind::ClaudeCode, claude, "/w").unwrap();
+        let path = d.0.join("cache/leases").join(claude.member_id.as_str());
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(600)).unwrap();
+        assert!(!reg.is_fresh(&claude), "a Claude Code lease keeps the sensor host's grace");
+        assert_eq!(reg.members().iter().map(|r| r.harness).collect::<Vec<_>>().len(), 2);
+    }
+
+    /// A renewal names its attachment: an older one, or an ended one,
+    /// renews nothing; `ensure` renews the standing attachment and
+    /// registers only when none stands.
+    #[test]
+    fn a_renewal_from_an_older_attachment_renews_nothing() {
+        let (_d, reg) = temp("renew");
+        let (_, g1, fresh) = reg.ensure(HarnessKind::Codex, "thread-r", "/w/a").unwrap();
+        assert_eq!((g1, fresh), (1, true));
+        assert_eq!(reg.ensure(HarnessKind::Codex, "thread-r", "/w/b").unwrap().1, 1, "the standing attachment is kept");
+        let (record, g2) = reg.register(HarnessKind::Codex, "thread-r", "/w/b").unwrap();
+        assert_eq!((g2, record.origin.as_str()), (2, "/w/a"));
+        assert_eq!(reg.renew(HarnessKind::Codex, "thread-r", 1).unwrap(), Renew::Superseded { current: 2 });
+        reg.end(HarnessKind::Codex, "thread-r", Some(2)).unwrap();
+        assert_eq!(reg.renew(HarnessKind::Codex, "thread-r", 2).unwrap(), Renew::Ended);
+        let (_, g3, fresh) = reg.ensure(HarnessKind::Codex, "thread-r", "/w/c").unwrap();
+        assert_eq!((g3, fresh), (3, true), "an ended attachment is registered again");
     }
 
     /// A durable record that does not parse refuses a registration, naming

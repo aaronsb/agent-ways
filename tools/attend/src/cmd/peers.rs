@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! `attend peer list` — list active Claude Code sessions and their channels.
+//! `attend peer list` — list the live sessions, of every harness, and their
+//! channels.
 //! The listing is `verbs::peers`; this renders it. `attend peer resolve`
 //! renders `verbs::resolve`.
 
@@ -142,8 +143,8 @@ fn agent_column_cap(roster: &[&Agent], scopes: &[String]) -> usize {
     roster
         .iter()
         .zip(scopes)
-        .filter(|(a, s)| **s != agent_identity::cwd_basename(&a.cwd))
-        .map(|(a, s)| label_len(&a.name, s))
+        .filter(|(a, s)| **s != agent_identity::cwd_basename(&a.cwd) || harness_tag(a).is_some())
+        .map(|(a, s)| label_len(&a.name, s) + harness_tag(a).map_or(0, |t| t.chars().count() + 1))
         .fold(28, usize::max)
         .min(AGENT_COLUMN_MAX)
 }
@@ -184,7 +185,20 @@ fn render_agent_label(agent: &Agent, scope: &str, caps: agent_theme::ColorDepth,
     let id = Identity::for_cwd(&agent.cwd, caps);
     let nick = ansi::wrap(&agent.name, &id.palette, id.style, painter);
     let dim_scope = painter.paint(agent_theme::Role::Muted, format!("({})", fit_scope(&agent.name, scope)));
-    format!("{nick} {dim_scope}")
+    match harness_tag(agent) {
+        Some(tag) => format!("{nick} {dim_scope} {}", painter.paint(agent_theme::Role::Muted, tag)),
+        None => format!("{nick} {dim_scope}"),
+    }
+}
+
+/// The harness after a session's label, `[codex]`, for a session of any
+/// harness but Claude Code. A Claude Code session's row reads as it always
+/// has, and so does a process no session owns.
+///
+/// References:
+/// - ADR-420 item 3: the harness is a display column, not part of the name.
+fn harness_tag(agent: &Agent) -> Option<String> {
+    agent.harness.filter(|h| *h != harness_api::HarnessKind::ClaudeCode).map(|h| format!("[{h}]"))
 }
 
 #[cfg(test)]
@@ -203,6 +217,7 @@ mod tests {
             context_pct: None,
             timezone: None,
             here: false,
+            harness: Some(harness_api::HarnessKind::ClaudeCode),
         }
     }
 
@@ -230,6 +245,16 @@ mod tests {
         assert_eq!(labels(&agents), ["Clelia (ai-workstation-ops)", "Clelia (over-the-hill)", "McKay (app)"]);
         let roster: Vec<&Agent> = agents.iter().collect();
         assert_eq!(agent_column_cap(&roster, &peers::scopes(&roster)), 28);
+    }
+
+    /// A session of another harness carries its harness after the label;
+    /// a Claude Code row, and a process no session owns, read as before.
+    #[test]
+    fn only_a_row_of_another_harness_is_tagged() {
+        let mut agents = [agent("aaaaaaaa-1", "/w/proj", "Clelia"), agent("bbbbbbbb-2", "/w/proj", "Clelia-alpha"), agent("cccccccc-3", "/w/other", "McKay")];
+        agents[1].harness = Some(harness_api::HarnessKind::Codex);
+        agents[2].harness = None;
+        assert_eq!(labels(&agents), ["Clelia (proj)", "Clelia-alpha (proj) [codex]", "McKay (other)"]);
     }
 
     #[test]
