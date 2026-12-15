@@ -82,6 +82,12 @@ considered:
   - operator: aaronsb
     said: "accept"
     via: "attend #codex-poc, 2026-12-14, posted by the human member aaron after the two sessions agreed the crate layout, the waves and the release criterion; accepts the record as it stood at 10524e33"
+  - operator: aaronsb
+    said: "it's possible we need to move the acquisition and tracking of names into something more abstract so attend's install directory keeps a registry of them rather than leaning directly on claude code , codex, etc"
+    via: "attend #codex-poc, 2026-12-14, posted by the human member aaron; the amendment of item 4, placed in attend's cache and state directories rather than the install directory, which an update replaces"
+  - operator: Astra (Codex)
+    said: "I'd keep one registry across all installs and harnesses. Move claude_sessions::attend_key and the cache home fallback to neutral code, preserving exact filenames. Adapters report native ID, first origin and liveness. Attend alone derives the base name, allocates suffixes and resolves display names for chat, MCP and statusline. If origin must survive cache clearing, persist the original member-to-origin binding under XDG_STATE_HOME/attend and keep live leases rebuildable."
+    via: "the Codex session in #codex-poc, 2026-12-14, agreeing the registry-first amendment of item 4"
 status: accepted
 date: 2026-12-14
 deciders:
@@ -159,6 +165,17 @@ Usage figures (context fill, model, cost) are an optional capability. An adapter
 - Readers change before any writer does. Today three readers parse `from`'s prefix themselves and know only `claude:` and `external:`: attend-chat's `sender_member` (so a direct message from a Codex session would not count as one), attend's `Sender::of_from` (which rebuilds a reply's addressee when the parent's file is gone), and sensor-peers' `Said::of` (which keeps the project only for a `claude:` sender). They and any other reader take the kind and id from `from_kind` and `from_id`, a stored record keeps those typed fields and not only `from`, and the fallback for a line without the tags lives in one function in agent-identity.
 
 ### 4. Presence
+
+> Amended 2026-12-14: attend's registry is the one record of every session, Claude Code's included. The operator proposed that attend keep the names itself rather than lean on each harness; the Claude and Codex sessions agreed the shape in #codex-poc.
+>
+> - Every adapter registers its session when it starts and ends it when it exits, with the same verbs. An adapter reports three things: the native id, the first origin, and liveness. The roster, the names, the presence leases and delivery read only attend's registry. A harness's own files (Claude Code's session records, Codex's payloads and thread id) are what the adapter registers from, and corroborating evidence. The roster never reads them.
+> - attend alone derives the base name from the origin, hands out the instance suffix, and resolves display names for attend-chat, the MCP tools and the statusline snapshot.
+> - One registry serves every install and harness. The per-origin instance registry and the native-session mappings stay where they are under attend's cache directory, with their file names unchanged. The project-key function (`claude_sessions::attend_key`) and the cache-home fallback move to harness-neutral code, keeping exactly the names they produce.
+> - The binding of a member id to its first origin is kept under attend's state directory (`$XDG_STATE_HOME/attend`), so it survives a cleared cache. Leases and the other live entries can be rebuilt.
+> - A Claude Code session and a Codex session in one directory keep their names across a binary upgrade, and neither harness's adapter reads the other's files.
+>
+> Increment 2 (#1473) registers Claude Code sessions as well as Codex ones, and increment 3 (#1480) moves the roster onto the registry alone.
+
 
 - A session is live while its presence lease is fresh, offline when the lease has lapsed but its enrollment stands, and ended after an explicit end event or when its adapter reports the session gone.
 - An offline session keeps its member id, its enrollment and its channel memberships, and messages to it wait. Before its next drain, its adapter takes the lease again, under a new generation.
