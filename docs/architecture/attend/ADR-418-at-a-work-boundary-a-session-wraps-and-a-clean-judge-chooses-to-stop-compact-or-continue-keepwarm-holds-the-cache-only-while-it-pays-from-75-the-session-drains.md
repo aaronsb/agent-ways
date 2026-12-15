@@ -115,7 +115,7 @@ related:
 
 A wrap closes a stretch of work: it squares the task list and writes a handoff, `.claude/handoff.wrap.md`, that a later session can pick the work up from. The relay mode follows a wrap with a compaction on that handoff and a turn that resumes the work. It wraps at a fixed context fill, 75% by default, whatever the work is doing at that moment. The keepalive path keeps an idle session's prompt cache warm with a one-word turn every 50 idle minutes, up to a count, and then asks for a wrap.
 
-> Note 2026-12-15: in gen2 each session writes its own handoff to `.agents/handoffs/<member-id>.md`, so two sessions in one project keep separate handoffs (ADR-519 item 1). The handoff path `.claude/handoff.wrap.md` in this record is gen1's.
+> Note 2026-12-15: in gen2 each session writes its own handoff to `$XDG_STATE_HOME/agent-ways/handoffs/<project-key>/<member-id>.md`, so two sessions in one project keep separate handoffs and a session of any harness finds them (ADR-519 item 1). The handoff path `.claude/handoff.wrap.md` in this record is gen1's. Edited the same day: the note first named `.agents/handoffs/<member-id>.md`, which ADR-519 item 1 gave up for the state folder.
 
 On the morning of 2026-11-27 an idle session showed keepwarm wake after keepwarm wake. Each wake is a cache read of the whole context, paid to keep warm a session that nobody was using. The work had reached a clean stopping point after a release, so a wrap and an exit would have been enough to pick up and keep going.
 
