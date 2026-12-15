@@ -123,7 +123,10 @@ import {
   BOUNDARY_TOOL,
   BRIEF_ARGV,
   briefArgv,
-  handoffPath,
+  handoffPathArgv,
+  handoffPathFailure,
+  handoffPathRefusal,
+  parseHandoffPath,
   agentLines,
   answerOf,
   boundaryInput,
@@ -221,6 +224,8 @@ const RELAY_CHECK_MS = 1_000
 // of grace for each that hangs; ways waits out the judgement's deadline on
 // a key engine; the parse reads one answer.
 const BRIEF_TIMEOUT_MS = 8_000
+/** How long `ways handoff path` may take. */
+const HANDOFF_PATH_TIMEOUT_MS = 5_000
 const JUDGE_TIMEOUT_MS = 60_000
 const PARSE_TIMEOUT_MS = 15_000
 
@@ -1113,7 +1118,8 @@ async function checkKeepalive($: $, mod: Mod) {
     // References:
     // - ADR-418 item 5: what is in flight is pending.
     const agents = await agentsRunning($)
-    let r = await run($, policyArgv(gate, ka.skills, ka.isLegacyAttend, fill, agents, handoffPath(mod.cwd)), POLICY_TIMEOUT_MS)
+    const handoff = await sessionHandoff($, mod)
+    let r = await run($, policyArgv(gate, ka.skills, ka.isLegacyAttend, fill, agents, 'path' in handoff ? handoff.path : undefined), POLICY_TIMEOUT_MS)
     // An attend from before --skills: ask as before, and keep asking so.
     if (!ka.isLegacyAttend && isUnknownFlag(r)) {
       ka.isLegacyAttend = true
@@ -1593,14 +1599,14 @@ async function boundary($: $, mod: Mod, e: unknown) {
   // - ADR-417 item 1: the relay setting is read when a wrap starts.
   const config = await readConfig($, mod.cwd)
   const relay = isRelayOn(mod, config)
-  const handoff = await readHandoff($, mod.cwd, input.wrapId)
+  const handoff = await readHandoff($, mod, input.wrapId)
   if ('refusal' in handoff) return { result: handoff.refusal, isError: true as const }
   // An operator prompt that started this turn, or one queued while it
   // runs, which starts the next.
   const operatorTurn = mod.turnStart.isOperator || mod.nextTurn.isOperator
   const status = await readStatus($)
   const agents = await inFlightAgents($)
-  const r = await run($, briefArgv(handoff.path), BRIEF_TIMEOUT_MS, briefInput({
+  const r = await run($, briefArgv(handoff.path, mod.cwd), BRIEF_TIMEOUT_MS, briefInput({
     agents,
     tasks: await taskList($),
     window: mod.contextWindow,
@@ -1821,18 +1827,40 @@ async function inFlightNow($: $, mod: Mod): Promise<InFlight> {
   return inFlightOf(r.exitCode === 0 ? parseBrief(r.stdout) : undefined, agents)
 }
 
-/** The handoff in `project`, the session's project directory, with its
- *  text, when its first line carries the wrap's id; otherwise the refusal,
- *  which asks whether the session was wrapped first.
+/** This session's handoff path, as `ways handoff path` names it for the
+ *  directory the session started in, asked at each read so the mod and the
+ *  wrap skill name the file at the same moment; otherwise why ways named
+ *  none.
+ *
+ *  References:
+ *  - ADR-519 item 1 (amended 2026-12-15): one handoff per session; ways
+ *    owns its path. */
+async function sessionHandoff($: $, mod: Mod): Promise<{ path: string } | { failure: string }> {
+  let session: string
+  try {
+    session = await $.session.id()
+  } catch (err) {
+    return { failure: `the session id could not be read: ${oneLine(String(err))}` }
+  }
+  const r = await run($, handoffPathArgv(session, mod.cwd), HANDOFF_PATH_TIMEOUT_MS)
+  const path = r.exitCode === 0 ? parseHandoffPath(r.stdout) : undefined
+  return path === undefined ? { failure: handoffPathFailure(r) } : { path }
+}
+
+/** This session's handoff, with its text, when its first line carries the
+ *  wrap's id; otherwise the refusal. A missing handoff, or one whose first
+ *  line lacks the wrap id, asks whether the session was wrapped first; a
+ *  path ways could not name says why, and asks for no new wrap.
  *
  *  References:
  *  - ADR-418 §13 (amended 2026-12-03): a refusal for a missing handoff, or
  *    one whose first line lacks the wrap id, asks whether the session was
  *    wrapped first.
- *  - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
- *    session's project directory, not at the repository root. */
-async function readHandoff($: $, project: string, wrapId: string): Promise<{ path: string; text: string } | { refusal: string }> {
-  const path = handoffPath(project)
+ *  - ADR-519 item 1: the handoff is the session's own. */
+async function readHandoff($: $, mod: Mod, wrapId: string): Promise<{ path: string; text: string } | { refusal: string }> {
+  const found = await sessionHandoff($, mod)
+  if ('failure' in found) return { refusal: handoffPathRefusal(found.failure) }
+  const path = found.path
   let text: string
   try {
     text = await $.fs.read(path)

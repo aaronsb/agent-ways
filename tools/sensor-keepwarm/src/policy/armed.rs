@@ -276,7 +276,7 @@ pub fn judged(p: &mut Policy, j: Judgement, handoff: Option<&Handoff>, now: u64)
         return Err(format!("{:?} is no wrap id (8 to 64 letters, digits and -)", j.wrap_id));
     }
     let Some(h) = handoff else {
-        return Err("no handoff: .claude/handoff.wrap.md is missing".into());
+        return Err("no handoff: the session's handoff (ways handoff path) is missing".into());
     };
     if h.wrap_id.as_deref() != Some(j.wrap_id.as_str()) {
         return Err(format!("{}'s first line does not carry wrap={}", h.path.display(), j.wrap_id));

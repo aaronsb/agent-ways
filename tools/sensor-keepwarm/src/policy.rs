@@ -1064,8 +1064,8 @@ pub struct Site {
     /// The ways state root, `{state}`.
     pub state_root: PathBuf,
     pub home: PathBuf,
-    /// The session's handoff, `.claude/handoff.wrap.md` in its project
-    /// directory, as the caller read it while a relay wrap waits to be
+    /// The session's handoff, as `ways handoff path` names it in the ways
+    /// state folder, as the caller read it while a relay wrap waits to be
     /// judged.
     pub handoff: Option<Handoff>,
     /// When the Claude Code process this session runs in started, in epoch

@@ -112,6 +112,22 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Wrap handoffs: this session's path, and a project's list
+    ///
+    /// Each session keeps its handoff at
+    /// $XDG_STATE_HOME/agent-ways/handoffs/<project key>/<member id>.md.
+    // Plumbing for the wrap, start and supervise skills and the attend mod,
+    // so hidden from the eleven commands `ways --help` lists.
+    //
+    // References:
+    // - ADR-519 item 1 (amended 2026-12-15): one handoff per session in the
+    //   state folder, keyed by attend's project key.
+    // - ADR-507: the commands `ways --help` lists.
+    #[command(arg_required_else_help = true, hide = true)]
+    Handoff {
+        #[command(subcommand)]
+        action: HandoffCommand,
+    },
     /// Write and check ways
     #[command(arg_required_else_help = true)]
     Author {
@@ -247,6 +263,61 @@ enum Commands {
     Judge {
         #[command(subcommand)]
         command: cmd::judge_jobs::JudgeCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum HandoffCommand {
+    /// Print this session's handoff path:
+    /// $XDG_STATE_HOME/agent-ways/handoffs/<project key>/<member id>.md
+    ///
+    /// The session is --member or --session, else the one the tool shell names,
+    /// the innermost harness first (CODEX_THREAD_ID, then CLAUDE_CODE_SESSION_ID).
+    /// The member id is a Claude Code session's id, and for another harness the
+    /// id attend derives from the harness and the session id. The project key
+    /// is attend's key of the project root of the directory the session started
+    /// in: --project, else CLAUDE_PROJECT_DIR, else a Claude Code session's
+    /// first transcript cwd, else the working directory. The root is the main
+    /// checkout for a managed worktree, then the nearest directory holding
+    /// .agents/, else .git, never home; outside a project, the directory
+    /// itself. Nothing is written into the project. Exits 1 when no session can
+    /// be found.
+    Path {
+        /// The session id: Claude Code's session id, or another harness's own id
+        #[arg(long, conflicts_with = "member")]
+        session: Option<String>,
+        /// The session's member id, as attend names a session (`attend peer list`)
+        #[arg(long)]
+        member: Option<String>,
+        /// The session's harness: claude-code or codex (default: the one whose
+        /// tool shell names --session, else claude-code)
+        #[arg(long)]
+        harness: Option<harness_api::HarnessKind>,
+        /// The directory the session started in (default: CLAUDE_PROJECT_DIR,
+        /// else a Claude Code session's first transcript cwd, else the working
+        /// directory)
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Create the handoff's folder, readable by the user alone
+        #[arg(long)]
+        ensure: bool,
+    },
+    /// List a project's handoffs, newest first, whichever harness wrote them
+    ///
+    /// One line each: when it last changed, the member id, the harness where
+    /// attend's member record or the ways runtime folder names it, the wrap id
+    /// on its first line, and the path. The tool shell's own session's is marked.
+    /// The project is the one `ways handoff path` keys by.
+    List {
+        /// A directory in the project (default: CLAUDE_PROJECT_DIR, else a Claude
+        /// Code session's first transcript cwd, else the working directory)
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Print one JSON object: project, key, dir, and handoffs, each with
+        /// member, harness (left out when unknown), wrap_id, modified (Unix
+        /// seconds), path and current
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1451,6 +1522,10 @@ fn run() -> Result<()> {
     match command {
         Commands::Context { project, session, json } => cmd::context::run(project.as_deref(), session.as_deref(), json),
         Commands::Corpus { ways_dir, output, quiet, verbose, if_stale } => cmd::corpus::run(ways_dir, output, quiet, verbose, if_stale),
+        Commands::Handoff { action: HandoffCommand::Path { session, member, harness, project, ensure } } => {
+            cmd::handoff::run_path(cmd::handoff::PathArgs { session, member, harness, project, ensure })
+        }
+        Commands::Handoff { action: HandoffCommand::List { project, json } } => cmd::handoff::run_list(cmd::handoff::ListArgs { project, json }),
         Commands::Init { project } => cmd::init::run(project.as_deref()),
         Commands::Manifest { source, json } => cmd::manifest::run(json, source),
         Commands::Reconcile(args) => repair(args, true),

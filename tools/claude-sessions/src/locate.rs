@@ -180,8 +180,10 @@ pub fn resolve_project_path(projects: &Path, name: &str) -> Option<String> {
     resolve_on_disk(name)
 }
 
-/// The `cwd` of the first record that carries one, reading at most 64 lines.
-fn first_cwd(transcript: &Path) -> Option<String> {
+/// The `cwd` of the first record that carries one, reading at most 64 lines:
+/// the directory the session started in, which a later `cd` or
+/// EnterWorktree does not move.
+pub fn first_cwd(transcript: &Path) -> Option<String> {
     let file = std::fs::File::open(transcript).ok()?;
     for line in BufReader::new(file).lines().take(64) {
         let Ok(line) = line else { break };

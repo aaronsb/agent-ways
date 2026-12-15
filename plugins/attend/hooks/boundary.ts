@@ -34,24 +34,41 @@ export type Sufficiency = 'sufficient' | 'holds-detail'
 /** The verdict fields the mod keeps from the judge, and nothing else. */
 export type Judged = { verdict: Verdict; handoff: Sufficiency; reason: string; turnsLeft: number; nextStep: string }
 
-/** The handoff the wrap skill writes, under the session's project
- *  directory: where Claude Code started the session (`mod.cwd`), which in
- *  a repository with a session in each subdirectory is that subdirectory,
- *  and in a `claude --worktree` session the worktree.
+/** `ways handoff path` for Claude Code session `session` that started in
+ *  `project`. ways owns the path, in its state folder, keyed by attend's
+ *  key of the project the session started in and by the member id, a
+ *  Claude Code session's own id. The mod asks at each read, so it and the
+ *  wrap skill name the file at the same moment, and passes the file to
+ *  every attend verb that reads the handoff, so they all name one file.
  *
  *  References:
- *  - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
- *    session's project directory, not at the repository root. */
-export const HANDOFF_FILE = '.claude/handoff.wrap.md'
+ *  - ADR-519 item 1 (amended 2026-12-15): one handoff per session in the
+ *    state folder, keyed by attend's project key; nothing else computes
+ *    the path. */
+export function handoffPathArgv(session: string, project: string): string[] {
+  return [WAYS, 'handoff', 'path', '--session', session, '--harness', 'claude-code', '--project', project]
+}
 
-/** The handoff file of the session that started in `project`. The mod
- *  reads this file, and passes it to every attend verb that reads the
- *  handoff or measures git for it, so they all name one file: attend's own
- *  default is the directory the session record names, which for a session
- *  in a managed worktree, or one that moved into a worktree, is the main
- *  checkout. */
-export function handoffPath(project: string): string {
-  return `${project.replace(/\/+$/, '')}/${HANDOFF_FILE}`
+/** The path `ways handoff path` printed: its one line, a markdown file;
+ *  undefined for anything else. */
+export function parseHandoffPath(stdout: string): string | undefined {
+  const line = stdout.trim()
+  return line !== '' && !line.includes('\n') && line.endsWith('.md') ? line : undefined
+}
+
+/** The refusal when ways names no handoff path: `why`, the exit status and
+ *  stderr of the lookup. A session that wrapped has a handoff; the lookup
+ *  failed, so the refusal does not send the agent to wrap again. */
+export function handoffPathRefusal(why: string): string {
+  return `attend_boundary could not learn this session's handoff path: ${why}`
+}
+
+/** What a failed `ways handoff path` run says: its exit status and stderr,
+ *  or that it printed no path. */
+export function handoffPathFailure(r: { exitCode: number; stdout: string; stderr: string }): string {
+  const err = oneLine(r.stderr.trim())
+  if (r.exitCode !== 0) return err === '' ? `ways exited ${r.exitCode}` : `ways exited ${r.exitCode}: ${err}`
+  return `ways printed no path${r.stdout.trim() === '' ? '' : `: ${oneLine(r.stdout.trim())}`}`
 }
 export const BRIEF_ARGV = [ATTEND, 'keepwarm', 'brief'] as const
 
@@ -93,7 +110,7 @@ export function isWrapId(s: string): boolean {
  *  - ADR-418 §13 (amended 2026-12-03): a refusal for a missing focus or a
  *    missing handoff asks whether the session was wrapped first. */
 export const WRAP_FIRST = 'Did you wrap the session first?'
-const WRAP_STEPS = `Run the wrap skill: it writes ${HANDOFF_FILE} with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed.`
+const WRAP_STEPS = `Run the wrap skill: it writes the session's handoff, at the path ways handoff path prints, with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed.`
 
 /** A refusal that finds no wrap behind the call: `why`, then the steps. */
 export function wrapFirst(why: string): string {
@@ -565,7 +582,7 @@ export function settle(own: Call, v: Verdict, f: Facts, relay: boolean, isFallba
       record: 'continue',
       isHandoffSent: false,
       notes: [`The judge said ${v} and your call was continue: the more reversible move wins, so nothing is armed. The handoff is missing what you see.`],
-      todo: `Add what is missing to ${HANDOFF_FILE}, then go back to work at DO NEXT.`,
+      todo: 'Add what is missing to the handoff, then go back to work at DO NEXT.',
       isFixHandoff: true,
     }
   }
@@ -586,10 +603,10 @@ export function settle(own: Call, v: Verdict, f: Facts, relay: boolean, isFallba
   if (move === 'doubt' && (!relay || f.operatorTurn || isFallbackStop)) {
     notes.push(
       !relay
-        ? `Relay is off in this session: doubt stops without compacting, and the handoff in ${HANDOFF_FILE} goes to the operator over attend.`
+        ? 'Relay is off in this session: doubt stops without compacting, and the handoff goes to the operator over attend.'
         : f.operatorTurn
-          ? `The operator prompted this turn: doubt stops without compacting, and the handoff in ${HANDOFF_FILE} goes to the operator over attend.`
-          : `The judge gave no verdict, so this doubt stops without compacting, and the handoff in ${HANDOFF_FILE} goes to the operator over attend.`,
+          ? 'The operator prompted this turn: doubt stops without compacting, and the handoff goes to the operator over attend.'
+          : 'The judge gave no verdict, so this doubt stops without compacting, and the handoff goes to the operator over attend.',
     )
     move = 'stop'
     record = 'doubt'
@@ -622,9 +639,14 @@ export function judgedArgv(wrapId: string, move: Move, j: Judged, own: Call, isO
   return argv
 }
 
-/** `attend keepwarm brief`, measuring git for the handoff at `handoff`. */
-export function briefArgv(handoff?: string): string[] {
-  return handoff === undefined ? [...BRIEF_ARGV] : [...BRIEF_ARGV, '--handoff', handoff]
+/** `attend keepwarm brief`, reading the handoff at `handoff` and measuring
+ *  git in `dir`, the directory the session started in.
+ *
+ *  References:
+ *  - ADR-418 §10 (amended 2026-12-10): git is measured in the directory
+ *    the session started in. */
+export function briefArgv(handoff?: string, dir?: string): string[] {
+  return [...BRIEF_ARGV, ...(handoff === undefined ? [] : ['--handoff', handoff]), ...(dir === undefined ? [] : ['--dir', dir])]
 }
 
 /** What `judged --json` printed. attend decides whether a compaction may
@@ -709,7 +731,7 @@ export function followRecord(plan: Plan, rec: Recorded | undefined, isOperatorTu
     }
   }
   if (plan.move === 'doubt' && (!rec || rec.instructions === null)) {
-    return { plan: stop(`attend returned no compaction instructions, so the doubt stops without compacting, and the handoff in ${HANDOFF_FILE} goes to the operator over attend.`) }
+    return { plan: stop('attend returned no compaction instructions, so the doubt stops without compacting, and the handoff goes to the operator over attend.') }
   }
   return { plan }
 }
@@ -753,8 +775,8 @@ export type HandoffSent = { kind: 'sent'; to: string } | { kind: 'saved'; to: st
 function sentLine(s: HandoffSent): string {
   if (s.kind === 'sent') return `The handoff went to ${s.to} over attend.`
   if (s.kind === 'saved') return `attend refused the send to ${s.to}, so the handoff went to ${s.file}.`
-  if (s.kind === 'unsent') return `The handoff was not sent (${s.why}); it stays in ${HANDOFF_FILE}.`
-  return `attend gave no route for the handoff, so nothing was sent; it stays in ${HANDOFF_FILE}.`
+  if (s.kind === 'unsent') return `The handoff was not sent (${s.why}); it stays in the session's handoff file.`
+  return "attend gave no route for the handoff, so nothing was sent; it stays in the session's handoff file."
 }
 
 const EXIT_ARMED = 'The exit is armed: idle ticks keep the cache warm while something is pending or the handoff holds detail, up to the price of what replaces the session, and otherwise let it lapse and mark the session finished.'

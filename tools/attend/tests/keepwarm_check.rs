@@ -828,7 +828,7 @@ fn a_relay_wraps_on_fill_compacts_with_the_handoff_and_resumes() {
     assert!(d["text"].as_str().unwrap().starts_with("wrap: context at 86% (860k of 1M), past the hard line of 85%.\n"), "{d}");
     assert_eq!(w.run(&["keepwarm", "wrap-id"]).stdout, format!("{id}\n").into_bytes());
     // The skill wrote the handoff with the id; the mod reports the marker.
-    let handoff = std::path::Path::new(&w.f.origin).join(".claude").join("handoff.wrap.md");
+    let handoff = own_handoff(&w);
     std::fs::create_dir_all(handoff.parent().unwrap()).unwrap();
     std::fs::write(&handoff, format!("2026-11-26 e6bbfbdd wrap={id}\nContinue work.\n\nTASKS — one.\n\nDO NEXT — start.\n")).unwrap();
     let marker = format!("relay: continue tasks=1 goal=none wrap={id} head=e6bbfbdd");
@@ -837,7 +837,7 @@ fn a_relay_wraps_on_fill_compacts_with_the_handoff_and_resumes() {
     assert_eq!((d["action"].as_str(), d["state"].as_str()), (Some("compact"), Some("compacted")), "{d}");
     assert!(d["text"].as_str().unwrap().contains(&format!("wrap={id}\nContinue work.")), "{d}");
     let resume = d["resume"].as_str().unwrap();
-    assert!(resume.contains("this is relay 1 of 5") && resume.contains(".claude/handoff.wrap.md. The task list"), "{resume}");
+    assert!(resume.contains("this is relay 1 of 5") && resume.contains(&format!("{}. The task list", handoff.display())), "{resume}");
     assert!(w.run(&["keepwarm", "compacted"]).status.success());
     assert!(w.run(&["keepwarm", "resumed"]).status.success());
     let d = policy(&w, "on");
@@ -862,7 +862,7 @@ fn relay_wrap_judged(w: &Warm, marker_head: &str) -> (String, PathBuf) {
     let d: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(d["action"], "wrap", "{d}");
     let id = d["wrap_id"].as_str().unwrap().to_string();
-    let handoff = PathBuf::from(&w.f.origin).join(".claude").join("handoff.wrap.md");
+    let handoff = own_handoff(w);
     std::fs::create_dir_all(handoff.parent().unwrap()).unwrap();
     std::fs::write(&handoff, format!("2026-11-26 e6bbfbdd wrap={id}\nContinue work.\n\nTASKS — one.\n\nDO NEXT — start.\n")).unwrap();
     let marker = format!("relay: {marker_head} tasks=1 goal=none wrap={id} head=e6bbfbdd");
@@ -900,13 +900,13 @@ fn a_handoff_mode_wrap_after_a_relay_wrap_is_the_last_wrap() {
 /// passed.
 ///
 /// References:
-/// - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
-///   directory the session started in.
+/// - ADR-519 item 1 (amended 2026-12-15): the handoff is the session's
+///   own, keyed by the project of the directory the session started in.
 #[test]
 fn a_relay_compaction_takes_the_handoff_the_mod_passes() {
     let w = Warm::new("ka-relay-handoff-file");
     let (_, at_origin) = relay_wrap_judged(&w, "continue");
-    let started = w.f.home.join("started").join(".claude").join("handoff.wrap.md");
+    let started = handoff_of(&w, &w.f.home.join("started"), &w.f.sid);
     std::fs::create_dir_all(started.parent().unwrap()).unwrap();
     std::fs::rename(&at_origin, &started).unwrap();
     let out = w.run(&["keepwarm", "check", "--policy", "--json", "--autocompact", "off", "--skills", "wrap,handoff,start", "--handoff-file", started.to_str().unwrap()]);
@@ -941,12 +941,23 @@ fn a_deferred_relay_compaction_is_asked_for_again_and_a_lost_resume_stops() {
     assert_eq!((d["state"].as_str(), d["relay_count"].as_u64(), d["send_handoff"].as_bool()), (Some("stopped"), Some(0), Some(false)), "a late resume report counts nothing: {d}");
 }
 
+/// The handoff of session `member` that started in `start`, in the
+/// fixture's state folder, as `ways handoff path` names it.
+fn handoff_of(w: &Warm, start: &std::path::Path, member: &str) -> PathBuf {
+    ways_core::handoff::path_in(&w.f.home.join("state/agent-ways/handoffs"), start, member).unwrap()
+}
+
+/// The fixture session's handoff, keyed by its project.
+fn own_handoff(w: &Warm) -> PathBuf {
+    handoff_of(w, std::path::Path::new(&w.f.origin), &w.f.sid)
+}
+
 /// A repository at the fixture's project with the handoff the wrap `id`
 /// wrote, or none.
 fn handoff_for(w: &Warm, id: Option<&str>) -> PathBuf {
     let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&w.f.origin).status().unwrap();
     assert!(init.success());
-    let handoff = PathBuf::from(&w.f.origin).join(".claude").join("handoff.wrap.md");
+    let handoff = own_handoff(w);
     if let Some(id) = id {
         std::fs::create_dir_all(handoff.parent().unwrap()).unwrap();
         std::fs::write(&handoff, format!("2026-11-27 e6bbfbdd wrap={id}\nContinue work.\n\nDO NEXT — start.\n")).unwrap();
@@ -1384,29 +1395,24 @@ fn a_compact_with_room_gives_the_instructions_and_the_resume() {
     assert!(focused.chars().count() <= 10_000 && focused.contains("DO NEXT — start #1 from the grammar file."), "{focused}");
 }
 
-/// A session started in a subdirectory of a repository keeps its handoff in
-/// that directory. `judged` reads the session's own file, and the
-/// instructions and the resume name it. The handoff at the repository root
-/// belongs to another session and is not read, even when it carries the
-/// same wrap id.
+/// Two sessions in one project keep two handoffs. `judged` reads the
+/// session's own file, and the instructions and the resume name it.
+/// Another session's handoff in the same folder is not read, even when it
+/// carries the same wrap id.
 ///
 /// References:
-/// - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
-///   session's project directory.
+/// - ADR-519 item 1: one handoff per session, named by its member id.
 #[test]
-fn a_subdirectory_session_reads_the_handoff_in_its_own_directory() {
-    let w = Warm::new("kw-judged-subdir");
+fn a_session_reads_its_own_handoff_and_not_another_sessions() {
+    let w = Warm::new("kw-judged-two");
     w.settings(RELAY_ON);
-    // The repository is the fixture's home; the session runs in home/proj.
-    let top = w.f.home.clone();
-    let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&top).status().unwrap();
+    let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&w.f.origin).status().unwrap();
     assert!(init.success());
-    let at_root = top.join(".claude").join("handoff.wrap.md");
-    std::fs::create_dir_all(at_root.parent().unwrap()).unwrap();
-    std::fs::write(&at_root, format!("2026-11-27 e6bbfbdd wrap={WRAP}\nContinue the conductor's work.\n\nDO NEXT — start.\n")).unwrap();
-    assert_eq!(judged(&w, WRAP, "stop").status.code(), Some(1), "the root's handoff is not this session's");
-    let own = PathBuf::from(&w.f.origin).join(".claude").join("handoff.wrap.md");
-    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    let theirs = handoff_of(&w, std::path::Path::new(&w.f.origin), "another-session");
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::write(&theirs, format!("2026-11-27 e6bbfbdd wrap={WRAP}\nContinue the conductor's work.\n\nDO NEXT — start.\n")).unwrap();
+    assert_eq!(judged(&w, WRAP, "stop").status.code(), Some(1), "another session's handoff is not this session's");
+    let own = own_handoff(&w);
     std::fs::write(&own, format!("2026-11-27 e6bbfbdd wrap={WRAP}\nContinue the role's work.\n\nDO NEXT — start.\n")).unwrap();
     let v = judged_json(&w, "compact", Some("compact"), &[]);
     let (instructions, resume) = (v["instructions"].as_str().unwrap(), v["resume"].as_str().unwrap());

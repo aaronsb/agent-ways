@@ -20,7 +20,7 @@ mod slug;
 pub mod usage;
 
 pub use locate::{
-    dir_belongs_to, find_project_dir_in, find_transcript_in, newest_transcript, prefix_candidates_in,
+    dir_belongs_to, find_project_dir_in, find_transcript_in, first_cwd, newest_transcript, prefix_candidates_in,
     project_dirs_in, resolve_project_path, transcripts_in,
 };
 pub use records::{parse_session_record, read_session_records, SessionRecord};

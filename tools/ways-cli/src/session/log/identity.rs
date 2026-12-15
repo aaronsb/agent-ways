@@ -90,7 +90,7 @@ fn recorded_at(path: &std::path::Path) -> Option<HarnessKind> {
 
 /// The harness the marker of `session` names: that of the session's last
 /// hook.
-fn recorded_harness(session: &str) -> Option<HarnessKind> {
+pub fn recorded_harness(session: &str) -> Option<HarnessKind> {
     recorded_at(&marker_path(session)?)
 }
 

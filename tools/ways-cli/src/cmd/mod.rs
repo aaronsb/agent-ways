@@ -9,6 +9,7 @@ pub mod corpus;
 pub mod golden;
 pub mod graph;
 pub mod hook;
+pub mod handoff;
 pub mod init;
 pub mod introspect;
 pub mod judge;

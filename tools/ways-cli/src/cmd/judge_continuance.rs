@@ -259,7 +259,7 @@ mod tests {
     fn handoff(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ways-continuance-cmd-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("handoff.wrap.md");
+        let path = dir.join("handoff.md");
         std::fs::write(&path, "<!-- wrap=w1 head=abc -->\nContinue work on the judge.\nDO NEXT: write the verb\n").unwrap();
         path
     }

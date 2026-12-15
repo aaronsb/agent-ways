@@ -17,7 +17,7 @@ use crate::policy::armed::{self as exit, bound, judged, Given, Judgement, Pendin
 
 pub(super) const OPUS: &str = "claude-opus-5-5";
 pub(super) const WRAP: &str = "20261127T0900Z-3f9a1c2e";
-const HANDOFF: &str = "/work/agent-ways/.claude/handoff.wrap.md";
+const HANDOFF: &str = "/state/agent-ways/handoffs/-work-agent-ways-srwilh/3f9a1c2e-0000-0000-0000-000000000000.md";
 
 pub(super) fn handoff(id: &str) -> Handoff {
     Handoff {
