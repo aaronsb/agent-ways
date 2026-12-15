@@ -66,9 +66,9 @@ fn marker_path(session: &str) -> Option<std::path::PathBuf> {
 }
 
 /// Writes the hook's harness to its session's marker, unless the marker
-/// names it already. The session-start clear removes the runtime folder,
-/// and calls this again after it.
-pub fn record_hook_harness() {
+/// names it already. The session-start clear removes the marker with the
+/// rest of the runtime folder, and the session's next hook writes it again.
+fn record_hook_harness() {
     let Some(Hook { harness, session: Some(session) }) = hook() else { return };
     let Some(path) = marker_path(&session) else { return };
     if recorded_at(&path) == Some(harness) {
