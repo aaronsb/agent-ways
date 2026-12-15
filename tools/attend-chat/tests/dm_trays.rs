@@ -199,6 +199,7 @@ fn others_dms_go_first_past_the_cap() {
         channel,
         tray: format!("-tray-{i}"),
         beside_post: false,
+        sender: None,
     };
     c.push(mk(0, Channel::Open, "the operator's oldest"));
     for i in 1..=6000 {

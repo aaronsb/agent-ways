@@ -13,7 +13,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use agent_identity::{Identity, PaletteEntry, Style};
+use agent_identity::signal::Kind;
+use agent_identity::{Identity, PaletteEntry, Sender, Style};
 use agent_theme::ColorDepth;
 use attend_instances::SnapshotCache;
 
@@ -152,22 +153,30 @@ where
         }
     };
     for sig in signals.iter().rev().filter(|s| crate::tabs::shows(s, &crate::tabs::Tab::Merged)) {
-        let (primary_label, is_claude, id, live, member) = if let Some(sid) = sig.from.strip_prefix("claude:") {
-            let id = Identity::for_cwd(&sig.cwd, caps);
-            // Instance suffix: `@Tamsin-alpha` is the addressable name
-            // — same-cwd siblings differ on the suffix and dedupe as
-            // distinct entries in the legend.
-            let display = with_instance(id.nickname, &sig.cwd, sid, instances);
-            (display, true, id, claude_live(sid), sid.to_string())
-        } else if let Some(rest) = sig.from.strip_prefix("external:") {
-            let username = rest.split('@').next().unwrap_or(rest).to_string();
-            let scope = agent_identity::cwd_basename(&sig.cwd);
-            let id = Identity::for_user(&username, &scope, caps);
-            let live = human_live(&username);
-            let member = agent_identity::sanitize_id_component(&username);
-            (username, false, id, live, member)
-        } else {
-            continue; // unknown prefix — don't pollute the legend
+        // The sender from the line's typed tags first, then from `from`;
+        // an agent of any harness is listed as one.
+        //
+        // References:
+        // - ADR-420 item 3: readers take the typed fields first.
+        let (primary_label, is_claude, id, live, member) = match sig.sender() {
+            Some(Sender { kind: Kind::Agent, id: sid }) => {
+                let id = Identity::for_cwd(&sig.cwd, caps);
+                // Instance suffix: `@Tamsin-alpha` is the addressable name
+                // — same-cwd siblings differ on the suffix and dedupe as
+                // distinct entries in the legend.
+                let display = with_instance(id.nickname, &sig.cwd, &sid, instances);
+                let live = claude_live(&sid);
+                (display, true, id, live, sid)
+            }
+            Some(Sender { kind: Kind::Human, id: member }) => {
+                let username = sig.from.strip_prefix("external:").map_or(member.as_str(), |rest| rest.split('@').next().unwrap_or(rest)).to_string();
+                let scope = agent_identity::cwd_basename(&sig.cwd);
+                let id = Identity::for_user(&username, &scope, caps);
+                let live = human_live(&username);
+                (username, false, id, live, member)
+            }
+            // attend itself, or an unknown prefix — don't pollute the legend
+            _ => continue,
         };
 
         // Dedupe shape differs by kind:
@@ -291,6 +300,7 @@ mod tests {
             channel: crate::signal::Channel::Open,
             tray: String::new(),
             beside_post: false,
+            sender: None,
         }
     }
 

@@ -10,7 +10,7 @@
 use crate::util::{current_session, groups_for, Session};
 use agent_identity::{is_valid_signal_id, parse_signal, wire_line};
 use attend_groups::Room;
-use attend_instances::view::render_sender_label;
+use attend_instances::view::render_sender;
 use attend_instances::SnapshotCache;
 use serde::Serialize;
 use std::time::SystemTime;
@@ -41,7 +41,7 @@ pub struct Message {
     pub scope: &'static str,
     /// The sender's display label, plain. Presentation only.
     pub sender: String,
-    /// The wire `from` field (`claude:<session-id>`), the canonical sender.
+    /// The wire `from` field (`claude:<session-id>`), as the line carries it.
     pub from: String,
     /// The sender's working directory.
     pub source: String,
@@ -61,6 +61,10 @@ pub struct Message {
     pub ts: u64,
     #[serde(skip)]
     pub mtime: SystemTime,
+    /// The sender's kind and id, from the line's typed tags first, for a
+    /// reader that renders the sender again.
+    #[serde(skip)]
+    pub typed_sender: Option<agent_identity::Sender>,
 }
 
 /// One page of the inbox, oldest first within the page.
@@ -134,7 +138,7 @@ pub fn list_with(query: InboxQuery, instances: &SnapshotCache) -> InboxPage {
             messages.push(Message {
                 id: path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string(),
                 scope,
-                sender: render_sender_label(&sig.from, sig.cwd, &agent_theme::Painter::plain(), instances),
+                sender: render_sender(sig.sender().as_ref(), &sig.from, sig.cwd, &agent_theme::Painter::plain(), instances),
                 from: sig.from.to_string(),
                 source: sig.cwd.to_string(),
                 message: sig.message.to_string(),
@@ -145,6 +149,7 @@ pub fn list_with(query: InboxQuery, instances: &SnapshotCache) -> InboxPage {
                 expires: sig.expires,
                 ts: mtime_secs(mtime),
                 mtime,
+                typed_sender: sig.sender(),
             });
         }
     }
@@ -251,7 +256,7 @@ pub fn read(id: &str) -> Result<Message, ReadError> {
         return Ok(Message {
             id: id.to_string(),
             scope,
-            sender: render_sender_label(&sig.from, sig.cwd, &agent_theme::Painter::plain(), &SnapshotCache::new()),
+            sender: render_sender(sig.sender().as_ref(), &sig.from, sig.cwd, &agent_theme::Painter::plain(), &SnapshotCache::new()),
             from: sig.from.to_string(),
             source: sig.cwd.to_string(),
             message: sig.message.to_string(),
@@ -262,6 +267,7 @@ pub fn read(id: &str) -> Result<Message, ReadError> {
             expires: sig.expires,
             ts: mtime_secs(mtime),
             mtime,
+            typed_sender: sig.sender(),
         });
     }
     Err(ReadError::NotFound)

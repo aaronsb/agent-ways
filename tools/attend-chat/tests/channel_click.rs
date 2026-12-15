@@ -43,6 +43,7 @@ fn chat() -> Chat {
         channel: Channel::Open,
         tray: String::new(),
         beside_post: false,
+        sender: None,
     });
     c
 }

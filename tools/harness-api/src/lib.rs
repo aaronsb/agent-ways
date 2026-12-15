@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! The value types that every agent harness shares with attend and the ways
+//! engine.
+//!
+//! An agent harness is a program that runs an agent session, such as Claude
+//! Code or Codex. attend and the ways engine are split into a core that
+//! knows no harness and one adapter crate per harness. This crate is what
+//! both sides agree on:
+//!
+//! - [`HarnessKind`]: which harness, and the prefix its lines carry in a
+//!   signal's `from` field.
+//! - [`NativeId`] and [`MemberId`]: the id a harness gives its session, and
+//!   the UUID-shaped id attend knows the session by, with
+//!   [`MemberId::derive`] for a harness other than Claude Code.
+//! - [`SessionRef`] and [`Resolution`]: a session bound to its member id,
+//!   and the answers to "which session is this process".
+//! - [`DeliveryState`]: how far a message has got on its way to a session.
+//! - [`HookEvent`] and [`HookOutput`]: a harness's hook payload and hook
+//!   output, in a shape no harness owns.
+//!
+//! This crate does no I/O: it reads no file and no environment variable,
+//! and it starts no process. It holds no adapter either. Code that knows a
+//! harness's files, hook JSON or configuration lives in that harness's
+//! adapter crate, which depends on this one. The capability traits, such
+//! as discovering sessions and delivering messages, join this crate one at
+//! a time, each together with its first consumer.
+//!
+//! References:
+//! - ADR-420 item 1: the crate kinds, and what `harness-api` holds.
+//! - ADR-420 item 2: the capabilities the traits will carry.
+//! - ADR-420 item 3: member ids and their derivation.
+
+mod delivery;
+mod harness;
+mod hook;
+mod id;
+mod session;
+
+pub use delivery::DeliveryState;
+pub use harness::{HarnessKind, UnknownHarness};
+pub use hook::{HookEvent, HookEventKind, HookOutput, StartSource};
+pub use id::{is_member_id_shape, IdError, MemberId, NativeId, NAMESPACE};
+pub use session::{Resolution, SessionRef};

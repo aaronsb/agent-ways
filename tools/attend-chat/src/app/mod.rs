@@ -1800,6 +1800,7 @@ mod delivery_tests {
             },
             channel,
             beside_post: false,
+            sender: None,
         }
     }
 

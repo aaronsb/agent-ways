@@ -764,16 +764,20 @@ impl Sender {
         Sender { id: sig.sender_id(), kind: sig.sender_kind(), cwd: Some(sig.cwd.to_string()).filter(|c| !c.is_empty()) }
     }
 
-    /// From a wire `from` alone, as the last-inbound record keeps it.
-    fn of_from(from: &str) -> Self {
-        let kind = if from.starts_with("claude:") {
-            Some(agent_identity::signal::Kind::Agent)
-        } else if from.starts_with("external:") {
-            Some(agent_identity::signal::Kind::Human)
-        } else {
-            None
-        };
-        Sender { id: agent_identity::signal::derived_sender_id(from), kind, cwd: None }
+    /// From the last-inbound record: its typed sender first, else the one
+    /// its wire `from` names (`agent_identity::signal::legacy_sender`), as a
+    /// record written before the typed sender was kept has it. `None` for a
+    /// record that kept neither.
+    ///
+    /// References:
+    /// - ADR-420 item 3: readers take the typed fields first.
+    fn of_record(rec: &sensor_peers::last_inbound::LastInbound) -> Option<Self> {
+        if let Some(s) = &rec.sender {
+            return Some(Sender { id: s.id.clone(), kind: Some(s.kind), cwd: None });
+        }
+        let from = rec.from.as_deref()?;
+        let kind = agent_identity::signal::legacy_sender(from).map(|s| s.kind);
+        Some(Sender { id: agent_identity::signal::derived_sender_id(from), kind, cwd: None })
     }
 }
 
@@ -818,7 +822,7 @@ fn parent_dest(
         }
         None => {
             if let Some(channel) = file.as_ref().and_then(|f| r.channel_holding(f)) {
-                let sender = recorded.and_then(|l| l.from.as_deref()).map(Sender::of_from);
+                let sender = recorded.and_then(Sender::of_record);
                 return channel_dest(&channel, sender.as_ref());
             }
             let Some(rec) = recorded else { return Err(SendError::ParentRoomUnknown) };
@@ -827,7 +831,7 @@ fn parent_dest(
             if let (None, Some(Said::Project(Some(cwd)))) = (&rec.from, &rec.said) {
                 return resolve_project(me, cwd);
             }
-            (rec.said.clone(), rec.from.as_deref().map(Sender::of_from))
+            (rec.said.clone(), Sender::of_record(rec))
         }
     };
     match (room, sender) {

@@ -47,6 +47,7 @@ fn sig(id: &str, from: &str, cwd: &str, message: &str, channel: Channel) -> Sign
         channel,
         tray: String::new(),
         beside_post: false,
+        sender: None,
     }
 }
 

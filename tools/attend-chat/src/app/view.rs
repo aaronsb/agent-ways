@@ -25,7 +25,7 @@ use agent_tui::wrap::str_width;
 
 use super::{Chip, ChatPane, Clock, Hits};
 use crate::attach;
-use crate::chip::{chip_for, color_for};
+use crate::chip::{chip_of, color_for};
 use crate::groups::KnownGroup;
 use crate::helper::{self, HelperMode};
 use crate::legend::{find_trailing_mention, Sigil};
@@ -216,7 +216,7 @@ fn when(clock: Clock, ts: u64) -> String {
 fn entry(chat: &ChatPane, s: &Signal, memberships: &HashMap<&str, Vec<&KnownGroup>>) -> (Entry, Option<String>) {
     let depth = chat.palette.depth();
     let world = chat.world.as_ref().expect("the world is read before the feed");
-    let chip = chip_for(&s.from, &s.project, &s.cwd, depth, &world.instances);
+    let chip = chip_of(s, depth, &world.instances);
     // Claudes are members by session id; humans by their sanitized
     // username (ADR-170), the id `/join` writes.
     let key = s.sender_member();

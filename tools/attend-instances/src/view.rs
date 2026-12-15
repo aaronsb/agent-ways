@@ -9,9 +9,10 @@
 //! attend-chat. Each renders the sender through this module, so one
 //! message wears one name everywhere — `Nickname-instance (project)`,
 //! or `Nickname (project)` for the session that holds the bare name —
-//! instead of a path in one place and a persona in another (issue #534). The canonical id stays the
-//! wire `from` field (`claude:<session-id>`, ADR-171); this module is
-//! presentation over that key, never a substitute for it.
+//! instead of a path in one place and a persona in another (issue #534). The canonical id is the
+//! sender's member id, from the line's `from_id` tag or its wire `from`
+//! (`claude:<session-id>`); this module is presentation over that key,
+//! never a substitute for it.
 //!
 //! attend-chat draws a two-line chip rather than this one-line label,
 //! but its first line comes from the same [`with_instance`] derivation,
@@ -26,8 +27,12 @@
 //! cwd for the lifetime of one pass (a sensor poll, a drain scan, a
 //! chat render). Build it fresh per pass and never share across passes
 //! — the registry can change between them.
+//!
+//! References:
+//! - ADR-171: the sender's member id is its canonical id.
 
-use agent_identity::{ansi, Identity};
+use agent_identity::signal::Kind;
+use agent_identity::{ansi, Identity, Sender};
 use agent_theme::Role;
 /// Re-exported for the same reason: a caller passes the painter that
 /// draws the label, and `Painter::plain()` for machine-carried text.
@@ -35,14 +40,23 @@ pub use agent_theme::Painter;
 pub use crate::SnapshotCache;
 
 /// Render a sender label from the wire `from`/`cwd` pair, drawn by
-/// `painter`.
+/// `painter`, for a sender known only by its `from`: the sender is what
+/// `agent_identity::signal::legacy_sender` reads there. A reader that
+/// holds the line's typed sender calls [`render_sender`].
+pub fn render_sender_label(from: &str, cwd: &str, painter: &Painter, instances: &SnapshotCache) -> String {
+    render_sender(agent_identity::signal::legacy_sender(from).as_ref(), from, cwd, painter, instances)
+}
+
+/// Render the label of `sender`, whose wire `from` is `from`, working at
+/// `cwd`, drawn by `painter`. `sender` comes from the line's typed
+/// `from_kind` and `from_id` first (`ParsedSignal::sender`).
 ///
-/// Claudes get `Nickname-instance (cwd_basename)` with the nickname in
-/// their identity color. Humans get `user (cwd_basename)` styled the
-/// same way — keyed on username, not cwd, so the same human shows up
-/// consistently across projects. A `system:` sender is attend itself,
-/// shown as `attend (<sensor>)` with no colour. Unknown prefixes fall
-/// through showing the raw `from` value, colored off its own hash.
+/// Agents, of any harness, get `Nickname-instance (cwd_basename)` with the
+/// nickname in their identity color. Humans get `user (cwd_basename)`
+/// styled the same way — keyed on username, not cwd, so the same human
+/// shows up consistently across projects. attend itself is shown as
+/// `attend (<sensor>)` with no colour. A sender whose kind cannot be told
+/// shows the raw `from` value, colored off its own hash.
 ///
 /// A terminal caller passes `agent_theme::painter()`, which is plain when
 /// stdout is not a terminal. Machine-carried text (the drain's turn-end
@@ -57,31 +71,39 @@ pub use crate::SnapshotCache;
 /// keep the code simple and ignore `project`. Production signals
 /// populate `cwd` either way — the divergence only manifests on
 /// hand-crafted signals, which shouldn't be a hot path.
-pub fn render_sender_label(from: &str, cwd: &str, painter: &Painter, instances: &SnapshotCache) -> String {
+///
+/// References:
+/// - ADR-420 item 3: readers take the typed fields first.
+pub fn render_sender(sender: Option<&Sender>, from: &str, cwd: &str, painter: &Painter, instances: &SnapshotCache) -> String {
     let depth = painter.depth();
-    if let Some(sid) = from.strip_prefix("claude:") {
-        let id = Identity::for_cwd(cwd, depth);
-        // The instance suffix: none for the session that holds the bare
-        // name, the first live one in its directory, and a short session
-        // id for a session with no row.
-        //
-        // References:
-        // - ADR-129, amendment of 2026-11-24: the first live session is bare.
-        let primary = with_instance(id.nickname, cwd, sid, instances);
-        compose(&primary, &id.cwd_basename, &id, painter)
-    } else if let Some(rest) = from.strip_prefix("external:") {
-        let username = rest.split('@').next().unwrap_or(rest);
-        let scope = agent_identity::cwd_basename(cwd);
-        let id = Identity::for_user(username, &scope, depth);
-        compose(username, &id.cwd_basename, &id, painter)
-    } else if let Some(sensor) = from.strip_prefix(agent_identity::signal::SYSTEM_PREFIX) {
-        // attend itself: one name on every conduit, never a person's or an
-        // agent's, and no identity colour.
-        agent_identity::signal::system_label(sensor)
-    } else {
-        let scope = agent_identity::cwd_basename(cwd);
-        let id = Identity::for_user(from, &scope, depth);
-        compose(from, &id.cwd_basename, &id, painter)
+    match sender {
+        Some(Sender { kind: Kind::Agent, id: member }) => {
+            let id = Identity::for_cwd(cwd, depth);
+            // The instance suffix: none for the session that holds the bare
+            // name, the first live one in its directory, and a short session
+            // id for a session with no row.
+            //
+            // References:
+            // - ADR-129, amendment of 2026-11-24: the first live session is bare.
+            let primary = with_instance(id.nickname, cwd, member, instances);
+            compose(&primary, &id.cwd_basename, &id, painter)
+        }
+        Some(Sender { kind: Kind::Human, id: member }) => {
+            let username = from.strip_prefix("external:").map_or(member.as_str(), |rest| rest.split('@').next().unwrap_or(rest));
+            let scope = agent_identity::cwd_basename(cwd);
+            let id = Identity::for_user(username, &scope, depth);
+            compose(username, &id.cwd_basename, &id, painter)
+        }
+        Some(Sender { kind: Kind::System, id: sensor }) => {
+            // attend itself: one name on every conduit, never a person's or an
+            // agent's, and no identity colour.
+            agent_identity::signal::system_label(from.strip_prefix(agent_identity::signal::SYSTEM_PREFIX).unwrap_or(sensor))
+        }
+        None => {
+            let scope = agent_identity::cwd_basename(cwd);
+            let id = Identity::for_user(from, &scope, depth);
+            compose(from, &id.cwd_basename, &id, painter)
+        }
     }
 }
 

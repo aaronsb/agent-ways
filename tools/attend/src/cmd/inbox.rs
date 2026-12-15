@@ -10,7 +10,7 @@
 
 use agent_fmt::say;
 use attend_groups::Room;
-use attend_instances::view::render_sender_label;
+use attend_instances::view::render_sender;
 use attend_instances::SnapshotCache;
 use crate::util::signals_base;
 use crate::verbs::inbox::{self, short_id, InboxQuery, ReadError};
@@ -46,7 +46,7 @@ pub(crate) fn cmd_inbox_read(msg_id: &str, json: bool) {
         return;
     }
     // The process painter is plain on a pipe (#388).
-    let sender = render_sender_label(&msg.from, &msg.source, &agent_theme::painter(), &SnapshotCache::new());
+    let sender = render_sender(msg.typed_sender.as_ref(), &msg.from, &msg.source, &agent_theme::painter(), &SnapshotCache::new());
     let mut out = String::new();
     say!(out, "From: {sender}");
     say!(out, "ID:   {msg_id}");
@@ -78,7 +78,7 @@ pub(crate) fn cmd_inbox(limit: usize, page: usize, before: Option<u64>, json: bo
     // The process painter is plain on a pipe (#388); a TTY keeps the
     // identity colors.
     let painter = agent_theme::painter();
-    let sender = |m: &inbox::Message| render_sender_label(&m.from, &m.source, &painter, &instances);
+    let sender = |m: &inbox::Message| render_sender(m.typed_sender.as_ref(), &m.from, &m.source, &painter, &instances);
     let now = std::time::SystemTime::now();
     let cursor_ts = listing.cursor.unwrap_or(0);
 
@@ -182,6 +182,9 @@ pub(crate) struct Drained {
     pub(crate) wakes: bool,
     /// The sender's kind: an agent, a person, or attend itself.
     pub(crate) kind: Option<agent_identity::signal::Kind>,
+    /// The sender's kind and id, from the line's typed tags first, which
+    /// the last-inbound record keeps.
+    typed_sender: Option<agent_identity::Sender>,
     /// The lane it rides.
     pub(crate) lane: agent_identity::signal::Lane,
     /// When it lapses, in Unix seconds, for a system signal that carries an
@@ -342,7 +345,7 @@ pub(crate) fn scan_pending(
         delivered.push(Drained {
             when: agent_fmt::compact_time(f.mtime, std::time::SystemTime::now()),
             mtime: f.mtime,
-            sender: render_sender_label(&sig.from, sig.cwd, &agent_theme::Painter::plain(), &instances),
+            sender: render_sender(sig.sender().as_ref(), &sig.from, sig.cwd, &agent_theme::Painter::plain(), &instances),
             sender_id: sig.from.to_string(),
             scope: room_label(&scan_dirs[f.room].room),
             room: scan_dirs[f.room].room.clone(),
@@ -356,6 +359,7 @@ pub(crate) fn scan_pending(
                 sig.wakes(room.is_tray(), room.is_channel(), ids)
             },
             kind: sig.sender_kind(),
+            typed_sender: sig.sender(),
             lane: sig.on_lane(),
             expires: sig.expires,
         });
@@ -675,8 +679,9 @@ pub(crate) fn cmd_inbox_drain(format: &str, wake: bool) {
     // reply, so the target is the newest that is not a system signal.
     #[cfg(feature = "sensor-peers")]
     if let Some(newest) = delivered.iter().rev().find(|d| d.kind != Some(agent_identity::signal::Kind::System)) {
-        let said = sensor_peers::last_inbound::Said::of(&newest.room, &newest.sender_id, &newest.source_cwd);
-        sensor_peers::last_inbound::record(&session_id, &newest.id, &said, &newest.sender_id);
+        let sender = newest.typed_sender.as_ref();
+        let said = sensor_peers::last_inbound::Said::of_sender(&newest.room, sender, &newest.source_cwd);
+        sensor_peers::last_inbound::record_sender(&session_id, &newest.id, &said, &newest.sender_id, sender);
     }
 }
 

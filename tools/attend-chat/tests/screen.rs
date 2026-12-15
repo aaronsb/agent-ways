@@ -128,6 +128,7 @@ fn sig(from: &str, cwd: &str, ago: u64, channel: Channel, message: &str) -> Sign
         channel,
         tray: String::new(),
         beside_post: false,
+        sender: None,
     }
 }
 

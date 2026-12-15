@@ -87,6 +87,7 @@ fn sig(id: &str, message: &str) -> Signal {
         channel: Channel::Open,
         tray: String::new(),
         beside_post: false,
+        sender: None,
     }
 }
 

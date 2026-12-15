@@ -125,3 +125,39 @@ fn a_reply_with_re_into_a_left_channel_is_refused() {
     let err: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(err["error"]["kind"], "parent_channel_left", "{err}");
 }
+
+/// A message from an agent of another harness carries its sender in the
+/// typed `from_kind` and `from_id` tags. The drain records that sender, and
+/// once the parent's file is gone a reply still reaches the agent's live
+/// session by its member id, as a direct message.
+///
+/// References:
+/// - ADR-420 item 3: readers take the typed fields first, and a stored
+///   record keeps them.
+#[cfg(feature = "sensor-peers")]
+#[test]
+fn a_reply_after_the_parent_is_gone_reaches_an_agent_of_another_harness() {
+    const MEMBER: &str = "91b9ebeb-0514-5cfc-b0ac-6e0480b5d52f";
+    let f = Fixture::new("drain-threads-typed");
+    f.ok(&["listen", "on", "--host", "mod"]);
+    f.drain("plain");
+    let peer = common::Peer::start(&f, MEMBER, "codexproj");
+    let env = agent_identity::Envelope { from_kind: Some("agent"), from_id: Some(MEMBER), on_behalf_of: None, to: Some("*") };
+    let line = agent_identity::signal::format_tagged(&format!("codex:{MEMBER}"), "codexproj", &peer.cwd, &env, None, "who can review?");
+    let parent = f.signals().join("_broadcast").join(format!("{MEMBER}-1-1.signal"));
+    std::fs::create_dir_all(parent.parent().unwrap()).unwrap();
+    std::fs::write(&parent, line).unwrap();
+    let drained = f.drain("plain");
+    assert!(drained.contains("who can review?"), "{drained}");
+
+    let record = std::fs::read_to_string(f.cache().join("state").join(format!("{}.last-inbound", f.sid))).unwrap();
+    assert!(record.ends_with(&format!("from codex:{MEMBER}\nsender agent {MEMBER}\n")), "{record}");
+
+    std::fs::remove_file(&parent).unwrap();
+    let out = f.attend(&["message", "reply", "--json", "I can"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let sent: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((sent["scope"].as_str(), sent["to"].as_str()), (Some("directed"), Some(MEMBER)), "{sent}");
+    let id = sent["id"].as_str().unwrap();
+    assert!(peer.tray(&f).join(format!("{id}.signal")).is_file(), "written to the agent's project");
+}

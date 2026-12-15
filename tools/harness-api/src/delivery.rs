@@ -1,0 +1,54 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! How far a message has got on its way to a session.
+
+use serde::{Deserialize, Serialize};
+
+/// The delivery state of one message to one session. A message moves
+/// forward through the states in this order, and the order is the derived
+/// `Ord`.
+///
+/// No state proves that the session read the message, and no path
+/// promises exactly-once delivery. A message that is offered and never
+/// submitted is offered again, a bounded number of times, and stays
+/// retrievable once its attempts run out.
+///
+/// References:
+/// - ADR-420 item 5: the states, what each one proves, and retries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeliveryState {
+    /// No drain has handed the message to the session yet.
+    Pending,
+    /// An adapter has written the message into the harness's hook output.
+    /// That shows what attend handed over, not what the harness did with it.
+    Offered,
+    /// The harness has taken a turn request that carries the message.
+    Submitted,
+}
+
+impl DeliveryState {
+    /// The state's stored name: `pending`, `offered` or `submitted`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeliveryState::Pending => "pending",
+            DeliveryState::Offered => "offered",
+            DeliveryState::Submitted => "submitted",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn states_order_forward_and_serialize_by_name() {
+        assert!(DeliveryState::Pending < DeliveryState::Offered && DeliveryState::Offered < DeliveryState::Submitted);
+        for s in [DeliveryState::Pending, DeliveryState::Offered, DeliveryState::Submitted] {
+            assert_eq!(serde_json::to_string(&s).unwrap(), format!("\"{}\"", s.as_str()));
+        }
+    }
+}

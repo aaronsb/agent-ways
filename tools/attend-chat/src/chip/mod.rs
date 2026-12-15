@@ -9,9 +9,9 @@
 //! re-exported here so `crate::chip::*` keeps the same import surface
 //! the rest of the crate already uses.
 //!
-//! - `render` — `chip_for`, `ChipInfo`, `color_for`.
-//!   Pure display: takes a wire `from`/`project`/`cwd` triple, returns
-//!   the colored bordered chip the message list draws.
+//! - `render` — `chip_of`, `chip_for`, `ChipInfo`, `color_for`.
+//!   Pure display: takes a signal, or a wire `from`/`project`/`cwd`
+//!   triple, and returns the colored bordered chip the message list draws.
 //! - `registry` — `KnownIdentity`, `known_identities`,
 //!   `known_identities_with_liveness`. Builds the dedup'd list of
 //!   peers the legend / completion / `@`-resolver consume.
@@ -24,5 +24,5 @@ pub mod render;
 pub mod routing;
 
 pub use registry::{known_identities, known_identities_with_liveness, known_of, seen_identities, settle, KnownIdentity, Seen};
-pub use render::{chip_for, color_for, ChipInfo};
+pub use render::{chip_for, chip_of, color_for, ChipInfo};
 pub use routing::{resolve_identity, resolve_nickname};
