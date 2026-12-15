@@ -249,7 +249,9 @@ mod tests {
     /// A repository with a subdirectory, under a fresh temp dir.
     fn repo(tag: &str) -> (TestDir, PathBuf) {
         let t = TestDir::at(std::env::temp_dir().join(format!("ways-handoff-{tag}-{}", std::process::id()))).resolved();
-        let root = t.join("repo");
+        // The verb keys a project by its path as a harness reports it, without
+        // the `\\?\` prefix canonicalizing adds on Windows; expect the same.
+        let root = ways_core::util::strip_verbatim(&t.join("repo"));
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("sub")).unwrap();
         (t, root)
