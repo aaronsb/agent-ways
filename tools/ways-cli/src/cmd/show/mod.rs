@@ -714,7 +714,8 @@ fn stamp_disclosure(id: &str, session_id: &str, tick: u64) -> u64 {
 /// re-checked under its lock at the tick it was shown: when another run
 /// recorded it since (two hooks of parallel tool calls that both showed the
 /// way), this one records nothing, so the fire and its count stand once.
-/// A write for a session id that is not plain is skipped.
+/// A check's count is re-checked the same way, against the count its run
+/// decided on. A write for a session id that is not plain is skipped.
 pub(crate) fn apply_disclosure(writes: &[deferred::Disclosure]) {
     use deferred::Disclosure;
     for write in writes {
@@ -737,8 +738,13 @@ pub(crate) fn apply_disclosure(writes: &[deferred::Disclosure]) {
                 drop(lock);
                 stamp_disclosure(id, session_id, *tick);
             }
-            Disclosure::Check { id, session: session_id } => {
-                session::bump_check_fires(id, session_id);
+            Disclosure::Check { id, session: session_id, seen } => {
+                // Under the way's lock: another run that showed the check on
+                // the same count recorded it already.
+                let _lock = session::lock_engagement(id, session_id);
+                if session::get_check_fires(id, session_id) == *seen {
+                    session::bump_check_fires(id, session_id);
+                }
             }
             Disclosure::Core { session: session_id } => session::stamp_core(session_id),
         }
@@ -1159,7 +1165,8 @@ pub fn check_within(
     output.push_str(&sections);
 
     // Bump fire count, or queue it in a deferred run.
-    if !deferred::defer(deferred::Disclosure::Check { id: id.to_string(), session: session_id.to_string() }) {
+    // A queued check is held above, so `fire_count` is the recorded count.
+    if !deferred::defer(deferred::Disclosure::Check { id: id.to_string(), session: session_id.to_string(), seen: fire_count }) {
         session::bump_check_fires(id, session_id);
     }
 

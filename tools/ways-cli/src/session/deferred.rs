@@ -39,8 +39,15 @@ pub enum Disclosure {
     /// A way shown at `tick` under `curve`: its fire, its fire count and its
     /// disclosure stamps.
     Way { id: String, session: String, tick: u64, curve: sensor_trait::Curve },
-    /// A check's sections shown: its fire count.
-    Check { id: String, session: String },
+    /// A check's sections shown, decided on `seen` recorded fires: its
+    /// fire count. A Codex session has no token position, so the count the
+    /// decision read, not a tick, tells whether another run recorded it.
+    Check {
+        id: String,
+        session: String,
+        #[serde(default)]
+        seen: u64,
+    },
     /// The core posture shown.
     Core { session: String },
 }
@@ -86,7 +93,7 @@ pub fn way_pending(id: &str, session_id: &str) -> bool {
 
 /// The fires of the check this run has queued.
 pub fn check_fires_pending(id: &str, session_id: &str) -> u64 {
-    pending().as_ref().map_or(0, |q| q.iter().filter(|w| matches!(w, Disclosure::Check { id: i, session: s } if i == id && s == session_id)).count() as u64)
+    pending().as_ref().map_or(0, |q| q.iter().filter(|w| matches!(w, Disclosure::Check { id: i, session: s, .. } if i == id && s == session_id)).count() as u64)
 }
 
 /// The number of writes queued so far, for [`truncate`].

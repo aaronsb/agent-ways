@@ -335,8 +335,8 @@ fn a_check_matching_both_paths_of_a_patch_appears_once() {
     assert_eq!(f.check_count(&x, "paired/chk"), 1);
 }
 
-/// Two hooks of parallel tool calls can both show a way before either
-/// records it; their commits record its fire once. A commit applied twice
+/// Two hooks of parallel tool calls can both show a way and its check
+/// before either records them; their commits record each once. A commit applied twice
 /// records nothing the second time.
 #[test]
 fn overlapping_injects_and_a_replayed_commit_record_once() {
@@ -359,10 +359,10 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
     commit(&first);
     commit(&second);
     assert_eq!(f.fire_count(&x, "paired/chk"), 1, "the way's fire is recorded once");
-    let checks = f.check_count(&x, "paired/chk");
+    assert_eq!(f.check_count(&x, "paired/chk"), 1, "and the check's");
     commit(&first);
     assert_eq!(f.fire_count(&x, "paired/chk"), 1, "a replayed commit records no fire");
-    assert_eq!(f.check_count(&x, "paired/chk"), checks, "a replayed commit counts no check");
+    assert_eq!(f.check_count(&x, "paired/chk"), 1, "a replayed commit counts no check");
 }
 
 /// Runs `ways hook <verb>` on `input` and returns its stdout.
