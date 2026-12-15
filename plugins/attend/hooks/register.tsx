@@ -124,6 +124,8 @@ import {
   BRIEF_ARGV,
   briefArgv,
   handoffPathArgv,
+  handoffPathFailure,
+  handoffPathRefusal,
   parseHandoffPath,
   agentLines,
   answerOf,
@@ -1116,7 +1118,8 @@ async function checkKeepalive($: $, mod: Mod) {
     // References:
     // - ADR-418 item 5: what is in flight is pending.
     const agents = await agentsRunning($)
-    let r = await run($, policyArgv(gate, ka.skills, ka.isLegacyAttend, fill, agents, await sessionHandoff($, mod)), POLICY_TIMEOUT_MS)
+    const handoff = await sessionHandoff($, mod)
+    let r = await run($, policyArgv(gate, ka.skills, ka.isLegacyAttend, fill, agents, 'path' in handoff ? handoff.path : undefined), POLICY_TIMEOUT_MS)
     // An attend from before --skills: ask as before, and keep asking so.
     if (!ka.isLegacyAttend && isUnknownFlag(r)) {
       ka.isLegacyAttend = true
@@ -1603,7 +1606,7 @@ async function boundary($: $, mod: Mod, e: unknown) {
   const operatorTurn = mod.turnStart.isOperator || mod.nextTurn.isOperator
   const status = await readStatus($)
   const agents = await inFlightAgents($)
-  const r = await run($, briefArgv(handoff.path), BRIEF_TIMEOUT_MS, briefInput({
+  const r = await run($, briefArgv(handoff.path, mod.cwd), BRIEF_TIMEOUT_MS, briefInput({
     agents,
     tasks: await taskList($),
     window: mod.contextWindow,
@@ -1825,30 +1828,29 @@ async function inFlightNow($: $, mod: Mod): Promise<InFlight> {
 }
 
 /** This session's handoff path, as `ways handoff path` names it for the
- *  directory the session started in, kept while the session id and that
- *  directory stand. Undefined where the session id cannot be read or ways
- *  names no path.
+ *  directory the session started in, asked at each read so the mod and the
+ *  wrap skill name the file at the same moment; otherwise why ways named
+ *  none.
  *
  *  References:
- *  - ADR-519 item 1: one handoff per session; ways owns its path. */
-async function sessionHandoff($: $, mod: Mod): Promise<string | undefined> {
+ *  - ADR-519 item 1 (amended 2026-12-15): one handoff per session; ways
+ *    owns its path. */
+async function sessionHandoff($: $, mod: Mod): Promise<{ path: string } | { failure: string }> {
   let session: string
   try {
     session = await $.session.id()
-  } catch {
-    return undefined
+  } catch (err) {
+    return { failure: `the session id could not be read: ${oneLine(String(err))}` }
   }
-  const key = `${session}\n${mod.cwd}`
-  if (mod.handoff?.key === key) return mod.handoff.path
   const r = await run($, handoffPathArgv(session, mod.cwd), HANDOFF_PATH_TIMEOUT_MS)
   const path = r.exitCode === 0 ? parseHandoffPath(r.stdout) : undefined
-  if (path !== undefined) mod.handoff = { key, path }
-  return path
+  return path === undefined ? { failure: handoffPathFailure(r) } : { path }
 }
 
 /** This session's handoff, with its text, when its first line carries the
- *  wrap's id; otherwise the refusal, which asks whether the session was
- *  wrapped first.
+ *  wrap's id; otherwise the refusal. A missing handoff, or one whose first
+ *  line lacks the wrap id, asks whether the session was wrapped first; a
+ *  path ways could not name says why, and asks for no new wrap.
  *
  *  References:
  *  - ADR-418 §13 (amended 2026-12-03): a refusal for a missing handoff, or
@@ -1856,8 +1858,9 @@ async function sessionHandoff($: $, mod: Mod): Promise<string | undefined> {
  *    wrapped first.
  *  - ADR-519 item 1: the handoff is the session's own. */
 async function readHandoff($: $, mod: Mod, wrapId: string): Promise<{ path: string; text: string } | { refusal: string }> {
-  const path = await sessionHandoff($, mod)
-  if (path === undefined) return { refusal: wrapFirst("ways handoff path named no handoff for this session") }
+  const found = await sessionHandoff($, mod)
+  if ('failure' in found) return { refusal: handoffPathRefusal(found.failure) }
+  const path = found.path
   let text: string
   try {
     text = await $.fs.read(path)

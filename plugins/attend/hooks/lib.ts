@@ -327,10 +327,6 @@ export type Mod = {
   submitTries: number
   /** Channels joined through attend_join, shown until attend reports rooms. */
   joined: Set<string>
-  /** This session's handoff path as `ways handoff path` named it, for the
-   *  session id and start directory in `key`; asked again when either
-   *  changes. */
-  handoff?: { key: string; path: string }
   /** session.start has run; before it, at process start, the engine has not
    *  bound the session and refuses a tool registration. */
   isStarted: boolean

@@ -23,12 +23,15 @@ import {
   agentLines,
   boundaryInput,
   boundaryResult,
+  briefArgv,
   briefInput,
   doubtOf,
   finishedTaskIds,
   followRecord,
   handoffCarries,
   handoffPathArgv,
+  handoffPathFailure,
+  handoffPathRefusal,
   hasTasks,
   inFlightOf,
   isBusy,
@@ -279,13 +282,27 @@ describe('the inputs', () => {
   // ways names the session's handoff; the mod only asks.
   //
   // References:
-  // - ADR-519 item 1: one handoff per session; ways owns its path.
+  // - ADR-519 item 1 (amended 2026-12-15): one handoff per session; ways
+  //   owns its path.
   test('the handoff path comes from ways handoff path, one markdown file on one line', () => {
     expect(handoffPathArgv('s1', '/work/p')).toEqual(['ways', 'handoff', 'path', '--session', 's1', '--harness', 'claude-code', '--project', '/work/p'])
-    expect(parseHandoffPath('/work/p/.agents/handoffs/s1.md\n')).toBe('/work/p/.agents/handoffs/s1.md')
+    expect(parseHandoffPath('/state/agent-ways/handoffs/-work-p-k/s1.md\n')).toBe('/state/agent-ways/handoffs/-work-p-k/s1.md')
     expect(parseHandoffPath('')).toBeUndefined()
     expect(parseHandoffPath('ways handoff path: no session\n')).toBeUndefined()
     expect(parseHandoffPath('/a.md\n/b.md\n')).toBeUndefined()
+  })
+
+  test('a failed lookup says its exit status and stderr, and asks for no new wrap', () => {
+    expect(handoffPathRefusal(handoffPathFailure({ exitCode: 1, stdout: '', stderr: 'ways handoff path: no session\n' }))).toBe(
+      "attend_boundary could not learn this session's handoff path: ways exited 1: ways handoff path: no session",
+    )
+    expect(handoffPathFailure({ exitCode: 127, stdout: '', stderr: '' })).toBe('ways exited 127')
+    expect(handoffPathFailure({ exitCode: 0, stdout: 'odd\n', stderr: '' })).toBe('ways printed no path: odd')
+  })
+
+  test('the brief reads the handoff and measures git in the directory the session started in', () => {
+    expect(briefArgv()).toEqual(['attend', 'keepwarm', 'brief'])
+    expect(briefArgv('/s/h.md', '/work/p/engineering')).toEqual(['attend', 'keepwarm', 'brief', '--handoff', '/s/h.md', '--dir', '/work/p/engineering'])
   })
 
   test('the tool\'s input: a compact carries a focus, and a call with no wrap behind it asks whether the session was wrapped first', () => {

@@ -35,18 +35,16 @@ export type Sufficiency = 'sufficient' | 'holds-detail'
 export type Judged = { verdict: Verdict; handoff: Sufficiency; reason: string; turnsLeft: number; nextStep: string }
 
 /** `ways handoff path` for Claude Code session `session` that started in
- *  `project`. ways owns the path, `<project>/.agents/handoffs/<member id>.md`,
- *  where the project is the root of the directory the session started in
- *  and a Claude Code session's member id is its session id. The mod reads
- *  that file and passes it to every attend verb that reads the handoff or
- *  measures git for it, so they all name one file: attend's own default is
- *  the project of the directory the session record names, which for a
- *  session in a managed worktree, or one that moved into a worktree, is the
- *  main checkout.
+ *  `project`. ways owns the path, in its state folder, keyed by attend's
+ *  key of the project the session started in and by the member id, a
+ *  Claude Code session's own id. The mod asks at each read, so it and the
+ *  wrap skill name the file at the same moment, and passes the file to
+ *  every attend verb that reads the handoff, so they all name one file.
  *
  *  References:
- *  - ADR-519 item 1: one handoff per session at
- *    `.agents/handoffs/<member-id>.md`; nothing else computes the path. */
+ *  - ADR-519 item 1 (amended 2026-12-15): one handoff per session in the
+ *    state folder, keyed by attend's project key; nothing else computes
+ *    the path. */
 export function handoffPathArgv(session: string, project: string): string[] {
   return [WAYS, 'handoff', 'path', '--session', session, '--harness', 'claude-code', '--project', project]
 }
@@ -56,6 +54,21 @@ export function handoffPathArgv(session: string, project: string): string[] {
 export function parseHandoffPath(stdout: string): string | undefined {
   const line = stdout.trim()
   return line !== '' && !line.includes('\n') && line.endsWith('.md') ? line : undefined
+}
+
+/** The refusal when ways names no handoff path: `why`, the exit status and
+ *  stderr of the lookup. A session that wrapped has a handoff; the lookup
+ *  failed, so the refusal does not send the agent to wrap again. */
+export function handoffPathRefusal(why: string): string {
+  return `attend_boundary could not learn this session's handoff path: ${why}`
+}
+
+/** What a failed `ways handoff path` run says: its exit status and stderr,
+ *  or that it printed no path. */
+export function handoffPathFailure(r: { exitCode: number; stdout: string; stderr: string }): string {
+  const err = oneLine(r.stderr.trim())
+  if (r.exitCode !== 0) return err === '' ? `ways exited ${r.exitCode}` : `ways exited ${r.exitCode}: ${err}`
+  return `ways printed no path${r.stdout.trim() === '' ? '' : `: ${oneLine(r.stdout.trim())}`}`
 }
 export const BRIEF_ARGV = [ATTEND, 'keepwarm', 'brief'] as const
 
@@ -626,9 +639,14 @@ export function judgedArgv(wrapId: string, move: Move, j: Judged, own: Call, isO
   return argv
 }
 
-/** `attend keepwarm brief`, measuring git for the handoff at `handoff`. */
-export function briefArgv(handoff?: string): string[] {
-  return handoff === undefined ? [...BRIEF_ARGV] : [...BRIEF_ARGV, '--handoff', handoff]
+/** `attend keepwarm brief`, reading the handoff at `handoff` and measuring
+ *  git in `dir`, the directory the session started in.
+ *
+ *  References:
+ *  - ADR-418 §10 (amended 2026-12-10): git is measured in the directory
+ *    the session started in. */
+export function briefArgv(handoff?: string, dir?: string): string[] {
+  return [...BRIEF_ARGV, ...(handoff === undefined ? [] : ['--handoff', handoff]), ...(dir === undefined ? [] : ['--dir', dir])]
 }
 
 /** What `judged --json` printed. attend decides whether a compaction may
