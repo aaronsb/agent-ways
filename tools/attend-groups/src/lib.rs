@@ -675,9 +675,10 @@ impl Groups {
         self.my_groups().into_iter().map(|(name, _)| name).collect()
     }
 
-    /// Clean up stale members (sessions or humans whose heartbeat has
-    /// gone stale — see [`member_alive`]), then sweep orphan group
-    /// dirs.
+    /// Clean up stale members, then sweep orphan group dirs. A session
+    /// attend's registry holds stays a member until it ends, offline
+    /// included; any other member (a human, an unregistered id) goes once
+    /// it is not live ([`attend_presence::presence::holds`]).
     ///
     /// The orphan sweep (ADR-170) covers what the member pass can't
     /// see: a `@name/` directory with no `_groups.yaml` entry at all.
@@ -698,8 +699,12 @@ impl Groups {
     /// A member that is not live but that a live session's record names as
     /// an earlier id is renamed to that session, as the `/clear` move that
     /// carried its enrollment would have done ([`Groups::cleanup_stale_moving`]).
+    ///
+    /// References:
+    /// - ADR-420 item 4: a sweep removes a member whose session has ended,
+    ///   not one that is offline.
     pub fn cleanup_stale(&self) {
-        let is_live = |m: &str| attend_presence::alive(m, &std::collections::HashSet::new());
+        let is_live = attend_presence::presence::holds;
         for member in self.cleanup_stale_moving(is_live, attend_presence::enrollment::live_successor, attend_presence::heartbeat::DEFAULT_GRACE) {
             self.when_in_no_channel(&member, || {
                 attend_presence::enrollment::withdraw(&member, attend_presence::enrollment::Source::Add).ok();

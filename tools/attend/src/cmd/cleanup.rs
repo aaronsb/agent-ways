@@ -9,8 +9,11 @@
 //!
 //! An unmarked message is never reaped by age (ADR-136): a durable message
 //! waits in its tray until the recipient reads it. Lifetime is bound by *project
-//! liveness* instead — mirroring Claude Code, a project is live iff
-//! `~/.claude/projects/<encoded-cwd>/` exists. When a project is gone:
+//! liveness* instead: a project is live while a registered session of any
+//! harness that has not ended works there, live or offline,
+//! or while Claude Code keeps its `projects/<encoded-cwd>/` directory, in
+//! the config directory `CLAUDE_CONFIG_DIR` names or in `~/.claude`, for a
+//! session that may come back. When a project is gone:
 //!   - its directed tray (`signals/<encoded-cwd>/`) is reaped wholesale —
 //!     the recipient no longer exists, so its mail is moot;
 //!   - in the shared rooms (`_broadcast`, `@group`) and the person trays
@@ -30,12 +33,16 @@
 //! under the project's `~/.claude/projects/<slug>/`, named by its session
 //! id, born after the mark, so each `/clear` counts. A message no delete marked
 //! is never removed this way.
+//!
+//! References:
+//! - ADR-420 item 4: a tray lives while any adapter has a live or offline
+//!   session in its project.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crate::util::{projects_base, signals_base};
+use crate::util::{projects_dirs, signals_base};
 
 /// Days after which cleanup removes a marked message.
 pub(crate) use attend_presence::MARK_REAP_DAYS;
@@ -73,9 +80,18 @@ fn project_dir(projects: &Path, tray: &str) -> Option<PathBuf> {
     })
 }
 
-/// Is the project owning the tray `tray` still tracked by Claude Code?
-fn tray_live(projects: &Path, tray: &str) -> bool {
-    project_dir(projects, tray).is_some()
+/// The Claude Code project directory of the project owning tray `tray`,
+/// in the first of `projects` that holds one.
+fn project_dir_in(projects: &[PathBuf], tray: &str) -> Option<PathBuf> {
+    projects.iter().find_map(|p| project_dir(p, tray))
+}
+
+/// Whether the project owning tray `tray` is live: Claude Code keeps its
+/// directory in one of `projects`, or `kept` says a registered session
+/// works there ([`attend_presence::presence::kept_trays`], read once per
+/// sweep).
+fn tray_live(projects: &[PathBuf], kept: &dyn Fn(&str) -> bool, tray: &str) -> bool {
+    project_dir_in(projects, tray).is_some() || kept(tray)
 }
 
 /// When each Claude Code session in project directory `dir` started: its
@@ -126,13 +142,15 @@ fn mark_expired(at: SystemTime, now: SystemTime, starts: Option<&[SystemTime]>) 
 ///
 /// On `dry_run`, prints a line per candidate instead of deleting.
 pub(crate) fn run_cleanup(base: &Path, dry_run: bool, nuke_all: bool) -> CleanupStats {
-    run_cleanup_in(base, &projects_base(), dry_run, nuke_all)
+    let kept = attend_presence::presence::kept_trays();
+    run_cleanup_in(base, &projects_dirs(), &|tray| kept.contains(tray), dry_run, nuke_all)
 }
 
-/// [`run_cleanup`] against explicit roots, for tests.
+/// [`run_cleanup`] against explicit roots and registry, for tests.
 pub(crate) fn run_cleanup_in(
     base: &Path,
-    projects: &Path,
+    projects: &[PathBuf],
+    kept: &dyn Fn(&str) -> bool,
     dry_run: bool,
     nuke_all: bool,
 ) -> CleanupStats {
@@ -168,7 +186,7 @@ pub(crate) fn run_cleanup_in(
         let shared = dir_name.starts_with('_') || dir_name.starts_with('@');
         // A tray in no attend-key form names no project attend reads for,
         // so it is dead by its name (ADR-506).
-        let tray_dead = !shared && !tray_live(projects, &dir_name);
+        let tray_dead = !shared && !tray_live(projects, kept, &dir_name);
 
         let files = match std::fs::read_dir(&subpath) {
             Ok(e) => e,
@@ -194,8 +212,10 @@ pub(crate) fn run_cleanup_in(
                 agent_identity::signal::read_signal_file(&path)
                     .ok()
                     .and_then(|c| {
-                        agent_identity::parse_signal(agent_identity::wire_line(&c))
-                            .map(|sig| claude_sessions::find_project_dir_in(projects, sig.cwd).is_none())
+                        agent_identity::parse_signal(agent_identity::wire_line(&c)).map(|sig| {
+                            !projects.iter().any(|p| claude_sessions::find_project_dir_in(p, sig.cwd).is_some())
+                                && !kept(&attend_presence::key::attend_key(sig.cwd))
+                        })
                     })
                     .unwrap_or(false)
             } else {
@@ -207,7 +227,7 @@ pub(crate) fn run_cleanup_in(
                     let project = (!shared).then(|| {
                         starts
                             .entry(dir_name.clone())
-                            .or_insert_with(|| project_dir(projects, &dir_name).map(|d| session_starts(&d)).unwrap_or_default())
+                            .or_insert_with(|| project_dir_in(projects, &dir_name).map(|d| session_starts(&d)).unwrap_or_default())
                             .as_slice()
                     });
                     mark_expired(*at, now, project)
@@ -313,7 +333,7 @@ mod tests {
         let (root, base, projects) = fixture("old");
         std::fs::create_dir_all(projects.join("-srv-my-proj")).unwrap();
         signal(&base.join("-srv-my proj"), "m1.signal");
-        let stats = run_cleanup_in(&base, &projects, false, false);
+        let stats = run_cleanup_in(&base, std::slice::from_ref(&projects), &|_| false, false, false);
         assert_eq!(stats.removed, 1);
         assert!(!base.join(attend_presence::key::attend_key("/srv/my proj")).exists());
         std::fs::remove_dir_all(&root).ok();
@@ -326,7 +346,7 @@ mod tests {
         let (root, _base, projects) = fixture("long-live");
         let project = format!("/srv/{}", "b".repeat(250));
         std::fs::create_dir_all(projects.join(claude_sessions::project_slug(&project))).unwrap();
-        assert!(tray_live(&projects, &attend_presence::key::attend_key(&project)));
+        assert!(tray_live(std::slice::from_ref(&projects), &|_| false, &attend_presence::key::attend_key(&project)));
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -345,7 +365,7 @@ mod tests {
         ] {
             std::fs::write(open.join(name), line).unwrap();
         }
-        let stats = run_cleanup_in(&base, &projects, false, false);
+        let stats = run_cleanup_in(&base, std::slice::from_ref(&projects), &|_| false, false, false);
         assert_eq!(stats.removed, 1);
         assert!(open.join("live.signal").exists());
         assert!(!open.join("dead.signal").exists());
@@ -365,7 +385,7 @@ mod tests {
         std::fs::write(tray.join("dead.signal"), "claude:b|dead|/srv/dead|to:aaron|hi\n").unwrap();
         let empty = attend_groups::person_dir(&base, "nobody");
         std::fs::create_dir_all(&empty).unwrap();
-        let stats = run_cleanup_in(&base, &projects, false, false);
+        let stats = run_cleanup_in(&base, std::slice::from_ref(&projects), &|_| false, false, false);
         assert_eq!(stats.removed, 1);
         assert!(tray.join("live.signal").exists());
         assert!(!tray.join("dead.signal").exists());
@@ -406,11 +426,11 @@ mod tests {
         mark(&base, "old.signal", 8 * DAY);
         mark(&base, "recent.signal", DAY);
 
-        let dry = run_cleanup_in(&base, &projects, true, false);
+        let dry = run_cleanup_in(&base, std::slice::from_ref(&projects), &|_| false, true, false);
         assert_eq!(dry.removed, 0);
         assert!(open.join("old.signal").exists(), "a dry run removes nothing");
 
-        let stats = run_cleanup_in(&base, &projects, false, false);
+        let stats = run_cleanup_in(&base, std::slice::from_ref(&projects), &|_| false, false, false);
         assert_eq!((stats.removed, stats.marked_removed), (1, 1));
         assert!(!open.join("old.signal").exists());
         assert!(open.join("recent.signal").exists() && open.join("unmarked.signal").exists());
@@ -436,11 +456,11 @@ mod tests {
         let dir = projects.join(claude_sessions::project_slug("/srv/live"));
         std::fs::write(dir.join("agent-notes.jsonl"), "{}\n").unwrap();
         std::fs::write(dir.join("history.jsonl"), "{}\n").unwrap();
-        run_cleanup_in(&base, &projects, false, false);
+        run_cleanup_in(&base, std::slice::from_ref(&projects), &|_| false, false, false);
         assert!(tray.join("marked.signal").exists(), "two sessions since the mark");
 
         sessions(&projects, "/srv/live", 1);
-        let stats = run_cleanup_in(&base, &projects, false, false);
+        let stats = run_cleanup_in(&base, std::slice::from_ref(&projects), &|_| false, false, false);
         assert_eq!(stats.marked_removed, 1);
         assert!(!tray.join("marked.signal").exists());
         assert!(tray.join("from-gone.signal").exists(), "unmarked mail of a session that has gone stays");
@@ -459,6 +479,30 @@ mod tests {
         assert!(mark_expired(at, at + MARK_REAP_DAYS as u32 * DAY, None));
     }
 
+    /// A tray Claude Code keeps no directory for lives while a registered
+    /// session works in its project, and so does a shared-room message
+    /// from that project; once no session holds the project, both go.
+    ///
+    /// References:
+    /// - ADR-420 item 4: a tray lives while any adapter has a live or
+    ///   offline session in its project.
+    #[test]
+    fn a_registered_sessions_project_keeps_its_tray() {
+        let (root, base, projects) = fixture("registered");
+        let tray = base.join(attend_presence::key::attend_key("/srv/codex-only"));
+        signal(&tray, "a.signal");
+        let open = base.join("_broadcast");
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::write(open.join("b.signal"), "codex:x|codex-only|/srv/codex-only|hi\n").unwrap();
+        let held = attend_presence::key::attend_key("/srv/codex-only");
+        let kept = |t: &str| t == held;
+        run_cleanup_in(&base, std::slice::from_ref(&projects), &kept, false, false);
+        assert!(tray.join("a.signal").exists() && open.join("b.signal").exists(), "the session holds its project");
+        run_cleanup_in(&base, std::slice::from_ref(&projects), &|_| false, false, false);
+        assert!(!tray.exists() && !open.join("b.signal").exists(), "no session holds it");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[test]
     fn a_dead_projects_key_tray_is_reaped_and_a_live_one_kept() {
         let (root, base, projects) = fixture("keys");
@@ -467,7 +511,7 @@ mod tests {
         let dead = base.join(attend_presence::key::attend_key("/srv/dead"));
         signal(&live, "a.signal");
         signal(&dead, "b.signal");
-        run_cleanup_in(&base, &projects, false, false);
+        run_cleanup_in(&base, std::slice::from_ref(&projects), &|_| false, false, false);
         assert!(live.join("a.signal").exists());
         assert!(!dead.exists());
         std::fs::remove_dir_all(&root).ok();

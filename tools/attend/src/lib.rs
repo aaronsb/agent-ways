@@ -58,6 +58,13 @@ pub fn cli_command() -> clap::Command {
     cli::with_limits(Cli::command())
 }
 
+/// Install the adapters the `attend` binary links, as its composition root
+/// does before any verb runs. A program that calls the verbs in process,
+/// such as a test, calls this first.
+pub fn install_adapters() {
+    util::install_adapters();
+}
+
 /// The `attend` binary: parse argv and run the verb it names. Exits the
 /// process with the verb's code, as the binary always has.
 pub fn cli_main() {
@@ -86,6 +93,7 @@ pub fn cli_main() {
         None => return,
     };
 
+    util::install_adapters();
     if acts_as_session(&command) {
         refuse_a_sensor_command();
         if !binds_itself(&command) {
@@ -94,6 +102,7 @@ pub fn cli_main() {
             refuse_an_unbound_harness(argv.iter().skip(1).any(|a| a == "--json"));
         }
     }
+    util::register_own();
 
     match command {
         // #1316 grace: remove after the next release.

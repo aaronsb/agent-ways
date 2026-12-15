@@ -30,8 +30,10 @@ fn enter(f: &Fixture) -> MutexGuard<'static, ()> {
     std::env::set_var("XDG_CACHE_HOME", f.home.join(".cache"));
     std::env::set_var("XDG_CONFIG_HOME", f.home.join("config"));
     std::env::set_var("XDG_DATA_HOME", f.home.join("data"));
+    std::env::set_var("XDG_STATE_HOME", f.home.join("state"));
     std::env::set_var("USER", "fixture-human");
     std::env::remove_var("CLAUDE_SESSION_ID");
+    attend::install_adapters();
     guard
 }
 

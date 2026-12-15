@@ -41,12 +41,9 @@ fn nick(name: &str) -> String {
 
 fn fixture() {
     support::fixture("pending", |base| {
-        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
-        std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
-        for (i, (sid, name)) in [(ALPHA_SID, "alpha"), (BETA_SID, "beta"), (GAMMA_SID, "gamma")].into_iter().enumerate() {
+        for (sid, name) in [(ALPHA_SID, "alpha"), (BETA_SID, "beta"), (GAMMA_SID, "gamma")] {
             support::hold_name(&format!("claude:{sid}"), &cwd(name));
-            let record = format!("{{\"pid\":1,\"sessionId\":\"{sid}\",\"cwd\":\"{}\"}}\n", cwd(name));
-            std::fs::write(home.join(format!(".claude/sessions/{i}.json")), record).unwrap();
+            support::seat(sid, &cwd(name));
         }
         support::pin_alive(ALPHA_SID);
         support::pin_alive(BETA_SID);

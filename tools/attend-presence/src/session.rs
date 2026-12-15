@@ -35,11 +35,14 @@
 //! This walk is Claude Code's resolver. `harness-claude` wraps it as the
 //! Claude Code adapter's Discover, and the `attend` binary composes it with
 //! the generic resolver of [`crate::registry`], which binds another
-//! harness's tool shell; [`identity_of`] maps that answer to the tuple. The
-//! walk itself, [`sessions_dirs`] and the record lookups below move into
-//! `harness-claude` in the third increment, with the roster that reads
-//! them: today `running_sessions`, `has_exited`, `gone` and the enrollment
-//! key read them from this crate.
+//! harness's tool shell; [`identity_of`] maps that answer to the tuple.
+//! The roster and liveness no longer read the records: they read attend's
+//! registry ([`crate::presence`]), and the Claude Code adapter in
+//! `harness-claude` registers the sessions and judges their processes. The
+//! walk, [`sessions_dirs`] and the record lookups below stay here while
+//! core crates (enrollment's process key, attend-membership, attend-state)
+//! resolve their own session through them; they move behind Discover when
+//! those callers take a resolver.
 //!
 //! References:
 //! - ADR-420 item 1: the record walk is Claude Code's adapter.

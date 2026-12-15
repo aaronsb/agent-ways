@@ -4,20 +4,20 @@
 
 //! Claude Code's adapter.
 //!
-//! [`ClaudeCode`] answers Discover for Claude Code: it climbs a process's
-//! ancestry to the Claude Code session record that names it, and binds the
-//! process to that session, whose member id is its session id. It is the
-//! resolver the `attend` binary asks first.
+//! - [`ClaudeCode`] answers Discover for Claude Code: it climbs a process's
+//!   ancestry to the Claude Code session record that names it, and binds the
+//!   process to that session, whose member id is its session id. It is the
+//!   resolver the `attend` binary asks first.
+//! - [`ClaudeSessions`] is Claude Code's lifecycle evidence: it reads the
+//!   session records and judges each by its process, so attend's registry can
+//!   register the sessions that run, end the ones that exited, and reconcile
+//!   at an upgrade. The roster reads the registry, never these records.
+//! - [`ClaudeUsage`], [`transcript`] and [`claude_dir`] read Claude Code's
+//!   transcripts and configuration folder, the optional Usage capability.
 //!
-//! The walk is still the one in `attend_presence::session`
-//! (`session_identity_in_dirs`, `find_session_in_dirs`, `walk`), with
-//! `attend_presence::process::is_claude` and the records under
-//! `claude_sessions::sessions_dirs`. It moves into this crate in the third
-//! increment, together with the roster, liveness and enrollment readers
-//! (`running_sessions`, `has_exited`, `gone`, the enrollment `claude <key>`
-//! line and the /clear carry) that read the same records from
-//! attend-presence today. Moving the walk alone would leave those readers
-//! a second copy.
+//! The ancestry walk itself stays in `attend_presence::session`: core crates
+//! (enrollment, attend-membership, attend-state) resolve themselves through
+//! it and cannot depend on an adapter.
 //!
 //! References:
 //! - ADR-420 item 1: `harness-claude` is Claude Code's adapter, and only a
@@ -27,10 +27,12 @@
 //! - ADR-420 item 8: the increments.
 
 mod config_dir;
+mod lifecycle;
 pub mod transcript;
 pub mod usage;
 
 pub use config_dir::{claude_dir, transcripts_root};
+pub use lifecycle::ClaudeSessions;
 pub use usage::ClaudeUsage;
 
 use attend_presence::session::{SessionIdentity, Walk};

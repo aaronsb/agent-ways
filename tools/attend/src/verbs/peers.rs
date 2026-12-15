@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! `peers`: this session and the live Claude Code sessions around it.
+//! `peers`: this session and the live sessions around it, of every harness,
+//! from attend's roster.
 
 use crate::util::{current_session, groups_for};
 use serde::Serialize;
@@ -48,6 +49,14 @@ pub struct Agent {
     pub timezone: Option<sensor_keepwarm::windows::ZoneView>,
     /// Works in the same directory as this session.
     pub here: bool,
+    /// The agent harness the session runs in (`claude-code`, `codex`), as
+    /// attend's registry records it; `None` for this process when no
+    /// session owns it, as in a person's own terminal.
+    ///
+    /// References:
+    /// - ADR-420 item 3: the harness is a display column, not part of the
+    ///   name.
+    pub harness: Option<harness_api::HarnessKind>,
 }
 
 /// A channel this session is in.
@@ -85,7 +94,8 @@ pub fn peers() -> Peers {
     let cwd = session.origin_path.clone();
     let self_sid = session.session_resolved.then(|| session.session_id.clone());
     let self_instance = self_sid.as_deref().and_then(|sid| registry.lookup(&cwd, sid));
-    let listed: Vec<_> = list_peers()
+    let (listed, harnesses) = list_peers();
+    let listed: Vec<_> = listed
         .into_iter()
         .map(|(sid, peer_cwd, _project, status, ctx)| {
             let instance = registry.lookup(&peer_cwd, &sid);
@@ -99,13 +109,15 @@ pub fn peers() -> Peers {
         let others = listed.iter().filter(|(_, _, inst, ..)| inst.is_none()).map(|(sid, c, ..)| (sid.as_str(), c.as_str()));
         me.chain(others).filter(|(_, c)| attend_presence::session::same_dir(c, dir)).map(|(sid, _)| sid.to_string()).collect()
     };
-    let me = self_agent(&harness_claude::claude_dir(), self_sid.clone(), &cwd, self_instance.clone(), &rowless(&cwd));
+    let mut me = self_agent(&harness_claude::claude_dir(), self_sid.clone(), &cwd, self_instance.clone(), &rowless(&cwd));
+    me.harness = session.harness;
     let now = std::time::SystemTime::now();
     let peers: Vec<Agent> = listed
         .iter()
         .map(|(sid, peer_cwd, instance, status, ctx)| {
             let here = attend_presence::session::same_dir(peer_cwd, &cwd);
             let mut peer = agent(Some(sid.clone()), peer_cwd, instance.clone(), status.clone(), *ctx, here, &rowless(peer_cwd));
+            peer.harness = harnesses.get(sid).copied();
             if let Some(at) = attend_presence::enrollment::finished_since(sid) {
                 let age = now.duration_since(at).map_or(0, |d| d.as_secs());
                 peer.status = format!("finished {}", agent_fmt::when::ago(age));
@@ -260,6 +272,7 @@ fn agent(
         context_pct,
         timezone,
         here,
+        harness: None,
     }
 }
 
@@ -276,14 +289,20 @@ pub(crate) fn names(cwd: &str, session_id: &str, instance: Option<&str>, rowless
     (nickname, name)
 }
 
+/// A live peer: `(session_id, cwd, project, status, context_percent)`, as
+/// the peer sensor lists it.
+type Listed = (String, String, String, String, Option<f64>);
+
+/// The live peers and the harness of each, by its member id, from one read
+/// of the roster.
 #[cfg(feature = "sensor-peers")]
-fn list_peers() -> Vec<(String, String, String, String, Option<f64>)> {
-    crate::sensors::PeerSensor::new().list_peers()
+fn list_peers() -> (Vec<Listed>, std::collections::HashMap<String, harness_api::HarnessKind>) {
+    crate::sensors::PeerSensor::new().listing()
 }
 
 #[cfg(not(feature = "sensor-peers"))]
-fn list_peers() -> Vec<(String, String, String, String, Option<f64>)> {
-    Vec::new()
+fn list_peers() -> (Vec<Listed>, std::collections::HashMap<String, harness_api::HarnessKind>) {
+    (Vec::new(), std::collections::HashMap::new())
 }
 
 #[cfg(test)]
@@ -302,6 +321,7 @@ mod tests {
             context_pct: None,
             timezone: None,
             here: false,
+            harness: Some(harness_api::HarnessKind::ClaudeCode),
         }
     }
 

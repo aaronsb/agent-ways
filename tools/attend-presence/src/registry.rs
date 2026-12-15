@@ -15,13 +15,12 @@
 //! registration.
 //!
 //! Each registration takes the next connection generation of its member,
-//! kept in a lease under the cache, which is disposable. An end names the
-//! generation it ends, and an end from an older attachment is ignored, so a
-//! late exit cannot end a session that was resumed in the meantime.
-//!
-//! A registered session of a harness other than Claude Code is live while
-//! its heartbeat is within [`GRACE`]. A Claude Code session's liveness does
-//! not change: its sensor host's heartbeat and its process answer for it.
+//! kept in a lease under the cache, which is disposable. A renewal and an
+//! end name the generation they act for, and one from an older attachment
+//! is ignored, so a late exit cannot end a session that was resumed in the
+//! meantime. The lease is fresh while it or the member's heartbeat is
+//! within the harness's [`lease_ttl`]; [`crate::presence`] turns the lease
+//! and the adapters' evidence into live, offline or ended.
 //!
 //! [`Registered`] is the generic resolver: it reads each harness's
 //! [`harness_api::Descriptor`], the variable a tool shell names its session
@@ -41,10 +40,30 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long a registered session of a harness other than Claude Code stays
-/// live after its last heartbeat. Its hooks run only while it works, so a
-/// session waiting for its operator touches nothing; 30 minutes holds its
-/// name through an ordinary pause.
+/// live after its last heartbeat or renewal. Its hooks run only while it
+/// works, so a session waiting for its operator touches nothing; 30 minutes
+/// holds its name through an ordinary pause.
 pub const GRACE: Duration = Duration::from_secs(30 * 60);
+
+/// How long after its end a session's lease is kept, and the session is
+/// listed among the members: as long as the instance registry keeps an
+/// idle name.
+pub const PRUNE_AFTER: Duration = Duration::from_secs(7 * 86_400);
+
+/// How long a lease of `harness` stays fresh after its last renewal or
+/// heartbeat: [`GRACE`], or for Claude Code the sensor host's
+/// [`crate::heartbeat::DEFAULT_GRACE`], since its adapter corroborates a
+/// quiet session by its process, so its liveness does not change.
+///
+/// References:
+/// - ADR-420 item 4: the Claude Code adapter derives its lease from the
+///   heartbeat and the process check.
+pub fn lease_ttl(harness: HarnessKind) -> Duration {
+    match harness {
+        HarnessKind::ClaudeCode => crate::heartbeat::DEFAULT_GRACE,
+        _ => GRACE,
+    }
+}
 
 /// The member id of session `native_id` of `harness`: a Claude Code
 /// session's own id, which must be UUID-shaped, or [`MemberId::derive`] for
@@ -69,11 +88,16 @@ pub struct Record {
     pub origin: String,
     /// When attend first saw the session, in seconds since the epoch.
     pub first_seen: u64,
+    /// When its last attachment ended, in seconds since the epoch; `None`
+    /// while one stands. Kept here, beside the binding, so an ended session
+    /// stays ended once its disposable lease is gone.
+    pub ended: Option<u64>,
 }
 
 impl Record {
     fn render(&self) -> String {
-        format!("harness {}\nnative {}\norigin {}\nfirst_seen {}\n", self.harness, self.native_id, self.origin, self.first_seen)
+        let ended = self.ended.map(|t| format!("ended {t}\n")).unwrap_or_default();
+        format!("harness {}\nnative {}\norigin {}\nfirst_seen {}\n{ended}", self.harness, self.native_id, self.origin, self.first_seen)
     }
 
     /// The record for `member_id` in `text`, in the spike's line format,
@@ -86,6 +110,7 @@ impl Record {
             native_id: NativeId::new(field("native")?).ok()?,
             origin: field("origin")?.to_string(),
             first_seen: field("first_seen")?.parse().ok()?,
+            ended: field("ended").and_then(|t| t.parse().ok()),
         })
     }
 
@@ -140,22 +165,39 @@ impl From<IdError> for RegisterError {
 }
 
 /// A member's presence lease: the generation of its latest registration,
-/// and whether that attachment has ended.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// whether that attachment has ended, and the process its adapter saw run
+/// it, as the adapter wrote it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lease {
     pub generation: u64,
     pub ended: bool,
+    /// The attachment's process, in a form only its adapter reads (for
+    /// Claude Code, its pid and start). `None` where no adapter saw one.
+    pub process: Option<String>,
 }
 
 impl Lease {
     fn parse(text: &str) -> Lease {
         let generation = text.lines().find_map(|l| l.strip_prefix("generation ")?.parse().ok()).unwrap_or(0);
-        Lease { generation, ended: text.lines().any(|l| l == "ended") }
+        let process = text.lines().find_map(|l| l.strip_prefix("process ")).map(str::to_string);
+        Lease { generation, ended: text.lines().any(|l| l == "ended"), process }
     }
 
     fn render(&self) -> String {
-        format!("generation {}\n{}", self.generation, if self.ended { "ended\n" } else { "" })
+        let process = self.process.as_ref().map(|p| format!("process {p}\n")).unwrap_or_default();
+        format!("generation {}\n{process}{}", self.generation, if self.ended { "ended\n" } else { "" })
     }
+}
+
+/// What a renewal did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renew {
+    /// The lease of this generation is fresh again.
+    Renewed,
+    /// A later attachment registered since; this one renews nothing.
+    Superseded { current: u64 },
+    /// The attachment has ended; a renewal does not undo an end.
+    Ended,
 }
 
 /// What an end did.
@@ -220,6 +262,44 @@ impl Registry {
     /// durable root as it is. A member id mapped to another pair is
     /// refused.
     pub fn register(&self, harness: HarnessKind, native_id: &str, cwd: &str) -> Result<(Record, u64), RegisterError> {
+        self.attach(harness, native_id, cwd, None, false).map(|(record, generation, _)| (record, generation))
+    }
+
+    /// [`Self::register`] as a new attachment run by `process`, which its
+    /// adapter judges once the session's record is gone.
+    pub fn register_in(&self, harness: HarnessKind, native_id: &str, cwd: &str, process: Option<&str>) -> Result<(Record, u64), RegisterError> {
+        self.attach(harness, native_id, cwd, process, false).map(|(record, generation, _)| (record, generation))
+    }
+
+    /// Register session `native_id` of `harness` unless its current
+    /// attachment stands, which is renewed instead: a caller that runs
+    /// often, such as each attend command of a session or a roster build,
+    /// keeps the generation a sensor host or a hook registered. The check
+    /// and the registration hold the registry's lock together, so two
+    /// callers that find no attachment register one. Returns the record,
+    /// the generation, and whether this call registered.
+    ///
+    /// `process` is the session's process as its adapter sees it now; an
+    /// attachment that names another process is a new one. A standing
+    /// attachment renewed within half its [`lease_ttl`] is left as it is,
+    /// with no lock taken and nothing written.
+    pub fn ensure(&self, harness: HarnessKind, native_id: &str, cwd: &str, process: Option<&str>) -> Result<(Record, u64, bool), RegisterError> {
+        if let Ok(id) = NativeId::new(native_id).map_err(RegisterError::from).and_then(|n| member_id(harness, &n).map_err(RegisterError::from)) {
+            let lease = self.lease(&id);
+            let renewed = std::fs::metadata(self.leases.join(id.as_str())).and_then(|m| m.modified()).ok();
+            let recent = renewed.and_then(|t| std::time::SystemTime::now().duration_since(t).ok()).is_some_and(|age| age < lease_ttl(harness) / 2);
+            let same = process.is_none() || lease.process.as_deref() == process;
+            if recent && same && lease.generation > 0 && !lease.ended {
+                if let Some(record) = self.read(id.as_str()).filter(|r| r.harness == harness && r.native_id.as_str() == native_id && r.ended.is_none()) {
+                    return Ok((record, lease.generation, false));
+                }
+            }
+        }
+        self.attach(harness, native_id, cwd, process, true)
+    }
+
+    /// [`Self::register`], or with `keep` [`Self::ensure`], under the lock.
+    fn attach(&self, harness: HarnessKind, native_id: &str, cwd: &str, process: Option<&str>, keep: bool) -> Result<(Record, u64, bool), RegisterError> {
         let native_id = NativeId::new(native_id)?;
         if cwd.trim().is_empty() || cwd.chars().any(char::is_control) {
             return Err(RegisterError::BadOrigin);
@@ -235,14 +315,49 @@ impl Registry {
         let record = match self.read(id.as_str()) {
             Some(r) if !r.names(harness, &native_id) => return Err(RegisterError::Collision(r)),
             Some(r) => r,
-            None => Record { member_id: id.clone(), harness, native_id, origin: crate::session::normalize_origin(cwd), first_seen: now_secs() },
+            None => Record { member_id: id.clone(), harness, native_id, origin: crate::session::normalize_origin(cwd), first_seen: now_secs(), ended: None },
         };
-        if !durable.exists() {
+        let standing = self.lease(&id);
+        let path = self.leases.join(id.as_str());
+        // A standing attachment of the same process is renewed; one that
+        // named no process learns it. An attachment the durable record
+        // says ended does not stand, whatever the lease says.
+        let same = process.is_none() || standing.process.is_none() || standing.process.as_deref() == process;
+        if keep && standing.generation > 0 && !standing.ended && same && record.ended.is_none() {
+            if standing.process.is_none() && process.is_some() {
+                let learned = Lease { process: process.map(str::to_string), ..standing.clone() };
+                agent_settings::writer::write_atomic(&path, learned.render())?;
+            } else {
+                std::fs::File::options().write(true).open(&path)?.set_modified(std::time::SystemTime::now())?;
+            }
+            return Ok((record, standing.generation, false));
+        }
+        // A new attachment: the session is not ended any more.
+        if !durable.exists() || record.ended.is_some() {
+            let record = Record { ended: None, ..record.clone() };
             agent_settings::writer::write_atomic(&durable, record.render())?;
         }
-        let lease = Lease { generation: self.lease(&id).generation + 1, ended: false };
-        agent_settings::writer::write_atomic(&self.leases.join(id.as_str()), lease.render())?;
-        Ok((record, lease.generation))
+        let record = Record { ended: None, ..record };
+        let lease = Lease { generation: standing.generation + 1, ended: false, process: process.map(str::to_string) };
+        agent_settings::writer::write_atomic(&path, lease.render())?;
+        Ok((record, lease.generation, true))
+    }
+
+    /// Renew the lease of `native_id`'s attachment `generation`: it is
+    /// fresh from now. An older generation, or an ended attachment, renews
+    /// nothing.
+    pub fn renew(&self, harness: HarnessKind, native_id: &str, generation: u64) -> Result<Renew, RegisterError> {
+        let id = member_id(harness, &NativeId::new(native_id)?)?;
+        let lease = self.lease(&id);
+        if lease.generation != generation {
+            return Ok(Renew::Superseded { current: lease.generation });
+        }
+        if lease.ended {
+            return Ok(Renew::Ended);
+        }
+        let file = std::fs::File::options().write(true).open(self.leases.join(id.as_str()))?;
+        file.set_modified(std::time::SystemTime::now())?;
+        Ok(Renew::Renewed)
     }
 
     /// End session `native_id` of `harness`: the attachment of
@@ -264,45 +379,60 @@ impl Registry {
             return Ok(End::Ignored { current: lease.generation });
         }
         std::fs::create_dir_all(&self.leases)?;
-        agent_settings::writer::write_atomic(&self.leases.join(id.as_str()), Lease { generation, ended: true }.render())?;
+        agent_settings::writer::write_atomic(&self.leases.join(id.as_str()), Lease { generation, ended: true, process: lease.process }.render())?;
+        if let Some(record) = self.read(id.as_str()) {
+            agent_settings::writer::write_atomic(&self.members.join(id.as_str()), Record { ended: Some(now_secs()), ..record }.render())?;
+        }
         if harness != HarnessKind::ClaudeCode {
             crate::heartbeat::clear_in(&self.heartbeats, id.as_str())?;
         }
         Ok(End::Ended(generation))
     }
 
-    /// The registered sessions of harnesses other than Claude Code whose
-    /// heartbeat is within [`GRACE`], durable and spike records alike.
-    pub fn live(&self) -> Vec<Record> {
+    /// Every registered session, durable and spike records alike, each
+    /// once, except those whose last attachment ended over [`PRUNE_AFTER`]
+    /// ago. A cleared cache drops no one: the records are under the state
+    /// directory.
+    pub fn members(&self) -> Vec<Record> {
         let mut ids: Vec<String> = [&self.members, &self.spike]
             .iter()
             .filter_map(|d| std::fs::read_dir(d).ok())
             .flat_map(|entries| entries.flatten().filter_map(|e| e.file_name().into_string().ok()))
-            .filter(|id| self.is_fresh(id))
+            .filter(|id| harness_api::is_member_id_shape(id))
             .collect();
         ids.sort();
         ids.dedup();
-        ids.iter().filter_map(|id| self.read(id)).filter(|r| r.harness != HarnessKind::ClaudeCode).collect()
+        let bound = now_secs().saturating_sub(PRUNE_AFTER.as_secs());
+        ids.iter().filter_map(|id| self.read(id)).filter(|r| r.ended.is_none_or(|t| t > bound)).collect()
     }
 
-    /// Whether `member_id` is a registered session of a harness other than
-    /// Claude Code whose heartbeat is within [`GRACE`].
-    pub fn is_live(&self, member_id: &str) -> bool {
-        self.is_fresh(member_id) && self.read(member_id).is_some_and(|r| r.harness != HarnessKind::ClaudeCode)
+    /// Remove the leases of attachments that ended longer ago than `age`.
+    /// Their durable records stay, marked ended: the member id keeps its
+    /// origin and stays ended, and a channel or an enrollment that names it
+    /// still resolves.
+    pub fn prune(&self, age: Duration) {
+        let Ok(entries) = std::fs::read_dir(&self.leases) else { return };
+        let now = std::time::SystemTime::now();
+        for e in entries.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|a| a >= age);
+            if old && std::fs::read_to_string(e.path()).is_ok_and(|t| Lease::parse(&t).ended) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
     }
 
-    fn is_fresh(&self, member_id: &str) -> bool {
-        crate::heartbeat::is_fresh_in(&self.heartbeats, member_id, GRACE)
+    /// Whether `record`'s lease is fresh: renewed, or its heartbeat
+    /// touched, within [`lease_ttl`] of its harness.
+    pub fn is_fresh(&self, record: &Record) -> bool {
+        let ttl = lease_ttl(record.harness);
+        let lease = std::fs::metadata(self.leases.join(record.member_id.as_str())).and_then(|m| m.modified()).ok();
+        lease.is_some_and(|t| std::time::SystemTime::now().duration_since(t).map_or(true, |age| age < ttl))
+            || crate::heartbeat::is_fresh_in(&self.heartbeats, record.member_id.as_str(), ttl)
     }
 }
 
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// [`Registry::is_live`] in attend's own registry.
-pub fn is_live(member_id: &str) -> bool {
-    Registry::user().is_live(member_id)
 }
 
 /// The generic resolver: binds this process's tool shell to a registered
@@ -344,7 +474,7 @@ impl Registered {
                 "this shell is {harness} session {native_id} ({var}), which has not registered with attend; run `attend session register --harness {harness} --session {native_id} --cwd <dir>` first"
             )),
             Some(r) if !r.names(harness, &native_id) => Resolution::Stale { harness, reason: format!("member id {id} is mapped to {} session {}", r.harness, r.native_id) },
-            Some(_) if self.registry.lease(&id).ended => Resolution::Stale {
+            Some(r) if r.ended.is_some() || self.registry.lease(&id).ended => Resolution::Stale {
                 harness,
                 reason: format!("{harness} session {native_id} has ended; register it again with `attend session register` to send as it"),
             },
@@ -479,32 +609,51 @@ mod tests {
         assert_eq!((g3, reg.lease(&id).ended), (3, false), "a registration after an end starts a new attachment");
     }
 
-    /// A registered Codex session stays live through a quiet stretch longer
-    /// than the sensor host's grace, up to [`GRACE`]; an end takes its
-    /// heartbeat, and a Claude Code record never answers here.
+    /// A Codex lease stays fresh through a quiet stretch longer than the
+    /// sensor host's grace, up to [`GRACE`], by its heartbeat or its
+    /// renewal; a Claude Code lease keeps the sensor host's grace.
     #[test]
-    fn a_registered_session_is_live_within_the_longer_grace() {
-        let (d, reg) = temp("live");
-        let id = codex("thread-l");
-        reg.register(HarnessKind::Codex, "thread-l", "/w").unwrap();
-        let beat = d.0.join("cache/heartbeat");
-        std::fs::create_dir_all(&beat).unwrap();
-        let age = |ago: Duration| {
-            let f = std::fs::File::create(beat.join(id.as_str())).unwrap();
+    fn a_lease_is_fresh_within_its_harnesss_ttl() {
+        let (d, reg) = temp("fresh");
+        let (record, generation) = reg.register(HarnessKind::Codex, "thread-l", "/w").unwrap();
+        let id = record.member_id.clone();
+        let age = |dir: &str, ago: Duration| {
+            let path = d.0.join("cache").join(dir).join(id.as_str());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let f = std::fs::File::options().create(true).truncate(false).write(true).open(path).unwrap();
             f.set_modified(std::time::SystemTime::now() - ago).unwrap();
         };
-        age(Duration::from_secs(600));
-        assert!(reg.is_live(id.as_str()), "ten quiet minutes");
-        assert_eq!(reg.live().iter().map(|r| &r.member_id).collect::<Vec<_>>(), [&id]);
-        age(GRACE + Duration::from_secs(60));
-        assert!(!reg.is_live(id.as_str()) && reg.live().is_empty(), "past the grace");
-        age(Duration::ZERO);
-        reg.end(HarnessKind::Codex, "thread-l", None).unwrap();
-        assert!(!reg.is_live(id.as_str()), "an end takes the heartbeat");
+        age("leases", GRACE + Duration::from_secs(60));
+        age("heartbeat", Duration::from_secs(600));
+        assert!(reg.is_fresh(&record), "ten quiet minutes since the heartbeat");
+        age("heartbeat", GRACE + Duration::from_secs(60));
+        assert!(!reg.is_fresh(&record), "past the grace, both");
+        assert_eq!(reg.renew(HarnessKind::Codex, "thread-l", generation).unwrap(), Renew::Renewed);
+        assert!(reg.is_fresh(&record), "a renewal while idle");
         let claude = "0b6f3a52-91c4-4d0e-8f7a-2c5d1e9b7a60";
-        reg.register(HarnessKind::ClaudeCode, claude, "/w").unwrap();
-        std::fs::File::create(beat.join(claude)).unwrap();
-        assert!(!reg.is_live(claude), "a Claude Code session's liveness stays with its process");
+        let (claude, _) = reg.register(HarnessKind::ClaudeCode, claude, "/w").unwrap();
+        let path = d.0.join("cache/leases").join(claude.member_id.as_str());
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(600)).unwrap();
+        assert!(!reg.is_fresh(&claude), "a Claude Code lease keeps the sensor host's grace");
+        assert_eq!(reg.members().iter().map(|r| r.harness).collect::<Vec<_>>().len(), 2);
+    }
+
+    /// A renewal names its attachment: an older one, or an ended one,
+    /// renews nothing; `ensure` renews the standing attachment and
+    /// registers only when none stands.
+    #[test]
+    fn a_renewal_from_an_older_attachment_renews_nothing() {
+        let (_d, reg) = temp("renew");
+        let (_, g1, fresh) = reg.ensure(HarnessKind::Codex, "thread-r", "/w/a", None).unwrap();
+        assert_eq!((g1, fresh), (1, true));
+        assert_eq!(reg.ensure(HarnessKind::Codex, "thread-r", "/w/b", None).unwrap().1, 1, "the standing attachment is kept");
+        let (record, g2) = reg.register(HarnessKind::Codex, "thread-r", "/w/b").unwrap();
+        assert_eq!((g2, record.origin.as_str()), (2, "/w/a"));
+        assert_eq!(reg.renew(HarnessKind::Codex, "thread-r", 1).unwrap(), Renew::Superseded { current: 2 });
+        reg.end(HarnessKind::Codex, "thread-r", Some(2)).unwrap();
+        assert_eq!(reg.renew(HarnessKind::Codex, "thread-r", 2).unwrap(), Renew::Ended);
+        let (_, g3, fresh) = reg.ensure(HarnessKind::Codex, "thread-r", "/w/c", None).unwrap();
+        assert_eq!((g3, fresh), (3, true), "an ended attachment is registered again");
     }
 
     /// A durable record that does not parse refuses a registration, naming

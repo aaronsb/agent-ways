@@ -2,126 +2,62 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! Seed the identity registry from `~/.claude/sessions/*.json`.
+//! Seed the identity registry from attend's roster.
 //!
 //! Without this, the TUI only knows about agents who have emitted a
 //! signal that's still in its buffer — so a fresh launch shows an
-//! empty `@` legend and `@Nickname` routing fails even for claudes
-//! that are visibly alive in `attend peer list`. Walking the sessions
-//! directory gives us every claude cwd Claude Code has checked in
-//! for recently, which is the ground truth for "who exists".
+//! empty `@` legend and `@Nickname` routing fails even for sessions
+//! that are visibly alive in `attend peer list`. The roster holds every
+//! session on attend, of any harness, live or offline, rooted at the
+//! origin it registered with (`attend_presence::presence::roster`).
 //!
-//! We deliberately don't filter by liveness (no `ps` call per entry).
-//! A stale session file is cheap legend clutter; a missing live
-//! agent is a broken Tab-completion and a silent send-failure. The
-//! tradeoff favors permissiveness.
+//! We deliberately don't filter by liveness here: an offline session is
+//! cheap legend clutter; a missing live agent is a broken Tab-completion
+//! and a silent send-failure. Callers judge liveness themselves.
 //!
-//! This is read-only. Session files are owned by Claude Code.
+//! References:
+//! - ADR-420 item 4: attend-chat's sessions and @-names read attend's
+//!   registry, never a harness's session records.
 
-
-/// Minimal view of a claude session file — only the fields the TUI
-/// needs to produce an `Identity`. We purposely don't carry `pid`
-/// (we're not checking liveness in this PR).
+/// A session to seed the legend with: its member id and origin.
 ///
-/// `session_id` is carried even though `KnownIdentity` doesn't use it
-/// yet — ADR-124's group-membership glyph lookup wants to match a
-/// seeded peer's session UUID against `_groups.yaml` members. The
-/// field exists now so the seed path is forward-compatible; the
-/// consumer lands in a follow-up PR.
+/// `session_id` lets the group-membership glyph lookup match a seeded peer
+/// against `_groups.yaml` members.
+///
+/// References:
+/// - ADR-124: the group-membership glyph.
 #[derive(Debug, Clone)]
 pub struct DiscoveredSession {
     pub cwd: String,
     pub session_id: String,
 }
 
-/// Enumerate sessions from the default location (`~/.claude/sessions/`).
+/// Every session on attend's roster that has not ended.
 pub fn discover() -> Vec<DiscoveredSession> {
-    discover_in(&claude_sessions::ClaudeDir::user().sessions_dir())
+    seeds(attend_presence::presence::roster())
 }
 
-/// Enumerate sessions from an arbitrary directory. Exists so tests
-/// can drive the walk against a scratch dir without touching
-/// `$HOME`. Records are read by `claude_sessions`; one without a cwd
-/// is skipped.
-pub fn discover_in(dir: &std::path::Path) -> Vec<DiscoveredSession> {
-    claude_sessions::read_session_records(dir)
-        .into_iter()
-        .filter_map(|r| {
-            // Identity root, not live cwd (#394): a session mid-worktree
-            // must seed the chip registry at the tray it actually scans,
-            // or @-completion routes a DM to a tray nobody reads.
-            let cwd = attend_presence::session::normalize_origin(&r.cwd?);
-            Some(DiscoveredSession { cwd, session_id: r.session_id })
-        })
-        .collect()
+/// The seeds for the roster's `members`, each rooted at its origin.
+pub fn seeds(members: Vec<attend_presence::presence::Member>) -> Vec<DiscoveredSession> {
+    members.into_iter().map(|m| DiscoveredSession { cwd: m.origin, session_id: m.member_id }).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::io::Write;
+    use attend_presence::presence::Member;
+    use harness_api::{HarnessKind, Presence};
 
-    fn tempdir_like() -> crate::test_dir::TestDir {
-        crate::test_dir::unique("sessions")
-    }
-
-    fn write_session(dir: &std::path::Path, id: &str, cwd: &str) {
-        let p = dir.join(format!("{}.json", id));
-        let body = format!(
-            r#"{{"sessionId":"{id}","cwd":"{cwd}","pid":12345,"model":"x"}}"#
-        );
-        let mut f = fs::File::create(&p).unwrap();
-        f.write_all(body.as_bytes()).unwrap();
-    }
-
+    /// Every member seeds the legend at its origin under its member id,
+    /// whatever its harness and whether it is live or offline.
     #[test]
-    fn discover_reads_all_session_cwds() {
-        let dir = tempdir_like();
-        write_session(&dir, "sess-a", "/home/me/proj-a");
-        write_session(&dir, "sess-b", "/home/me/proj-b");
-        let mut found = discover_in(&dir);
-        found.sort_by(|a, b| a.cwd.cmp(&b.cwd));
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[0].cwd, "/home/me/proj-a");
-        assert_eq!(found[1].cwd, "/home/me/proj-b");
-    }
-
-    #[test]
-    fn discover_empty_if_dir_missing() {
-        let dir = tempdir_like().join("nope"); // never created
-        assert!(discover_in(&dir).is_empty());
-    }
-
-    #[test]
-    fn discover_skips_non_json() {
-        let dir = tempdir_like();
-        write_session(&dir, "sess-a", "/home/me/proj");
-        let mut f = fs::File::create(dir.join("notes.txt")).unwrap();
-        f.write_all(b"nope").unwrap();
-        assert_eq!(discover_in(&dir).len(), 1);
-    }
-
-    #[test]
-    fn discover_skips_malformed_json() {
-        // A session file missing `cwd` is silently dropped — we're
-        // best-effort and don't want one bad file to mask the rest.
-        let dir = tempdir_like();
-        let p = dir.join("broken.json");
-        let mut f = fs::File::create(&p).unwrap();
-        f.write_all(br#"{"sessionId":"x","pid":1}"#).unwrap();
-        assert!(discover_in(&dir).is_empty());
-    }
-
-    #[test]
-    fn discover_carries_session_id() {
-        // Session IDs drive the per-chip group glyph lookup; the
-        // seed path must carry them through or discovery becomes
-        // legend-only (no membership render for pre-seeded peers).
-        let dir = tempdir_like();
-        write_session(&dir, "sess-xyz", "/home/me/proj");
-        let found = discover_in(&dir);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].session_id, "sess-xyz");
+    fn every_member_seeds_at_its_origin() {
+        let member = |id: &str, harness, origin: &str, presence| Member { member_id: id.into(), harness, origin: origin.into(), presence };
+        let found = seeds(vec![
+            member("sess-a", HarnessKind::ClaudeCode, "/home/me/proj-a", Presence::Live),
+            member("sess-b", HarnessKind::Codex, "/home/me/proj-b", Presence::Offline),
+        ]);
+        let got: Vec<(&str, &str)> = found.iter().map(|s| (s.session_id.as_str(), s.cwd.as_str())).collect();
+        assert_eq!(got, [("sess-a", "/home/me/proj-a"), ("sess-b", "/home/me/proj-b")]);
     }
 }

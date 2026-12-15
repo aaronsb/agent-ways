@@ -23,6 +23,8 @@
 //! - [`Discover`]: one harness's answer to "which session is this
 //!   process", and [`resolve_first`] over several.
 //! - [`Descriptor`]: how a harness's tool shell names its session, as data.
+//! - [`Lifecycle`]: one harness's evidence of which of its sessions run and
+//!   which exited, with the [`Presence`] the core gives a session from it.
 //! - [`Usage`]: the optional capability that gives a session's
 //!   [`TurnUsage`], the tokens and model of its newest turn.
 //!
@@ -44,6 +46,7 @@ mod discover;
 mod harness;
 mod hook;
 mod id;
+mod lifecycle;
 mod session;
 mod usage;
 
@@ -53,5 +56,6 @@ pub use discover::{resolve_first, Discover};
 pub use harness::{HarnessKind, UnknownHarness};
 pub use hook::{HookEvent, HookEventKind, HookOutput, StartSource};
 pub use id::{is_member_id_shape, IdError, MemberId, NativeId, NAMESPACE};
+pub use lifecycle::{Evidence, Lifecycle, Presence, Sighting};
 pub use session::{Resolution, SessionRef};
 pub use usage::{CountSource, TurnUsage, Usage};

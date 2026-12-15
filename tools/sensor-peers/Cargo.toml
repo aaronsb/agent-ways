@@ -2,7 +2,7 @@
 name = "sensor-peers"
 version = "0.6.0"
 edition = "2021"
-description = "discovers Claude Code sessions and reports their presence"
+description = "lists the sessions on attend's roster and reports their presence"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
@@ -10,6 +10,7 @@ agent-identity = { path = "../agent-identity" }
 attend-groups = { path = "../attend-groups" }
 attend-presence = { path = "../attend-presence" }
 claude-sessions = { path = "../claude-sessions" }
+harness-api = { path = "../harness-api" }
 sensor-trait = { path = "../sensor-trait" }
 ways-core = { path = "../ways-core" }
 # A peer transcript's fill: Claude Code's Usage (ADR-420 increment 7).

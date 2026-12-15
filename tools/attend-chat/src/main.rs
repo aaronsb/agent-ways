@@ -183,6 +183,13 @@ fn main() {
         return;
     }
     let args = parse_args(&args);
+    // The composition root: Claude Code's adapter registers its running
+    // sessions in attend's registry and judges their processes; the roster
+    // and liveness read the registry.
+    //
+    // References:
+    // - ADR-420 items 1 and 4.
+    attend_presence::presence::install(vec![Box::new(harness_claude::ClaudeSessions::user())]);
     // The screen needs a terminal on both ends. Started anywhere else (a
     // Monitor, a pipe) it says so and exits, before it takes a terminal or
     // installs a signal handler.

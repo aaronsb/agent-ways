@@ -44,11 +44,9 @@ fn base() -> &'static Path {
         support::fixture("dm-trays", |base| {
             support::pin_alive(ALPHA_SID);
             support::pin_alive(BETA_SID);
-            let sessions = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".claude").join("sessions");
-            std::fs::create_dir_all(&sessions).unwrap();
-            for (pid, sid, cwd) in [(4241, ALPHA_SID, ALPHA_CWD), (4242, BETA_SID, BETA_CWD)] {
+            for (sid, cwd) in [(ALPHA_SID, ALPHA_CWD), (BETA_SID, BETA_CWD)] {
                 support::hold_name(&format!("claude:{sid}"), cwd);
-                std::fs::write(sessions.join(format!("{pid}.json")), format!(r#"{{"pid":{pid},"sessionId":"{sid}","cwd":"{cwd}"}}"#)).unwrap();
+                support::seat(sid, cwd);
             }
             attend_groups::Groups::new(base, ALPHA_SID).join("deploy", true).unwrap();
             signal::write_signal(&signal::cwd_dir(ALPHA_CWD), EARLIER, ALPHA_SID).unwrap();
