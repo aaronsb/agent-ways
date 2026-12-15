@@ -29,6 +29,17 @@ pub struct HookEvent {
     pub session_id: NativeId,
     /// The working directory the harness reported with the event.
     pub cwd: String,
+    /// The turn the event belongs to, where the harness names one. Codex
+    /// carries it on prompt, tool and Stop payloads, the Stop that a forced
+    /// continuation re-enters included, so a Stop process started fresh can
+    /// tell a second offer for the same turn from the first offer of the
+    /// next turn. `stop_hook_active` stops recursion; it cannot do that.
+    ///
+    /// References:
+    /// - ADR-420 item 5: a message offered and not submitted is offered
+    ///   again under its stable id, and a receiver ignores a repeat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
     /// What happened.
     pub kind: HookEventKind,
 }
@@ -48,8 +59,6 @@ pub enum HookEventKind {
     PromptSubmit {
         /// The prompt's text.
         prompt: String,
-        /// The turn the prompt starts, where the harness names one.
-        turn_id: Option<String>,
     },
     /// A tool is about to run.
     PreTool {
@@ -149,14 +158,47 @@ mod tests {
         let event = HookEvent {
             session_id: NativeId::new("thread-1").unwrap(),
             cwd: "/src/p".to_string(),
+            turn_id: Some("turn-1".to_string()),
             kind: HookEventKind::PreTool { tool_name: "apply_patch".to_string(), tool_input: serde_json::json!({ "input": "*** Begin Patch" }) },
         };
         let json = serde_json::to_value(&event).unwrap();
         assert_eq!(json["kind"]["event"], "pre-tool");
+        assert_eq!(json["turn_id"], "turn-1");
         assert_eq!(json["kind"]["tool_input"]["input"], "*** Begin Patch");
         assert_eq!(serde_json::from_value::<HookEvent>(json).unwrap(), event);
         let start = serde_json::to_value(HookEventKind::SessionStart { source: StartSource::Resume }).unwrap();
         assert_eq!(start, serde_json::json!({ "event": "session-start", "source": "resume" }));
+    }
+
+    /// Two successive turns in one session, and the Stop a forced
+    /// continuation re-enters, as Codex CLI 0.177.4 sends them: each Stop
+    /// carries its turn, so a fresh Stop process keys an offer on
+    /// (session, turn) and sees the re-entry as the same turn, not a new one.
+    #[test]
+    fn a_stop_carries_its_turn_across_turns_and_a_reentry() {
+        let stop = |turn: Option<&str>, active: bool| -> HookEvent {
+            serde_json::from_value(serde_json::json!({
+                "session_id": "thread-1",
+                "cwd": "/src/p",
+                "turn_id": turn,
+                "kind": { "event": "stop", "stop_hook_active": active },
+            }))
+            .unwrap()
+        };
+        let first = stop(Some("turn-1"), false);
+        let reentry = stop(Some("turn-1"), true);
+        let next = stop(Some("turn-2"), false);
+        let key = |e: &HookEvent| (e.session_id.clone(), e.turn_id.clone());
+        assert_eq!(key(&first), key(&reentry), "a re-entry is the same turn");
+        assert_ne!(key(&first), key(&next), "the next turn is a new key");
+        assert_eq!(reentry.kind, HookEventKind::Stop { stop_hook_active: true });
+        // A harness that names no turn leaves it out, and a payload without it still reads.
+        let bare: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "s", "cwd": "/c", "kind": { "event": "pre-compact" },
+        }))
+        .unwrap();
+        assert_eq!(bare.turn_id, None);
+        assert!(serde_json::to_value(&bare).unwrap().get("turn_id").is_none());
     }
 
     #[test]
