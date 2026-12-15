@@ -18,7 +18,11 @@
 //! - It runs the operations in a fixed order and joins their outputs into
 //!   one response, giving each operation only the bytes that are still
 //!   free under the harness's output budget ([`run_operations`]).
-//! - It logs to stderr, since stdout carries the harness's output ([`log`]).
+//! - It runs each operation's commit only once the response is written
+//!   ([`Part`]).
+//! - It logs to stderr, since stdout carries the harness's output ([`log`]),
+//!   and it can make a panic exit with the harness's code
+//!   ([`exit_on_panic`]).
 //!
 //! This crate knows no harness and holds no attend or ways logic. The
 //! adapter supplies the decode, the budget and the render through a
@@ -40,12 +44,51 @@ use std::time::{Duration, Instant};
 /// field of the joined output.
 pub const SEPARATOR: &str = "\n\n";
 
+/// What an operation does once its output has reached the harness, such
+/// as marking the messages it framed as offered.
+pub type Commit = Box<dyn FnOnce() + Send>;
+
+/// What one operation returns: the text it wants in the response, and the
+/// commit that records the text as sent.
+///
+/// The host runs the commit only after it has written and flushed the
+/// whole response, so an operation never records as sent what the harness
+/// never received. A part the host drops, and every part of a run that
+/// fails (the deadline, a refused render, a failed write), has its commit
+/// discarded.
+///
+/// References:
+/// - ADR-420 item 5: a message is offered once an adapter has written it
+///   into the harness's hook output.
+pub struct Part {
+    pub output: HookOutput,
+    pub commit: Option<Commit>,
+}
+
+impl Part {
+    /// A part with nothing to record once it is written.
+    pub fn new(output: HookOutput) -> Part {
+        Part { output, commit: None }
+    }
+
+    /// A part whose `commit` runs once the response is written.
+    pub fn with_commit(output: HookOutput, commit: impl FnOnce() + Send + 'static) -> Part {
+        Part { output, commit: Some(Box::new(commit)) }
+    }
+}
+
 /// One shared operation, such as attend's turn-boundary drain or the ways
 /// engine's injection. It gets the event, the deadline and the most bytes
 /// it may return, and it keeps its text within that number: what does not
-/// fit stays with the operation for a later event. A plain function
-/// pointer, so the composition root can list operations in a static table.
-pub type Operation = fn(&HookEvent, &Deadline, usize) -> HookOutput;
+/// fit stays with the operation for a later event.
+///
+/// An operation changes no durable state itself. Whatever records its
+/// output as sent goes in the [`Part`]'s commit. The host may stop
+/// waiting for an operation at the deadline and exit while it still runs.
+///
+/// A plain function pointer, so the composition root can list operations
+/// in a static table.
+pub type Operation = fn(&HookEvent, &Deadline, usize) -> Part;
 
 /// The point in time a hook must finish by.
 #[derive(Clone, Copy, Debug)]
@@ -87,7 +130,10 @@ pub enum HostError {
     Decode(String),
     /// The operations did not finish before the deadline.
     Deadline { after: Duration },
-    /// An operation ended without returning, as a panic does.
+    /// An operation ended without returning. A panic that unwinds ends
+    /// here. Where panics abort, as in the workspace's release profile, a
+    /// panic never reaches the host; a host binary calls [`exit_on_panic`]
+    /// with this error's exit code, so the process still exits with it.
     OperationFailed,
     /// The adapter could not render the output for this event.
     Render(String),
@@ -120,6 +166,16 @@ pub fn log(host: &str, message: impl Display) {
     eprintln!("{host}: {message}");
 }
 
+/// Makes a panic anywhere in the process log to stderr and exit with
+/// `code`. The panic hook runs before a panic unwinds or aborts, so the
+/// harness sees its own failure code and never the abort's signal.
+pub fn exit_on_panic(host: &'static str, code: i32) {
+    std::panic::set_hook(Box::new(move |info| {
+        log(host, format_args!("panicked: {info}"));
+        std::process::exit(code);
+    }));
+}
+
 /// Reads all of `input`, refusing a payload larger than `cap` bytes.
 pub fn read_capped(input: impl Read, cap: usize) -> Result<Vec<u8>, HostError> {
     let mut raw = Vec::new();
@@ -130,40 +186,49 @@ pub fn read_capped(input: impl Read, cap: usize) -> Result<Vec<u8>, HostError> {
     Ok(raw)
 }
 
+/// The operations' parts joined into one output, with the commits of the
+/// parts it took, in operation order.
+pub struct Joined {
+    pub output: HookOutput,
+    pub commits: Vec<Commit>,
+}
+
 /// Runs `operations` in order on `event` and joins what they return into
 /// one output under `budget` bytes.
 ///
 /// Each operation is offered the bytes still free, less a separator for
 /// each field that already holds text. An operation that returns more than
 /// it was offered is a bug in that operation: its part is dropped and
-/// logged, and the others' parts stand. Once the deadline has passed, the
-/// operations not yet run are skipped, so their work waits for a later
-/// event.
-pub fn run_operations(host: &str, operations: &[Operation], event: &HookEvent, deadline: &Deadline, budget: usize) -> HookOutput {
-    let mut joined = HookOutput::new(budget);
+/// logged with its commit, and the others' parts stand. An empty string
+/// counts as no text. Once the deadline has passed, the operations not yet
+/// run are skipped, so their work waits for a later event.
+pub fn run_operations(host: &str, operations: &[Operation], event: &HookEvent, deadline: &Deadline, budget: usize) -> Joined {
+    let mut joined = Joined { output: HookOutput::new(budget), commits: Vec::new() };
     for (index, operation) in operations.iter().enumerate() {
         if deadline.passed() {
             log(host, format_args!("the deadline passed; operations {index} and later were skipped"));
             break;
         }
-        let reserve = joined.additional_context.as_ref().map_or(0, |_| SEPARATOR.len()) + joined.block_reason.as_ref().map_or(0, |_| SEPARATOR.len());
-        let offered = budget.saturating_sub(joined.len_bytes() + reserve);
+        let out = &joined.output;
+        let reserve = out.additional_context.as_ref().map_or(0, |_| SEPARATOR.len()) + out.block_reason.as_ref().map_or(0, |_| SEPARATOR.len());
+        let offered = budget.saturating_sub(out.len_bytes() + reserve);
         let part = operation(event, deadline, offered);
-        if part.len_bytes() > offered {
-            log(host, format_args!("operation {index} returned {} bytes, over the {offered} it was offered; its output is dropped", part.len_bytes()));
+        if part.output.len_bytes() > offered {
+            log(host, format_args!("operation {index} returned {} bytes, over the {offered} it was offered; its output is dropped", part.output.len_bytes()));
             continue;
         }
-        append(&mut joined.additional_context, part.additional_context);
-        append(&mut joined.block_reason, part.block_reason);
+        append(&mut joined.output.additional_context, part.output.additional_context);
+        append(&mut joined.output.block_reason, part.output.block_reason);
+        joined.commits.extend(part.commit);
     }
     joined
 }
 
 fn append(field: &mut Option<String>, part: Option<String>) {
-    match (field.as_mut(), part) {
-        (_, None) => {}
-        (None, Some(text)) => *field = Some(text),
-        (Some(existing), Some(text)) => {
+    let Some(text) = part.filter(|t| !t.is_empty()) else { return };
+    match field {
+        None => *field = Some(text),
+        Some(existing) => {
             existing.push_str(SEPARATOR);
             existing.push_str(&text);
         }
@@ -178,8 +243,10 @@ pub struct Host<DecodeError, RenderError> {
     pub name: &'static str,
     /// The largest payload the host reads.
     pub max_input_bytes: usize,
-    /// How long the hook may run: a little inside the harness's hook
-    /// timeout, so the host finishes before the harness kills it.
+    /// How long the operations may run: a little inside the harness's hook
+    /// timeout, so the host finishes before the harness kills it. It bounds
+    /// only the wait for the operations; reading stdin and writing stdout
+    /// block outside it.
     pub deadline: Duration,
     /// The adapter's decode of a native payload.
     pub decode: fn(&[u8]) -> Result<HookEvent, DecodeError>,
@@ -193,12 +260,13 @@ pub struct Host<DecodeError, RenderError> {
 impl<DecodeError: Display, RenderError: Display> Host<DecodeError, RenderError> {
     /// Handles one hook event: reads the payload from `input`, decodes it,
     /// runs `operations` in order under the deadline and the budget,
-    /// renders the joined output and writes it to `output` as one line.
+    /// renders the joined output, writes it to `output` as one line, and
+    /// then runs the operations' commits in order.
     ///
-    /// On an error nothing is written, and the adapter maps the error to
-    /// its harness's exit code. The operations run on a worker thread, so
-    /// the host can stop waiting at the deadline even if an operation does
-    /// not check it; the worker ends with the process.
+    /// On an error nothing is written and no commit runs; the adapter maps
+    /// the error to its harness's exit code. The operations run on a worker
+    /// thread, so the host can stop waiting at the deadline even if an
+    /// operation does not check it; the worker ends with the process.
     pub fn run(&self, input: impl Read, mut output: impl Write, operations: &'static [Operation]) -> Result<(), HostError> {
         let deadline = Deadline::after(self.deadline);
         let raw = read_capped(input, self.max_input_bytes)?;
@@ -209,21 +277,23 @@ impl<DecodeError: Display, RenderError: Display> Host<DecodeError, RenderError> 
         let worker_event = event.clone();
         let name = self.name;
         std::thread::spawn(move || {
-            let joined = run_operations(name, operations, &worker_event, &deadline, budget);
-            let _ = send.send(joined);
+            let _ = send.send(run_operations(name, operations, &worker_event, &deadline, budget));
         });
         let joined = match receive.recv_timeout(deadline.remaining()) {
             Ok(joined) => joined,
             Err(mpsc::RecvTimeoutError::Timeout) => return Err(HostError::Deadline { after: self.deadline }),
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(HostError::OperationFailed),
         };
-        if !joined.fits() {
-            return Err(HostError::OverBudget { len: joined.len_bytes(), budget });
+        if !joined.output.fits() {
+            return Err(HostError::OverBudget { len: joined.output.len_bytes(), budget });
         }
 
-        let rendered = (self.render)(&event.kind, &joined).map_err(|e| HostError::Render(e.to_string()))?;
+        let rendered = (self.render)(&event.kind, &joined.output).map_err(|e| HostError::Render(e.to_string()))?;
         if let Some(value) = rendered {
             writeln!(output, "{value}").and_then(|()| output.flush()).map_err(HostError::Write)?;
+        }
+        for commit in joined.commits {
+            commit();
         }
         Ok(())
     }
@@ -233,6 +303,7 @@ impl<DecodeError: Display, RenderError: Display> Host<DecodeError, RenderError> 
 mod tests {
     use super::*;
     use harness_api::NativeId;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn event() -> HookEvent {
         HookEvent { session_id: NativeId::new("s").unwrap(), cwd: "/c".to_string(), turn_id: None, kind: HookEventKind::Stop { stop_hook_active: false } }
@@ -246,36 +317,53 @@ mod tests {
         }
     }
 
+    /// Writes the block reason, and refuses one that says "refuse".
     fn render(_: &HookEventKind, out: &HookOutput) -> Result<Option<serde_json::Value>, String> {
-        Ok(out.block_reason.as_ref().map(|r| serde_json::json!({ "reason": r })))
+        match out.block_reason.as_deref() {
+            Some("refuse") => Err("refused".to_string()),
+            reason => Ok(reason.map(|r| serde_json::json!({ "reason": r }))),
+        }
     }
 
     fn host(deadline: Duration) -> Host<String, String> {
         Host { name: "test-host", max_input_bytes: 16, deadline, decode, budget_bytes: |_| 20, render }
     }
 
-    fn says(text: &'static str) -> HookOutput {
+    fn says(text: &str) -> HookOutput {
         HookOutput { additional_context: None, block_reason: Some(text.to_string()), budget_bytes: 0 }
     }
 
-    fn first(_: &HookEvent, _: &Deadline, _: usize) -> HookOutput {
-        says("first")
+    fn context(text: String) -> HookOutput {
+        HookOutput { additional_context: Some(text), block_reason: None, budget_bytes: 0 }
     }
-    fn second(_: &HookEvent, _: &Deadline, _: usize) -> HookOutput {
-        says("second")
+
+    fn first(_: &HookEvent, _: &Deadline, _: usize) -> Part {
+        Part::new(says("first"))
     }
-    fn greedy(_: &HookEvent, _: &Deadline, offered: usize) -> HookOutput {
-        HookOutput { additional_context: Some("x".repeat(offered + 1)), block_reason: None, budget_bytes: 0 }
+    fn second(_: &HookEvent, _: &Deadline, _: usize) -> Part {
+        Part::new(says("second"))
     }
-    fn fills(_: &HookEvent, _: &Deadline, offered: usize) -> HookOutput {
-        HookOutput { additional_context: Some("y".repeat(offered)), block_reason: None, budget_bytes: 0 }
+    fn empty(_: &HookEvent, _: &Deadline, _: usize) -> Part {
+        Part::new(HookOutput { additional_context: Some(String::new()), block_reason: Some(String::new()), budget_bytes: 0 })
     }
-    fn slow(_: &HookEvent, _: &Deadline, _: usize) -> HookOutput {
-        std::thread::sleep(Duration::from_secs(5));
-        says("late")
+    fn fills(_: &HookEvent, _: &Deadline, offered: usize) -> Part {
+        Part::new(context("y".repeat(offered)))
     }
-    fn panics(_: &HookEvent, _: &Deadline, _: usize) -> HookOutput {
+    fn panics(_: &HookEvent, _: &Deadline, _: usize) -> Part {
         panic!("operation failed")
+    }
+
+    /// One counter per test, so tests running in parallel do not share one.
+    macro_rules! counted {
+        ($counter:ident, $name:ident, $output:expr) => {
+            static $counter: AtomicUsize = AtomicUsize::new(0);
+            #[allow(unused_variables)]
+            fn $name(_: &HookEvent, _: &Deadline, offered: usize) -> Part {
+                Part::with_commit($output(offered), || {
+                    $counter.fetch_add(1, Ordering::SeqCst);
+                })
+            }
+        };
     }
 
     #[test]
@@ -297,17 +385,22 @@ mod tests {
         let deadline = Deadline::after(Duration::from_secs(5));
         // "first" takes 5 bytes and the separator 2, so `fills` gets 13 of 20.
         let joined = run_operations("t", &[first, fills, second], &event(), &deadline, 20);
-        assert_eq!(joined.block_reason.as_deref(), Some("first"), "nothing was left for second");
-        assert_eq!(joined.additional_context.as_deref().map(str::len), Some(13));
-        assert!(joined.fits());
+        assert_eq!(joined.output.block_reason.as_deref(), Some("first"), "nothing was left for second");
+        assert_eq!(joined.output.additional_context.as_deref().map(str::len), Some(13));
+        assert!(joined.output.fits());
     }
 
     #[test]
-    fn an_operation_over_its_offer_is_dropped_and_the_rest_stand() {
+    fn an_empty_string_is_no_text() {
         let deadline = Deadline::after(Duration::from_secs(5));
-        let joined = run_operations("t", &[greedy, first], &event(), &deadline, 20);
-        assert_eq!(joined.additional_context, None);
-        assert_eq!(joined.block_reason.as_deref(), Some("first"));
+        let joined = run_operations("t", &[empty], &event(), &deadline, 20);
+        assert!(joined.output.is_empty(), "{:?}", joined.output);
+        let joined = run_operations("t", &[first, empty, second], &event(), &deadline, 20);
+        assert_eq!(joined.output.block_reason.as_deref(), Some("first\n\nsecond"), "no stray separator");
+        static OPS: [Operation; 1] = [empty];
+        let mut out = Vec::new();
+        host(Duration::from_secs(5)).run(&b"stop"[..], &mut out, &OPS).unwrap();
+        assert!(out.is_empty(), "an empty reason renders as no reason");
     }
 
     #[test]
@@ -319,18 +412,111 @@ mod tests {
     }
 
     #[test]
+    fn commits_run_in_order_after_the_write() {
+        static ORDER: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
+        fn a(_: &HookEvent, _: &Deadline, _: usize) -> Part {
+            Part::with_commit(says("a"), || ORDER.lock().unwrap().push("a"))
+        }
+        fn b(_: &HookEvent, _: &Deadline, _: usize) -> Part {
+            Part::with_commit(says("b"), || ORDER.lock().unwrap().push("b"))
+        }
+        static OPS: [Operation; 2] = [a, b];
+        /// Fails the test if a commit ran before the response was written.
+        struct Watch(Vec<u8>);
+        impl Write for Watch {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                assert!(ORDER.lock().unwrap().is_empty(), "a commit ran before the write");
+                self.0.write(buf)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut out = Watch(Vec::new());
+        host(Duration::from_secs(5)).run(&b"stop"[..], &mut out, &OPS).unwrap();
+        assert_eq!(String::from_utf8(out.0).unwrap(), "{\"reason\":\"a\\n\\nb\"}\n");
+        assert_eq!(*ORDER.lock().unwrap(), ["a", "b"]);
+    }
+
+    #[test]
+    fn no_commit_runs_when_the_render_is_refused() {
+        counted!(RAN, refused, |_| says("refuse"));
+        static OPS: [Operation; 1] = [refused];
+        let mut out = Vec::new();
+        assert!(matches!(host(Duration::from_secs(5)).run(&b"stop"[..], &mut out, &OPS), Err(HostError::Render(_))));
+        assert!(out.is_empty());
+        assert_eq!(RAN.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn no_commit_runs_when_the_write_fails() {
+        counted!(RAN, written, |_| says("x"));
+        static OPS: [Operation; 1] = [written];
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(matches!(host(Duration::from_secs(5)).run(&b"stop"[..], Broken, &OPS), Err(HostError::Write(_))));
+        assert_eq!(RAN.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn no_commit_runs_for_a_part_over_its_budget() {
+        counted!(RAN, greedy, |offered: usize| context("x".repeat(offered + 1)));
+        static OPS: [Operation; 2] = [greedy, first];
+        let mut out = Vec::new();
+        host(Duration::from_secs(5)).run(&b"stop"[..], &mut out, &OPS).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "{\"reason\":\"first\"}\n", "the other part stands");
+        assert_eq!(RAN.load(Ordering::SeqCst), 0, "the dropped part's commit is discarded");
+    }
+
+    #[test]
+    fn no_commit_runs_past_the_deadline() {
+        counted!(RAN, slow, |_| {
+            std::thread::sleep(Duration::from_millis(300));
+            says("late")
+        });
+        static OPS: [Operation; 1] = [slow];
+        let mut out = Vec::new();
+        assert!(matches!(host(Duration::from_millis(50)).run(&b"stop"[..], &mut out, &OPS), Err(HostError::Deadline { .. })));
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(out.is_empty());
+        assert_eq!(RAN.load(Ordering::SeqCst), 0, "the late part's commit never ran");
+    }
+
+    #[test]
     fn errors_write_nothing() {
-        static SLOW: [Operation; 1] = [slow];
         static PANICS: [Operation; 1] = [panics];
         static NONE: [Operation; 0] = [];
         let mut out = Vec::new();
         assert!(matches!(host(Duration::from_secs(5)).run(&b"what"[..], &mut out, &NONE), Err(HostError::Decode(_))));
         assert!(matches!(host(Duration::from_secs(5)).run(&b"0123456789abcdefg"[..], &mut out, &NONE), Err(HostError::InputTooLarge { .. })));
-        let started = Instant::now();
-        assert!(matches!(host(Duration::from_millis(100)).run(&b"stop"[..], &mut out, &SLOW), Err(HostError::Deadline { .. })));
-        assert!(started.elapsed() < Duration::from_secs(4), "the host stopped waiting at the deadline");
         assert!(matches!(host(Duration::from_secs(5)).run(&b"stop"[..], &mut out, &PANICS), Err(HostError::OperationFailed)));
         assert!(out.is_empty());
+    }
+
+    /// The test re-runs itself as a child with `exit_on_panic` installed
+    /// and a panicking thread; the child must exit with the given code, not
+    /// the test harness's 101 for a panic.
+    #[test]
+    fn a_panic_exits_with_the_code_given() {
+        if std::env::var_os("HOOK_HOST_PANIC_CHILD").is_some() {
+            exit_on_panic("child", 7);
+            let _ = std::thread::spawn(|| panic!("boom")).join();
+            unreachable!("the panic hook exits");
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::a_panic_exits_with_the_code_given", "--nocapture"])
+            .env("HOOK_HOST_PANIC_CHILD", "1")
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(7), "{}", String::from_utf8_lossy(&child.stderr));
+        assert!(String::from_utf8_lossy(&child.stderr).contains("child: panicked: "));
     }
 
     #[test]

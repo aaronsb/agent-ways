@@ -17,7 +17,7 @@
 //!   attend hook events, and only a binary's entry point chooses adapters.
 
 use harness_api::{HookEvent, HookOutput};
-use hook_host::{Deadline, Operation};
+use hook_host::{Deadline, HostError, Operation, Part};
 
 /// The shared operations, in the order they run on every event. Each one
 /// matches on the event's kind and returns an empty output for a kind it
@@ -35,11 +35,14 @@ static OPERATIONS: [Operation; 1] = [no_operation_yet];
 
 /// Stands in for the shared operations: it returns an empty output, so the
 /// host writes nothing for most events and `{}` for a Stop.
-fn no_operation_yet(_: &HookEvent, _: &Deadline, budget: usize) -> HookOutput {
-    HookOutput::new(budget)
+fn no_operation_yet(_: &HookEvent, _: &Deadline, budget: usize) -> Part {
+    Part::new(HookOutput::new(budget))
 }
 
 fn main() {
+    // The release profile aborts on a panic; the hook exits first, with
+    // the code the adapter gives a failed operation.
+    hook_host::exit_on_panic(harness_codex::HOST_NAME, harness_codex::exit_code(&Err(HostError::OperationFailed)));
     let result = harness_codex::host().run(std::io::stdin().lock(), std::io::stdout().lock(), &OPERATIONS);
     if let Err(e) = &result {
         hook_host::log(harness_codex::HOST_NAME, e);
