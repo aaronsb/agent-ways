@@ -83,6 +83,39 @@ fn a_library_send_from_an_unbound_shell_writes_nothing() {
     assert_eq!(std::fs::read_dir(&open).map(|d| d.count()).unwrap_or(0), 0, "nothing posted");
 }
 
+/// A delete called as a library from the shell of a thread that
+/// registered and then ended reads as no one: the person's direct-message
+/// thread is not its to take. The same delete from a shell in no harness,
+/// the person's own, finds it.
+///
+/// References:
+/// - ADR-420 item 2, Discover: only "no harness" acts as the person.
+#[test]
+fn a_delete_from_an_ended_threads_shell_takes_nothing_of_the_persons() {
+    use attend::verbs::delete::{delete, DeleteRequest, OlderThan, Scope};
+    let f = Fixture::new("inproc-unbound-delete");
+    let _env = enter(&f);
+    const R1: &str = "11111111-1111-4111-8111-111111111111";
+    let person = agent_identity::signal::human_member_id();
+    let tray = f.signals().join("_people").join(&person);
+    std::fs::create_dir_all(&tray).unwrap();
+    std::fs::write(tray.join("in-1.signal"), format!("claude:{R1}|p|/srv/p|to:{person}|R1 to the person\n")).unwrap();
+    let ten_minutes_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+    std::fs::File::options().write(true).open(tray.join("in-1.signal")).unwrap().set_modified(ten_minutes_ago).unwrap();
+    let req = DeleteRequest { scope: Scope::Dm(R1.into()), from: None, older_than: OlderThan::All, dry_run: true, as_person: false };
+    let marked = f.without_session(|| {
+        let person = delete(&req).expect("the person's delete").marked;
+        attend::verbs::session::register("codex", "thread-gone", &f.origin).expect("registered");
+        attend::verbs::session::end("codex", "thread-gone", None).expect("ended");
+        std::env::set_var("CODEX_THREAD_ID", "thread-gone");
+        let ended = delete(&req).map(|d| d.marked);
+        std::env::remove_var("CODEX_THREAD_ID");
+        (person, ended)
+    });
+    assert_eq!(marked.0, 1, "the positive control: the person's own shell finds the thread");
+    assert_eq!(marked.1.ok(), Some(0), "the ended thread's shell takes none of it");
+}
+
 /// `reply` is compiled only with the peers sensor, which records what it
 /// threads under.
 #[cfg(feature = "sensor-peers")]

@@ -26,7 +26,7 @@
 //! - ADR-420 item 3: a Claude Code session's member id is its session id.
 //! - ADR-420 item 8: the increments.
 
-use attend_presence::session::SessionIdentity;
+use attend_presence::session::{SessionIdentity, Walk};
 use harness_api::{Discover, HarnessKind, MemberId, NativeId, Resolution, SessionRef};
 use std::path::PathBuf;
 
@@ -54,7 +54,13 @@ impl ClaudeCode {
     /// fields only this walk knows: the Claude Code process, and whether
     /// the record gave the origin.
     pub fn identity(&self, pid: u32) -> Option<SessionIdentity> {
-        attend_presence::session::session_identity_in_dirs(&self.dirs, pid, self.is_claude)
+        self.find(pid).session()
+    }
+
+    /// What the record walk found for `pid`: its session, or the other
+    /// harness whose process came first in its ancestry, or nothing.
+    pub fn find(&self, pid: u32) -> Walk<SessionIdentity> {
+        attend_presence::session::owner_in_dirs(&self.dirs, pid, self.is_claude)
     }
 
     /// The Discover answer for a session this resolver found.

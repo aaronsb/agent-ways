@@ -210,6 +210,22 @@ fn an_unbound_shell_joins_no_channel() {
     assert!(!attend_groups::load_groups(&f.signals()).contains_key("deploy"), "no channel made");
 }
 
+/// With `--json`, a gated verb's refusal is the one JSON document on
+/// stdout.
+///
+/// References:
+/// - ADR-185: a refusal is the one JSON document on stdout.
+#[test]
+fn an_unbound_shells_json_refusal_is_one_document() {
+    let f = Fixture::new("harness-unbound-json");
+    let env: [(&str, &OsStr); 1] = [(THREAD_VAR, OsStr::new("thread-unknown"))];
+    let out = f.without_session(|| f.attend_with(&["channel", "join", "deploy", "--json"], &env));
+    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!((v["error"]["kind"].as_str(), v["error"]["harness"].as_str()), (Some("unbound_session"), Some("codex")), "{v}");
+    assert!(v["message"].as_str().is_some_and(|m| m.contains("has not registered")), "{v}");
+}
+
 // Naming a session to add reads the process scan, which the peers sensor
 // carries; the marker test needs a live sensor host.
 #[cfg(all(unix, feature = "sensor-peers"))]

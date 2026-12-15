@@ -89,7 +89,9 @@ pub fn cli_main() {
     if acts_as_session(&command) {
         refuse_a_sensor_command();
         if !binds_itself(&command) {
-            refuse_an_unbound_harness();
+            // Every `--json` flag is a plain switch, so its spelling on the
+            // command line says whether the verb answers in JSON.
+            refuse_an_unbound_harness(argv.iter().skip(1).any(|a| a == "--json"));
         }
     }
 
@@ -207,13 +209,19 @@ fn binds_itself(command: &Commands) -> bool {
 /// would put its words and its channel changes in the operator's name.
 /// Nothing is written. `verbs::send::actor` refuses the same process
 /// again wherever a verb acts, so a session that ends between this check
-/// and the verb is refused there.
+/// and the verb is refused there. With `--json`, the refusal is also the
+/// one document on stdout.
 ///
 /// References:
 /// - ADR-420 item 2, Discover: only "no harness" acts as the person.
-fn refuse_an_unbound_harness() {
+/// - ADR-185: a refusal is the one JSON document on stdout.
+fn refuse_an_unbound_harness(json: bool) {
     let me = util::current_session();
     let Some(why) = me.refusal() else { return };
+    if json {
+        let harness = me.harness.map(|h| h.to_string());
+        cmd::print_json_error(&serde_json::json!({ "kind": "unbound_session", "harness": harness }), why);
+    }
     eprintln!("attend: {why}");
     std::process::exit(agent_settings::exit::REJECTED);
 }
