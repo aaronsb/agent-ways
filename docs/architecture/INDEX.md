@@ -244,7 +244,7 @@ _The ways engine, continued after the full 100-199 band: matching, disclosure an
 | [ADR-711](./engine/ADR-711-refire-backs-off-geometrically-per-agent-thread-with-one-fire-granted-after-compaction.md) | Refire backs off geometrically per agent thread, with one fire granted after compaction | accepted |
 | [ADR-712](./engine/ADR-712-every-injection-candidate-in-every-lane-and-agent-thread-is-judged-after-the-refire-check-and-before-the-fire.md) | Every injection candidate in every lane and agent thread is judged, after the refire check and before the fire | accepted |
 | [ADR-713](./engine/ADR-713-the-relevance-judge-runs-on-claude-haiku-5-5-with-structured-output-and-low-effort.md) | The relevance judge runs on Claude Haiku 5.5 with structured output and low effort | accepted |
-| [ADR-714](./engine/ADR-714-gen2-makes-every-judge-call-through-the-ways-agent-on-keys-agent-ways-holds-and-retires-the-claude-code-engine.md) | gen2 makes every judge call through the ways agent on keys agent-ways holds, and retires the Claude Code engine | proposed |
+| [ADR-714](./engine/ADR-714-gen2-judges-ways-in-agent-ways-and-calls-the-model-through-a-declared-engine-either-agent-ways-api-keys-or-a-harness-s-subscription.md) | gen2 judges ways in agent-ways and calls the model through a declared engine, either agent-ways' API keys or a harness's subscription | accepted |
 
 ## Archived
 
