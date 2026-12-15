@@ -223,12 +223,12 @@ Compare top-level directories against CODEOWNERS patterns. Flag directories with
 
 **Check: Do project-local ways exist?**
 ```bash
-find .claude/ways -name "*.md" ! -name "*.check.md" 2>/dev/null
+find .agents/ways -name "*.md" ! -name "*.check.md" 2>/dev/null
 ```
 
 - Pass: ways directory exists with way files
-- Warn: `.claude/ways/` exists but empty (or only template)
-- N/A: no `.claude/` directory
+- Warn: `.agents/ways/` exists but empty (or only template)
+- N/A: no `.agents/` directory
 
 **Check: Do ways align with ADR domains?**
 
@@ -243,7 +243,7 @@ This is informational, not a hard failure — not every domain needs a way.
 
 **Check: Way frontmatter valid?**
 
-From the project root, run `ways author lint .claude/ways` (add `--check` for a non-zero exit on errors). It checks:
+From the project root, run `ways author lint .agents/ways` (add `--check` for a non-zero exit on errors). It checks:
 - Required fields present
 - Valid regex in `pattern:` fields
 - Unknown or misspelled fields and invalid values

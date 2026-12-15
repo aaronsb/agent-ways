@@ -236,7 +236,7 @@ ways settings set ways.disabled_domains itops,ea
 ways settings set gate.mode shadow
 ```
 
-User settings live in `$XDG_CONFIG_HOME/agent-ways/config.yaml`, except the `gate.*` keys, which live in `agent.yaml` beside it, and the `attend.*` keys, which live in `$XDG_CONFIG_HOME/attend/config.yaml`. A project overlays its own: ways keys in `.claude/ways.yaml`, attend keys in `.claude/attend.yaml`. `ways settings help <key>` names each key's file. The file form of the `disabled_domains` example:
+User settings live in `$XDG_CONFIG_HOME/agent-ways/config.yaml`, except the `gate.*` keys, which live in `agent.yaml` beside it, and the `attend.*` keys, which live in `$XDG_CONFIG_HOME/attend/config.yaml`. A project overlays its own: ways keys in `.agents/ways.yaml`, attend keys in `.agents/attend.yaml`. `ways settings help <key>` names each key's file. The file form of the `disabled_domains` example:
 
 ```yaml
 disabled_domains:
@@ -252,9 +252,11 @@ Ways load from three roots. When the same way id (its path under the root) exist
 
 | Root | Path | Holds |
 |---|---|---|
-| Project | `$PROJECT/.claude/ways/{domain}/{wayname}/` | Ways for one repository, checked in with it |
+| Project | `$PROJECT/.agents/ways/{domain}/{wayname}/` | Ways for one repository, checked in with it |
 | User | `$XDG_CONFIG_HOME/agent-ways/ways/{domain}/{wayname}/` | Your own ways, and overrides of shipped ways; updates never touch it |
 | Core | the app's `hooks/ways/`, projected to `~/.claude/hooks/ways/` | The shipped corpus; change it in a fork, since a local edit can block `ways manage update` |
+
+A project's files sit under `.agents/`, not `.claude/`. [Where ways live](docs/hooks-and-ways/extending.md#where-ways-live) says why, and how to move an older project's files.
 
 Each way is a `{wayname}.md` file with YAML frontmatter:
 

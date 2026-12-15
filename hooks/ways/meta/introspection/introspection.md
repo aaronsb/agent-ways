@@ -43,7 +43,7 @@ If something did stand out, compile a concise summary. For each signal, capture:
 
 Part 2 is an efficiency spawn with an inline substitute. Where your instructions restrict the Agent tool, it runs when the user asked for the review or a CLAUDE.md line covers it; otherwise do Part 2 inline or propose it. When it runs, name the payoff in a clause and spawn a subagent (`subagent_type: "general-purpose"`) with:
 1. Your summary of human signals from Part 1
-2. The project path so it can find `$PROJECT/.claude/ways/`
+2. The project path so it can find `$PROJECT/.agents/ways/`
 3. Instructions to follow the review process below
 
 **Subagent prompt template:**
@@ -57,12 +57,12 @@ Part 2 is an efficiency spawn with an inline substitute. Where your instructions
 >
 > **Your tasks:**
 >
-> 1. **Enumerate existing project-local artifacts** — ways (`$PROJECT/.claude/ways/`), skills (`$PROJECT/.claude/skills/`), and workflows (`$PROJECT/.claude/workflows/`). Note what's absent.
+> 1. **Enumerate existing project-local artifacts** — ways (`$PROJECT/.agents/ways/`), skills (`$PROJECT/.claude/skills/`), and workflows (`$PROJECT/.claude/workflows/`). Note what's absent.
 >
 > 2. **Check for overlap** — do any existing ways already cover the signals above? If so, note whether they need updating or are sufficient.
 >
 > 3. **Propose new artifacts** for uncovered signals, each classified to the right type (ADR-138):
->    - **way** — recurring behavior/context (the 5W), disclosed just-in-time. Path `$PROJECT/.claude/ways/{domain}/{topic}/{topic}.md`; give trigger type + pattern.
+>    - **way** — recurring behavior/context (the 5W), disclosed just-in-time. Path `$PROJECT/.agents/ways/{domain}/{topic}/{topic}.md`; give trigger type + pattern.
 >    - **skill** — a concrete procedure to *run* on demand. Path `$PROJECT/.claude/skills/{name}/SKILL.md`; give a tight description + a "Not for" lane.
 >    - **workflow** — deterministic multi-agent orchestration (fan-out / verify / synthesize). Path `$PROJECT/.claude/workflows/{name}`; describe the stages.
 >

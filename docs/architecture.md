@@ -327,7 +327,7 @@ flowchart LR
         ToolN["Tool name + hook event"]:::input
     end
 
-    Cand["collect_candidates<br/>project .claude/ways<br/>> user $XDG_CONFIG_HOME/agent-ways/ways<br/>> core ~/.claude/hooks/ways<br/>(a higher root shadows the same id, tree order)"]:::scan
+    Cand["collect_candidates<br/>project .agents/ways<br/>> user $XDG_CONFIG_HOME/agent-ways/ways<br/>> core ~/.claude/hooks/ways<br/>(a higher root shadows the same id, tree order)"]:::scan
     Pre["scope · when: preconditions<br/>(disabled domains and ways already dropped)"]:::scan
 
     Prompt --> Cand
@@ -516,7 +516,7 @@ $XDG_DATA_HOME/agent-ways/hooks/ways/      # shipped ways, projected as ~/.claud
     └── {child}/{child}.md      #   ways nest for progressive disclosure
 
 $XDG_CONFIG_HOME/agent-ways/ways/          # your own ways, same layout, survive updates
-$PROJECT/.claude/ways/                     # project ways, same layout, highest precedence
+$PROJECT/.agents/ways/                     # project ways, same layout, highest precedence
 ```
 
 `check-config-updates.sh` sits one level up, in `hooks/`.
@@ -597,7 +597,7 @@ flowchart TB
     classDef skip fill:#78909C,stroke:#546E7A,color:#fff
 
     T["way id softwaredev/delivery/github"] --> P
-    P{"1. Project<br/>$PROJECT/.claude/ways/"}:::proj
+    P{"1. Project<br/>$PROJECT/.agents/ways/"}:::proj
     P -->|found| UseP["project way"]:::proj
     P -->|not found| U{"2. User<br/>$XDG_CONFIG_HOME/agent-ways/ways/"}:::user
     U -->|found| UseU["user way"]:::user

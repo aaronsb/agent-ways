@@ -62,8 +62,8 @@ Without `--dry-run` each line becomes a signal from `system:processes`, marked `
 In a project you work in, write a project file:
 
 ```bash
-mkdir -p .claude/attend/sensors
-printf 'enabled: false\n' > .claude/attend/sensors/git.yaml
+mkdir -p .agents/attend/sensors
+printf 'enabled: false\n' > .agents/attend/sensors/git.yaml
 ```
 
 Run from that project, `attend sensor list` shows `git` with `Origin` `project` and `State` `off`, and the sensor host of a session there does not poll it. A project file that changes a `crate` sensor needs no permission. A project's `command` or `mcp` file runs code the repository chose, so it loads only once you list the project in `project_sensors` in `~/.config/attend/config.yaml`.
@@ -108,7 +108,7 @@ $ attend sensor list
 
 ```bash
 rm ~/.config/attend/sensors/processes.yaml ~/.config/attend/sensors/failed-units.yaml
-rm .claude/attend/sensors/git.yaml
+rm .agents/attend/sensors/git.yaml
 ```
 
 With the files gone, each sensor reads from its shipped file again.

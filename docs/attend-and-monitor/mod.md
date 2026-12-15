@@ -10,7 +10,7 @@ A session starts **dormant** unless its project says otherwise. Dormant is plain
 
 A session becomes **active** in one of two ways:
 
-- Its project resolves `mods.attend.listening: active` through the ways config. Put it in the project's `.claude/ways.yaml`:
+- Its project resolves `mods.attend.listening: active` through the ways config. Put it in the project's `.agents/ways.yaml`:
 
   ```yaml
   mods:
@@ -18,7 +18,7 @@ A session becomes **active** in one of two ways:
       listening: active
   ```
 
-  The operator sets this, in the file or with `ways settings set mods.attend.listening active --project <dir>` from their own shell. Under auto mode Claude Code refuses an agent's write to its own project's config, `.claude/ways.yaml` included, so an agent asked to make its project listen calls `attend_listen` for the current session and gives the operator that line to add.
+  The operator sets this, in the file or with `ways settings set mods.attend.listening active --project <dir>` from their own shell. Under auto mode Claude Code refuses an agent's write to its own project's config, so an agent asked to make its project listen calls `attend_listen` for the current session and gives the operator that line to add.
 
 - The user asks Claude to use attend, and the agent calls `attend_listen`. `/attend` does this too.
 
@@ -86,7 +86,7 @@ The row gains one segment while the policy runs: `⟳ 2/8 · next 41m · wrap ~2
 
 ## Configuration
 
-The settings are `mods.attend.*`, the `attend` entry of the ways config's `mods` section. They resolve through the user file, the target's file and the project's `.claude/ways.yaml`, the project winning. The mod reads them with `ways settings list mods.attend --json --effective` at session start and again on activation, so a change applies to the next session with no reinstall. `ways settings mod` opens them in the settings screens. Opened for a project (`--project`, or `CLAUDE_PROJECT_DIR`), the screens write `listening`, `keepwarm` and the `continuity.*` keys to that project's `.claude/ways.yaml`; opened without one, to the user file. The home directory is never a project. `install` always goes to the user file. `ways settings set` writes the user file unless `--project` is given. Before the move under `mods`, these settings were the `attend_mod` section; [configuration](configuration.md#the-attend-mods-settings) says how to move a file that still holds it.
+The settings are `mods.attend.*`, the `attend` entry of the ways config's `mods` section. They resolve through the user file, the target's file and the project's `.agents/ways.yaml`, the project winning. The mod reads them with `ways settings list mods.attend --json --effective` at session start and again on activation, so a change applies to the next session with no reinstall. `ways settings mod` opens them in the settings screens. Opened for a project (`--project`, or `CLAUDE_PROJECT_DIR`), the screens write `listening`, `keepwarm` and the `continuity.*` keys to that project's `.agents/ways.yaml`; opened without one, to the user file. The home directory is never a project. `install` always goes to the user file. `ways settings set` writes the user file unless `--project` is given. Before the move under `mods`, these settings were the `attend_mod` section; [configuration](configuration.md#the-attend-mods-settings) says how to move a file that still holds it.
 
 | Key | Values | Default | Set at | Does |
 |---|---|---|---|---|

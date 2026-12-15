@@ -81,7 +81,7 @@ Macros in the shipped ways (`~/.claude/hooks/ways/`) and in your personal root (
 
 ### Project-local macros
 
-Macros in `$PROJECT/.claude/ways/` are potentially untrusted (a cloned repo could include malicious scripts). These only execute if the project path is explicitly listed in `~/.claude/trusted-project-macros`, one path per line.
+Macros in `$PROJECT/.agents/ways/` are potentially untrusted (a cloned repo could include malicious scripts). These only execute if the project path is explicitly listed in `~/.claude/trusted-project-macros`, one path per line.
 
 A way's `requires:` field (ADR-116) is separate: it declares the tool permissions the way's macro needs, and `ways author permissions` compares those against the grants in `settings.json`. It does not make a project's macros trusted. `ways author permissions` reports `trusted-project-macros` as deprecated in favour of `requires:`, but the runtime still reads it, and it is the only switch that lets a project's macros run.
 
