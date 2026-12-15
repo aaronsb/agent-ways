@@ -7,9 +7,9 @@ agent-tui frame 100x30
 |│     language                  auto                  ││type     bool (Enter toggles)              │|
 |│     default_scope             agent                 ││default  true                              │|
 |│     disabled_domains          []                    ││from     project ·                         │|
-|│     event_retention_days      365                   ││~/Projects/gateway/.claude/ways.yaml       │|
+|│     event_retention_days      365                   ││~/Projects/gateway/.agents/ways.yaml       │|
 |│     decision_retention_turns  50000                 ││writes                                     │|
-|│ ▾ project · way               enabled               ││~/Projects/gateway/.claude/ways.yaml       │|
+|│ ▾ project · way               enabled               ││~/Projects/gateway/.agents/ways.yaml       │|
 |│   ▾ this project                                    ││[ways.project.api/rate-limit]              │|
 |│     ▸ api                                           ││                                           │|
 |│   ▾ shipped                                         ││                                           │|
@@ -18,7 +18,7 @@ agent-tui frame 100x30
 |│   ▾ other projects                                  ││the rate-limit way of Projects/gateway     │|
 |│     ▾ gateway · way           enabled               ││                                           │|
 |│       ▾ api                                         ││from       another project                 │|
-|│           auth                true                  ││root       ~/Projects/gateway/.claude/ways │|
+|│           auth                true                  ││root       ~/Projects/gateway/.agents/ways │|
 |│▌          rate-limit          false                 ││file       api/rate-limit/rate-limit.md    │|
 |│       ▸ deploy                                      ││vocabulary rate-limit                      │|
 |│     ▸ notes · way             enabled               ││                                           │|

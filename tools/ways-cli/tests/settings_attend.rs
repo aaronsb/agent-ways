@@ -28,11 +28,10 @@ impl Fx {
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("ways-settings-attend-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for d in ["home/.claude", "xdg/config", "proj/.claude"] {
+        // proj is a project root, as `--project .` resolves it.
+        for d in ["home/.claude", "xdg/config", "proj/.agents"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
-        // proj is a project root, as `--project .` resolves it.
-        std::fs::write(root.join("proj/CLAUDE.md"), "").unwrap();
         Fx { root }
     }
 
@@ -41,7 +40,7 @@ impl Fx {
     }
 
     fn project(&self) -> PathBuf {
-        self.root.join("proj/.claude/attend.yaml")
+        self.root.join("proj/.agents/attend.yaml")
     }
 
     fn write(&self, p: &PathBuf, text: &str) {
@@ -117,7 +116,7 @@ fn project_writes_the_project_s_attend_yaml_and_overrides_the_user_file() {
     // Set in the user file now, the project still wins: exit 4 names it.
     let (_, err, code) = fx.run(&["settings", "set", "attend.cleanup.interval", "50"]);
     assert_eq!(code, 4, "{err}");
-    assert!(err.contains("proj/.claude/attend.yaml sets attend.cleanup.interval"), "{err}");
+    assert!(err.contains("proj/.agents/attend.yaml sets attend.cleanup.interval"), "{err}");
 }
 
 #[test]
@@ -129,15 +128,15 @@ fn lint_names_attend_s_findings_and_fix_repairs_them() {
     assert_eq!(code, 3);
     assert!(out.contains("<ROOT>/xdg/config/attend/config.yaml:3: [attend.governor] governor.base_cooldown: expected an integer"), "{out}");
     // The retired sensors section names each old key's sensor file (ADR-403 §7).
-    assert!(out.contains("<ROOT>/proj/.claude/attend.yaml:2: sensors.-processes: retired by ADR-403; write `enabled: false` in .claude/attend/sensors/processes.yaml"), "{out}");
-    assert!(out.contains("<ROOT>/proj/.claude/attend.yaml:4: sensors.git.interval: retired by ADR-403; write `interval: 30` in .claude/attend/sensors/git.yaml"), "{out}");
+    assert!(out.contains("<ROOT>/proj/.agents/attend.yaml:2: sensors.-processes: retired by ADR-403; write `enabled: false` in .agents/attend/sensors/processes.yaml"), "{out}");
+    assert!(out.contains("<ROOT>/proj/.agents/attend.yaml:4: sensors.git.interval: retired by ADR-403; write `interval: 30` in .agents/attend/sensors/git.yaml"), "{out}");
     let (_, err, code) = fx.run(&["settings", "fix", "attend.governor"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(fx.read(&fx.user()), "# mine\ngovernor:\n  base_cooldown: 15   # oops\n  rate_window: 60\n", "the user file takes the canonical value");
     // The files the lines name clear them.
     fx.write(&fx.project(), "");
-    fx.write(&fx.root.join("proj/.claude/attend/sensors/processes.yaml"), "enabled: false\n");
-    fx.write(&fx.root.join("proj/.claude/attend/sensors/git.yaml"), "interval: 30\n");
+    fx.write(&fx.root.join("proj/.agents/attend/sensors/processes.yaml"), "enabled: false\n");
+    fx.write(&fx.root.join("proj/.agents/attend/sensors/git.yaml"), "interval: 30\n");
     let (out, _, code) = fx.run(&["settings", "lint"]);
     assert_eq!(code, 0, "{out}");
 }
@@ -291,12 +290,12 @@ fn project_writes_the_project_s_sensor_file() {
     let fx = Fx::new();
     let (_, err, code) = fx.run(&["settings", "set", "attend.sensors.processes.enabled", "false", "--project", "."]);
     assert_eq!(code, 0, "{err}");
-    let file = fx.root.join("proj/.claude/attend/sensors/processes.yaml");
+    let file = fx.root.join("proj/.agents/attend/sensors/processes.yaml");
     assert!(fx.read(&file).ends_with("\nenabled: false\n"), "{}", fx.read(&file));
     // Set in the user's file now, the project's still wins: exit 4 names it.
     let (_, err, code) = fx.run(&["settings", "set", "attend.sensors.processes.enabled", "true"]);
     assert_eq!(code, 4, "{err}");
-    assert!(err.contains("proj/.claude/attend/sensors/processes.yaml sets attend.sensors.processes.enabled"), "{err}");
+    assert!(err.contains("proj/.agents/attend/sensors/processes.yaml sets attend.sensors.processes.enabled"), "{err}");
 }
 
 // A sensor's name is its file's name, so a name that is a path is refused

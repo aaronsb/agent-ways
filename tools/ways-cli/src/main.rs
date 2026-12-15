@@ -56,7 +56,7 @@ enum Commands {
         /// Open the screens on this tab
         #[arg(value_parser = clap::builder::PossibleValuesParser::new(cmd::settings::tui::tab_names()))]
         tab: Option<String>,
-        /// The project whose .claude/ways.yaml the screens read and write
+        /// The project whose .agents/ways.yaml the screens read and write
         #[arg(long)]
         project: Option<PathBuf>,
         /// Test only: feed this key and mouse script (`click:COL,ROW`, `wheel:up@COL,ROW`) to the screens, headless; repeatable. It cannot type into a masked entry
@@ -124,9 +124,9 @@ enum Commands {
         #[command(subcommand)]
         action: TuneCommand,
     },
-    /// Set up .claude/ways/ in a project (ADR-128)
+    /// Set up .agents/ in a project
     ///
-    /// Writes the project's .claude/ways/ structure and the MEMORY.md seed.
+    /// Writes the project's .agents/ways/, .agents/ways.yaml and .agents/.gitignore, and the MEMORY.md seed.
     Init {
         /// Project directory (default: CLAUDE_PROJECT_DIR or cwd)
         #[arg(long)]
@@ -901,7 +901,7 @@ enum SettingsCommand {
         /// Read this file alone instead of the live layers
         #[arg(long)]
         file: Option<PathBuf>,
-        /// The project whose .claude/ways.yaml is layered (default: CLAUDE_PROJECT_DIR, else the working directory)
+        /// The project whose .agents/ways.yaml is layered (default: CLAUDE_PROJECT_DIR, else the working directory)
         #[arg(long)]
         project: Option<PathBuf>,
     },
@@ -910,7 +910,7 @@ enum SettingsCommand {
         key: String,
         #[arg(allow_hyphen_values = true)]
         value: String,
-        /// Write the project's .claude/ways.yaml instead of the user file
+        /// Write the project's .agents/ways.yaml instead of the user file
         #[arg(long)]
         project: Option<PathBuf>,
     },
@@ -965,7 +965,7 @@ enum SettingsCommand {
     /// Rewrite one section of a file from canonical
     Fix {
         section: String,
-        /// Fix the project's .claude/ways.yaml instead of the user file
+        /// Fix the project's .agents/ways.yaml instead of the user file
         #[arg(long, conflicts_with = "target")]
         project: Option<PathBuf>,
         /// Fix a target's own config instead of the user file
@@ -977,7 +977,7 @@ enum SettingsCommand {
     /// One line per item: family, name, origin, kind, state and path
     /// (ADR-516). Origin is builtin for what agent-ways ships, user for what
     /// sits in your config folder and project for what sits in the
-    /// project's .claude/ folder.
+    /// project's .agents/ folder.
     Items {
         /// theme, mod, sensor, way or profile
         family: Option<String>,
@@ -998,7 +998,7 @@ enum SettingsCommand {
     Theme {
         #[command(subcommand)]
         action: Option<ThemeCommand>,
-        /// The project whose .claude/ways.yaml the screens read and write
+        /// The project whose .agents/ways.yaml the screens read and write
         #[arg(long)]
         project: Option<PathBuf>,
         /// Test only: as `ways settings --keys`

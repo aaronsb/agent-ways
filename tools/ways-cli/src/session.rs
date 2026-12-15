@@ -729,7 +729,7 @@ pub fn domain_disabled(domain: &str) -> bool {
 }
 
 /// Check if a specific way is disabled in the current project (ADR-131).
-/// Project-scope only — sourced exclusively from `{project}/.claude/ways.yaml`.
+/// Project-scope only — sourced exclusively from `{project}/.agents/ways.yaml`.
 /// Each toggle key is a pattern over way ids; the most specific match wins.
 /// config::global() — future migration: ctx.config.disabled_ways
 pub fn way_disabled(way_id: &str) -> bool {
@@ -754,7 +754,7 @@ pub fn resolve_check_file(way_id: &str, project_dir: &str) -> Option<(PathBuf, b
 /// The first root, in `paths::ways_roots` order, whose `way_id` directory
 /// `find` resolves; the flag says it was the project's own root.
 fn resolve_in_roots(way_id: &str, project_dir: &str, find: fn(&Path) -> Option<PathBuf>) -> Option<(PathBuf, bool)> {
-    let project_root = PathBuf::from(project_dir).join(".claude/ways");
+    let project_root = crate::paths::project_ways_dir(Path::new(project_dir));
     crate::paths::ways_roots(Some(Path::new(project_dir)))
         .into_iter()
         .find_map(|root| find(&root.join(way_id)).map(|f| (f, root == project_root)))

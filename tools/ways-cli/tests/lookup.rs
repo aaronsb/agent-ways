@@ -55,7 +55,7 @@ impl Env {
         let home = base.join("home");
         let project = base.join("project");
         std::fs::create_dir_all(home.join(".claude/hooks/ways")).unwrap();
-        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::create_dir_all(project.join(".agents")).unwrap();
         let session = format!("lookup-{name}-{}", std::process::id());
         let _ = std::fs::remove_dir_all(format!("{}/{session}", sessions_root()));
         Env { base, home, project, session }
@@ -268,7 +268,7 @@ fn a_pull_inside_the_refire_window_is_out_of_band_and_restarts_the_window() {
 #[test]
 fn a_disabled_way_is_refused_with_or_without_a_session_and_the_toggle_is_named() {
     let env = guide_env("disabled");
-    std::fs::write(env.project.join(".claude/ways.yaml"), "ways:\n  lookupdomain/**: false\n").unwrap();
+    std::fs::write(env.project.join(".agents/ways.yaml"), "ways:\n  lookupdomain/**: false\n").unwrap();
     for args in [vec!["read", "lookupdomain/guide", "--session", env.session.as_str()], vec!["read", "lookupdomain/guide"]] {
         let (v, code) = env.lookup(&args);
         assert_eq!(code, 1, "{v}");
@@ -354,7 +354,7 @@ fn an_id_that_leaves_the_ways_roots_is_refused_by_every_verb() {
 #[test]
 fn a_project_with_ways_switched_off_serves_no_search_or_read() {
     let env = guide_env("off");
-    std::fs::write(env.project.join(".claude/ways.yaml"), "enabled: false\n").unwrap();
+    std::fs::write(env.project.join(".agents/ways.yaml"), "enabled: false\n").unwrap();
     for args in [vec!["read", "lookupdomain/guide"], vec!["search", "commit"]] {
         let (v, code) = env.lookup(&args);
         assert_eq!(code, 1, "{v}");

@@ -282,7 +282,7 @@ export function isOpenChannel(to: string): boolean {
 }
 
 /** The resolved `mods.attend` entry, through the ways config layers: the
- *  user file, the target's file, then the project's `.claude/ways.yaml`. */
+ *  user file, the target's file, then the project's `.agents/ways.yaml`. */
 export function configArgv(project: string): string[] {
   return [WAYS, 'settings', 'list', 'mods.attend', '--json', '--effective', '--project', project]
 }

@@ -3,21 +3,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! Initialize project .claude/ways/ structure.
-//! Replaces init-project-ways.sh (81 lines).
+//! Initialize a project's `.agents/` folder: `ways/`, `ways.yaml`, a
+//! `.gitignore` and the way template. Nothing under `.claude/`.
+//!
+//! References:
+//! - ADR-519 item 1: `ways init` creates `.agents/` with `ways.yaml` and `ways/`.
 
 use anyhow::Result;
 use std::path::PathBuf;
 
 const GITIGNORE_CONTENT: &str = "\
-# Developer-local files (not committed)
-settings.local.json
-todo-*.md
-memory/
-projects/
-plans/
+# Developer-local files (not committed) go below.
 
-# Ways and CLAUDE.md ARE committed (shared team knowledge)
+# ways/ and ways.yaml ARE committed (shared team knowledge)
 ";
 
 const TEMPLATE_CONTENT: &str = "---
@@ -30,7 +28,7 @@ const TEMPLATE_CONTENT: &str = "---
 
 Starting point for authoring a new way. When the scaffolder
 (`ways author template <path> --description \"...\" --vocabulary \"...\"`) doesn't fit,
-copy this file to `.claude/ways/{domain}/{wayname}/{wayname}.md` and edit.
+copy this file to `.agents/ways/{domain}/{wayname}/{wayname}.md` and edit.
 
 ## Canonical Frontmatter
 
@@ -93,24 +91,28 @@ pub fn run(project: Option<&str>) -> Result<()> {
         .map(|s| s.to_string())
         .unwrap_or_else(crate::util::project_dir);
 
-    let claude_dir = PathBuf::from(&project_dir).join(".claude");
-    let ways_dir = claude_dir.join("ways");
-    let gitignore = claude_dir.join(".gitignore");
-    let template = ways_dir.join("_template.md");
-
-    // Only create if .claude exists or this is a git repo
-    let git_dir = PathBuf::from(&project_dir).join(".git");
-    if !claude_dir.is_dir() && !git_dir.is_dir() {
+    let root = PathBuf::from(&project_dir);
+    if !qualifies(&root) {
         return Ok(());
     }
+    let agents_dir = ways_core::paths::project_agents_dir(&root);
+    let ways_dir = ways_core::paths::project_ways_dir(&root);
+    let config = ways_core::settings::project_file(&root);
+    let gitignore = agents_dir.join(".gitignore");
+    let template = ways_dir.join("_template.md");
 
     if !ways_dir.is_dir() {
         std::fs::create_dir_all(&ways_dir)?;
     }
 
+    if !config.exists() {
+        std::fs::write(&config, ways_core::settings::PROJECT_HEADER)?;
+        eprintln!("Created .agents/ways.yaml");
+    }
+
     if !gitignore.is_file() {
         std::fs::write(&gitignore, GITIGNORE_CONTENT)?;
-        eprintln!("Created .claude/.gitignore");
+        eprintln!("Created .agents/.gitignore");
     }
 
     if !template.is_file() {
@@ -123,4 +125,45 @@ pub fn run(project: Option<&str>) -> Result<()> {
     super::memory_seed::apply(&project_dir)?;
 
     Ok(())
+}
+
+/// Whether `ways init` sets up `root`: it already has a `.agents/`, or it is
+/// a git checkout (a `.git` directory, or a worktree's `.git` file). A
+/// `.claude/` alone does not qualify.
+pub fn qualifies(root: &std::path::Path) -> bool {
+    ways_core::paths::project_agents_dir(root).is_dir() || root.join(".git").exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ways-init-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_checkout_gets_agents_and_nothing_under_claude() {
+        let d = scratch("git");
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        run(Some(d.to_str().unwrap())).unwrap();
+        assert!(d.join(".agents/ways/_template.md").is_file());
+        assert!(d.join(".agents/ways.yaml").is_file());
+        assert!(d.join(".agents/.gitignore").is_file());
+        assert!(!d.join(".claude").exists(), "init writes nothing under .claude/");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_dotclaude_alone_does_not_qualify() {
+        let d = scratch("claude");
+        std::fs::create_dir_all(d.join(".claude")).unwrap();
+        assert!(!qualifies(&d));
+        std::fs::create_dir_all(d.join(".agents")).unwrap();
+        assert!(qualifies(&d));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

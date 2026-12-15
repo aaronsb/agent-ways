@@ -1384,7 +1384,7 @@ mod tests {
         }
         let base = std::env::temp_dir().join(format!("ways-held-deadline-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let way = base.join("proj/.claude/ways/tdl/held");
+        let way = base.join("proj/.agents/ways/tdl/held");
         std::fs::create_dir_all(&way).unwrap();
         std::fs::write(way.join("held.md"), "---\ndescription: a way the deadline holds\nrefire: 0.15\n---\nbody\n").unwrap();
         for d in ["run", "state", "config", "data", "cache", "home"] {

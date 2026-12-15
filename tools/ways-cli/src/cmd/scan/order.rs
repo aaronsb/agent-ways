@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(specificity(r"\.(md|rs|sh)$", ".md"), 2);
         assert_eq!(
             specificity(
-                r"(^|/)(\.claude/ways|hooks/ways)/.*\.md$",
+                r"(^|/)(\.agents/ways|hooks/ways)/.*\.md$",
                 "/hooks/ways/a/b.md"
             ),
             10

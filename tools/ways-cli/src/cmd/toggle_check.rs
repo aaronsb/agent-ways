@@ -3,7 +3,7 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! Per-way toggles (ADR-131) that name no way, and toggle patterns that do
-//! not mean what they say. A key in a project's `.claude/ways.yaml` `ways:`
+//! not mean what they say. A key in a project's `.agents/ways.yaml` `ways:`
 //! map is a toggle pattern over way ids (`ways_core::config::toggle_matches`).
 //! A key that matches no way switches nothing: after a way is renamed, the
 //! toggle that switched it off stays in the file and the way runs again. The
@@ -276,10 +276,10 @@ pub fn unmatched<'a>(keys: impl IntoIterator<Item = &'a str>, ids: &BTreeSet<Str
 }
 
 /// The project whose ways a settings file's toggles are judged against: the
-/// directory holding its `.claude/`, else `fallback`.
+/// directory holding its `.agents/`, else `fallback`.
 pub fn project_of(file: &Path, fallback: &Path) -> PathBuf {
     match file.parent() {
-        Some(dir) if dir.file_name().is_some_and(|n| n == ".claude") => dir.parent().map(Path::to_path_buf).unwrap_or_else(|| fallback.to_path_buf()),
+        Some(dir) if dir.file_name().is_some_and(|n| n == ways_core::paths::PROJECT_DIR) => dir.parent().map(Path::to_path_buf).unwrap_or_else(|| fallback.to_path_buf()),
         _ => fallback.to_path_buf(),
     }
 }
@@ -627,8 +627,9 @@ mod tests {
     }
 
     #[test]
-    fn the_project_of_an_overlay_is_above_its_claude_dir() {
-        assert_eq!(project_of(Path::new("/p/.claude/ways.yaml"), Path::new("/f")), PathBuf::from("/p"));
+    fn the_project_of_an_overlay_is_above_its_agents_dir() {
+        assert_eq!(project_of(Path::new("/p/.agents/ways.yaml"), Path::new("/f")), PathBuf::from("/p"));
+        assert_eq!(project_of(Path::new("/p/.claude/ways.yaml"), Path::new("/f")), PathBuf::from("/f"));
         assert_eq!(project_of(Path::new("/tmp/copy.yaml"), Path::new("/f")), PathBuf::from("/f"));
     }
 }

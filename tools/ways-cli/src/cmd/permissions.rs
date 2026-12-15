@@ -16,7 +16,7 @@ pub fn audit(global: bool) -> Result<()> {
 
     // Every root the engine reads; --global leaves the project's out.
     let project_dir = if global { None } else { crate::util::project_root() };
-    let project_ways = project_dir.as_deref().map(|p| Path::new(p).join(".claude/ways"));
+    let project_ways = project_dir.as_deref().map(|p| crate::paths::project_ways_dir(Path::new(p)));
     let user_ways = crate::paths::user_ways_root();
     let roots: Vec<(&str, std::path::PathBuf)> = crate::paths::ways_roots(project_dir.as_deref().map(Path::new))
         .into_iter()

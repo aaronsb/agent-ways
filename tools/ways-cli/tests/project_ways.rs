@@ -263,7 +263,7 @@ fn crlf_authored_project_way_still_fires() {
     // or the way is silently skipped and never fires — keyword OR semantic.
     let env = Env::new("crlf");
     let project = env.base.join("crlf-project");
-    let way_dir = project.join(".claude/ways/projdomain/crlfway");
+    let way_dir = project.join(".agents/ways/projdomain/crlfway");
     std::fs::create_dir_all(&way_dir).unwrap();
     let body = "---\r\ndescription: crlf authored way\r\nvocabulary: crlf windows\r\n\
                 pattern: (?i)zqxcrlftest\r\nscope: agent\r\nrefire: 0.15\r\n---\r\n\

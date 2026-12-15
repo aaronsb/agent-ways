@@ -5,7 +5,7 @@
 //! The ways of the other projects Claude Code knows, on the ways tab: one
 //! row counting them by default, a group per project in the all projects
 //! view. Each switch there is read from and written to that project's
-//! `.claude/ways.yaml`.
+//! `.agents/ways.yaml`.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -107,7 +107,7 @@ impl Ways {
         *self.others.borrow_mut() = None;
     }
 
-    /// The project whose `.claude/ways.yaml` is `file`, among the others.
+    /// The project whose `.agents/ways.yaml` is `file`, among the others.
     pub(super) fn other_owning(&self, file: &Path) -> Option<PathBuf> {
         self.others().iter().find(|o| o.file() == file).map(|o| o.project.clone())
     }
@@ -160,7 +160,7 @@ impl Ways {
                 None => (String::new(), String::new()),
             };
             let doc = format!(
-                "This view leaves out {} in {}. The projects: all action{by} lists them here, a group per project; a switch there writes that project's .claude/ways.yaml.",
+                "This view leaves out {} in {}. The projects: all action{by} lists them here, a group per project; a switch there writes that project's .agents/ways.yaml.",
                 count(ways, "more way", "more ways"),
                 count(others.len(), "other project", "other projects"),
             );
@@ -172,7 +172,7 @@ impl Ways {
     }
 
     /// One other project's ways as a group: a switch per way, read from and
-    /// written to that project's .claude/ways.yaml.
+    /// written to that project's .agents/ways.yaml.
     fn other_project(&self, o: &Other, name: String) -> Node {
         let home = &self.ctx.home;
         let file = o.file();

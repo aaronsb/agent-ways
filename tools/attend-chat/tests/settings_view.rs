@@ -113,10 +113,10 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     let marked: Vec<String> = marked.into_iter().filter(|r| r.contains("current")).collect();
     assert!(marked.len() == 1 && marked[0].contains("dormant"), "the value in effect is marked: {marked:#?}");
     click_on(&mut c, "active");
-    let file = proj.join(".claude/ways.yaml");
+    let file = proj.join(".agents/ways.yaml");
     assert_eq!(read(&file), format!("{}mods:\n  attend:\n    listening: active\n", ways_core::settings::PROJECT_HEADER));
     assert!(!ways_core::paths::user_config().exists(), "the user file is not touched");
-    assert!(c.status() == "mods.attend.listening = active · proj/.claude/ways.yaml", "{}", c.status());
+    assert!(c.status() == "mods.attend.listening = active · proj/.agents/ways.yaml", "{}", c.status());
     open_settings(&mut c);
     assert!(shown(&mut c).contains("mods.attend.listening = active (project)"), "the new value, from the project: {}", shown(&mut c));
 
@@ -132,7 +132,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     click_on(&mut c, "mods.attend.listening =");
     click_on(&mut c, "project ~/work/other:");
     click_on(&mut c, "active");
-    assert!(read(&other.join(".claude/ways.yaml")).contains("listening: active"), "{}", read(&other.join(".claude/ways.yaml")));
+    assert!(read(&other.join(".agents/ways.yaml")).contains("listening: active"), "{}", read(&other.join(".agents/ways.yaml")));
     open_settings(&mut c);
 
     // A chat key is the user file's alone: no place to choose, and it
@@ -168,7 +168,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     keys(&mut c, &[KeyCode::Enter]);
     assert!(shown(&mut c).contains("mods.attend.keepwarm · project other"), "{}", shown(&mut c));
     keys(&mut c, &[KeyCode::Up, KeyCode::Enter]);
-    assert!(read(&other.join(".claude/ways.yaml")).contains("keepwarm: on"), "{}", read(&other.join(".claude/ways.yaml")));
+    assert!(read(&other.join(".agents/ways.yaml")).contains("keepwarm: on"), "{}", read(&other.join(".agents/ways.yaml")));
 
     // Another writer holds the file's lock: the write gives up after a
     // bounded wait, and the bar says why.

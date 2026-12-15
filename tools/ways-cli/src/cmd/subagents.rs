@@ -73,7 +73,7 @@ pub fn run(state: Option<&str>, session: Option<&str>, json: bool) -> Result<()>
     }
     let why = match switch {
         "session" => "switched off for this session; `ways session subagents on` restores it".to_string(),
-        "config" => format!("`subagents: false` in {project}/.claude/ways.yaml or the user config"),
+        "config" => format!("`subagents: false` in {project}/.agents/ways.yaml or the user config"),
         _ => "the default".to_string(),
     };
     println!("subagents of {session_id} get ways: {} ({why})", word(on));

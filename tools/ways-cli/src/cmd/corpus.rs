@@ -192,7 +192,7 @@ pub fn run(
     for (project_path, ways_path) in super::ways_roots::known_project_ways(&|line| vlog(line)) {
         vlog(&format!("    ways: {}", ways_path.display()));
         // Dedup: multiple encoded dirs (and the current project above) may
-        // resolve to the same .claude/ways/. Compare canonical paths.
+        // resolve to the same .agents/ways/. Compare canonical paths.
         let canon = std::fs::canonicalize(&ways_path).unwrap_or_else(|_| ways_path.clone());
         if !seen_ways_dirs.insert(canon) {
             continue;
@@ -827,7 +827,7 @@ fn sidecar_failed(side: &serde_json::Value) -> bool {
         && !side.get("unsupported").and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
-/// Embed one project's `.claude/ways/` under namespace `key`.
+/// Embed one project's `.agents/ways/` under namespace `key`.
 ///
 /// Honors the `.ways-embed` marker (skips on `disinclude`), namespaces every
 /// way id as `{key}/{bare_id}`, and records the project in the manifest under
@@ -1275,7 +1275,7 @@ fn is_stale(manifest: &Path, global_dir: &Path, project_dir: &str) -> bool {
 
     // Check project ways
     if !project_dir.is_empty() {
-        let project_ways = Path::new(project_dir).join(".claude/ways");
+        let project_ways = crate::paths::project_ways_dir(Path::new(project_dir));
         if project_ways.is_dir() && any_way_file_newer(&project_ways, manifest) {
             return true;
         }

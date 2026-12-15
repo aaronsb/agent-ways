@@ -338,7 +338,7 @@ mod tests {
         let name = |p: &str| macro_way_name(Path::new(p));
         assert_eq!(name("/h/.claude/hooks/ways/softwaredev/delivery/github/macro.sh"), "softwaredev/delivery/github");
         assert_eq!(name("/h/.claude/hooks/ways/macro.sh"), "core");
-        assert_eq!(name("/p/.claude/ways/projdom/local/macro.sh"), "projdom/local");
+        assert_eq!(name("/p/.agents/ways/projdom/local/macro.sh"), "projdom/local");
         assert_eq!(name("/elsewhere/x/macro.sh"), "/elsewhere/x");
     }
 

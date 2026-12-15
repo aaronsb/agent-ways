@@ -197,13 +197,13 @@ fn install_late_interaction_stub(engine: &Path, ids: &[&str], chunks: &[(&str, V
 enum Source {
     /// Nothing: every way is on.
     None,
-    /// `ways: {lab/<way>: false}` in the project's `.claude/ways.yaml`.
+    /// `ways: {lab/<way>: false}` in the project's `.agents/ways.yaml`.
     ProjectWayKey,
-    /// `disabled_domains: [lab]` in the project's `.claude/ways.yaml`.
+    /// `disabled_domains: [lab]` in the project's `.agents/ways.yaml`.
     ProjectDomain,
     /// `disabled_domains: [lab]` in the user config.
     UserDomain,
-    /// `enabled: false` in the project's `.claude/ways.yaml`.
+    /// `enabled: false` in the project's `.agents/ways.yaml`.
     ProjectOff,
 }
 
@@ -299,14 +299,14 @@ impl Fixture {
         let _ = std::fs::remove_dir_all(&base);
         let home = base.join("home");
         let project = base.join("project");
-        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::create_dir_all(project.join(".agents")).unwrap();
         let project_yaml = match source {
             Source::ProjectWayKey => format!("ways:\n  {off_way}: false\n"),
             Source::ProjectDomain => "disabled_domains: [lab]\n".to_string(),
             Source::ProjectOff => "enabled: false\n".to_string(),
             Source::None | Source::UserDomain => String::new(),
         };
-        std::fs::write(project.join(".claude/ways.yaml"), project_yaml).unwrap();
+        std::fs::write(project.join(".agents/ways.yaml"), project_yaml).unwrap();
         if source == Source::UserDomain {
             let cfg = home.join(".config/agent-ways");
             std::fs::create_dir_all(&cfg).unwrap();
@@ -887,7 +887,7 @@ fn the_subagent_lane_logs_a_way_switched_off_after_dispatch() {
     let f = Fixture::new("subagent", Source::None);
     f.scan(&["task", "--query", "please build the widget and the gadget"]);
     assert_eq!(f.stashed(), ["ctl/kw", "lab/kw"]);
-    std::fs::write(f.project.join(".claude/ways.yaml"), "ways:\n  lab/kw: false\n").unwrap();
+    std::fs::write(f.project.join(".agents/ways.yaml"), "ways:\n  lab/kw: false\n").unwrap();
     let out = f.hook("subagent-start", &format!(r#"{{"session_id":"{}","agent_id":"a1","agent_type":"general-purpose","hook_event_name":"SubagentStart"}}"#, f.session));
     assert!(out.contains("Marker ctl/kw") && !out.contains("Marker lab/kw"), "{out}");
     assert_eq!(f.discarded(), expected(Source::ProjectWayKey, "subagent", &["lab/kw"]));

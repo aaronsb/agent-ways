@@ -51,7 +51,7 @@ mod size;
 mod tool_lane;
 
 use anyhow::{Context, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 
 pub fn run(
@@ -85,15 +85,15 @@ pub fn run(
 
     // Determine the corpus to lint:
     // 1. Explicit path arg wins
-    // 2. CLAUDE_PROJECT_DIR .claude/ways/ if it exists (unless --global)
+    // 2. CLAUDE_PROJECT_DIR .agents/ways/ if it exists (unless --global)
     // 3. Global ways dir (the ~/.claude projection)
     let (scan_dir, is_targeted, project_label) = if let Some(ref p) = path {
         (PathBuf::from(p), true, None)
     } else if !global {
         let project_dir = crate::util::project_root();
         match project_dir {
-            Some(pd) if PathBuf::from(&pd).join(".claude/ways").is_dir() => {
-                let pw = PathBuf::from(&pd).join(".claude/ways");
+            Some(pd) if crate::paths::project_ways_dir(Path::new(&pd)).is_dir() => {
+                let pw = crate::paths::project_ways_dir(Path::new(&pd));
                 (pw, true, Some(pd))
             }
             _ => (home_ways_dir.clone(), false, None),
