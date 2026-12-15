@@ -14,7 +14,7 @@ Attend is that observation logic, written once. It knows what kinds of changes m
 
 **The attend mod** decides whether a session listens, polls the signal store while the session idles, and delivers what is pending as a turn when something in it should wake the session. It also serves typed tools for sending, draws one status row, and drives keepwarm ([`mod.md`](mod.md)). A Stop hook delivers whatever is pending at the end of each turn ([`delivery.md`](delivery.md)).
 
-**The signal store** is a directory of small files under attend's cache. Peer messages, human-typed lines and the sensor host's reports are all signals in it, and every reader marks what it delivered in one seen-set per session ([`signals.md`](signals.md)).
+**The signal store** is a directory of small files under attend's state directory, `$XDG_STATE_HOME/attend/signals/`. Peer messages, human-typed lines and the sensor host's reports are all signals in it, and every reader marks what it delivered in one seen-set per session ([`signals.md`](signals.md)).
 
 A session without the mod gets none of this delivered: no idle wake, no turn-end drain, no sensor reports and no keepwarm wake. That covers a `claude -p` run or an SDK host that loads no plugins, an install whose policy blocks plugins, and Claude Code before 2.1.296. The `attend` CLI still sends, reads and lists by hand there.
 

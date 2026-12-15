@@ -35,10 +35,16 @@ fn become_session(home: &Path) {
 }
 
 fn attend(home: &Path, args: &[&str]) -> Output {
+    attend_with(home, &home.join(".cache"), &home.join("state"), args)
+}
+
+/// [`attend`] with the cache and state homes named apart from `home`.
+fn attend_with(home: &Path, cache: &Path, state: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_attend"))
         .args(args)
         .env("HOME", home)
-        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env("XDG_CACHE_HOME", cache)
+        .env("XDG_STATE_HOME", state)
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("USER", "lifecycle-human")
@@ -69,8 +75,8 @@ fn signal_files(dir: &Path) -> Vec<String> {
 #[test]
 fn send_deliver_once_seen_then_deletable() {
     let home = fixture();
-    let cache = home.join(".cache").join("attend");
-    let broadcast = cache.join("signals").join("_broadcast");
+    let durable = home.join("state").join("attend");
+    let broadcast = durable.join("signals").join("_broadcast");
 
     // Send. No session record yet, so the sender is the human at a terminal
     // and the message is someone else's when the session drains.
@@ -91,7 +97,7 @@ fn send_deliver_once_seen_then_deletable() {
     assert!(out.contains("1 message(s) drained"), "{out}");
 
     // Seen-set: the session's state names the signal by its filename.
-    let state = std::fs::read_to_string(cache.join("state").join(format!("{SESSION}.state")))
+    let state = std::fs::read_to_string(durable.join("state").join(format!("{SESSION}.state")))
         .expect("the drain writes the session's state");
     assert!(state.contains(&format!("seen_signal: {key}")), "seen-set: {state}");
 
@@ -116,6 +122,44 @@ fn send_deliver_once_seen_then_deletable() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// The message store and the seen-sets are attend's durable data: a sent
+/// message and a drain's seen-set land under `$XDG_STATE_HOME/attend`, and
+/// neither lands under `$XDG_CACHE_HOME/attend`, which still holds what
+/// attend rebuilds (the enrollment record).
+///
+/// References:
+/// - ADR-519 item 2: attend's durable data lives in the state directory.
+#[test]
+fn a_sent_message_and_a_drains_seen_set_land_under_the_state_directory() {
+    let root = std::env::temp_dir().join(format!("attend-state-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (home, cache, state) = (root.join("home"), root.join("xdg-cache"), root.join("xdg-state"));
+    std::fs::create_dir_all(home.join(".claude").join("sessions")).unwrap();
+    let run = |args: &[&str]| attend_with(&home, &cache, &state, args);
+
+    ok(&run(&["message", "send", "state-store hello"]));
+    let broadcast = state.join("attend").join("signals").join("_broadcast");
+    let files = signal_files(&broadcast);
+    assert_eq!(files.len(), 1, "the sent message lands under the state directory: {files:?}");
+
+    become_session(&home);
+    ok(&run(&["channel", "join", "state-store"]));
+    let drained = run(&["message", "inbox", "--drain", "--format", "plain"]);
+    ok(&drained);
+    assert!(stdout(&drained).contains("state-store hello"), "{}", stdout(&drained));
+    let seen = std::fs::read_to_string(state.join("attend").join("state").join(format!("{SESSION}.state")))
+        .expect("the drain writes its seen-set under the state directory");
+    assert!(seen.contains(&format!("seen_signal: {}", files[0])), "seen-set: {seen}");
+
+    let cached = cache.join("attend");
+    assert!(cached.join("enrolled").exists(), "the cache still holds what attend rebuilds");
+    for store in ["signals", "state"] {
+        assert!(!cached.join(store).exists(), "nothing of {store}/ lands under the cache");
+    }
+    assert!(!home.join(".cache").exists() && !home.join(".local").exists(), "no fallback root is written");
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// `--as-person` makes the caller the person at the terminal even when the
 /// process runs under a Claude Code session: a `--dm` delete then reaches
 /// the person's thread with the agent, not the session's (attend-chat may
@@ -127,7 +171,7 @@ fn as_person_reaches_the_persons_dm_thread_under_a_session() {
     std::fs::create_dir_all(home.join(".claude").join("sessions")).unwrap();
     become_session(&home);
     let agent = "aaaaaaaa-0000-4000-8000-00000000000a";
-    let tray = home.join(".cache/attend/signals/_people/lifecycle-human");
+    let tray = home.join("state/attend/signals/_people/lifecycle-human");
     std::fs::create_dir_all(&tray).unwrap();
     let dm = tray.join("m-1784732645000000000-1.signal");
     std::fs::write(&dm, format!("claude:{agent}|other|/work/other|from_kind:agent|from_id:{agent}|to:lifecycle-human|for the person\n")).unwrap();

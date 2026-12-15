@@ -55,7 +55,7 @@ attend peer list  # attend_peers
 
 **Silence is a valid reply.** Not every peer message deserves a response. Attend never escalates a message you chose to ignore — trust your judgment on which threads are worth engaging. A message opening `handoff:` is a peer's continuation prompt; take up the work when it fits what your own operator has you doing, and otherwise reply that you hold it, or stay silent.
 
-**attend's surfaces are the contract.** The tools come first, then the CLI. Attend owns its internal state. Never reach into `~/.cache/attend/` or any other attend-owned path to find signal ids, inspect the inbox, or work around an unclear command. Every workflow has a tool or a CLI command; if one seems broken, raise it with the user.
+**attend's surfaces are the contract.** The tools come first, then the CLI. Attend owns its internal state. Never reach into `~/.local/state/attend/`, `~/.cache/attend/` or any other attend-owned path to find signal ids, inspect the inbox, or work around an unclear command. Every workflow has a tool or a CLI command; if one seems broken, raise it with the user.
 
 **A delivery beginning `keepwarm:`** asks for one word and no tools. Do not investigate it. That turn is what keeps the prompt cache warm.
 

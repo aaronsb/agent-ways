@@ -67,7 +67,7 @@ Four tools cover messaging, called after `attend_listen`. Pick by intent:
 
 A message goes out as one message, whatever its length, so there is no need to split it by hand.
 
-**attend's surfaces are the contract.** The tools come first, then the CLI. Attend owns its internal state (signal files, checkpoints, caches) in paths that are none of your concern. If a tool or command seems broken or incomplete, raise it with the user. Do not reach into `~/.cache/attend/`, `~/.config/attend/`, or any other attend-owned directory to work around it. Those paths are implementation details and can change at any time.
+**attend's surfaces are the contract.** The tools come first, then the CLI. Attend owns its internal state (signal files, checkpoints, caches) in paths that are none of your concern. If a tool or command seems broken or incomplete, raise it with the user. Do not reach into `~/.local/state/attend/`, `~/.cache/attend/`, `~/.config/attend/`, or any other attend-owned directory to work around it. Those paths are implementation details and can change at any time.
 
 ## CLI
 

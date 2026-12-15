@@ -71,7 +71,7 @@ attend's sensor host writes what its sensors report as signals from `system:<sen
 
 ## One seen-set
 
-Every drain reads and writes the session's seen-set in `$XDG_CACHE_HOME/attend/state/<session-id>.state`, merging on write instead of replacing, so a message one conduit delivered is not delivered by the other. Reading a message marks it seen for that session only. The file stays on disk for other sessions and for `attend message inbox`.
+Every drain reads and writes the session's seen-set in `$XDG_STATE_HOME/attend/state/<session-id>.state`, merging on write instead of replacing, so a message one conduit delivered is not delivered by the other. Reading a message marks it seen for that session only. The file stays on disk for other sessions and for `attend message inbox`.
 
 ## Enrollment
 

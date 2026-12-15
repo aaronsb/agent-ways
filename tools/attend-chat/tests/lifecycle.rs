@@ -85,7 +85,7 @@ fn a_snapshot_is_a_dry_run_that_sends_and_changes_nothing() {
     let out = run_in(&h, &["--snap", "80x25", "--depth", "none", "--keys", "text:hello enter"]);
     let frame = String::from_utf8_lossy(&out.stdout);
     assert!(frame.contains("dry run: not sent to #open"), "{frame}");
-    let signals = h.join("cache/attend/signals");
+    let signals = h.join("state/attend/signals");
     let sent = walk(&signals).into_iter().filter(|p| p.extension().is_some_and(|e| e == "signal")).count();
     assert_eq!(sent, 0, "nothing reached the bus");
     assert!(!signals.join("_groups.yaml").exists() && !signals.join("@deploy").exists(), "no channel was joined");

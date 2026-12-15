@@ -276,7 +276,7 @@ pub(super) fn tick_iteration(s: &mut TickState) {
 
     // Periodic cleanup sweep — remove stale signal files and empty
     // project subdirs from the signals base. Scoped strictly to
-    // attend's own data (~/.cache/attend/signals/); never touches
+    // attend's own data ($XDG_STATE_HOME/attend/signals/); never touches
     // ways data or anything else.
     if s.cfg.cleanup.enabled {
         let due = match *s.last_cleanup {

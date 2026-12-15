@@ -148,7 +148,7 @@ fn the_cutoff_keeps_what_is_newer() {
     post(&f, "_broadcast", "hour-1", "an hour old", 60 * MINUTE);
     post(&f, "_broadcast", "day-1", "two days old", 48 * 60 * MINUTE);
     assert_eq!(marked(&delete(&f, &["--open", "--older-than", "1d", "--dry-run"])), ["day-1"]);
-    assert!(!f.cache().join("signals/_tombstones/messages").exists(), "a dry run marks nothing");
+    assert!(!f.signals().join("_tombstones/messages").exists(), "a dry run marks nothing");
     assert_eq!(marked(&delete(&f, &["--open", "--older-than", "all"])), ["day-1", "hour-1"]);
 }
 

@@ -74,9 +74,11 @@ fn write_broadcast_arrives_through_watcher() {
     // Using `set_var` is !Send on some platforms; cargo runs
     // integration tests per file, and we only flip `HOME` here.
     std::env::set_var("HOME", &*home);
-    // The attend cache follows XDG_CACHE_HOME first: point it into the
-    // temp home too, so a runner's own setting never reaches here.
+    // The attend cache follows XDG_CACHE_HOME and the message store
+    // XDG_STATE_HOME: point both into the temp home too, so a runner's
+    // own setting never reaches here.
     std::env::set_var("XDG_CACHE_HOME", home.join(".cache"));
+    std::env::set_var("XDG_STATE_HOME", home.join(".local").join("state"));
 
     let (tx, rx) = std::sync::mpsc::channel::<watcher::Delivery>();
     // PR 3 made the watcher recursive over the whole signals base so

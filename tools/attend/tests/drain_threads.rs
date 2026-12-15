@@ -158,7 +158,7 @@ fn reply_after_the_parent_is_gone(prefix: &str) {
     let drained = f.drain("plain");
     assert!(drained.contains("who can review?"), "{prefix}: {drained}");
 
-    let record = std::fs::read_to_string(f.cache().join("state").join(format!("{}.last-inbound", f.sid))).unwrap();
+    let record = std::fs::read_to_string(f.durable().join("state").join(format!("{}.last-inbound", f.sid))).unwrap();
     assert!(record.ends_with(&format!("from {prefix}:{MEMBER}\nsender agent {MEMBER}\n")), "{prefix}: {record}");
 
     std::fs::remove_file(&parent).unwrap();

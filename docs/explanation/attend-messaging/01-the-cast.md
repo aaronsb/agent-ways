@@ -40,7 +40,7 @@ specialist. The org chart is implicit, discovered through conversation.
 
 ```mermaid
 flowchart LR
-    subgraph BUS["~/.cache/attend/signals — the shared surface"]
+    subgraph BUS["~/.local/state/attend/signals — the shared surface"]
       OPEN["#open ledger"]
       G1["#backend"]
     end
