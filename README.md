@@ -256,7 +256,7 @@ Ways load from three roots. When the same way id (its path under the root) exist
 | User | `$XDG_CONFIG_HOME/agent-ways/ways/{domain}/{wayname}/` | Your own ways, and overrides of shipped ways; updates never touch it |
 | Core | the app's `hooks/ways/`, projected to `~/.claude/hooks/ways/` | The shipped corpus; change it in a fork, since a local edit can block `ways manage update` |
 
-A project's files sit under `.agents/`, not `.claude/`. [Where ways live](docs/hooks-and-ways/extending.md#where-ways-live) says why, and how to move an older project's files.
+A project's agent-ways files sit under `.agents/`, not `.claude/`. [Where ways live](docs/hooks-and-ways/extending.md#where-ways-live) says why, and how to move an older project's files.
 
 Each way is a `{wayname}.md` file with YAML frontmatter:
 
