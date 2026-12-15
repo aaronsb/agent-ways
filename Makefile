@@ -60,7 +60,7 @@ help:
 	@echo "  make test         Run all tests (lint + smoke + unit + sim + adr + statusline + hooks)"
 	@echo "  make test-unit    Run Rust unit tests"
 	@echo "  make test-sim     Run session simulator (8 scenarios)"
-	@echo "  make test-adr     Run adr tool tests (lint, archive, golden, import, macro)"
+	@echo "  make test-adr     Run adr tool tests (lint, archive, golden, import, macro) and the feature catalog check"
 	@echo "  make test-statusline  Test statusline.sh segments against stub attend builds"
 	@echo "  make test-hooks   Test hook scripts against a temp HOME and sessions root"
 	@echo "  make tldr-data    Regenerate catalog/commands/tldr from the pinned tldr-pages release"
@@ -372,6 +372,7 @@ test-adr:
 	@bash tests/adr-template-test.sh
 	@docs/scripts/adr lint --check >/dev/null || { docs/scripts/adr lint; exit 1; }
 	@docs/scripts/adr cite --check >/dev/null || { docs/scripts/adr cite; exit 1; }
+	@docs/scripts/features check >/dev/null
 	@echo "adr tool tests passed."
 
 test-statusline:

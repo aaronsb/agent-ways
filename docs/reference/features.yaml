@@ -1,0 +1,888 @@
+# The agent-ways feature catalog: one row per user-visible feature, the
+# harness facilities it relies on, and how well each harness runs it.
+#
+# This file is the source. docs/scripts/features render writes
+# docs/reference/features.md from it, and docs/scripts/features check fails
+# when the page is stale or a value is outside the vocabularies below.
+#
+# A row:
+#   id          kebab-case, stable; other files may refer to it
+#   feature     short name
+#   component   a key under components
+#   capability  a key under capabilities in docs/architecture/adr.yaml
+#   does        one plain line, present tense
+#   adrs        the numbers of the decision records that decided it
+#   status      shipped (in the code on main), proposed, or retired
+#   relies_on   keys under facilities; none when it needs no harness facility
+#   support     one cell per harness under harnesses. A cell is a bare value
+#               (yes, unknown) or a mapping {value, note, issue}.
+#               partial and no need a note; planned needs an open issue.
+#   issues      optional: open issue numbers that change the row
+
+page:
+  id: 05.002.R
+  domain: platform
+  related:
+    - ADR-406
+    - ADR-416
+  aliases: []
+
+harnesses:
+  claude-code:
+    name: Claude Code
+    version: "2.1.347"
+  codex:
+    name: Codex
+    version: null
+
+# The parts of agent-ways a row can belong to. The page renders one table
+# per component, in this order.
+components:
+  ways:
+    title: Ways engine
+    about: "The hooks and the `ways` binary that match ways to prompts and tool calls, inject them, and record what fired."
+  mcp:
+    title: MCP server
+    about: "The agent-ways MCP server, `ways-mcp`, which offers ways lookups as tools."
+  attend:
+    title: Attend
+    about: "Messaging between sessions and people, the sensor host, keepwarm and the work-boundary judge, delivered through the attend mod and the `attend` binary."
+  attend-chat:
+    title: Attend chat
+    about: "The terminal chat, `attend chat`, where a person takes part in attend."
+  skills:
+    title: Skills
+    about: "The skills agent-ways installs into the harness's skills folder."
+  agents:
+    title: Subagents
+    about: "The subagent definitions agent-ways installs into the harness's agents folder."
+  commands:
+    title: Slash commands
+    about: "The slash commands agent-ways installs into the harness's commands folder."
+  adr:
+    title: Decision records
+    about: "The ADR tool and the checks around it."
+  docs-catalog:
+    title: Documentation catalog
+    about: "The doc tool and doclint, which treat docs and decision records as one typed graph."
+  governance:
+    title: Governance
+    about: "Traceability from ways to the controls they claim."
+  install:
+    title: Install and lifecycle
+    about: "Installing, projecting, updating and removing agent-ways, its targets and its mods."
+  config:
+    title: Settings and permissions
+    about: "The harness settings agent-ways writes, the guards it adds, and its own settings registry. This component exists because these features change what the harness allows rather than what the agent is told."
+  presentation:
+    title: Themes and display
+    about: "Themes and the mods that change how the harness draws its screen. This component exists because these features change display only."
+  statusline:
+    title: Status line
+    about: "The reference status line script."
+
+# The harness facilities a row can rely on. An adapter for a new harness has
+# to supply a facility before the features that rely on it can work there.
+facilities:
+  hook:session-start: "A hook that runs when a session starts, resumes, clears or compacts, and can add context to the session"
+  hook:prompt: "A hook that runs when the operator submits a prompt, and can add context to the turn"
+  hook:pre-tool: "A hook that runs before a tool call, can add context, and can deny the call"
+  hook:post-tool: "A hook that runs after a tool call succeeds or fails, and can add context"
+  hook:stop: "A hook that runs when the agent ends its turn, and can continue the turn with more input"
+  hook:pre-compact: "A hook that runs before a compaction, and can supply the compaction instructions"
+  hook:subagent-start: "A hook that runs when a subagent starts, and can add context to its first turn"
+  hook:task-created: "A hook that runs when a task is added to the harness's task list, and can reject it"
+  hook-if: "A condition on a hook entry that runs the hook only when the tool input matches a pattern"
+  mod: "The harness's plugin module API: modules that run inside the harness, register tools, handle events, submit turns and draw on screen"
+  plugin-install: "The harness installs a plugin from a marketplace or folder and records it as enabled"
+  mcp: "The harness runs an MCP server and offers its tools to the model"
+  mcp-register: "agent-ways registers its MCP server in the harness's configuration"
+  mcp-channel: "The harness delivers an MCP server's events into the turn and wakes an idle session"
+  transcript: "The session transcript files the harness writes, which agent-ways reads for messages, token counts and history"
+  session-registry: "The harness's record of running sessions, which maps a process to its session id"
+  prompt-cache: "The model provider's prompt cache that the harness's requests use, and how long an entry lives"
+  compaction-control: "A mod or tool can start a compaction with its own instructions and then submit the next turn"
+  model-call: "The harness runs a model call on the session's own credentials on behalf of a mod"
+  settings-merge: "agent-ways reads the harness's settings file, or merges its own keys into it"
+  skills-dir: "The harness loads skills from a folder that agent-ways links into"
+  agents-dir: "The harness loads subagent definitions from a folder that agent-ways links into"
+  commands-dir: "The harness loads slash commands from a folder that agent-ways links into"
+  themes-dir: "The harness loads custom display themes from a folder"
+  statusline: "The harness runs a configured command and shows its output as the status line"
+  task-list: "The harness's task list and the files it keeps it in"
+  memory-dir: "The harness's per-project auto-memory folder and its MEMORY.md index"
+  harness-tools: "Built-in tools and commands of the harness that a skill or mod names, such as Agent, AskUserQuestion, Monitor, ScheduleWakeup, Workflow, /goal and /compact"
+  none: "The feature needs no harness facility; it runs as a plain command"
+
+features:
+  # --- ways engine -----------------------------------------------------------
+  - id: core-guidance
+    feature: Core guidance at session start
+    component: ways
+    capability: disclosure
+    does: "Injects core.md and the table of available ways when a session starts, and again on the next prompt if the start-time injection did not land."
+    adrs: [4, 174, 178]
+    status: shipped
+    relies_on: [hook:session-start, hook:prompt]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1477]
+  - id: prompt-disclosure
+    feature: Way disclosure on prompts
+    component: ways
+    capability: disclosure
+    does: "Matches each prompt, together with the agent's previous reply, against the ways and injects the ways that pass the gate."
+    adrs: [130, 155, 156, 160, 701]
+    status: shipped
+    relies_on: [hook:prompt, transcript]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1477]
+  - id: response-record
+    feature: Last reply kept for the next prompt scan
+    component: ways
+    capability: matching
+    does: "Reads the agent's last reply from the transcript when the turn ends and stores it, so the next prompt scan can match on it."
+    adrs: [155]
+    status: shipped
+    relies_on: [hook:stop, transcript]
+    support: {claude-code: yes, codex: unknown}
+  - id: queued-message-scan
+    feature: Queued mid-turn messages
+    component: ways
+    capability: disclosure
+    does: "Reads messages the operator queued during a turn from the transcript after each Edit, Write, Bash or Task call, and matches them like a prompt."
+    adrs: [161]
+    status: shipped
+    relies_on: [hook:post-tool, transcript]
+    support: {claude-code: yes, codex: unknown}
+  - id: bash-lane
+    feature: Way disclosure on shell commands
+    component: ways
+    capability: disclosure
+    does: "Matches a Bash command and its description against the ways before the command runs, and injects the matches."
+    adrs: [188, 191]
+    status: shipped
+    relies_on: [hook:pre-tool, transcript]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1477]
+  - id: file-lane
+    feature: Way disclosure on file edits
+    component: ways
+    capability: disclosure
+    does: "Matches the file path of an Edit or Write against the ways before the edit, and injects the matches."
+    adrs: [188]
+    status: shipped
+    relies_on: [hook:pre-tool, transcript]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1477]
+  - id: tool-name-lane
+    feature: Way disclosure on other tools
+    component: ways
+    capability: disclosure
+    does: "Matches the names of the EnterPlanMode, ExitPlanMode, Workflow and WebFetch tools, before and after each call, against ways that declare a tool trigger."
+    adrs: [188, 704]
+    status: shipped
+    relies_on: [hook:pre-tool, hook:post-tool]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1477]
+  - id: post-tool-reactive
+    feature: Way disclosure on tool results
+    component: ways
+    capability: disclosure
+    does: "Runs each way's postcheck.sh on the result of an Edit, Write, Bash or Task call, failed calls included, and fires the ways whose check passes."
+    adrs: [123]
+    status: shipped
+    relies_on: [hook:post-tool]
+    support: {claude-code: yes, codex: unknown}
+  - id: subagent-injection
+    feature: Way injection into subagents
+    component: ways
+    capability: disclosure
+    does: "Matches a delegation prompt against the ways meant for subagents, and injects the matches into the subagent's first turn."
+    adrs: [123, 712]
+    status: shipped
+    relies_on: [hook:pre-tool, hook:subagent-start]
+    support: {claude-code: yes, codex: unknown}
+  - id: state-triggers
+    feature: State triggers and the context nudge
+    component: ways
+    capability: disclosure
+    does: "Fires ways on session start, on a file's presence and on context use read from the transcript; creating a task marks the task list active and quiets the context nudge."
+    adrs: [103, 166]
+    status: shipped
+    relies_on: [hook:session-start, hook:prompt, hook:pre-tool, transcript]
+    support: {claude-code: yes, codex: unknown}
+  - id: way-macros
+    feature: Way macros
+    component: ways
+    capability: disclosure
+    does: "Runs a way's macro.sh when the way fires and adds its output to the way, so the guidance can reflect the repository, the context use and the enabled plugins."
+    adrs: [4, 606]
+    status: shipped
+    relies_on: [hook:session-start, hook:prompt, hook:pre-tool, transcript, settings-merge]
+    support: {claude-code: yes, codex: unknown}
+  - id: progressive-disclosure
+    feature: Progressive disclosure of way trees
+    component: ways
+    capability: disclosure
+    does: "Shows a parent way first and lets its child ways fire on a weaker match once the parent has fired."
+    adrs: [105, 125, 701]
+    status: shipped
+    relies_on: [hook:prompt, hook:pre-tool]
+    support: {claude-code: yes, codex: unknown}
+  - id: refire
+    feature: Re-disclosure and the reset after compaction
+    component: ways
+    capability: disclosure
+    does: "Shows a way again after a wait that grows with each fire and scales with the context window, per agent, and allows one more fire after each compaction."
+    adrs: [126, 166, 711]
+    status: shipped
+    relies_on: [hook:session-start, transcript]
+    support: {claude-code: yes, codex: unknown}
+  - id: pre-compact-handoff
+    feature: Compaction steered by the handoff
+    component: ways
+    capability: loop
+    does: "Supplies the session's fresh wrap handoff as the compaction instructions when a compaction starts without instructions of its own, or the wrap outline when the handoff is stale."
+    adrs: [417, 418]
+    status: shipped
+    relies_on: [hook:pre-compact]
+    support: {claude-code: yes, codex: unknown}
+  - id: three-root-ways
+    feature: Core, user and project ways
+    component: ways
+    capability: authoring
+    does: "Loads ways from the shipped corpus, the user's config folder and the project's .claude/ways folder, and matches them in one scan, a project way overriding a core way of the same name."
+    adrs: [143]
+    status: shipped
+    relies_on: [none]
+    support: {claude-code: yes, codex: unknown}
+  - id: project-toggles
+    feature: Ways switched off per project
+    component: ways
+    capability: config
+    does: "Switches ways or whole domains off by id pattern from a project's .claude/ways.yaml, and logs each way it drops."
+    adrs: [115, 131, 710]
+    status: shipped
+    relies_on: [none]
+    support: {claude-code: yes, codex: unknown}
+  - id: judge-hosted
+    feature: Relevance judge on a hosted model
+    component: ways
+    capability: matching
+    does: "Asks a hosted model whether each matched way is relevant before it is injected, drops a way the model rejects, and lets the way through when the call fails; it needs an API key."
+    adrs: [195, 196, 197, 712, 713]
+    status: shipped
+    relies_on: [hook:prompt, hook:pre-tool, hook:post-tool, hook:subagent-start]
+    support: {claude-code: yes, codex: unknown}
+  - id: judge-session-engine
+    feature: Relevance judge on the session's own model
+    component: ways
+    capability: matching
+    does: "The ways-judge mod answers the relevance judge's questions with the session's own model, so the judge needs no API key."
+    adrs: [512, 708]
+    status: shipped
+    relies_on: [mod, plugin-install, model-call, hook:prompt, hook:pre-tool]
+    support:
+      claude-code:
+        value: partial
+        note: "Needs Claude Code 2.1.304 or later. No mod event wraps the SessionStart hooks, so ways injected at session start go unjudged; while the mod wraps a tool call, Ctrl+B cannot background it and its live output is hidden."
+      codex: unknown
+  - id: ways-agent
+    feature: Ways agent daemon
+    component: ways
+    capability: cli
+    does: "A per-user daemon, started on demand by the hooks, holds the judge's API keys, makes the judge calls and serves way search; `ways agent` manages its keys, models, status and spend."
+    adrs: [196, 502, 507]
+    status: shipped
+    relies_on: [none]
+    support: {claude-code: yes, codex: unknown}
+  - id: issues-tasklist
+    feature: GitHub issues mirrored into the task list
+    component: ways
+    capability: loop
+    does: "Copies issues labelled tasklist into the session's task list at session start, on a stale prompt and after a `gh issue` command, carries the list across a resume, and rejects a new task that duplicates a mirrored issue."
+    adrs: [180]
+    status: shipped
+    relies_on: [hook:session-start, hook:prompt, hook:post-tool, hook-if, hook:task-created, task-list, skills-dir]
+    support:
+      claude-code: yes
+      codex: unknown
+    issues: [1327]
+  - id: pr-merge-checks
+    feature: CI report after a merge
+    component: ways
+    capability: loop
+    does: "Names every CI check that was not green after a `gh pr merge` command, without blocking the merge."
+    adrs: []
+    status: shipped
+    relies_on: [hook:post-tool, hook-if]
+    support: {claude-code: yes, codex: unknown}
+  - id: bash-bound-guard
+    feature: Bounded-command guard
+    component: ways
+    capability: config
+    does: "Refuses a shell command that kills by pattern, waits on an interactive prompt, never returns, or pipes a download into a shell, and names the accepted form; the operator switches it on."
+    adrs: [181]
+    status: shipped
+    relies_on: [hook:pre-tool]
+    support: {claude-code: yes, codex: unknown}
+  - id: memory-seed
+    feature: Project setup and memory seed
+    component: ways
+    capability: method
+    does: "`ways init` creates the project's .claude/ways folder and writes routing guidance into the harness's MEMORY.md at session start, keeping a dated diff and asking for a review when the text has drifted."
+    adrs: [128]
+    status: shipped
+    relies_on: [hook:session-start, memory-dir]
+    support: {claude-code: yes, codex: unknown}
+  - id: corpus-embed
+    feature: Matching corpus and way-embed
+    component: ways
+    capability: matching
+    does: "Embeds every way's matching text with a local model into the corpus the matcher reads, and rebuilds the corpus at session start when it is stale."
+    adrs: [107, 108, 109, 111]
+    status: shipped
+    relies_on: [hook:session-start]
+    support: {claude-code: yes, codex: unknown}
+  - id: session-introspection
+    feature: Session introspection
+    component: ways
+    capability: cli
+    does: "The ways session commands show which ways fired in a session, at which turn and token position, with the judge's verdicts and the near misses, as a screen, a live view, a replay or JSON."
+    adrs: [153, 154, 189]
+    status: shipped
+    relies_on: [transcript]
+    support: {claude-code: yes, codex: unknown}
+  - id: tune-stats
+    feature: Fire statistics and tuning
+    component: ways
+    capability: matching
+    does: "The ways tune commands report how often each way fires and flags ways that fire in sessions outside their domain, from the event log the hooks write."
+    adrs: [134]
+    status: shipped
+    relies_on: [none]
+    support: {claude-code: yes, codex: unknown}
+  - id: authoring-tools
+    feature: Way authoring tools
+    component: ways
+    capability: authoring
+    does: "The ways author commands check way frontmatter and trigger patterns, repair hard-wrapped prose, compare a way's required permissions with the settings, scaffold a new way, and analyse the disclosure tree and way similarity."
+    adrs: [100, 105, 110, 116, 155]
+    status: shipped
+    relies_on: [settings-merge]
+    support: {claude-code: yes, codex: unknown}
+  - id: match-diagnostics
+    feature: Match diagnostics and probe sets
+    component: ways
+    capability: testing
+    does: "Shows how a query scores against each way, runs probe files through the real prompt scan, and exports golden prompt sets; the ways-tests skill drives these from a session."
+    adrs: [160, 701, 703]
+    status: shipped
+    relies_on: [skills-dir]
+    support: {claude-code: yes, codex: unknown}
+  - id: ways-projects
+    feature: Project and session history housekeeping
+    component: ways
+    capability: cli
+    does: "`ways projects` lists, searches, shows, cleans up and relocates the harness's project folders and their session transcripts."
+    adrs: []
+    status: shipped
+    relies_on: [transcript]
+    support: {claude-code: yes, codex: unknown}
+
+  # --- MCP server ------------------------------------------------------------
+  - id: ways-mcp-lookup
+    feature: Ways lookup tools
+    component: mcp
+    capability: disclosure
+    does: "The agent-ways MCP server offers ways_search, ways_read, ways_neighbors and ways_status; reading a way through it marks the way as shown, so injection does not repeat it."
+    adrs: [501, 701]
+    status: shipped
+    relies_on: [mcp, mcp-register, hook:post-tool]
+    support: {claude-code: yes, codex: unknown}
+  - id: mcp-channel-delivery
+    feature: Attend delivery over an MCP channel
+    component: mcp
+    capability: attend
+    does: "The MCP server declares the channel capability so it could push attend messages into a turn; no module pushes events yet."
+    adrs: [187, 402, 501]
+    status: proposed
+    relies_on: [mcp, mcp-channel]
+    support:
+      claude-code:
+        value: "no"
+        note: "Not built: no module sends channel events, and Claude Code delivers them only to a session launched with --dangerously-load-development-channels. Attend reaches the session through the attend mod instead."
+      codex: unknown
+
+  # --- attend ----------------------------------------------------------------
+  - id: attend-mod
+    feature: Attend mod and listening
+    component: attend
+    capability: attend
+    does: "The attend mod offers attend_listen in every session; calling it, or a project setting, turns listening on and adds the messaging tools and a status row of peers, unread messages and channels."
+    adrs: [406, 416]
+    status: shipped
+    relies_on: [mod, plugin-install]
+    support:
+      claude-code:
+        value: yes
+        note: "Needs Claude Code 2.1.296 or later and a session that loads plugins."
+      codex: unknown
+    issues: [1475]
+  - id: resume-listening
+    feature: Listening survives resume and clear
+    component: attend
+    capability: attend
+    does: "A session that was listening listens again when its session id is resumed, and keeps listening and its sensor host across /clear and an in-session /resume."
+    adrs: [406, 411]
+    status: shipped
+    relies_on: [mod]
+    support: {claude-code: yes, codex: unknown}
+  - id: peer-messaging
+    feature: Peer messaging tools
+    component: attend
+    capability: attend
+    does: "attend_send, attend_reply, attend_join and attend_peers send a direct message to a session, a person or a project, post to #open or a named channel, reply in a thread, join a channel and list peers."
+    adrs: [113, 136, 173, 401, 406, 412, 413]
+    status: shipped
+    relies_on: [mod]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1481]
+  - id: attend-cli
+    feature: attend command line
+    component: attend
+    capability: cli
+    does: "`attend message`, `channel`, `peer`, `keepwarm` and `sensor` send, read and delete messages, manage channels and look up peers from any shell, with or without the mod."
+    adrs: [136, 173, 185, 413]
+    status: shipped
+    relies_on: [session-registry]
+    support: {claude-code: yes, codex: unknown}
+  - id: channels
+    feature: Channels, membership and history
+    component: attend
+    capability: attend
+    does: "Sessions and people join, leave, add, remove and prune members of named channels; an added member is told and receives the channel's newest 50 messages."
+    adrs: [118, 170, 173, 404]
+    status: shipped
+    relies_on: [none]
+    support: {claude-code: yes, codex: unknown}
+  - id: roster-identity
+    feature: Session names, roster and liveness
+    component: attend
+    capability: attend
+    does: "Gives each session a stable name with an instance suffix, such as Chaucer-alpha, and marks sessions live or ended from a heartbeat and the process table."
+    adrs: [129, 171]
+    status: shipped
+    relies_on: [session-registry, mod]
+    support:
+      claude-code:
+        value: partial
+        note: "Sessions of a target other than ~/.claude are missed, because the readers ignore CLAUDE_CONFIG_DIR (#1469)."
+      codex: unknown
+    issues: [1469, 1473, 1480]
+  - id: idle-wake
+    feature: Idle wake on a message
+    component: attend
+    capability: attend
+    does: "The mod polls attend and submits a message addressed to the session, or posted in one of its channels, as a new turn, which wakes an idle session."
+    adrs: [406, 412, 416]
+    status: shipped
+    relies_on: [mod, prompt-cache]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1476, 1481]
+  - id: stop-drain
+    feature: Delivery at the end of a turn
+    component: attend
+    capability: attend
+    does: "When the agent ends a turn, a Stop hook drains pending messages and notices into the turn, and each message is delivered once."
+    adrs: [172, 416]
+    status: shipped
+    relies_on: [hook:stop, mod]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1474]
+  - id: sensor-host
+    feature: Sensor host
+    component: attend
+    capability: attend
+    does: "A listening session runs `attend sensor host`, which reports git, process, context and peer changes and the YAML command and MCP sensors as system signals."
+    adrs: [116, 117, 403, 416]
+    status: shipped
+    relies_on: [mod, transcript]
+    support: {claude-code: yes, codex: unknown}
+  - id: update-notice
+    feature: Update notice
+    component: attend
+    capability: install
+    does: "A shipped sensor checks for a newer agent-ways release and tells a listening session once."
+    adrs: [416]
+    status: shipped
+    relies_on: [mod]
+    support: {claude-code: yes, codex: unknown}
+  - id: messaging-reheat
+    feature: Messaging guidance repeated
+    component: attend
+    capability: disclosure
+    does: "The mod wraps a delivery in the full messaging guidance every 20 turns and after a compaction, and in a short frame otherwise."
+    adrs: [400, 406, 416]
+    status: shipped
+    relies_on: [mod]
+    support: {claude-code: yes, codex: unknown}
+  - id: keepwarm
+    feature: Keepwarm
+    component: attend
+    capability: attend
+    does: "Keeps the prompt cache warm while the operator is away by submitting a one-word turn before the cache expires, within a window `attend keepwarm` arms."
+    adrs: [182, 414, 416]
+    status: shipped
+    relies_on: [mod, prompt-cache, transcript, session-registry]
+    support: {claude-code: yes, codex: unknown}
+  - id: continuity-keepalive
+    feature: Bounded keepalive after the last prompt
+    component: attend
+    capability: attend
+    does: "With autocompact off, the mod keeps an idle session warm for a bounded stretch after the operator's last prompt, then asks the agent to wrap and lets the cache lapse."
+    adrs: [182, 414]
+    status: shipped
+    relies_on: [mod, prompt-cache, settings-merge]
+    support:
+      claude-code:
+        value: partial
+        note: "Claude Code 2.1.299 added its own idle compaction, which compacts a stopped session that keepalive meant to leave alone (#1411)."
+      codex: unknown
+    issues: [1411]
+  - id: boundary-judge
+    feature: Work-boundary judge
+    component: attend
+    capability: loop
+    does: "At the end of a wrap the agent calls attend_boundary; a separate model call reads the handoff and picks stop, compact or continue, and the mod carries it out unless work is still running."
+    adrs: [418]
+    status: shipped
+    relies_on: [mod, model-call, compaction-control, task-list]
+    support: {claude-code: yes, codex: unknown}
+  - id: relay-mode
+    feature: Relay mode
+    component: attend
+    capability: loop
+    does: "While the operator is away, the mod has the agent wrap when context fills or the session idles, compacts on the handoff and submits a resume turn, up to a set number of relays."
+    adrs: [417, 418]
+    status: shipped
+    relies_on: [mod, compaction-control]
+    support: {claude-code: yes, codex: unknown}
+  - id: attend-disclosure-sensor
+    feature: Attend disclosure sensor
+    component: attend
+    capability: disclosure
+    does: "Printed the messaging guidance again after a set number of tokens."
+    adrs: [122, 400, 416]
+    status: retired
+    relies_on: [transcript]
+    support:
+      claude-code:
+        value: "no"
+        note: "Retired; the mod's messaging reheat replaced it."
+      codex: unknown
+  - id: attend-run-monitor
+    feature: attend run under Monitor
+    component: attend
+    capability: attend
+    does: "Ran a polling loop under the harness's Monitor tool that reported sensors and messages; the command now exits with an error."
+    adrs: [113, 182, 416]
+    status: retired
+    relies_on: [harness-tools]
+    support:
+      claude-code:
+        value: "no"
+        note: "Retired; the attend mod and its sensor host replaced it."
+      codex: unknown
+
+  # --- attend chat -----------------------------------------------------------
+  - id: attend-chat
+    feature: attend chat
+    component: attend-chat
+    capability: attend
+    does: "A terminal chat where a person reads and posts to #open, channels and direct messages as a member, with slash commands, channel menus and a settings menu."
+    adrs: [120, 124, 170, 405, 407, 408, 409, 410, 504]
+    status: shipped
+    relies_on: [session-registry]
+    support: {claude-code: yes, codex: unknown}
+
+  # --- skills ----------------------------------------------------------------
+  - id: loop-skills
+    feature: Development loop skills
+    component: skills
+    capability: loop
+    does: "/start orients a session, /develop carries work through a task list, /merge lands a pull request through a review gate, and /release cuts a versioned release."
+    adrs: [165, 176, 611, 613, 614, 615]
+    status: shipped
+    relies_on: [skills-dir, task-list, harness-tools]
+    support: {claude-code: yes, codex: unknown}
+  - id: wrap-skill
+    feature: Wrap and handoff
+    component: skills
+    capability: loop
+    does: "/wrap lands work in flight, squares the task list, writes a continuation prompt and ends with attend_boundary, or with a /compact line where the tool is absent."
+    adrs: [417, 418, 610]
+    status: shipped
+    relies_on: [skills-dir, task-list, transcript, mod]
+    support: {claude-code: yes, codex: unknown}
+  - id: supervise-skill
+    feature: Supervising a relay worker
+    component: skills
+    capability: loop
+    does: "/supervise checks a relay-mode worker over attend every 30 minutes, asks it neutral questions, and passes decisions to the operator."
+    adrs: [419]
+    status: shipped
+    relies_on: [skills-dir, mod, harness-tools]
+    support: {claude-code: yes, codex: unknown}
+  - id: context-gauge
+    feature: Context gauge
+    component: skills
+    capability: cli
+    does: "`ways context` and the context-status skill report the tokens used and left in the session's context window, read from its transcript."
+    adrs: [166]
+    status: shipped
+    relies_on: [skills-dir, transcript]
+    support: {claude-code: yes, codex: unknown}
+  - id: localization
+    feature: Ways in the operator's language
+    component: skills
+    capability: disclosure
+    does: "The ways-localize skill translates every way's matching text, checks the translation, switches ways to that language and sets the harness's language setting."
+    adrs: [107, 139, 183]
+    status: shipped
+    relies_on: [skills-dir, settings-merge, harness-tools]
+    support: {claude-code: yes, codex: unknown}
+  - id: gh-monitor
+    feature: GitHub watcher
+    component: skills
+    capability: loop
+    does: "/gh-monitor starts a background watcher on a pull request's CI checks or on GitHub notifications and reports when they change."
+    adrs: []
+    status: shipped
+    relies_on: [skills-dir, harness-tools]
+    support: {claude-code: yes, codex: unknown}
+  - id: goal-author
+    feature: Goal authoring
+    component: skills
+    capability: loop
+    does: "/goal-author interviews the operator for the end state, evidence and bounds of a /goal condition and returns the condition without setting it."
+    adrs: []
+    status: shipped
+    relies_on: [skills-dir, harness-tools]
+    support: {claude-code: yes, codex: unknown}
+  - id: utility-skills
+    feature: General skills
+    component: skills
+    capability: method
+    does: "/think runs a structured reasoning strategy, /supply-audit audits an unfamiliar repository read-only, /direnv sets up per-project environments, and /briefing summarises mail, calendar, tasks and chat."
+    adrs: []
+    status: shipped
+    relies_on: [skills-dir]
+    support: {claude-code: yes, codex: unknown}
+
+  # --- subagents and commands ------------------------------------------------
+  - id: subagents
+    feature: Subagent definitions
+    component: agents
+    capability: method
+    does: "Installs seven subagents with fixed tool lists: code-reviewer, skeptic, system-architect, requirements-analyst, task-planner, workflow-orchestrator and workspace-curator."
+    adrs: [13]
+    status: shipped
+    relies_on: [agents-dir]
+    support: {claude-code: yes, codex: unknown}
+  - id: slash-commands
+    feature: Slash commands
+    component: commands
+    capability: method
+    does: "/project-init scaffolds a repository's practices, /project-audit checks them, /ways walks through writing a project way, and /governance runs the governance report."
+    adrs: [13, 100]
+    status: shipped
+    relies_on: [commands-dir]
+    support: {claude-code: yes, codex: unknown}
+
+  # --- decision records and docs ---------------------------------------------
+  - id: adr-tool
+    feature: ADR tool
+    component: adr
+    capability: adr
+    does: "A Python command that creates, lists, lints, accepts, imports, indexes and cite-checks typed decision records, copied into projects as docs/scripts/adr; the adr skill drives it."
+    adrs: [303, 304, 306, 307, 308, 309, 310, 311, 312, 313, 314]
+    status: shipped
+    relies_on: [none]
+    support: {claude-code: yes, codex: unknown}
+  - id: vendored-tool-drift
+    feature: Drift check for copied tools
+    component: adr
+    capability: adr
+    does: "When the adr way fires, compares the project's copy of the ADR tool and its contract with the shipped copy and says which one is newer."
+    adrs: [177]
+    status: shipped
+    relies_on: [hook:prompt, hook:pre-tool]
+    support: {claude-code: yes, codex: unknown}
+  - id: doc-catalog
+    feature: Documentation catalog
+    component: docs-catalog
+    capability: docs
+    does: "`docs/scripts/doc` and doclint list, lint and map coverage of pages and decision records by their frontmatter id, domain and mode; the docs skill drives them."
+    adrs: [300, 302]
+    status: shipped
+    relies_on: [none]
+    support: {claude-code: yes, codex: unknown}
+
+  # --- governance ------------------------------------------------------------
+  - id: governance-audit
+    feature: Governance traceability
+    component: governance
+    capability: governance
+    does: "ways-audit maps ways to the controls they claim and reports coverage, gaps, stale claims and findings from the fire log; /governance and the governance-cite skill drive it."
+    adrs: [13, 151, 200, 201]
+    status: shipped
+    relies_on: [commands-dir, skills-dir]
+    support: {claude-code: yes, codex: unknown}
+
+  # --- install ---------------------------------------------------------------
+  - id: installer
+    feature: Installer
+    component: install
+    capability: install
+    does: "scripts/install.sh places the app in the XDG data folder, fetches or builds the binaries and checks them, and then projects agent-ways into the harness."
+    adrs: [142, 144, 146, 148, 179]
+    status: shipped
+    relies_on: [settings-merge, skills-dir, agents-dir, commands-dir, mcp-register, plugin-install]
+    support: {claude-code: yes, codex: unknown}
+  - id: projection-repair
+    feature: Projection and repair
+    component: install
+    capability: install
+    does: "Repair (`ways manage repair --commit`) links the skills, agents, commands, ways and binaries into each active target and merges the hook entries into its settings, reporting the changes until --commit."
+    adrs: [142, 144, 509, 511]
+    status: shipped
+    relies_on: [settings-merge, skills-dir, agents-dir, commands-dir, mcp-register, plugin-install]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1475]
+  - id: self-update
+    feature: Update
+    component: install
+    capability: install
+    does: "Update (`ways manage update --what-if`) previews the new version, its release notes and the local changes, and with --commit pulls the source, refreshes the binaries, rebuilds the corpus and projects again; the ways-update skill drives it."
+    adrs: [146, 150, 509, 511]
+    status: shipped
+    relies_on: [settings-merge, skills-dir]
+    support: {claude-code: yes, codex: unknown}
+  - id: session-start-health
+    feature: Setup check at session start
+    component: install
+    capability: install
+    does: "Checks the binary, the corpus and the embedding engine when a session starts and prints a repair hint, and notes when the install is behind upstream."
+    adrs: [142, 150]
+    status: shipped
+    relies_on: [hook:session-start]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1315]
+  - id: uninstall
+    feature: Uninstall and reinstall
+    component: install
+    capability: install
+    does: "Uninstall (`ways manage uninstall --commit`) removes hooks, permissions, the MCP registration, mods and links from every target and keeps the operator's config and state unless --purge; reinstall stages a fresh copy first."
+    adrs: [198, 509, 511]
+    status: shipped
+    relies_on: [settings-merge, mcp-register, plugin-install]
+    support: {claude-code: yes, codex: unknown}
+  - id: targets
+    feature: Targets
+    component: install
+    capability: install
+    does: "`ways manage target` lists, adds, enables and disables the harness config folders agent-ways is active in, separately from installing it."
+    adrs: [184, 507, 509]
+    status: shipped
+    relies_on: [settings-merge, skills-dir, agents-dir, commands-dir, mcp-register, plugin-install]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1469, 1475]
+  - id: mod-lifecycle
+    feature: Mod install, check and repair
+    component: install
+    capability: install
+    does: "`ways manage mod` keeps one wanted state per shipped mod, installs, updates or removes it through the harness's plugin commands, and explains why a mod is missing."
+    adrs: [406, 511, 512, 517]
+    status: shipped
+    relies_on: [plugin-install, mod]
+    support: {claude-code: yes, codex: unknown}
+    issues: [1475]
+
+  # --- settings and permissions ----------------------------------------------
+  - id: settings-merge
+    feature: Settings three-way merge
+    component: config
+    capability: install
+    does: "Writes only agent-ways' own keys in the harness's settings file, against a saved copy of what it last wrote, and backs out when the operator's part changed."
+    adrs: [142, 169, 500]
+    status: shipped
+    relies_on: [settings-merge]
+    support: {claude-code: yes, codex: unknown}
+  - id: secret-path-deny
+    feature: Secret-path deny list
+    component: config
+    capability: config
+    does: "Adds read denials for secret paths such as ~/.ssh, ~/.aws and .env files to the harness's permissions, unless the operator switches it off."
+    adrs: [152]
+    status: shipped
+    relies_on: [settings-merge]
+    support: {claude-code: yes, codex: unknown}
+  - id: session-link-guard
+    feature: Session-link guard
+    component: config
+    capability: config
+    does: "Denies a commit, pull request or issue command whose text carries a link to the session transcript, as a backstop to the harness's own attribution setting."
+    adrs: [167, 181]
+    status: shipped
+    relies_on: [hook:pre-tool, settings-merge]
+    support: {claude-code: yes, codex: unknown}
+  - id: settings-registry
+    feature: ways settings
+    component: config
+    capability: config
+    does: "`ways settings` reads and writes the user and project ways settings through one typed registry, from the command line or a tabbed screen."
+    adrs: [115, 503, 504, 510, 516, 518]
+    status: shipped
+    relies_on: [none]
+    support: {claude-code: yes, codex: unknown}
+
+  # --- themes and display ----------------------------------------------------
+  - id: themes
+    feature: Themes
+    component: presentation
+    capability: cli
+    does: "One active theme colours every ways and attend screen and report; `ways settings` lists, copies, renames, deletes and exports themes."
+    adrs: [504, 513, 516]
+    status: shipped
+    relies_on: [none]
+    support: {claude-code: yes, codex: unknown}
+  - id: ways-theme-mod
+    feature: Harness follows the ways theme
+    component: presentation
+    capability: cli
+    does: "The ways-theme mod exports the active theme as a harness theme at session start, selects it, and restores the previous theme when it is removed."
+    adrs: [512, 513, 514]
+    status: shipped
+    relies_on: [mod, plugin-install, settings-merge, themes-dir]
+    support: {claude-code: yes, codex: unknown}
+  - id: images-mod
+    feature: Images in the transcript
+    component: presentation
+    capability: install
+    does: "The images mod draws images inline in the terminal transcript, with the kitty graphics protocol where the terminal has it and half-block characters otherwise."
+    adrs: [512, 517]
+    status: shipped
+    relies_on: [mod, plugin-install]
+    support: {claude-code: yes, codex: unknown}
+
+  # --- status line -----------------------------------------------------------
+  - id: statusline
+    feature: Reference status line
+    component: statusline
+    capability: cli
+    does: "statusline.sh prints the session's attend name, the directory, the git branch and remote and the time; the operator opts in, and agent-ways never sets the status line itself."
+    adrs: [169]
+    status: shipped
+    relies_on: [statusline]
+    support: {claude-code: yes, codex: unknown}

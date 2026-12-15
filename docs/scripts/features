@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: MIT
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
+"""
+features - render and check the agent-ways feature catalog
+
+The catalog is one YAML file, docs/reference/features.yaml. It lists every
+user-visible feature of agent-ways, the harness facilities each one relies on,
+and how well each supported harness runs it. The reference page
+docs/reference/features.md is generated from it.
+
+Usage:
+    features render            write docs/reference/features.md from the YAML
+    features check             exit 1 when the YAML or the page has a defect
+    features check --issues    also ask GitHub (gh) that each issue exists,
+                               and that the issue behind a `planned` cell is open
+
+`features check` reports, one line each:
+  - a row whose id repeats, or whose required field is missing or malformed;
+  - a component, capability or status outside its declared set;
+  - a relies_on value outside the facility vocabulary;
+  - an ADR number with no record under docs/architecture;
+  - a support cell outside the allowed values, a missing harness column,
+    a `partial` or `no` cell with no note, a `planned` cell with no issue;
+  - a page that differs from what `features render` would write.
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    print("Error: PyYAML is required. Install with: pip install pyyaml", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+DATA = ROOT / "docs" / "reference" / "features.yaml"
+PAGE = ROOT / "docs" / "reference" / "features.md"
+ADR_DIR = ROOT / "docs" / "architecture"
+ADR_CONFIG = ADR_DIR / "adr.yaml"
+
+STATUSES = ("shipped", "proposed", "retired")
+SUPPORT = ("yes", "partial", "planned", "no", "unknown")
+NEEDS_NOTE = ("partial", "no")
+ROW_KEYS = ("id", "feature", "component", "capability", "does", "adrs", "status", "relies_on", "support")
+OPTIONAL_KEYS = ("issues",)
+CELL_KEYS = ("value", "note", "issue")
+ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+ADR_FILE_RE = re.compile(r"^ADR-(\d+)-.*\.md$")
+
+
+class _Loader(yaml.SafeLoader):
+    """A SafeLoader that reads yes, no, on and off as strings, so a support
+    cell written `yes` stays the word the vocabulary names."""
+
+
+_Loader.yaml_implicit_resolvers = {
+    ch: [(tag, rx) for tag, rx in resolvers if tag != "tag:yaml.org,2002:bool"]
+    for ch, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+
+def load_data():
+    with open(DATA, encoding="utf-8") as f:
+        return yaml.load(f, Loader=_Loader)
+
+
+def adr_numbers():
+    """Every record number with a file under docs/architecture, archived ones included."""
+    nums = set()
+    for path in ADR_DIR.rglob("ADR-*.md"):
+        m = ADR_FILE_RE.match(path.name)
+        if m:
+            nums.add(int(m.group(1)))
+    return nums
+
+
+def capabilities():
+    with open(ADR_CONFIG, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    return set((cfg.get("capabilities") or {}).keys())
+
+
+def cell(raw):
+    """A support cell as a dict with value, note and issue. A cell is written
+    either as a bare value (`yes`) or as a mapping with `value` and an
+    optional `note` and `issue`."""
+    if isinstance(raw, dict):
+        return {"value": raw.get("value"), "note": raw.get("note"), "issue": raw.get("issue"), "_keys": set(raw)}
+    return {"value": raw, "note": None, "issue": None, "_keys": {"value"}}
+
+
+# --- check -------------------------------------------------------------------
+
+def check_data(data):
+    """Defects in the YAML, as (where, message) pairs."""
+    errors = []
+
+    def err(where, msg):
+        errors.append((where, msg))
+
+    if not isinstance(data, dict):
+        return [("features.yaml", "the file must hold a mapping")]
+    for key in ("page", "harnesses", "components", "facilities", "features"):
+        if not data.get(key):
+            err("features.yaml", f"missing top-level key: {key}")
+    if errors:
+        return errors
+    for key in ("id", "domain"):
+        if not (data["page"] or {}).get(key):
+            err("page", f"missing {key} for the page frontmatter")
+
+    harnesses = list(data["harnesses"])
+    components = set(data["components"])
+    facilities = set(data["facilities"])
+    caps = capabilities()
+    adrs = adr_numbers()
+    seen = {}
+
+    for idx, row in enumerate(data["features"], 1):
+        if not isinstance(row, dict):
+            err(f"row {idx}", "a row must be a mapping")
+            continue
+        rid = row.get("id")
+        where = f"{rid}" if rid else f"row {idx}"
+        for key in ROW_KEYS:
+            if key not in row:
+                err(where, f"missing field: {key}")
+        for key in row:
+            if key not in ROW_KEYS and key not in OPTIONAL_KEYS:
+                err(where, f"unknown field: {key}")
+        if rid is not None:
+            if not isinstance(rid, str) or not ID_RE.match(rid):
+                err(where, f"id is not kebab-case: {rid!r}")
+            elif rid in seen:
+                err(where, f"id repeats (rows {seen[rid]} and {idx})")
+            else:
+                seen[rid] = idx
+        for key in ("feature", "does"):
+            if key in row and (not isinstance(row[key], str) or not row[key].strip()):
+                err(where, f"{key} must be a non-empty string")
+        if "component" in row and row["component"] not in components:
+            err(where, f"component {row['component']!r} is not declared under components")
+        if "capability" in row and row["capability"] not in caps:
+            err(where, f"capability {row['capability']!r} is not in adr.yaml capabilities")
+        if "status" in row and row["status"] not in STATUSES:
+            err(where, f"status {row['status']!r} is not one of {', '.join(STATUSES)}")
+        if "adrs" in row:
+            if not isinstance(row["adrs"], list):
+                err(where, "adrs must be a list of record numbers")
+            else:
+                for n in row["adrs"]:
+                    if not isinstance(n, int):
+                        err(where, f"adrs entry {n!r} is not a number")
+                    elif n not in adrs:
+                        err(where, f"ADR {n} has no record under docs/architecture")
+        if "relies_on" in row:
+            if not isinstance(row["relies_on"], list) or not row["relies_on"]:
+                err(where, "relies_on must be a non-empty list")
+            else:
+                for f in row["relies_on"]:
+                    if f not in facilities:
+                        err(where, f"relies_on {f!r} is not in the facility vocabulary")
+                if "none" in row["relies_on"] and len(row["relies_on"]) > 1:
+                    err(where, "relies_on lists none beside other facilities")
+        if "issues" in row:
+            if not isinstance(row["issues"], list) or not all(isinstance(n, int) for n in row["issues"]):
+                err(where, "issues must be a list of issue numbers")
+        support = row.get("support")
+        if "support" in row:
+            if not isinstance(support, dict):
+                err(where, "support must map each harness to a cell")
+                continue
+            for h in harnesses:
+                if h not in support:
+                    err(where, f"support has no {h} cell")
+            for h, raw in support.items():
+                if h not in harnesses:
+                    err(where, f"support names {h!r}, which is not declared under harnesses")
+                    continue
+                c = cell(raw)
+                extra = c["_keys"] - set(CELL_KEYS)
+                if extra:
+                    err(where, f"{h} cell has unknown keys: {', '.join(sorted(extra))}")
+                if c["value"] not in SUPPORT:
+                    err(where, f"{h} support {c['value']!r} is not one of {', '.join(SUPPORT)}")
+                if c["value"] in NEEDS_NOTE and not (isinstance(c["note"], str) and c["note"].strip()):
+                    err(where, f"{h} is {c['value']} with no note")
+                if c["value"] == "planned" and not isinstance(c["issue"], int):
+                    err(where, f"{h} is planned with no issue number")
+    return errors
+
+
+def issue_numbers(data):
+    """(issue, must_be_open, where) for every issue the YAML names."""
+    out = []
+    for row in data.get("features") or []:
+        rid = row.get("id", "?")
+        for n in row.get("issues") or []:
+            out.append((n, False, rid))
+        for h, raw in (row.get("support") or {}).items():
+            c = cell(raw)
+            if isinstance(c["issue"], int):
+                out.append((c["issue"], c["value"] == "planned", f"{rid} ({h})"))
+    return out
+
+
+def check_issues(data):
+    errors, cache = [], {}
+    for n, must_be_open, where in issue_numbers(data):
+        if n not in cache:
+            proc = subprocess.run(["gh", "issue", "view", str(n), "--json", "state"],
+                                  cwd=ROOT, capture_output=True, text=True)
+            cache[n] = json.loads(proc.stdout).get("state") if proc.returncode == 0 else None
+        state = cache[n]
+        if state is None:
+            errors.append((where, f"issue #{n} does not resolve"))
+        elif must_be_open and state != "OPEN":
+            errors.append((where, f"issue #{n} behind a planned cell is {state.lower()}"))
+    return errors
+
+
+# --- render ------------------------------------------------------------------
+
+def esc(text):
+    """Text safe inside a Markdown table cell."""
+    return str(text).replace("|", "\\|").replace("\n", " ").strip()
+
+
+def render_cell(raw):
+    c = cell(raw)
+    out = c["value"]
+    if c["note"]:
+        out += f": {esc(c['note'])}"
+    if c["issue"]:
+        out += f" (#{c['issue']})"
+    return out
+
+
+def render(data):
+    harnesses = data["harnesses"]
+    rows = data["features"]
+    lines = []
+    add = lines.append
+
+    page = data["page"]
+    add("---")
+    add(f"id: {page['id']}")
+    add(f"domain: {page['domain']}")
+    add("mode: reference")
+    if page.get("related"):
+        add("related:")
+        for ref in page["related"]:
+            add(f'  - "[[{ref}]]"')
+    else:
+        add("related: []")
+    if page.get("aliases"):
+        add("aliases:")
+        for alias in page["aliases"]:
+            add(f"  - {alias}")
+    else:
+        add("aliases: []")
+    add("---")
+    add("")
+    add("# Feature catalog")
+    add("")
+    add("<!-- Generated by docs/scripts/features render from docs/reference/features.yaml. Edit the YAML, then run the render; do not edit this page by hand. -->")
+    add("")
+    add("This page lists every user-visible feature of agent-ways, one row each. For each feature it names the component that provides it, the decision records behind it, the harness facilities it relies on, and how well each supported harness runs it. A harness is the agent program that agent-ways plugs into, such as Claude Code or Codex. The facility list shows what an adapter for a new harness has to supply before the feature can work there.")
+    add("")
+    add("The source is `docs/reference/features.yaml`. `docs/scripts/features render` writes this page from it, and `docs/scripts/features check` fails when the page is out of date, when a row names a decision record that does not exist, or when a value falls outside the vocabularies below. Change the YAML and render; do not edit this page by hand.")
+    add("")
+    add("## Reading a support cell")
+    add("")
+    add("| Value | Meaning |")
+    add("|---|---|")
+    add("| yes | The feature works in this harness as described. |")
+    add("| partial | Part of the feature works. The note says which part is missing. |")
+    add("| planned | The feature does not work yet, and the named open issue carries the work. |")
+    add("| no | The feature does not work in this harness. The note says why. |")
+    add("| unknown | Nobody has checked this harness yet. |")
+    add("")
+    add("The ADRs column lists decision record numbers; `docs/scripts/adr view <number>` opens one. The status column says whether the feature is in the code on main (shipped), decided but not built (proposed), or removed (retired).")
+    add("")
+    add("## Harnesses")
+    add("")
+    add("The counts cover the shipped rows only; proposed and retired rows are listed below but left out of the totals.")
+    add("")
+    add("| Harness | Checked against | " + " | ".join(SUPPORT) + " |")
+    add("|---|---|" + "---|" * len(SUPPORT))
+    for h, meta in harnesses.items():
+        counts = {v: 0 for v in SUPPORT}
+        for row in rows:
+            if row["status"] != "shipped":
+                continue
+            v = cell(row["support"][h])["value"]
+            if v in counts:
+                counts[v] += 1
+        version = (meta or {}).get("version") or "not yet checked"
+        add(f"| {esc(meta.get('name', h))} | {esc(version)} | " + " | ".join(str(counts[v]) for v in SUPPORT) + " |")
+    add("")
+    add("## Harness facilities")
+    add("")
+    add("Each row's Relies on column names facilities from this list. The Features column counts the rows that rely on each one.")
+    add("")
+    add("| Facility | Meaning | Features |")
+    add("|---|---|---|")
+    for fac, meaning in data["facilities"].items():
+        n = sum(1 for row in rows if fac in row["relies_on"])
+        add(f"| `{fac}` | {esc(meaning)} | {n} |")
+    add("")
+    header = "| Feature | What it does | Capability | ADRs | Relies on | Status | " + " | ".join(esc(m.get("name", h)) for h, m in harnesses.items()) + " |"
+    rule = "|---|---|---|---|---|---|" + "---|" * len(harnesses)
+    for comp, meta in data["components"].items():
+        comp_rows = [r for r in rows if r["component"] == comp]
+        if not comp_rows:
+            continue
+        add(f"## {esc(meta.get('title', comp))}")
+        add("")
+        if meta.get("about"):
+            add(esc(meta["about"]))
+            add("")
+        add(header)
+        add(rule)
+        for r in comp_rows:
+            adrs = ", ".join(str(n) for n in r["adrs"]) or "none"
+            relies = ", ".join(f"`{f}`" for f in r["relies_on"])
+            issues = r.get("issues") or []
+            status = r["status"] + (" (" + ", ".join(f"#{n}" for n in issues) + ")" if issues else "")
+            support = " | ".join(render_cell(r["support"][h]) for h in harnesses)
+            add(f"| {esc(r['feature'])}<br>`{r['id']}` | {esc(r['does'])} | {r['capability']} | {adrs} | {relies} | {status} | {support} |")
+        add("")
+    return "\n".join(lines)
+
+
+# --- main --------------------------------------------------------------------
+
+def main():
+    ap = argparse.ArgumentParser(prog="features", description="Render and check the agent-ways feature catalog.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("render", help="write docs/reference/features.md from the YAML")
+    chk = sub.add_parser("check", help="exit 1 when the YAML or the generated page has a defect")
+    chk.add_argument("--issues", action="store_true", help="also check each issue on GitHub with gh")
+    args = ap.parse_args()
+
+    data = load_data()
+    errors = check_data(data)
+
+    if args.cmd == "render":
+        if errors:
+            for where, msg in errors:
+                print(f"{DATA.relative_to(ROOT)}: {where}: {msg}", file=sys.stderr)
+            print("not rendered: fix the YAML first", file=sys.stderr)
+            return 1
+        PAGE.write_text(render(data), encoding="utf-8")
+        print(f"wrote {PAGE.relative_to(ROOT)} ({len(data['features'])} features)")
+        return 0
+
+    if args.issues and not errors:
+        errors += check_issues(data)
+    if not errors:
+        current = PAGE.read_text(encoding="utf-8") if PAGE.exists() else None
+        if current != render(data):
+            errors.append(("features.md", "the page is out of date with the YAML; run docs/scripts/features render"))
+    for where, msg in errors:
+        print(f"{DATA.relative_to(ROOT)}: {where}: {msg}", file=sys.stderr)
+    if errors:
+        print(f"{len(errors)} problem(s)", file=sys.stderr)
+        return 1
+    print(f"features: {len(data['features'])} rows, no problems")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
