@@ -199,7 +199,7 @@ type World = {
   exitStatus?: string
   /** The handoff `$.fs.read` finds under `handoffDir`; absent: no file. */
   handoff?: string
-  /** The directory whose `.claude/handoff.wrap.md` holds `handoff`; ROOT
+  /** The project whose `.agents/handoffs/<session id>.md` holds `handoff`; ROOT
    *  when not given. */
   handoffDir?: string
   /** What `attend keepwarm brief` prints, or prints given every argv run so
@@ -229,7 +229,7 @@ type World = {
 const ROOT = '/work/agent-ways'
 /** The handoff file the mod passes to `keepwarm check --policy`, for a
  *  session started in ROOT. */
-const CHECK_FILE = ['--handoff-file', `${ROOT}/.claude/handoff.wrap.md`]
+const CHECK_FILE = ['--handoff-file', `${ROOT}/.agents/handoffs/s1.md`]
 /** A judge's reply that is the verdict object alone. */
 const verdictJson = (verdict: string, o: Record<string, unknown> = {}) =>
   JSON.stringify({ verdict, handoff: 'sufficient', reason: 'the release landed and nothing remains', turns_left: 0, next_step: 'pick the next card from the plan', ...o })
@@ -524,7 +524,7 @@ function host(on: On, world: World) {
   on('fs.read', ($, e) => {
     const path = String((e as { path?: unknown }).path ?? '')
     fsReadPaths.push(path)
-    if (world.handoff === undefined || path !== `${world.handoffDir ?? ROOT}/.claude/handoff.wrap.md`) throw new Error(`ENOENT: ${path}`)
+    if (world.handoff === undefined || path !== `${world.handoffDir ?? ROOT}/.agents/handoffs/${world.sessionId ?? 's1'}.md`) throw new Error(`ENOENT: ${path}`)
     return { value: world.handoff } as never
   })
   on('tool.call', { tool: 'TaskList' }, () => ({ result: { tasks: (world.tasks ?? []).map(t => ({ ...t, blockedBy: [] })) } }) as never)
@@ -553,6 +553,11 @@ function host(on: On, world: World) {
         // not the verdict object alone
       }
       return ok(`${JSON.stringify({ fallback: `invalid_reply: ${answer.reason ?? 'not the verdict object alone'}` })}\n`)
+    }
+    // `ways handoff path`, as ways names it for a project root.
+    if (argv[0] === 'ways' && cmd.startsWith('handoff path')) {
+      const at = (flag: string) => argv[argv.indexOf(flag) + 1]
+      return ok(`${at('--project')}/.agents/handoffs/${at('--session')}.md\n`)
     }
     if (argv[0] === 'ways' && cmd.startsWith('judge continuance')) return ok(`${world.judge ?? JSON.stringify({ job: JOB })}\n`)
     const brief = () => (typeof world.brief === 'function' ? world.brief(argvs) : (world.brief ?? briefJson()))
@@ -2990,7 +2995,7 @@ describe('relay mode', () => {
   const MARKER = `relay: continue tasks=2 goal=none wrap=${ID} head=e6bbfbdd`
   const WRAP = `wrap: context at 86% (172k of 200k), past the hard line of 85%.\nThe operator is away. This wrap is in relay mode with wrap id ${ID}.`
   const DRAIN_TURN = 'drain: context at 76% (152k of 200k), past the drain point of 75%.\nThe drain has started: start nothing new, finish the work in flight and collect your agents\' reports.'
-  const RESUME = 'relay: the conversation was compacted after a wrap; this is relay 1 of 5 since the operator\'s last prompt. Read /work/agent-ways/.claude/handoff.wrap.md.'
+  const RESUME = 'relay: the conversation was compacted after a wrap; this is relay 1 of 5 since the operator\'s last prompt. Read /work/agent-ways/.agents/handoffs/s1.md.'
   const INSTRUCTIONS = 'Summarize this session as the handoff below; keep its TASKS and DO NEXT whole.\n\n2026-11-26 e6bbfbdd wrap=' + ID
   const route = (o: Record<string, unknown> = {}) => ({
     dest: 'transcript', file: '/state/wrap/s1.md', to: 'aaron', after: 'relay', after_keepalives: 0,
@@ -3699,7 +3704,7 @@ describe('the boundary tool', () => {
   const MIN = 60_000
   const WRAP_ID = '20261127T0900Z-3f9a1c2e'
   const HANDOFF = `2026-11-27 e6bbfbdd wrap=${WRAP_ID}\nContinue work on agent-ways (/work/agent-ways): the boundary tool.\nDO NEXT: pick the next card.\n`
-  const HANDOFF_PATH = `${ROOT}/.claude/handoff.wrap.md`
+  const HANDOFF_PATH = `${ROOT}/.agents/handoffs/s1.md`
   const TOOL = 'mcp__attend__attend_boundary'
   // A default session: relay off and the idle path off, autocompact on.
   const DEFAULT = { listening: 'active', 'continuity.keepalive': false }
@@ -3812,17 +3817,32 @@ describe('the boundary tool', () => {
     expect(judgeRuns(h)).toEqual([])
   })
 
+  // ways names the handoff from the session's id and the directory it
+  // started in; the mod asks once and reads that file.
+  //
+  // References:
+  // - ADR-519 item 1: one handoff per session; ways owns its path.
+  test('the boundary reads the handoff ways handoff path names for this session, and asks ways once', async ($, on) => {
+    const h = host(on, { config: DEFAULT, autocompact: true, handoff: HANDOFF, sessionId: 's2' })
+    await $.session.start(INTERACTIVE)
+    const r = await boundary($, 'stop')
+    expect(r.isError).toBeUndefined()
+    expect(h.fsReads).toEqual([`${ROOT}/.agents/handoffs/s2.md`])
+    await boundary($, 'stop')
+    expect(h.argvs.filter(a => a[0] === 'ways' && a[1] === 'handoff')).toEqual([['ways', 'handoff', 'path', '--session', 's2', '--harness', 'claude-code', '--project', ROOT]])
+  })
+
   // #1453: a fleet runs a session in each role directory of one
-  // repository, and each role keeps its own handoff.
-  test('a session started in a subdirectory reads the handoff in that directory, not the one at the repository root', async ($, on) => {
+  // repository, and each session keeps its own handoff.
+  test('a session started in a subdirectory reads the handoff ways names for that directory', async ($, on) => {
     const role = `${ROOT}/engineering`
     const h = host(on, { config: DEFAULT, autocompact: true, handoff: HANDOFF, handoffDir: role })
     await $.session.start({ ...INTERACTIVE, cwd: role })
     const r = await boundary($, 'stop')
     expect(r.isError).toBeUndefined()
-    expect(h.fsReads).toEqual([`${role}/.claude/handoff.wrap.md`])
+    expect(h.fsReads).toEqual([`${role}/.agents/handoffs/s1.md`])
     expect(h.argvs.filter(a => a[0] === 'git')).toEqual([])
-    expect(judgeRuns(h)[0]).toContain(`${role}/.claude/handoff.wrap.md`)
+    expect(judgeRuns(h)[0]).toContain(`${role}/.agents/handoffs/s1.md`)
   })
 
   test('a session started in a subdirectory with no handoff of its own is refused, naming its own file', async ($, on) => {
@@ -3831,7 +3851,7 @@ describe('the boundary tool', () => {
     await $.session.start({ ...INTERACTIVE, cwd: role })
     const r = await boundary($, 'stop')
     expect(r.isError).toBe(true)
-    expect(r.result).toBe(`Did you wrap the session first? ${role}/.claude/handoff.wrap.md is missing. Run the wrap skill: it writes .claude/handoff.wrap.md with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed.`)
+    expect(r.result).toBe(`Did you wrap the session first? ${role}/.agents/handoffs/s1.md is missing. Run the wrap skill: it writes the session's handoff, at the path ways handoff path prints, with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed.`)
     expect(briefRuns(h)).toEqual([])
   })
 
@@ -3847,7 +3867,7 @@ describe('the boundary tool', () => {
   ] as const) {
     test(`${what}: the mod, judged, the brief and the policy check name one handoff file`, async ($, on) => {
       const clock = mock.clock(on, { now: T0 })
-      const file = `${start}/.claude/handoff.wrap.md`
+      const file = `${start}/.agents/handoffs/s1.md`
       const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, handoffDir: start, policy: [running] })
       await $.session.start({ ...INTERACTIVE, cwd: start })
       await clock.advance(5_000)
@@ -3869,7 +3889,7 @@ describe('the boundary tool', () => {
     for (const focus of [null, '  ']) {
       const r = await boundary($, 'compact', { focus })
       expect(r.isError).toBe(true)
-      expect(r.result).toBe("Did you wrap the session first? A compact call carries focus, and this one has none. Run the wrap skill: it writes .claude/handoff.wrap.md with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed.")
+      expect(r.result).toBe("Did you wrap the session first? A compact call carries focus, and this one has none. Run the wrap skill: it writes the session's handoff, at the path ways handoff path prints, with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed.")
     }
     expect(h.fsReads).toEqual([])
     expect(briefRuns(h)).toEqual([])
@@ -3926,7 +3946,7 @@ describe('the boundary tool', () => {
     const world: World = { config: DEFAULT, autocompact: true }
     const h = host(on, world)
     await $.session.start(INTERACTIVE)
-    const steps = "Run the wrap skill: it writes .claude/handoff.wrap.md with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed."
+    const steps = "Run the wrap skill: it writes the session's handoff, at the path ways handoff path prints, with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed."
     const missing = await boundary($, 'stop', { turnId: 't1' })
     expect(missing.result).toBe(`Did you wrap the session first? ${HANDOFF_PATH} is missing. ${steps}`)
     world.handoff = HANDOFF.replace(WRAP_ID, '20261126T2140Z-00000000')
@@ -4044,7 +4064,7 @@ describe('the boundary tool', () => {
       'Reason: no verdict from the judge: no_engine: no judge resolves',
       'Next step: the operator reads the handoff',
       'Mode: relay off (a compaction waits for the operator, and a doubt does not compact).',
-      'Relay is off in this session: doubt stops without compacting, and the handoff in .claude/handoff.wrap.md goes to the operator over attend.',
+      'Relay is off in this session: doubt stops without compacting, and the handoff goes to the operator over attend.',
       ARMED,
       'The handoff went to aaron over attend.',
       'End the turn and start nothing new. An operator prompt disarms the exit.',
@@ -4063,7 +4083,7 @@ describe('the boundary tool', () => {
     const r = await boundary($, 'stop')
     expect(sends(h)).toEqual([])
     expect(r.result.split('\n').slice(-2)).toEqual([
-      'attend gave no route for the handoff, so nothing was sent; it stays in .claude/handoff.wrap.md.',
+      "attend gave no route for the handoff, so nothing was sent; it stays in the session's handoff file.",
       'End the turn and start nothing new. An operator prompt disarms the exit.',
     ])
   })
@@ -4296,7 +4316,7 @@ describe('the boundary tool', () => {
     await typed($, 'wrap up at the boundary')
     const r = await boundary($, 'stop')
     expect(judgedRuns(h)[0]!.slice(-5)).toEqual(['--move', 'doubt', '--reason', 'the direction is unclear', '--operator-turn'])
-    expect(r.result).toContain('The operator prompted this turn: doubt stops without compacting, and the handoff in .claude/handoff.wrap.md goes to the operator over attend.')
+    expect(r.result).toContain('The operator prompted this turn: doubt stops without compacting, and the handoff goes to the operator over attend.')
     expect(sends(h).length).toBe(1)
     await clock.advance(10_000)
     expect(h.compacts).toEqual([])
@@ -4383,7 +4403,7 @@ describe('the boundary tool', () => {
       'Mode: relay off (a compaction waits for the operator, and a doubt does not compact).',
       'The judge said stop and your call was continue: the more reversible move wins, so nothing is armed. The handoff is missing what you see.',
       'Outcome: continue. Nothing is armed.',
-      'Add what is missing to .claude/handoff.wrap.md, then go back to work at DO NEXT.',
+      'Add what is missing to the handoff, then go back to work at DO NEXT.',
     ])
     await clock.advance(120 * MIN)
     expect(policyChecks(h)).toEqual([])
@@ -4652,7 +4672,7 @@ describe('the boundary tool', () => {
     expect(sends(h).length).toBe(1)
     expect(r.result.split('\n').slice(3)).toEqual([
       'Mode: relay on (a resume follows a compaction while the operator is away and tasks remain).',
-      'The judge gave no verdict, so this doubt stops without compacting, and the handoff in .claude/handoff.wrap.md goes to the operator over attend.',
+      'The judge gave no verdict, so this doubt stops without compacting, and the handoff goes to the operator over attend.',
       ARMED,
       'The handoff went to aaron over attend.',
       'End the turn and start nothing new. An operator prompt disarms the exit.',

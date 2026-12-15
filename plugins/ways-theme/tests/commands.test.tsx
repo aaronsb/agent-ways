@@ -355,7 +355,7 @@ describe('a command draws as one string outside every frame', () => {
 })
 
 /** The slash command from the operator's second screenshot, the last line of a reply. */
-const SLASH = '/compact keep the continuation prompt in .claude/handoff.wrap.md and the task list as it stands; drop the exploratory back-and-forth'
+const SLASH = '/compact keep the continuation prompt in the handoff and the task list as it stands; drop the exploratory back-and-forth'
 const SLASH_REPLY = `The handoff is written. When you are ready:\n\n\`${SLASH}\``
 const slashes = (text: string) => copyPieces(text).flatMap(piece => (piece.kind === 'copy' && piece.form === 'slash' ? [piece.text] : []))
 

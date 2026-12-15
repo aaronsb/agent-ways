@@ -136,8 +136,10 @@ mod measured {
 
         /// The handoff, whose first line names `head`.
         fn handoff(&self, head: &str) -> PathBuf {
-            let path = self.origin().join(".claude").join("handoff.wrap.md");
+            let path = self.origin().join(".agents").join("handoffs").join(format!("{}.md", self.f.sid));
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            // The folder ignores itself, as `ways handoff path --ensure` makes it.
+            std::fs::write(path.with_file_name(".gitignore"), "*\n").unwrap();
             std::fs::write(&path, format!("2026-11-27 {head} wrap={WRAP_ID}\nContinue work on the brief.\n")).unwrap();
             path
         }
@@ -159,11 +161,13 @@ mod measured {
             dir
         }
 
-        /// A handoff at `<dir>/.claude/handoff.wrap.md` naming `head`, whose
+        /// The session's handoff in the project at `dir`,
+        /// `<dir>/.agents/handoffs/<session>.md`, naming `head`, whose
         /// second line is `text`.
         fn handoff_in(&self, dir: &Path, head: &str, text: &str) -> PathBuf {
-            let path = dir.join(".claude").join("handoff.wrap.md");
+            let path = dir.join(".agents").join("handoffs").join(format!("{}.md", self.f.sid));
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path.with_file_name(".gitignore"), "*\n").unwrap();
             std::fs::write(&path, format!("2026-11-27 {head} wrap={WRAP_ID}\n{text}\n")).unwrap();
             path
         }
@@ -255,7 +259,7 @@ mod measured {
         assert!(merges[0].ends_with(" Merge branch side"), "{merges:?}");
         let status = v["git_status"].as_str().unwrap();
         assert!(status.contains(" M b.txt"), "{status:?}");
-        assert!(status.contains("?? .claude/"), "{status:?}");
+        assert!(!status.contains(".agents"), "the handoffs folder ignores itself: {status:?}");
 
         // The handoff passed by path gives the same; a head the repo does
         // not hold, or a handoff that is not there, gives unknown.
@@ -274,9 +278,9 @@ mod measured {
         assert_eq!(v["commits_since_wrap"], serde_json::json!([]));
     }
 
-    /// A session started in a subdirectory of the repository reads the
-    /// handoff in that directory and counts what landed there since the
-    /// wrap. A commit in a sibling directory, another session's, is left
+    /// A session started in a subdirectory of the repository that is a
+    /// project of its own, holding `.agents/`, reads the handoff in that
+    /// project and counts what landed there since the wrap. A commit in a sibling directory, another session's, is left
     /// out. A merge counts when it brings a change into the directory, which
     /// path limiting alone would drop as the same as its side branch. A
     /// merge that brings only a sibling's change does not count, even where
@@ -301,8 +305,9 @@ mod measured {
         r.commit("engineering/g.txt", "engineering on main");
         r.git(&["merge", "-q", "--no-ff", "-m", "Merge branch comms-side", "comms-side"]);
         // The conductor's handoff at the root names the current head.
-        let at_root = r.top.join(".claude").join("handoff.wrap.md");
+        let at_root = r.top.join(".agents").join("handoffs").join("conductor.md");
         std::fs::create_dir_all(at_root.parent().unwrap()).unwrap();
+        std::fs::write(at_root.with_file_name(".gitignore"), "*\n").unwrap();
         std::fs::write(&at_root, format!("2026-11-27 {} wrap={WRAP_ID}\n", r.git(&["rev-parse", "--short", "HEAD"]))).unwrap();
         std::fs::write(r.top.join("engineering/b.txt"), "changed").unwrap();
         std::fs::write(r.top.join("comms/c.txt"), "changed").unwrap();
@@ -327,7 +332,7 @@ mod measured {
 
     /// A `claude --worktree x` session starts in the worktree, and attend's
     /// session record names the main checkout as its origin. The mod passes
-    /// the handoff it reads, `<worktree>/.claude/handoff.wrap.md`, to
+    /// the handoff it reads, `<worktree>/.agents/handoffs/<session>.md`, to
     /// `judged` and to the brief, and both read that file; the brief counts
     /// the worktree branch's commits. Without the file, both fall back to
     /// the main checkout's handoff and history.

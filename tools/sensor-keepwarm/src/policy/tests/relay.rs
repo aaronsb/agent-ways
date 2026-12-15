@@ -13,7 +13,7 @@
 use super::*;
 
 pub(super) const WINDOW: u64 = 1_000_000;
-const HANDOFF: &str = "/work/agent-ways/.claude/handoff.wrap.md";
+const HANDOFF: &str = "/work/agent-ways/.agents/handoffs/3f9a1c2e-0000-0000-0000-000000000000.md";
 
 pub(super) fn relay() -> Config {
     let mut c = cfg();
@@ -157,7 +157,7 @@ fn a_continue_marker_with_a_fresh_handoff_compacts_and_resumes() {
     assert!(d.text.as_deref().unwrap().starts_with("Summarize this session as the handoff below"));
     assert_eq!(
         d.resume.as_deref(),
-        Some("relay: the conversation was compacted after a wrap; this is relay 1 of 5 since the operator's last prompt. Read /work/agent-ways/.claude/handoff.wrap.md. The task list survived the compaction; work from it and the handoff's TASKS, then start its DO NEXT. The operator is away: ask no questions. If a step needs a decision only the operator can make, or your doubt about the direction is high, do not start it; end your reply with one line, relay: stop decision or relay: stop doubt, followed by the reason, and the mod sends the handoff to the operator over attend.")
+        Some("relay: the conversation was compacted after a wrap; this is relay 1 of 5 since the operator's last prompt. Read /work/agent-ways/.agents/handoffs/3f9a1c2e-0000-0000-0000-000000000000.md. The task list survived the compaction; work from it and the handoff's TASKS, then start its DO NEXT. The operator is away: ask no questions. If a step needs a decision only the operator can make, or your doubt about the direction is high, do not start it; end your reply with one line, relay: stop decision or relay: stop doubt, followed by the reason, and the mod sends the handoff to the operator over attend.")
     );
     assert!(!d.send_handoff);
     // The mod compacts, then submits the resume and reports it.

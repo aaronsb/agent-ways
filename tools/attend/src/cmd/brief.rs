@@ -11,20 +11,22 @@
 //! start; a probe that fails or runs past it reports `"unknown"`, and the
 //! verb exits 0 whatever the probes did.
 //!
-//! The project is the session's project directory, where Claude Code
-//! started the session. The attend mod passes the handoff it reads there
-//! with `--handoff`, and the git measures run in the directory that holds
-//! the file's `.claude/`. Without the flag the handoff and the measures
-//! come from the directory the session record names, which for a session
-//! in a managed worktree, or one that moved into a worktree, is the main
-//! checkout instead. The status and the commits and merges since the wrap
-//! are limited to the project directory, so a session in one subdirectory
-//! of a repository does not read another's work as its own.
+//! The project is the one the session's handoff sits in. The attend mod
+//! passes the handoff it reads, `<project>/.agents/handoffs/<member id>.md`
+//! as `ways handoff path` names it, with `--handoff`, and the git measures
+//! run in that project. Without the flag the handoff is the session's own
+//! in the project of the directory the session record names, which for a
+//! session in a managed worktree, or one that moved into a worktree, is the
+//! main checkout instead. The status and the commits and merges since the
+//! wrap are limited to the project, so a session in a project nested in a
+//! repository does not read the rest of the repository's work as its own.
 //!
 //! References:
 //! - ADR-418 §10: the conditions row of the brief table. Amended
 //!   2026-12-10: the handoff and the git measures belong to the session's
 //!   project directory.
+//! - ADR-519 item 1: one handoff per session under the project's
+//!   `.agents/handoffs/`.
 //! - ADR-418 §13 (amended 2026-12-03): the judge reads the focus, whether
 //!   the operator is in the turn, and the turns and minutes since the last
 //!   compaction.
@@ -193,9 +195,9 @@ pub(crate) fn cmd_brief(ident: &attend_presence::session::SessionIdentity, args:
     let deadline = Instant::now() + PROBE;
     let now = sensor_trait::epoch_secs();
     let session = ident.session_resolved.then(|| ident.session_id.clone());
-    // Where git is measured: the project directory of the handoff the mod
-    // passed, else the one the session record names.
-    let project = args.handoff.as_deref().and_then(project_of).unwrap_or_else(|| PathBuf::from(&ident.origin_path));
+    // Where git is measured: the project of the handoff the mod passed,
+    // else the one the session record names.
+    let project = args.handoff.as_deref().and_then(ways_core::handoff::project_of_file).unwrap_or_else(|| PathBuf::from(&ident.origin_path));
 
     let stdin = probe(read_stdin);
     let reading = probe({
@@ -216,9 +218,9 @@ pub(crate) fn cmd_brief(ident: &attend_presence::session::SessionIdentity, args:
         move || git(&project, &["status", "--porcelain", "--", "."], deadline)
     });
     let since = probe({
-        let (project, handoff) = (project.clone(), args.handoff.clone());
+        let (project, handoff, member) = (project.clone(), args.handoff.clone(), session.clone());
         move || {
-            let text = handoff_text(&project, handoff)?;
+            let text = handoff_text(&project, handoff, member.as_deref())?;
             Some((since_wrap(&project, &text, deadline), text))
         }
     });
@@ -409,17 +411,11 @@ fn handoff_head(text: &str) -> Option<&str> {
     ((4..=40).contains(&head.len()) && head.chars().all(|c| c.is_ascii_hexdigit())).then_some(head)
 }
 
-/// The project directory of the handoff at `path`: the directory that holds
-/// its `.claude/`, or `None` where the file sits in no `.claude` directory.
-fn project_of(path: &Path) -> Option<PathBuf> {
-    let dir = path.parent()?;
-    (dir.file_name()? == ".claude").then(|| dir.parent().map(Path::to_path_buf)).flatten()
-}
-
-/// The handoff's text: `handoff`, by default `.claude/handoff.wrap.md` in
-/// `project`.
-fn handoff_text(project: &Path, handoff: Option<PathBuf>) -> Option<String> {
-    std::fs::read_to_string(handoff.unwrap_or_else(|| ways_core::handoff::path(project))).ok()
+/// The handoff's text: `handoff`, by default the handoff of session
+/// `member` in `project` (`ways_core::handoff::session_path`).
+fn handoff_text(project: &Path, handoff: Option<PathBuf>, member: Option<&str>) -> Option<String> {
+    let path = handoff.or_else(|| ways_core::handoff::session_path(project, member?))?;
+    std::fs::read_to_string(path).ok()
 }
 
 /// What the session waits on the operator for: the ledger's `wait`, and
@@ -558,15 +554,6 @@ fn checks(rollup: &[Value]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The handoff's project directory is the parent of its `.claude/`; a
-    /// file outside one names none.
-    #[test]
-    fn the_handoffs_project_is_the_parent_of_its_claude_directory() {
-        assert_eq!(project_of(Path::new("/r/engineering/.claude/handoff.wrap.md")), Some(PathBuf::from("/r/engineering")));
-        assert_eq!(project_of(Path::new("/home/me/elsewhere.md")), None);
-        assert_eq!(project_of(Path::new("/r/claude/handoff.wrap.md")), None);
-    }
 
     /// Past [`MAX_LISTED`] the rest is counted, and where the log stopped
     /// at [`MAX_SCANNED`] the count says it is a floor.

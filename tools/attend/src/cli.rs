@@ -941,8 +941,8 @@ pub enum KeepwarmCmd {
     /// than max_relays resumes since the operator's prompt, and no
     /// --operator-turn. A doubt with relay on stops the relay until the
     /// operator's next prompt. Recording the same wrap again replaces its
-    /// record. Refused, changing nothing, when .claude/handoff.wrap.md in
-    /// the session's project directory is missing or its first line does
+    /// record. Refused, changing nothing, when the session's handoff,
+    /// as `ways handoff path` names it, is missing or its first line does
     /// not carry wrap=<ID>
     Judged {
         /// The boundary wrap's id, as the handoff's first line carries it
@@ -975,10 +975,11 @@ pub enum KeepwarmCmd {
         #[arg(long)]
         focus: Option<String>,
         /// The handoff file to check and build from, as the attend mod
-        /// reads it: .claude/handoff.wrap.md in the directory the session
-        /// started in. Without it, .claude/handoff.wrap.md in the
-        /// directory the session record names, which for a session in a
-        /// managed worktree is the main checkout
+        /// reads it: the path `ways handoff path` prints for the directory
+        /// the session started in. Without it, the session's handoff in
+        /// the project of the directory the session record names
+        /// (.agents/handoffs/<member id>.md), which for a session in a
+        /// managed worktree is the main checkout's
         #[arg(long, value_name = "PATH")]
         handoff_file: Option<std::path::PathBuf>,
         /// Print one JSON object, every field present: recorded; armed;
@@ -1015,7 +1016,7 @@ pub enum KeepwarmCmd {
     },
     /// Print the id of this session's last recorded wrap, or nothing and
     /// exit 1 when none is recorded. `ways hook pre-compact` reads it to
-    /// tell whether .claude/handoff.wrap.md is fresh
+    /// tell whether the session's handoff is fresh
     WrapId {
         /// Record ID as this session's last wrap instead: the wrap skill
         /// names each wrap's id this way, so a handoff-mode wrap, which
@@ -1063,10 +1064,10 @@ pub struct KeepwarmStatusArgs {
 #[derive(Args, Clone, Debug, Default)]
 pub struct KeepwarmBriefArgs {
     /// The handoff whose first line, <date> <short HEAD> wrap=<ID>, names
-    /// the head the commits and merges are counted from (default
-    /// .claude/handoff.wrap.md in the directory the session record names).
-    /// When the file sits in a .claude directory, git is measured in that
-    /// directory's parent, the session's project directory
+    /// the head the commits and merges are counted from (default the
+    /// session's handoff, .agents/handoffs/<member id>.md in the project of
+    /// the directory the session record names). When the file sits in a
+    /// project's .agents/handoffs/, git is measured in that project
     #[arg(long, value_name = "PATH")]
     pub handoff: Option<std::path::PathBuf>,
 }
@@ -1125,9 +1126,9 @@ pub struct KeepwarmCheckArgs {
     #[arg(long, requires = "policy", value_name = "COUNTS", value_parser = sensor_keepwarm::policy::armed::Given::parse)]
     pub pending: Option<sensor_keepwarm::policy::armed::Given>,
     /// The handoff file a relay wrap's compaction is built from, as the
-    /// attend mod reads it: .claude/handoff.wrap.md in the directory the
-    /// session started in. Without it, .claude/handoff.wrap.md in the
-    /// directory the session record names
+    /// attend mod reads it: the path `ways handoff path` prints for the
+    /// directory the session started in. Without it, the session's
+    /// handoff in the project of the directory the session record names
     #[arg(long, requires = "policy", value_name = "PATH")]
     pub handoff_file: Option<std::path::PathBuf>,
 }
