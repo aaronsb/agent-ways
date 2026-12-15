@@ -153,7 +153,7 @@ impl Fixture {
 
     /// The check's fire count for `session`'s main agent.
     fn check_count(&self, session: &str, check: &str) -> u64 {
-        let path = self.base.join(format!("run/claude-sessions/{session}/check-fires/{check}/.value"));
+        let path = self.base.join(format!("run/agent-ways/sessions/{session}/check-fires/{check}/.value"));
         std::fs::read_to_string(path).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
     }
 }

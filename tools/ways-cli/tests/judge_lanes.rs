@@ -47,27 +47,17 @@ fn output(cmd: &mut Command) -> Output {
     spawn(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())).wait_with_output().unwrap()
 }
 
-/// Mirror of `session::sessions_root()`, as session_sim.rs keeps it.
+/// The sessions root the binary writes to, as `ways sessions-root` prints
+/// it: the binary owns the rule (`session::sessions_root`), and the child
+/// inherits this process's `XDG_RUNTIME_DIR`, as every command here does.
 fn sessions_root() -> String {
-    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
-        return format!("{xdg}/claude-sessions");
-    }
-    #[cfg(windows)]
-    {
-        let base = std::env::var("LOCALAPPDATA")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned());
-        format!("{base}/claude-ways/sessions")
-    }
-    #[cfg(not(windows))]
-    {
-        let uid = String::from_utf8(output(Command::new("id").arg("-u")).stdout)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|| "0".to_string());
-        format!("/tmp/.claude-sessions-{uid}")
-    }
+    static ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ways")).arg("sessions-root").output().expect("run ways sessions-root");
+        assert!(out.status.success(), "ways sessions-root failed");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    })
+    .clone()
 }
 
 /// One scenario's tree: a home with its own ways, a project, a session.

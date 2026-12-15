@@ -52,6 +52,33 @@ fn plumbing_is_hidden_and_still_runs() {
     assert!(ways(&["sessions-root"]).status.success());
 }
 
+/// `ways sessions-root` answers from XDG_RUNTIME_DIR, and without it from
+/// the per-user fallback. Neither names a harness.
+///
+/// References:
+/// - ADR-519 item 4: the runtime folder and its fallbacks.
+#[test]
+fn the_sessions_root_honours_the_runtime_dir_and_falls_back() {
+    let root = |runtime: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
+        cmd.arg("sessions-root");
+        match runtime {
+            Some(dir) => cmd.env("XDG_RUNTIME_DIR", dir),
+            None => cmd.env_remove("XDG_RUNTIME_DIR"),
+        };
+        let out = cmd.output().expect("run ways");
+        assert!(out.status.success());
+        stdout(&out).trim().to_string()
+    };
+    assert_eq!(root(Some("/run/user/7")), "/run/user/7/agent-ways/sessions");
+    let fallback = root(None);
+    #[cfg(not(windows))]
+    assert!(fallback.starts_with("/tmp/agent-ways-sessions-"), "{fallback}");
+    #[cfg(windows)]
+    assert!(fallback.ends_with("/agent-ways/sessions"), "{fallback}");
+    assert!(!fallback.contains("claude"), "{fallback}");
+}
+
 #[test]
 fn a_group_with_no_verb_prints_its_help_and_exits_2() {
     for group in ["author", "tune"] {

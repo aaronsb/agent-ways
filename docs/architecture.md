@@ -4,7 +4,7 @@ Diagrams of the ways trigger system: what runs on each hook event, how a way is 
 
 Two names recur below:
 
-- `{SESSIONS_ROOT}` is `$XDG_RUNTIME_DIR/claude-sessions`, or `/tmp/.claude-sessions-{uid}` where that variable is unset (`%LOCALAPPDATA%/claude-ways/sessions` on Windows). `{SESSIONS_ROOT}/{session_id}/` holds one session's state.
+- `{SESSIONS_ROOT}` is `$XDG_RUNTIME_DIR/agent-ways/sessions`, or `/tmp/agent-ways-sessions-{uid}` where that variable is unset (`%LOCALAPPDATA%/agent-ways/sessions` on Windows). `{SESSIONS_ROOT}/{session_id}/` holds one session's state. gen1's `claude-sessions` folder is neither read nor removed.
 - Firing state is kept **per agent**. The main agent's engagement, way tokens, way epochs, epoch counter and check fires sit at the session root. A subagent's sit under `{SESSIONS_ROOT}/{session_id}/agents/{agent_id}/`, and its token position, context window and model are read from its own transcript. Way markers are per agent too: `ways/{way_id}/.marker.{agent_id}`, with `main` for the main agent. A way shown to a subagent therefore does not silence it for the main agent, or the reverse.
 
 ## Where the runtime lives

@@ -155,4 +155,4 @@ The near-miss band is set by `near_miss_margin` (default 0.05) in the ways confi
 | `{sessions root}/{session}/teammate` | Teammate scope marker, holding the team name |
 | `{sessions root}/{session}/tasks-active` | Suppresses the context-threshold task reminder |
 
-`ways sessions-root` prints the sessions root, such as `/run/user/1000/claude-sessions`.
+`ways sessions-root` prints the sessions root, such as `/run/user/1000/agent-ways/sessions`.

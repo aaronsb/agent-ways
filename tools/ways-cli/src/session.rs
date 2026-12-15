@@ -6,9 +6,11 @@
 //! Session state management — markers, epochs, token positions, scope detection.
 //!
 //! All session state lives under `sessions_root()/{session_id}/` as a directory
-//! tree (`/tmp/.claude-sessions-{uid}/` on Unix, `%LOCALAPPDATA%/claude-ways/`
-//! on Windows). Way IDs map directly to paths (no dash-encoding).
-//! This module owns all reads and writes to session state.
+//! tree: `$XDG_RUNTIME_DIR/agent-ways/sessions/` where that variable is set,
+//! else `/tmp/agent-ways-sessions-{uid}/` on Unix and
+//! `%LOCALAPPDATA%/agent-ways/sessions/` on Windows ([`sessions_root`]). Way
+//! IDs map directly to paths (no dash-encoding). This module owns all reads
+//! and writes to session state.
 
 use std::path::{Path, PathBuf};
 
@@ -32,19 +34,27 @@ use log::append_jsonl_line;
 
 // ── Session directory ──────────────────────────────────────────
 
-/// `$XDG_RUNTIME_DIR/claude-sessions`, or `None` when the variable is unset or
-/// empty. Not the absolute-path guard of `paths::xdg_dir`: a Windows `C:\…`
-/// value is a usable runtime dir here.
+/// `$XDG_RUNTIME_DIR/agent-ways/sessions`, or `None` when the variable is
+/// unset or empty. Not the absolute-path guard of `paths::xdg_dir`: a
+/// Windows `C:\…` value is a usable runtime dir here.
 fn runtime_sessions_root(xdg: Option<String>) -> Option<String> {
-    xdg.filter(|x| !x.is_empty()).map(|x| format!("{x}/claude-sessions"))
+    xdg.filter(|x| !x.is_empty()).map(|x| format!("{x}/agent-ways/sessions"))
 }
 
 /// Per-user sessions root. The one copy of the rule: the binary exports it to
 /// every macro and postcheck it runs as `WAYS_SESSIONS_ROOT`, and other
 /// scripts read it from `ways sessions-root`. Resolution order:
-///   1. `$XDG_RUNTIME_DIR/claude-sessions`            (Linux/systemd — already per-user)
-///   2. Windows: `%LOCALAPPDATA%/claude-ways/sessions`  (per-user)
-///   3. `/tmp/.claude-sessions-{uid}`                 (other Unix)
+///   1. `$XDG_RUNTIME_DIR/agent-ways/sessions`        (Linux/systemd — already per-user)
+///   2. Windows: `%LOCALAPPDATA%/agent-ways/sessions` (per-user)
+///   3. `/tmp/agent-ways-sessions-{uid}`              (other Unix)
+///
+/// No path names a harness, and gen1's `claude-sessions` folder is neither
+/// read nor removed.
+///
+/// References:
+/// - ADR-519 item 4: the runtime folder, and its fallback without the
+///   harness name.
+/// - ADR-519 item 5: gen2 reads no gen1 location.
 pub fn sessions_root() -> String {
     // 1. XDG_RUNTIME_DIR (already per-user, no UID needed) — wins on any platform.
     if let Some(root) = runtime_sessions_root(std::env::var("XDG_RUNTIME_DIR").ok()) {
@@ -54,7 +64,7 @@ pub fn sessions_root() -> String {
     // 2. Windows: per-user LOCALAPPDATA base.
     #[cfg(windows)]
     {
-        format!("{}/claude-ways/sessions", win_user_base())
+        fallback_sessions_root(&win_user_base())
     }
 
     // 3. Other Unix: /tmp with a UID namespace.
@@ -71,8 +81,22 @@ pub fn sessions_root() -> String {
                     .map(|s| s.trim().to_string())
                     .unwrap_or_else(|| "0".to_string())
             });
-        format!("/tmp/.claude-sessions-{uid}")
+        fallback_sessions_root(&uid)
     }
+}
+
+/// The sessions root where `XDG_RUNTIME_DIR` is unset: under `%LOCALAPPDATA%`
+/// (`base`) on Windows, and a per-uid directory in `/tmp` elsewhere.
+#[cfg(windows)]
+fn fallback_sessions_root(base: &str) -> String {
+    format!("{base}/agent-ways/sessions")
+}
+
+/// The sessions root where `XDG_RUNTIME_DIR` is unset: under `%LOCALAPPDATA%`
+/// on Windows, and a per-uid directory in `/tmp` elsewhere (`uid`).
+#[cfg(not(windows))]
+fn fallback_sessions_root(uid: &str) -> String {
+    format!("/tmp/agent-ways-sessions-{uid}")
 }
 
 /// Per-user base directory for transient session state on Windows: `%LOCALAPPDATA%`,
@@ -917,13 +941,26 @@ mod token_position_tests {
         }
     }
 
-    /// An empty XDG_RUNTIME_DIR is unset: it once resolved to
-    /// `/claude-sessions`.
+    /// An empty XDG_RUNTIME_DIR is unset: it once resolved to a root
+    /// directly under `/`.
     #[test]
     fn empty_runtime_dir_is_unset() {
         assert_eq!(runtime_sessions_root(None), None);
         assert_eq!(runtime_sessions_root(Some(String::new())), None);
-        assert_eq!(runtime_sessions_root(Some("/run/user/1".into())).as_deref(), Some("/run/user/1/claude-sessions"));
+    }
+
+    /// The root sits in agent-ways' runtime folder and names no harness,
+    /// with XDG_RUNTIME_DIR set and in each fallback.
+    ///
+    /// References:
+    /// - ADR-519 item 4: the runtime folder and its fallbacks.
+    #[test]
+    fn the_sessions_root_is_agent_ways_own() {
+        assert_eq!(runtime_sessions_root(Some("/run/user/1".into())).as_deref(), Some("/run/user/1/agent-ways/sessions"));
+        #[cfg(not(windows))]
+        assert_eq!(fallback_sessions_root("1000"), "/tmp/agent-ways-sessions-1000");
+        #[cfg(windows)]
+        assert_eq!(fallback_sessions_root("C:/Users/u/AppData/Local"), "C:/Users/u/AppData/Local/agent-ways/sessions");
     }
 
     #[test]

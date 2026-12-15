@@ -44,7 +44,7 @@ export XDG_CACHE_HOME="$WORK/cache" XDG_DATA_HOME="$WORK/data"
 unset CLAUDE_PROJECT_DIR CLAUDE_AGENT_ID
 mkdir -p "$HOME/.claude/bin"
 ln -s "$WAYS_TEST_BIN" "$HOME/.claude/bin/ways"
-SESSIONS="$XDG_RUNTIME_DIR/claude-sessions"
+SESSIONS="$XDG_RUNTIME_DIR/agent-ways/sessions"
 
 seed_sessions() {
     rm -rf "$SESSIONS"
