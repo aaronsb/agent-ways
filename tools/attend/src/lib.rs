@@ -88,6 +88,9 @@ pub fn cli_main() {
 
     if acts_as_session(&command) {
         refuse_a_sensor_command();
+        if !binds_itself(&command) {
+            refuse_an_unbound_harness();
+        }
     }
 
     match command {
@@ -189,32 +192,38 @@ fn acts_as_session(command: &Commands) -> bool {
 const RUN_REMOVED: &str =
     "attend run was removed: awareness comes through the attend mod; call attend_listen, or run `ways manage mod check attend` if it is not listed";
 
-/// Refuse a send from a process in an identified harness whose session
-/// cannot be bound, such as a Codex shell whose thread has not registered:
-/// it is an agent, and sending as the person at the machine would put its
-/// words in the operator's mouth. Nothing is written.
+/// Whether `command` settles who this process is itself, so the gate in
+/// [`cli_main`] leaves it alone: `session register` and `session end` bind
+/// and end a session by the ids they are given, and `message send` and
+/// `reply` refuse an unbound process in their verbs, with the same
+/// resolution they send by.
+fn binds_itself(command: &Commands) -> bool {
+    matches!(command, Commands::Session { .. } | Commands::Message { sub: Some(MessageCmd::Send(_) | MessageCmd::Reply(_)), .. })
+}
+
+/// Exit with status 3 when this process runs in an identified harness
+/// whose session cannot be bound, such as a Codex shell whose thread has
+/// not registered: it is an agent, and acting as the person at the machine
+/// would put its words and its channel changes in the operator's name.
+/// Nothing is written. `verbs::send::actor` refuses the same process
+/// again wherever a verb acts, so a session that ends between this check
+/// and the verb is refused there.
 ///
 /// References:
-/// - ADR-420 item 2, Discover: only "no harness" sends as the person.
-fn refuse_an_unbound_harness(verb: &str, json: bool) {
-    let caller = util::resolve(std::process::id());
-    let Some(why) = caller.refusal() else { return };
-    if json {
-        let harness = caller.resolution.harness().map(|h| h.to_string());
-        cmd::print_json_error(&serde_json::json!({ "kind": "unbound_session", "harness": harness }), &why);
-    }
-    eprintln!("attend {verb}: {why}");
+/// - ADR-420 item 2, Discover: only "no harness" acts as the person.
+fn refuse_an_unbound_harness() {
+    let me = util::current_session();
+    let Some(why) = me.refusal() else { return };
+    eprintln!("attend: {why}");
     std::process::exit(agent_settings::exit::REJECTED);
 }
 
 fn send(a: SendArgs) {
-    refuse_an_unbound_harness("message send", a.json);
     cmd::send::reject_flag_like("message send", cmd::send::SEND_FLAGS, &a.message, a.json);
     cmd::send::cmd_send(a.to, a.channel, a.re, a.message, a.json);
 }
 
 fn reply(a: ReplyArgs) {
-    refuse_an_unbound_harness("message reply", a.json);
     cmd::send::reject_flag_like("message reply", cmd::send::REPLY_FLAGS, &a.message, a.json);
     cmd::send::cmd_reply(a.re, a.to, a.channel, a.message, a.json);
 }

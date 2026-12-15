@@ -139,7 +139,12 @@ fn a_late_end_from_an_older_attachment_ends_nothing() {
 fn an_unregistered_codex_thread_cannot_send_as_the_operator() {
     let f = Fixture::new("harness-unbound");
     let env: [(&str, &OsStr); 1] = [(THREAD_VAR, OsStr::new("thread-unknown"))];
-    for args in [&["message", "send", "who am i"][..], &["message", "reply", "--to", "aaron", "who am i"][..]] {
+    let mut verbs = vec![&["message", "send", "who am i"][..]];
+    // `reply` is compiled only with the peers sensor.
+    if cfg!(feature = "sensor-peers") {
+        verbs.push(&["message", "reply", "--to", "aaron", "who am i"][..]);
+    }
+    for args in verbs {
         let out = f.without_session(|| f.attend_with(args, &env));
         assert_eq!(out.status.code(), Some(3), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         assert!(String::from_utf8_lossy(&out.stderr).contains("has not registered"));
@@ -176,4 +181,77 @@ fn walk(dir: &std::path::Path) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// A Claude Code session wins over a `CODEX_THREAD_ID` its shell inherited,
+/// whether that thread registered or not: the send lands as `claude:`.
+#[test]
+fn a_claude_code_session_wins_over_an_inherited_thread() {
+    let f = Fixture::new("harness-claude-wins");
+    register(&f, "thread-w");
+    for (thread, text) in [("thread-w", "claude with a registered thread"), ("thread-unknown", "claude with an unregistered thread")] {
+        let env: [(&str, &OsStr); 1] = [(THREAD_VAR, OsStr::new(thread))];
+        let out = f.attend_with(&["message", "send", text], &env);
+        assert!(out.status.success(), "{thread}: {}", String::from_utf8_lossy(&out.stderr));
+        let line = open_lines(&f).into_iter().find(|l| l.contains(text)).expect("the post on #open");
+        assert!(line.starts_with(&format!("claude:{}|", f.sid)), "{line}");
+    }
+}
+
+/// An unbound shell acts as the session in no verb: joining a channel is
+/// refused before anything is written.
+#[test]
+fn an_unbound_shell_joins_no_channel() {
+    let f = Fixture::new("harness-unbound-join");
+    let env: [(&str, &OsStr); 1] = [(THREAD_VAR, OsStr::new("thread-unknown"))];
+    let out = f.without_session(|| f.attend_with(&["channel", "join", "deploy"], &env));
+    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("has not registered"));
+    assert!(!attend_groups::load_groups(&f.signals()).contains_key("deploy"), "no channel made");
+}
+
+// Naming a session to add reads the process scan, which the peers sensor
+// carries; the marker test needs a live sensor host.
+#[cfg(all(unix, feature = "sensor-peers"))]
+mod with_peers {
+    use super::*;
+    use common::{Host, Peer};
+    use std::time::Duration;
+
+    const PEER: &str = "sess-unbound-peer";
+
+    /// An unbound shell cannot add a session to a channel as the operator:
+    /// it exits 3, the channel keeps its members, and the session is not
+    /// told.
+    #[test]
+    fn an_unbound_shell_adds_no_one_to_a_channel() {
+        let f = Fixture::new("harness-unbound-add");
+        attend_groups::Groups::new(&f.signals(), "aaron").create("topic", None).unwrap();
+        let peer = Peer::start(&f, PEER, "other");
+        let env: [(&str, &OsStr); 1] = [(THREAD_VAR, OsStr::new("thread-unknown"))];
+        let out = f.without_session(|| f.attend_with(&["channel", "add", PEER, "topic"], &env));
+        assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(attend_groups::Groups::new(&f.signals(), "x").members("topic").unwrap().is_empty(), "no one added");
+        assert_eq!(std::fs::read_dir(peer.tray(&f)).map(|d| d.count()).unwrap_or(0), 0, "no one told");
+    }
+
+    /// A shell that carries a live sensor host's marker is not bound to the
+    /// registered thread its variable names: the registry's resolver finds
+    /// no harness for it, as the Claude Code walk does.
+    #[test]
+    fn a_marked_shell_is_not_bound_to_its_thread() {
+        let f = Fixture::new("harness-marked");
+        let (member, _) = register(&f, "thread-m");
+        let host = Host::start(&f, &f.sid, &[]);
+        host.wait_for("the host's sensors", Duration::from_secs(20), || host.stderr().contains("running "));
+        let marker = attend_presence::session::marker_value(host.pid());
+        let marker_env: [(&str, &OsStr); 2] = [(THREAD_VAR, OsStr::new("thread-m")), (attend_presence::session::SENSOR_HOST_VAR, OsStr::new(&marker))];
+        let listed = f.without_session(|| f.attend_with(&["peer", "list", "--json"], &marker_env));
+        let v: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap_or_default();
+        assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stderr));
+        assert_ne!(v["self"]["session_id"].as_str(), Some(member.as_str()), "{v}");
+        let bound = f.without_session(|| f.attend_with(&["peer", "list", "--json"], &[(THREAD_VAR, OsStr::new("thread-m"))]));
+        let v: serde_json::Value = serde_json::from_slice(&bound.stdout).unwrap();
+        assert_eq!(v["self"]["session_id"].as_str(), Some(member.as_str()), "the positive control: unmarked, it binds");
+    }
 }

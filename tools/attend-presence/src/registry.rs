@@ -108,6 +108,9 @@ pub enum RegisterError {
     Collision(Record),
     /// An end names a session that never registered.
     NotRegistered,
+    /// The durable record of the member id does not parse. It is left as it
+    /// is: rewriting it could lose the first origin it holds.
+    Corrupt(PathBuf),
     Io(io::Error),
 }
 
@@ -118,6 +121,7 @@ impl std::fmt::Display for RegisterError {
             Self::BadOrigin => f.write_str("the working directory is empty or holds a control character"),
             Self::Collision(r) => write!(f, "member id {} already maps to {} session {}; refusing to map it to another", r.member_id, r.harness, r.native_id),
             Self::NotRegistered => f.write_str("no such session has registered"),
+            Self::Corrupt(path) => write!(f, "the registry record {} does not parse; fix or remove it, then register again", path.display()),
             Self::Io(e) => write!(f, "{e}"),
         }
     }
@@ -186,11 +190,22 @@ impl Registry {
         Self { members: durable.join("members"), leases: cache.join("leases"), spike: cache.join("harness"), heartbeats: cache.join("heartbeat") }
     }
 
-    /// The record of `member_id`: the durable one, else the spike's.
+    /// The record of `member_id`: the durable one, else, where no durable
+    /// file stands, the spike's. A durable file that does not parse gives
+    /// none ([`Self::corrupt`]).
     pub fn read(&self, member_id: &str) -> Option<Record> {
         let id = MemberId::parse(member_id).ok()?;
         let read = |dir: &Path| Record::parse(&id, &std::fs::read_to_string(dir.join(id.as_str())).ok()?);
-        read(&self.members).or_else(|| read(&self.spike))
+        match self.members.join(id.as_str()).exists() {
+            true => read(&self.members),
+            false => read(&self.spike),
+        }
+    }
+
+    /// The durable file of `member_id`, when it stands and does not parse.
+    pub fn corrupt(&self, member_id: &MemberId) -> Option<PathBuf> {
+        let path = self.members.join(member_id.as_str());
+        (path.exists() && self.read(member_id.as_str()).is_none()).then_some(path)
     }
 
     /// The lease of `member_id`; the default when none is kept.
@@ -214,6 +229,9 @@ impl Registry {
         std::fs::create_dir_all(&self.leases)?;
         let _lock = agent_settings::writer::Lock::acquire(&self.members.join(".edit"))?;
         let durable = self.members.join(id.as_str());
+        if let Some(path) = self.corrupt(&id) {
+            return Err(RegisterError::Corrupt(path));
+        }
         let record = match self.read(id.as_str()) {
             Some(r) if !r.names(harness, &native_id) => return Err(RegisterError::Collision(r)),
             Some(r) => r,
@@ -293,17 +311,24 @@ pub fn is_live(member_id: &str) -> bool {
 pub struct Registered {
     registry: Registry,
     env: fn(&str) -> Option<String>,
+    sensor_started: fn(u32) -> bool,
 }
 
 impl Registered {
     /// Over attend's registry and this process's environment.
     pub fn user() -> Self {
-        Self { registry: Registry::user(), env: |var| std::env::var(var).ok() }
+        Self { registry: Registry::user(), env: |var| std::env::var(var).ok(), sensor_started: crate::session::started_by_sensor_command }
     }
 
-    /// Over `registry`, reading variables through `env`.
+    /// Over `registry`, reading variables through `env`, with no sensor
+    /// command above.
     pub fn with(registry: Registry, env: fn(&str) -> Option<String>) -> Self {
-        Self { registry, env }
+        Self { registry, env, sensor_started: |_| false }
+    }
+
+    /// With `sensor_started` saying whether a sensor command started a pid.
+    pub fn with_sensor_check(self, sensor_started: fn(u32) -> bool) -> Self {
+        Self { sensor_started, ..self }
     }
 
     /// What harness `harness`'s shell variable, holding `native`, binds to.
@@ -311,6 +336,9 @@ impl Registered {
         let unbound = |reason: String| Resolution::Unbound { harness, reason };
         let Ok(native_id) = NativeId::new(native) else { return unbound(format!("{var} holds no session id")) };
         let Ok(id) = member_id(harness, &native_id) else { return unbound(format!("{var} holds no session id")) };
+        if let Some(path) = self.registry.corrupt(&id) {
+            return Resolution::Stale { harness, reason: format!("the registry record {} of {harness} session {native_id} does not parse", path.display()) };
+        }
         match self.registry.read(id.as_str()) {
             None => unbound(format!(
                 "this shell is {harness} session {native_id} ({var}), which has not registered with attend; run `attend session register --harness {harness} --session {native_id} --cwd <dir>` first"
@@ -326,8 +354,13 @@ impl Registered {
 }
 
 impl Discover for Registered {
+    /// The session the first set descriptor variable names. A process a
+    /// sensor command started finds no harness here, as the Claude Code
+    /// walk finds none for it. Claude Code's resolver is asked first, so a
+    /// Claude Code session's shell that inherited the variable stays the
+    /// Claude Code session's.
     fn resolve(&self, pid: u32) -> Resolution {
-        if pid != std::process::id() || crate::session::started_by_sensor_command(pid) {
+        if pid != std::process::id() || (self.sensor_started)(pid) {
             return Resolution::NoHarness;
         }
         harness_api::DESCRIPTORS
@@ -472,6 +505,41 @@ mod tests {
         reg.register(HarnessKind::ClaudeCode, claude, "/w").unwrap();
         std::fs::File::create(beat.join(claude)).unwrap();
         assert!(!reg.is_live(claude), "a Claude Code session's liveness stays with its process");
+    }
+
+    /// A durable record that does not parse refuses a registration, naming
+    /// the file, and leaves it as it is; a shell naming it is stale, not
+    /// bound to the spike's record behind it.
+    #[test]
+    fn a_corrupt_record_is_refused_and_kept() {
+        let (d, reg) = temp("corrupt");
+        let id = codex("thread-k");
+        for dir in ["state/members", "cache/harness"] {
+            std::fs::create_dir_all(d.0.join(dir)).unwrap();
+        }
+        let durable = d.0.join("state/members").join(id.as_str());
+        std::fs::write(&durable, "harness codex\nnative thread-k\n").unwrap();
+        std::fs::write(d.0.join("cache/harness").join(id.as_str()), "harness codex\nnative thread-k\norigin /w\nfirst_seen 1\n").unwrap();
+        assert!(matches!(reg.register(HarnessKind::Codex, "thread-k", "/w"), Err(RegisterError::Corrupt(p)) if p == durable));
+        assert_eq!(std::fs::read_to_string(&durable).unwrap(), "harness codex\nnative thread-k\n", "left as it was");
+        assert_eq!(reg.read(id.as_str()), None);
+        let shell = Registered::with(reg, |v| (v == "CODEX_THREAD_ID").then(|| "thread-k".to_string())).resolve(std::process::id());
+        assert!(matches!(shell, Resolution::Stale { reason, .. } if reason.contains("does not parse")));
+    }
+
+    /// A process a sensor command started is not bound to the registered
+    /// thread its variable names; the same shell without the sensor binds.
+    #[test]
+    fn a_sensor_commands_process_binds_no_thread() {
+        let (d, reg) = temp("sensor");
+        reg.register(HarnessKind::Codex, "thread-n", "/w").unwrap();
+        let at = |sensor: fn(u32) -> bool| {
+            Registered::with(Registry::at(&d.0.join("state"), &d.0.join("cache")), |v| (v == "CODEX_THREAD_ID").then(|| "thread-n".to_string()))
+                .with_sensor_check(sensor)
+                .resolve(std::process::id())
+        };
+        assert!(matches!(at(|_| false), Resolution::Bound(_)), "the positive control");
+        assert_eq!(at(|_| true), Resolution::NoHarness);
     }
 
     /// A shell with no descriptor's variable finds no harness; one naming an

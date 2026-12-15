@@ -444,7 +444,7 @@ fn named(id: &str, json: bool) -> attend_presence::session::SessionIdentity {
         eprintln!("keepwarm status: {why}");
         std::process::exit(agent_settings::exit::REJECTED);
     };
-    attend_presence::session::SessionIdentity { session_id: id.to_string(), origin_path, session_resolved: true, origin_resolved: true, claude_pid: None, harness: None }
+    attend_presence::session::SessionIdentity { session_id: id.to_string(), origin_path, session_resolved: true, origin_resolved: true, claude_pid: None, harness: None, unbound: None }
 }
 
 /// Writes the wrap's reply, read on stdin, to `path` (ADR-414 item 6): the

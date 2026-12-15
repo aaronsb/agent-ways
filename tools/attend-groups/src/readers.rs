@@ -59,6 +59,7 @@ pub fn identity_of(id: &str, origin: Option<String>) -> attend_presence::session
         origin_resolved: true,
         claude_pid: None,
         harness: None,
+        unbound: None,
     }
 }
 

@@ -22,7 +22,11 @@ fn enter(f: &Fixture) -> MutexGuard<'static, ()> {
     std::env::set_var("XDG_CACHE_HOME", f.home.join(".cache"));
     std::env::set_var("XDG_CONFIG_HOME", f.home.join("config"));
     std::env::set_var("XDG_DATA_HOME", f.home.join("data"));
+    std::env::set_var("XDG_STATE_HOME", f.home.join("state"));
     std::env::remove_var("CLAUDE_SESSION_ID");
+    for d in harness_api::DESCRIPTORS {
+        std::env::remove_var(d.session_var);
+    }
     guard
 }
 
@@ -48,6 +52,35 @@ fn a_join_after_an_id_change_enrolls_and_joins_as_the_new_id() {
     attend::verbs::channels::join("after", false).expect("join as the new id");
     assert!(f.marker(new).exists(), "the second join enrolls the new id");
     assert_eq!(members(&f, "after"), vec![new.to_string()], "and writes its membership under it");
+}
+
+/// Called as a library, with no command line in front of it, `send`
+/// refuses a Codex shell whose thread never registered, and one whose
+/// session ended after it registered, by the resolution it sends with: it
+/// writes nothing, and never as the person.
+///
+/// References:
+/// - ADR-420 item 2, Discover: only "no harness" acts as the person.
+#[test]
+fn a_library_send_from_an_unbound_shell_writes_nothing() {
+    let f = Fixture::new("inproc-unbound");
+    let _env = enter(&f);
+    let send = || attend::verbs::send::send(&attend::verbs::SendRequest { message: "as whom".into(), ..Default::default() });
+    let refused = f.without_session(|| {
+        std::env::set_var("CODEX_THREAD_ID", "thread-never");
+        let never = send();
+        attend::verbs::session::register("codex", "thread-ended", &f.origin).expect("registered");
+        attend::verbs::session::end("codex", "thread-ended", None).expect("ended");
+        std::env::set_var("CODEX_THREAD_ID", "thread-ended");
+        let ended = send();
+        std::env::remove_var("CODEX_THREAD_ID");
+        [never, ended]
+    });
+    for r in refused {
+        assert!(matches!(r, Err(attend::verbs::SendError::UnboundSession { .. })), "{r:?}");
+    }
+    let open = f.signals().join(attend_groups::BROADCAST_DIR);
+    assert_eq!(std::fs::read_dir(&open).map(|d| d.count()).unwrap_or(0), 0, "nothing posted");
 }
 
 /// `reply` is compiled only with the peers sensor, which records what it

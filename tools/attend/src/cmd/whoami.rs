@@ -88,6 +88,7 @@ mod tests {
             origin_resolved: true,
             claude_pid: None,
             harness: None,
+            unbound: None,
         };
         let lines = machine_lines(&ident);
         assert_eq!(

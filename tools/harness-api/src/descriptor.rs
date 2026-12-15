@@ -26,10 +26,17 @@ pub struct Descriptor {
     /// The environment variable the harness sets in a tool shell, naming
     /// the session's native id.
     pub session_var: &'static str,
+    /// The name of the harness's executable: a process whose program has
+    /// this file name runs the harness.
+    pub program: &'static str,
+    /// The npm package that ships the harness, for a process that runs it
+    /// as a script under node, bun or deno.
+    pub package: &'static str,
 }
 
 /// Every harness with a descriptor, in the order a resolver asks them.
-pub const DESCRIPTORS: &[Descriptor] = &[Descriptor { harness: HarnessKind::Codex, session_var: "CODEX_THREAD_ID" }];
+pub const DESCRIPTORS: &[Descriptor] =
+    &[Descriptor { harness: HarnessKind::Codex, session_var: "CODEX_THREAD_ID", program: "codex", package: "@openai/codex" }];
 
 impl HarnessKind {
     /// This harness's descriptor; `None` for Claude Code, which binds

@@ -145,6 +145,9 @@ pub enum SendError {
     BareReplyToNotice,
     /// No tray took the signal, so nothing went out.
     NotWritten { error: String },
+    /// This process runs in an agent harness whose session cannot be bound,
+    /// so it may send neither as a session nor as the person.
+    UnboundSession { reason: String },
 }
 
 impl std::fmt::Display for SendError {
@@ -207,17 +210,21 @@ impl std::fmt::Display for SendError {
                 "the newest delivery was a notice from attend, which takes no reply; pass --re with the ~id of the message you are answering, or use attend message send"
             ),
             Self::NotWritten { error } => write!(f, "the message could not be written: {error}"),
+            Self::UnboundSession { reason } => f.write_str(reason),
         }
     }
 }
 
 impl std::error::Error for SendError {}
 
-/// Write `req.message` to the bus as this session. The sender is the Claude
-/// Code session found by process ancestry, else the external `$USER@<terminal>`
-/// identity a plain terminal has.
+/// Write `req.message` to the bus as this session: the session of any
+/// harness that owns this process, else the person at the machine, under
+/// the external `$USER@<terminal>` identity, when it runs in no harness. A
+/// process in a harness whose session cannot be bound is refused before
+/// anything is read or written, by the same resolution the send uses.
 pub fn send(req: &SendRequest) -> Result<Sent, SendError> {
     let me = current_session();
+    refuse_unbound(&me)?;
     check(req)?;
     let dest = resolve(&me, req)?;
     write(&me, &dest, req)
@@ -545,20 +552,25 @@ fn resolve_project(me: &Session, path: &str) -> Result<Dest, SendError> {
 
 /// Session `me` as it sends, and as it adds a member (attend-membership).
 /// The wire identity rides its origin path (issue #378), the session
-/// record's, so a stray shell `cd` can't relabel what it sends. An
-/// unresolved session sends as the person at the machine. `from`'s prefix
-/// names the harness the session runs in (`codex:<member id>`), as the
-/// prefix names the writer.
+/// record's, so a stray shell `cd` can't relabel what it sends. A process
+/// in no harness acts as the person at the machine. One in a harness whose
+/// session cannot be bound gets no actor at all: the error carries
+/// [`Session::refusal`]'s reason. `from`'s prefix names the harness the
+/// session runs in (`codex:<member id>`), as the prefix names the writer.
 ///
 /// References:
+/// - ADR-420 item 2, Discover: only "no harness" acts as the person.
 /// - ADR-420 item 3: `from_kind: agent`, `from_id: <member id>`, and the
 ///   harness's prefix on `from`.
-pub(crate) fn actor(me: &Session) -> attend_membership::Actor {
+pub(crate) fn actor(me: &Session) -> Result<attend_membership::Actor, String> {
+    if let Some(why) = me.refusal() {
+        return Err(why.to_string());
+    }
     let self_id = me.session_resolved.then(|| me.session_id.clone());
     let (sender_id, source_kind) = agent_identity::signal::identify_sender(self_id.clone());
     let source_kind = me.harness.filter(|_| me.session_resolved).map_or(source_kind, |h| h.prefix());
     let member_id = self_id.unwrap_or_else(agent_identity::signal::human_member_id);
-    attend_membership::Actor {
+    Ok(attend_membership::Actor {
         name: crate::util::you_are(me).unwrap_or_else(|| member_id.clone()),
         member_id,
         kind: if me.session_resolved { "agent" } else { "human" },
@@ -566,7 +578,12 @@ pub(crate) fn actor(me: &Session) -> attend_membership::Actor {
         sender_id,
         project: agent_identity::signal::project_label(&me.origin_path),
         cwd: me.origin_path.clone(),
-    }
+    })
+}
+
+/// [`SendError::UnboundSession`] for a process [`actor`] would refuse.
+fn refuse_unbound(me: &Session) -> Result<(), SendError> {
+    me.refusal().map_or(Ok(()), |why| Err(SendError::UnboundSession { reason: why.to_string() }))
 }
 
 /// The one live session `to` names, by name or id, as its id, name and
@@ -601,7 +618,7 @@ fn write(me: &Session, dest: &Dest, req: &SendRequest) -> Result<Sent, SendError
         Dest::Sessions { cwd, ids } => (base.join(encode_project(cwd)), "directed", ids.join(",")),
         Dest::Person(member) => (attend_groups::person_dir(&base, member), "directed", member.clone()),
     };
-    let actor = actor(me);
+    let actor = actor(me).map_err(|reason| SendError::UnboundSession { reason })?;
     // The envelope (ADR-401): the sender's kind and canonical id, resolved
     // here, never supplied by the caller, and who the message is for.
     let envelope = agent_identity::Envelope {
@@ -698,6 +715,7 @@ pub fn reply(req: &SendRequest) -> Result<Replied, SendError> {
         return Err(SendError::EmptyMessage);
     }
     let me = current_session();
+    refuse_unbound(&me)?;
     let last = sensor_peers::last_inbound::read(&me.session_id);
     let (re, threading, recorded) = match &req.re {
         Some(id) => {
