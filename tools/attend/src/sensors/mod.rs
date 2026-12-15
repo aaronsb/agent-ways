@@ -608,7 +608,7 @@ mod tests {
             let p = project.to_str().unwrap();
             let layers = [
                 file_layer("chat", Origin::User, None, &overlay),
-                file_layer("chat", Origin::Project, Some(&project.join(".claude/attend/sensors/chat.yaml")), "kind: mcp\nserver: {command: sh}\ntool: t\n"),
+                file_layer("chat", Origin::Project, Some(&project.join(".agents/attend/sensors/chat.yaml")), "kind: mcp\nserver: {command: sh}\ntool: t\n"),
             ];
             let all = catalog_of(from_layers(&layers, project, &[p.to_string()]), p, |_| None);
             all.iter().find(|h| h.name() == "chat").unwrap().probe_gap()

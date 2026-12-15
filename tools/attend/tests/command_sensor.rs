@@ -122,7 +122,7 @@ fn a_user_command_inherits_the_environment_without_the_session_s_secrets() {
 fn a_project_command_inherits_only_the_fixed_set() {
     let f = Fixture::new("cmd-env-project");
     std::fs::write(f.home.join("config").join("attend").join("config.yaml"), format!("cleanup:\n  enabled: false\nproject_sensors:\n  - {}\n", f.origin)).unwrap();
-    let dir = std::path::Path::new(&f.origin).join(".claude").join("attend").join("sensors");
+    let dir = std::path::Path::new(&f.origin).join(".agents").join("attend").join("sensors");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("envp.yaml"), ENV_SENSOR).unwrap();
     let seen = child_env(&f, "envp");

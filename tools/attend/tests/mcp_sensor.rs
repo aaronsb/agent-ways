@@ -249,7 +249,7 @@ fn a_project_sensor_s_record_lives_in_the_user_overlay() {
     let f = quiet("mcp-project");
     std::fs::write(f.home.join("config").join("attend").join("config.yaml"), format!("cleanup:\n  enabled: false\nproject_sensors:\n  - {}\n", f.origin)).unwrap();
     let (items, pids) = files(&f, "repo");
-    let dir = Path::new(&f.origin).join(".claude").join("attend").join("sensors");
+    let dir = Path::new(&f.origin).join(".agents").join("attend").join("sensors");
     std::fs::create_dir_all(&dir).unwrap();
     let text = sensor_text("repo", "serve", "list_items", &items, &pids);
     std::fs::write(dir.join("repo.yaml"), &text).unwrap();
@@ -280,7 +280,7 @@ fn same_named_sensors_of_two_projects_keep_a_record_each() {
     let (items, pids) = files(&f, "repo");
     let text = sensor_text("repo", "serve", "list_items", &items, &pids);
     for project in [Path::new(&f.origin), second.as_path()] {
-        let dir = project.join(".claude").join("attend").join("sensors");
+        let dir = project.join(".agents").join("attend").join("sensors");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("repo.yaml"), &text).unwrap();
     }

@@ -26,7 +26,7 @@ impl Fx {
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let home = attend_presence::session::fixture_temp_dir().join(format!("attend-config-settings-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        for d in ["config", "cache", "data", "proj/.claude", ".claude/projects"] {
+        for d in ["config", "cache", "data", "proj/.agents", ".claude/projects"] {
             std::fs::create_dir_all(home.join(d)).unwrap();
         }
         Fx { home }
@@ -186,7 +186,7 @@ fn an_old_sensor_key_names_the_sensor_file_to_write() {
 #[test]
 fn a_project_file_that_does_not_parse_switches_its_switches_off() {
     let fx = Fx::new();
-    fx.write(&fx.home.join("proj/.claude/attend.yaml"), "cleanup:\n  interval: 60\ngovernor: [\n");
+    fx.write(&fx.home.join("proj/.agents/attend.yaml"), "cleanup:\n  interval: 60\ngovernor: [\n");
     let o = text(&fx.run(&["config", "show"]).stdout);
     assert!(o.contains("attend.cleanup.enabled=false\n"), "{o}");
 }
@@ -219,12 +219,12 @@ fn tune_apply_on_no_file_writes_only_the_derived_values() {
 fn lint_reports_a_bad_value_with_its_line_and_exits_3() {
     let fx = Fx::new();
     fx.write(&fx.user(), "governor:\n  base_cooldown: abc\n");
-    fx.write(&fx.home.join("proj/.claude/attend.yaml"), "sensors:\n  -processes:\n");
+    fx.write(&fx.home.join("proj/.agents/attend.yaml"), "sensors:\n  -processes:\n");
     let out = fx.run(&["config", "lint"]);
     assert_eq!(out.status.code(), Some(3), "{}{}", text(&out.stdout), text(&out.stderr));
     let o = text(&out.stdout);
     assert!(o.contains("config/attend/config.yaml:2: [attend.governor] governor.base_cooldown: expected an integer"), "{o}");
-    assert!(o.contains("proj/.claude/attend.yaml:2: sensors.-processes: retired by ADR-403; write `enabled: false` in .claude/attend/sensors/processes.yaml"), "{o}");
+    assert!(o.contains("proj/.agents/attend.yaml:2: sensors.-processes: retired by ADR-403; write `enabled: false` in .agents/attend/sensors/processes.yaml"), "{o}");
     let clean = Fx::new();
     assert_eq!(clean.run(&["config", "lint"]).status.code(), Some(0));
 }
@@ -233,7 +233,7 @@ fn lint_reports_a_bad_value_with_its_line_and_exits_3() {
 fn show_prints_the_values_in_effect_as_key_value_lines() {
     let fx = Fx::new();
     fx.write(&fx.user(), "engagement:\n  decay_per_minute: 0.05\n");
-    fx.write(&fx.home.join("proj/.claude/attend.yaml"), "cleanup:\n  enabled: false\n");
+    fx.write(&fx.home.join("proj/.agents/attend.yaml"), "cleanup:\n  enabled: false\n");
     let out = fx.run(&["config", "show"]);
     assert!(out.status.success());
     let o = text(&out.stdout);
@@ -292,7 +292,7 @@ fn sensor_list_names_each_removed_file_once() {
     let f = common::Fixture::new("removed-both");
     f.sensor("disclosure", "interval: 90\n");
     f.sensor("keepwarm", "enabled: false\n");
-    let project = Path::new(&f.origin).join(".claude").join("attend").join("sensors");
+    let project = Path::new(&f.origin).join(".agents").join("attend").join("sensors");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("disclosure.yaml"), "interval: 60\n").unwrap();
     std::fs::write(project.join("keepwarm.yaml"), "enabled: true\n").unwrap();
