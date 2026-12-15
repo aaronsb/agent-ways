@@ -77,7 +77,7 @@ The operator's words: "It's guidance not a hard rule. Supervisors supervise not 
 
 ```bash
 W="<worker id>"; LOG="<log path>"
-DIR="$(head -n1 "$LOG" | jq -r .root)"; H="$DIR/.claude/handoff.wrap.md"
+DIR="$(head -n1 "$LOG" | jq -r .root)"; H="$(ways handoff path --member "$W" --project "$DIR")"
 PEER="$(attend peer list --json | jq -c --arg w "$W" '[.peers[] | select(.session_id == $w)][0] // null')" || PEER=null
 KW="$(attend keepwarm status --session "$W" --json --full 2>/dev/null)" || KW=null
 OPEN="$(grep -cE '^#[0-9]+ \[(OPEN|IN PROGRESS)' "$H" 2>/dev/null)"
