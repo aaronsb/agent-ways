@@ -259,7 +259,7 @@ impl AgentState<'_> {
 
     /// The agent's own transcript, found as its hooks find it.
     pub fn transcript(&self) -> Option<PathBuf> {
-        transcript_in(&ways_core::paths::claude_dir(), None, &crate::util::project_dir(), self.session_id, self.agent)
+        transcript_in(&harness_claude::claude_dir(), None, &crate::util::project_dir(), self.session_id, self.agent)
     }
 
     /// The agent's token position now, from its own transcript; 0 when none.
@@ -360,7 +360,7 @@ pub fn epoch_distance(way_id: &str, session_id: &str) -> u64 {
 /// subagent's.
 pub fn current_transcript(session_id: &str) -> Option<PathBuf> {
     transcript_in(
-        &ways_core::paths::claude_dir(),
+        &harness_claude::claude_dir(),
         crate::cmd::show::firing_transcript(),
         &crate::util::project_dir(),
         session_id,
@@ -478,7 +478,7 @@ pub fn stamp_way_tokens(way_id: &str, session_id: &str, position: u64) {
 /// Detect context window for a specific session by project path and session ID.
 pub fn detect_context_window_for(project: &str, session_id: &str) -> u64 {
     // No transcript reads as empty: no model, so the default window.
-    let transcript = ways_core::paths::claude_dir()
+    let transcript = harness_claude::claude_dir()
         .find_transcript(Some(project), session_id)
         .unwrap_or_default();
     context_window_from_transcript(&transcript)
@@ -501,7 +501,7 @@ pub fn detect_context_window_for(project: &str, session_id: &str) -> u64 {
 /// curve for every way in the replayed session.
 fn context_window_from_transcript(transcript: &std::path::Path) -> u64 {
     let content = std::fs::read_to_string(transcript).unwrap_or_default();
-    ways_core::context_fill::measure(&content, ways_core::context_fill::Owner::Foreign).window.tokens
+    harness_claude::usage::measure(&content, ways_core::context_fill::Owner::Foreign).window.tokens
 }
 
 #[cfg(test)]

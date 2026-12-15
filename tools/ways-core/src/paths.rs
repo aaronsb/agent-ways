@@ -303,20 +303,6 @@ pub fn projected_bin_root() -> PathBuf {
     projection_root().join("bin")
 }
 
-/// Claude Code's config directory as agent-ways sees it: `~/.claude`, the
-/// projection root. Owned by Claude Code; [`claude_sessions`] locates its
-/// projects, transcripts and session records.
-pub fn claude_dir() -> claude_sessions::ClaudeDir {
-    claude_sessions::ClaudeDir::at(projection_root())
-}
-
-/// Claude Code's per-project transcript root (`~/.claude/projects/<slug>`).
-/// Owned by Claude Code; agent-ways is a read-only consumer. **Does not move.**
-/// The directory name a project gets is [`claude_sessions::project_slug`].
-pub fn transcripts_root() -> PathBuf {
-    claude_dir().projects_dir()
-}
-
 // --- the embedding engine ---
 
 /// The English embedding model's file name in the engine dir ([`corpus_dir`]).
@@ -444,10 +430,9 @@ mod tests {
 
     #[test]
     fn claude_owned_surfaces_stay_under_projection() {
-        // settings.json and transcripts must resolve under ~/.claude, not XDG —
-        // they are Claude Code's, and the taxonomy must not relocate them.
+        // settings.json must resolve under ~/.claude, not XDG — it is Claude
+        // Code's, and the taxonomy must not relocate it.
         assert!(settings_json().ends_with("settings.json"));
         assert!(settings_json().parent().unwrap().ends_with(".claude"));
-        assert!(transcripts_root().parent().unwrap().ends_with(".claude"));
     }
 }

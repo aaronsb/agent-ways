@@ -121,7 +121,7 @@ impl Ctx {
             user_ways: ways_core::paths::user_ways_root(),
             themes: agent_theme::user_dir(),
             claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from),
-            claude: ways_core::paths::claude_dir().root().to_path_buf(),
+            claude: harness_claude::claude_dir().root().to_path_buf(),
             judge: judge::JudgeState::live,
             mods: crate::cmd::mods::overview,
             mods_background: true,

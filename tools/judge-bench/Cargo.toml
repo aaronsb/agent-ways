@@ -25,5 +25,7 @@ ureq = { version = "3", features = ["json"] }
 ways-agent-core = { path = "../ways-agent-core" }
 # Way roots and frontmatter parsing, as the scan reads them.
 ways-core = { path = "../ways-core" }
+# Claude Code's projects directory, where the transcripts are.
+harness-claude = { path = "../harness-claude" }
 # The Bash lane's described block (ADR-707).
 command-describer = { path = "../command-describer" }

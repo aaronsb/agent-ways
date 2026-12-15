@@ -23,6 +23,8 @@
 //! - [`Discover`]: one harness's answer to "which session is this
 //!   process", and [`resolve_first`] over several.
 //! - [`Descriptor`]: how a harness's tool shell names its session, as data.
+//! - [`Usage`]: the optional capability that gives a session's
+//!   [`TurnUsage`], the tokens and model of its newest turn.
 //!
 //! This crate does no I/O: it reads no file and no environment variable,
 //! and it starts no process. It holds no adapter either. Code that knows a
@@ -43,6 +45,7 @@ mod harness;
 mod hook;
 mod id;
 mod session;
+mod usage;
 
 pub use delivery::DeliveryState;
 pub use descriptor::{Descriptor, DESCRIPTORS};
@@ -51,3 +54,4 @@ pub use harness::{HarnessKind, UnknownHarness};
 pub use hook::{HookEvent, HookEventKind, HookOutput, StartSource};
 pub use id::{is_member_id_shape, IdError, MemberId, NativeId, NAMESPACE};
 pub use session::{Resolution, SessionRef};
+pub use usage::{CountSource, TurnUsage, Usage};

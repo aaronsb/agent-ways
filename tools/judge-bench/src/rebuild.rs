@@ -45,7 +45,7 @@ impl Line {
 /// The agent's transcript: the session's own for `main`, a subagent's
 /// under the session's `subagents/` directory otherwise.
 pub fn transcript_path(session: &str, agent: &str) -> Option<PathBuf> {
-    let projects = ways_core::paths::claude_dir().projects_dir();
+    let projects = harness_claude::claude_dir().projects_dir();
     let name = match agent {
         "main" => format!("{session}.jsonl"),
         a => format!("{session}/subagents/agent-{a}.jsonl"),

@@ -120,7 +120,7 @@ fn picker(scope: Option<&str>, shown: String) -> Option<Picker> {
     if found.is_empty() {
         return None;
     }
-    sessions::find_transcripts(&mut found, &ways_core::paths::claude_dir());
+    sessions::find_transcripts(&mut found, &harness_claude::claude_dir());
     let own = std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|s| !s.is_empty());
     Some(Picker::new(found, shown).watching(live::system_stat(), live::system_clock()).own(own))
 }
@@ -147,7 +147,7 @@ pub(super) fn session_text<'a>(content: &'a str, named: bool, id: &str) -> std::
 fn transcript_live(content: &str, id: &str) -> bool {
     let project = frames::find_session_project(content, id);
     let now = (live::system_clock())();
-    ways_core::paths::claude_dir()
+    harness_claude::claude_dir()
         .find_transcript(project.as_deref(), id)
         .and_then(|p| live::stat_file(&p))
         .is_some_and(|p| live::is_live(p.mtime_ms, now))
@@ -293,10 +293,12 @@ pub fn dump(session: Option<&str>, project: Option<&str>, all: bool, matched: bo
         .unwrap_or_default();
     let window_k = session::detect_context_window_for(&project_path, &session_id) / 1000;
 
+    let prompt_turns = harness_claude::transcript::prompt_turns(&harness_claude::claude_dir(), &project_path, &session_id);
     let model = ways_core::introspection::SessionIntrospection::from_session(
         &session_id,
         &project_path,
         window_k,
+        &prompt_turns,
     );
     // What reached the session, unless asked for every matched candidate.
     let model = if matched { model } else { model.injected_only() };

@@ -97,7 +97,19 @@ pub fn grant_satisfies(grant: &Permission, requirement: &Permission) -> bool {
 /// For Bash commands: `*` contains anything, `git:*` contains `git:status`.
 /// For paths: glob-style containment — `/home/**` contains `/home/user/file`.
 fn scope_contains(grant_scope: &str, req_scope: &str) -> bool {
-    scope_contains_under(grant_scope, req_scope, claude_sessions::env_home_dir().as_deref())
+    scope_contains_under(grant_scope, req_scope, env_home_dir().as_deref())
+}
+
+/// The home directory as the environment names it: `USERPROFILE` first on
+/// Windows, else `HOME`. `None` when neither is set; an empty value is
+/// unset. The one reading of these variables for the ways engine;
+/// `ways_core::util::home_dir` builds on it.
+pub fn env_home_dir() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    if let Some(p) = std::env::var_os("USERPROFILE").filter(|p| !p.is_empty()) {
+        return Some(p.into());
+    }
+    std::env::var_os("HOME").filter(|p| !p.is_empty()).map(Into::into)
 }
 
 /// [`scope_contains`] with the home directory given. A `~/` grant matches
@@ -270,7 +282,7 @@ mod tests {
     use super::*;
 
     /// With no home directory a `~/` grant expands to nothing and matches
-    /// nothing. It used to expand against claude_sessions' /tmp fallback.
+    /// nothing. It used to expand against a /tmp fallback.
     #[test]
     fn tilde_grant_without_home_matches_nothing() {
         assert!(!scope_contains_under("~/.claude/settings.json", "/tmp/.claude/settings.json", None));

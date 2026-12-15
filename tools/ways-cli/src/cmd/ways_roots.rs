@@ -36,7 +36,7 @@ pub fn session_project_ways(dir: &Path) -> Option<PathBuf> {
 /// (resolving probes the filesystem, and an unreachable mount stalls there),
 /// and what was skipped and why.
 pub fn known_project_ways(progress: &dyn Fn(&str)) -> Vec<(String, PathBuf)> {
-    known_project_ways_in(&ways_core::paths::transcripts_root(), progress)
+    known_project_ways_in(&harness_claude::transcripts_root(), progress)
 }
 
 /// [`known_project_ways`] under the transcripts directory `root`.

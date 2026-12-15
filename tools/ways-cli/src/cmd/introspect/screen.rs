@@ -178,7 +178,7 @@ impl Replay {
         r.judged = super::frames::has_verdicts(&events);
         r.spend = session_spend(content, session_id);
         r.fires.set(super::semantic_fires(content, session_id));
-        r.transcript = ways_core::paths::claude_dir().find_transcript(Some(&r.project), session_id);
+        r.transcript = harness_claude::claude_dir().find_transcript(Some(&r.project), session_id);
         r.agents = Agents::read(&events, r.transcript.as_deref());
         r.follow = if live {
             Some(Follow::session(r.transcript.clone()))
@@ -303,7 +303,9 @@ impl Replay {
     /// playback and the reader's place alone.
     fn load_why(&mut self) {
         if self.from_log {
-            let model = SessionIntrospection::from_session(&self.session_id, &self.project, self.window_k);
+            let prompt_turns =
+                harness_claude::transcript::prompt_turns(&harness_claude::claude_dir(), &self.project, &self.session_id);
+            let model = SessionIntrospection::from_session(&self.session_id, &self.project, self.window_k, &prompt_turns);
             self.why = Some(why::build_why_index(&model));
         }
     }

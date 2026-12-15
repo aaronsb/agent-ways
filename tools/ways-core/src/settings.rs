@@ -1278,7 +1278,7 @@ pub const PROJECT_HEADER: &str = "# Project-scope ways overlay — see ADR-115, 
 /// outer project wins over a nested checkout. The home directory is never a
 /// project: its `.claude/` is the user's.
 pub fn project_root(start: &Path) -> Option<PathBuf> {
-    let home = claude_sessions::home_dir();
+    let home = crate::util::home_dir();
     let candidates = || start.ancestors().filter(|d| !is_home(d, &home));
     candidates()
         .find(|d| crate::util::is_project_root(d, crate::util::SETTINGS_OVERLAYS))

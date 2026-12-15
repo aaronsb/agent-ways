@@ -2,35 +2,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! Read-only reader for Claude-Code session transcripts (ADR-153 §3).
+//! Read-only reader for Claude Code session transcripts.
 //!
 //! Transcripts live at `~/.claude/projects/<slug>/<session>.jsonl`
-//! (Claude-Code-owned; agent-ways is a read-only consumer). We use them for one
-//! thing: recovering the **foreign key** the firing-event log lacks. Every
+//! (Claude-Code-owned; agent-ways is a read-only consumer). This reader
+//! recovers the **foreign key** the firing-event log lacks. Every
 //! `UserPromptSubmit` hook injection is recorded as an `attachment` line whose
-//! `parentUuid` chain walks back to the `user` message it augmented — so the
+//! `parentUuid` chain walks back to the `user` message it augmented, so the
 //! message a set of ways was injected into is recoverable post-hoc, without any
 //! fire-time capture and even for historical sessions.
 //!
 //! This is deliberately *not* a general transcript parser: it extracts only
 //! `(timestamp, user-message uuid)` per prompt injection. Absence and truncation
 //! are normal (return empty), never an error.
+//!
+//! References:
+//! - ADR-153 §3: the transcript key that upgrades the introspection join.
 
+use claude_sessions::ClaudeDir;
 use std::collections::HashMap;
+use ways_core::introspection::PromptTurn;
 
-/// One `UserPromptSubmit` injection resolved to the user message it augmented:
-/// the injection's timestamp (for matching to a turn's fires) and the keyed
-/// user-message uuid.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PromptTurn {
-    pub ts: String,
-    pub user_uuid: String,
-}
-
-/// Resolve every `UserPromptSubmit` injection in a session's transcript to its
-/// triggering user message. Empty when the transcript is absent/unreadable.
-pub fn prompt_turns(project: &str, session_id: &str) -> Vec<PromptTurn> {
-    let transcript = crate::paths::claude_dir().find_transcript(Some(project), session_id);
+/// Resolve every `UserPromptSubmit` injection in a session's transcript
+/// under `claude` to its triggering user message. Empty when the transcript
+/// is absent or unreadable.
+pub fn prompt_turns(claude: &ClaudeDir, project: &str, session_id: &str) -> Vec<PromptTurn> {
+    let transcript = claude.find_transcript(Some(project), session_id);
     match transcript.and_then(|p| std::fs::read_to_string(p).ok()) {
         Some(content) => prompt_turns_from_str(&content),
         None => Vec::new(),
