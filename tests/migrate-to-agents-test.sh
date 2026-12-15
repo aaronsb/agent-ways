@@ -4,8 +4,9 @@
 # From agent-ways: https://github.com/aaronsb/agent-ways
 
 # scripts/migrate-to-agents: a preview changes nothing; --apply moves
-# tracked files with git mv and untracked ones with mv; a destination that
-# exists is skipped and its source kept; the handoff stays.
+# tracked files with git mv and untracked ones with mv, in a directory whose
+# name has a space too; a destination that exists is skipped and its source
+# kept; the handoff stays.
 #
 # References:
 # - ADR-519 item 1: the migration script and what it moves.
@@ -65,6 +66,24 @@ check "existing destination kept" "mine" "$(cat "$P/.agents/ways/_template.md")"
 check "skipped source kept" "theirs" "$(cat "$P/.claude/ways/_template.md")"
 check "skip reported" "yes" "$(grep -q 'skip     .claude/ways/_template.md' <<<"$out" && echo yes || echo no)"
 check "handoff left in place" "handoff" "$(cat "$P/.claude/handoff.wrap.md")"
+
+# A tracked way and an untracked file beside it, in a directory whose name
+# has a space: the tracked file moves with git mv, the other with mv.
+S="$WORK/spaced"
+mkdir -p "$S/.claude/ways/my dom/b"
+printf -- '---\ndescription: b\n---\n' > "$S/.claude/ways/my dom/b/b.md"
+git -C "$S" init -q
+git -C "$S" -c user.name=t -c user.email=t@t add ".claude/ways/my dom/b/b.md"
+git -C "$S" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm init
+printf 'scratch\n' > "$S/.claude/ways/my dom/b/notes.txt"
+out=$(cd "$S" && "$SCRIPT" --apply)
+check "spaced: apply exits 0" "0" "$?"
+check "spaced: tracked way moved with git mv" "yes" "$(grep -qF 'moved    git mv .claude/ways/my dom/b/b.md -> .agents/ways/my dom/b/b.md' <<<"$out" && echo yes || echo no)"
+check "spaced: untracked file moved with mv" "yes" "$(grep -qF 'moved    mv .claude/ways/my dom/b/notes.txt -> .agents/ways/my dom/b/notes.txt' <<<"$out" && echo yes || echo no)"
+check "spaced: untracked file arrived" "scratch" "$(cat "$S/.agents/ways/my dom/b/notes.txt" 2>/dev/null)"
+check "spaced: git sees the tracked move as a rename" "R" "$(git -C "$S" status --porcelain -- ".claude/ways/my dom/b/b.md" ".agents/ways/my dom/b/b.md" | cut -c1)"
+check "spaced: the untracked file stays untracked" "??" "$(git -C "$S" status --porcelain --untracked-files=all -- ".agents/ways/my dom/b/notes.txt" | cut -c1-2)"
+check "spaced: .claude/ways emptied" "no" "$(has "$S/.claude/ways/my dom")"
 
 # Outside a git work tree every move is a plain mv.
 Q="$WORK/plain"
