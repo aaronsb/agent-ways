@@ -367,7 +367,7 @@ when the project wants linted, classified documentation.
    docs/scripts/doc lint
    ```
 
-   To decline for this project: `touch .claude/no-doc-tooling`.
+   To decline for this project: `mkdir -p .agents && touch .agents/no-doc-tooling` at the project root.
 
 ### GitHub Setup
 

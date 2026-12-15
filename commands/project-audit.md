@@ -126,7 +126,7 @@ If INDEX.md is missing or stale (doesn't list all current ADRs), flag it.
 
 The doc catalog (`doc`/`doclint`) treats prose docs + ADRs as one typed graph
 (ADR-302), sharing `adr.yaml`'s domains. It is optional, so absence is not a
-failure — a repo may legitimately decline it (`.claude/no-doc-tooling`).
+failure — a repo may legitimately decline it (`.agents/no-doc-tooling` at the project root).
 
 ```bash
 # Installed?
@@ -138,7 +138,7 @@ docs/scripts/doc coverage 2>/dev/null
 ```
 
 - Pass: installed and `doc lint` is clean (no dangling edges, cycles, or
-  id/mode disagreement); or legitimately declined via `.claude/no-doc-tooling`
+  id/mode disagreement); or legitimately declined via `.agents/no-doc-tooling`
 - Warn: not installed and not declined (the catalog tooling is *available* —
   offer to copy it in); or coverage shows a domain with ADRs but zero docs
 - Fail: installed but `doc lint` reports errors
