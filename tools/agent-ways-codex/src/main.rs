@@ -24,18 +24,24 @@ use hook_host::{Deadline, HostError, Operation, Part};
 /// does not handle. hook-host joins their outputs into one response under
 /// Codex's budget, giving each operation only the bytes still free.
 ///
-/// The shared operations are the ones every harness's host calls: attend's
-/// turn-boundary drain (#1474, #1481) and the ways engine's injection
-/// (#1477). Until they arrive, one placeholder stands in their place.
+/// The shared operations are the ones every harness's host calls: the ways
+/// engine's injection (#1477), then attend's turn-boundary drain (#1474,
+/// #1481). Until the drain arrives, a placeholder holds its place.
 ///
 /// References:
 /// - ADR-420 item 1: several hooks on one event run in a fixed order and
 ///   return one bounded response.
-static OPERATIONS: [Operation; 1] = [no_operation_yet];
+static OPERATIONS: [Operation; 2] = [ways_guidance, attend_not_yet];
 
-/// Stands in for the shared operations: it returns an empty output, so the
-/// host writes nothing for most events and `{}` for a Stop.
-fn no_operation_yet(_: &HookEvent, _: &Deadline, budget: usize) -> Part {
+/// The ways engine's injection, on the event as Codex's tool mapping turns
+/// it into the tools the engine reads.
+fn ways_guidance(event: &HookEvent, deadline: &Deadline, budget: usize) -> Part {
+    ways_hooks::inject(&harness_codex::map_tools(event), deadline, budget)
+}
+
+/// Stands in for attend's drain: it returns an empty output, so a Stop
+/// writes `{}`.
+fn attend_not_yet(_: &HookEvent, _: &Deadline, budget: usize) -> Part {
     Part::new(HookOutput::new(budget))
 }
 

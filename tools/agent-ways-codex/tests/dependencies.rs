@@ -17,7 +17,9 @@
 //! their own, so the test cannot name them; forbidding harness-claude and
 //! claude-sessions keeps them out. The ways engine core, ways-core, must
 //! reach neither, so the Codex host can link it for ways guidance (#1477)
-//! without linking Claude Code's transcripts (#1482).
+//! without linking Claude Code's transcripts (#1482). The ways engine's
+//! hook operation, ways-hooks, is linked by both hosts and must reach
+//! neither harness's adapter (#1477).
 //!
 //! References:
 //! - ADR-420 item 1: dependency tests hold the separation in both
@@ -85,7 +87,7 @@ fn the_codex_host_links_nothing_of_claude_code() {
     assert_links_none(&graph, "agent-ways-codex", &["harness-claude", "claude-sessions"]);
     // The check reaches through the adapter, so it is not vacuous.
     let linked = reach(&graph, "agent-ways-codex");
-    for expected in ["harness-codex", "hook-host", "harness-api"] {
+    for expected in ["harness-codex", "hook-host", "harness-api", "ways-hooks"] {
         assert!(linked.contains(expected), "{expected} missing from {linked:?}");
     }
 }
@@ -110,4 +112,15 @@ fn the_ways_engine_core_links_nothing_of_claude_code() {
     assert!(reach(&graph, "ways-core").contains("harness-api"));
     let adapter = reach(&graph, "harness-claude");
     assert!(adapter.contains("ways-core") && adapter.contains("claude-sessions"));
+}
+
+#[test]
+fn the_shared_ways_operation_links_no_adapter_and_both_hosts_link_it() {
+    let graph = path_graph();
+    assert_links_none(&graph, "ways-hooks", &["harness-claude", "claude-sessions", "harness-codex"]);
+    // Both hosts reach it, so an edge planted from it to an adapter would
+    // be seen from each.
+    for host in ["agent-ways-codex", "ways"] {
+        assert!(reach(&graph, host).contains("ways-hooks"), "{host} does not link ways-hooks");
+    }
 }

@@ -45,6 +45,23 @@ pub enum HookEvent {
     /// command, with no adapter script; it reads its own payload and never
     /// reaches [`HookInput::request`].
     PreCompact,
+    /// Another harness's thin host runs the lanes of one neutral hook event
+    /// (ways-hooks' `Call`) and takes back their text and the disclosure to
+    /// record; no adapter script.
+    Inject,
+    /// That host records the disclosure once it has written the output.
+    Commit,
+}
+
+/// The ways-hooks lane `event`'s script runs, for the events whose payload
+/// is read as a neutral event ([`HookInput::neutral`]).
+pub fn lane_name(event: HookEvent) -> Option<&'static str> {
+    match event {
+        HookEvent::Prompt => Some("prompt"),
+        HookEvent::Command => Some("command"),
+        HookEvent::File => Some("file"),
+        _ => None,
+    }
 }
 
 /// What every event reads from the payload.
@@ -188,8 +205,34 @@ impl HookInput {
                 },
                 None => Request::Skip,
             },
-            HookEvent::PreCompact => Request::Skip,
+            HookEvent::PreCompact | HookEvent::Inject | HookEvent::Commit => Request::Skip,
         }
+    }
+
+    /// The payload as the neutral event the ways lanes read, for the hooks
+    /// that inject on a prompt or a tool: the prompt, or the tool with its
+    /// input as Claude Code sent it. The command hook is registered on
+    /// `Bash` and the file hook on `Edit|Write`, so the tool's name is the
+    /// one the engine's lane reads; a file payload naming no file tool is
+    /// read as an `Edit`. `None` for every other event.
+    pub fn neutral(&self, event: HookEvent, session: &str) -> Option<harness_api::HookEvent> {
+        use harness_api::HookEventKind;
+        let tool_input = || self.v.get("tool_input").cloned().unwrap_or_else(|| Value::Object(Default::default()));
+        let kind = match event {
+            HookEvent::Prompt => HookEventKind::PromptSubmit { prompt: self.text("/prompt").unwrap_or_default() },
+            HookEvent::Command => HookEventKind::PreTool { tool_name: "Bash".into(), tool_input: tool_input() },
+            HookEvent::File => {
+                let named = self.text("/tool_name").filter(|t| ways_hooks::FILE_TOOLS.contains(&t.as_str()));
+                HookEventKind::PreTool { tool_name: named.unwrap_or_else(|| "Edit".into()), tool_input: tool_input() }
+            }
+            _ => return None,
+        };
+        Some(harness_api::HookEvent {
+            session_id: harness_api::NativeId::new(session).ok()?,
+            cwd: self.text("/cwd").unwrap_or_default(),
+            turn_id: None,
+            kind,
+        })
     }
 }
 
@@ -362,6 +405,34 @@ mod tests {
             req(E::Tool, raw),
             Request::Tool { session: "s".into(), tool: "Workflow".into(), hook_event: "PostToolUseFailure".into() }
         );
+    }
+
+    /// The neutral event a Claude Code payload decodes to runs the lane its
+    /// script serves with the values the request carries, so the hook's
+    /// output is the one it gave before the neutral path.
+    #[test]
+    fn the_neutral_event_runs_the_lane_the_request_names() {
+        use ways_hooks::Lane;
+        let cases = [
+            (E::Prompt, r#"{"session_id":"s","prompt":"-Spawn A Thing\nÉtat"}"#),
+            (E::Prompt, r#"{"session_id":"s"}"#),
+            (E::Command, r#"{"session_id":"s","tool_input":{"command":"--Git Commit","description":"Commit It"}}"#),
+            (E::Command, r#"{"session_id":"s","tool_input":{"description":""}}"#),
+            (E::File, r#"{"session_id":"s","tool_name":"Write","tool_input":{"file_path":"/srv/p/README.md"}}"#),
+            (E::File, r#"{"session_id":"s","tool_input":{"file_path":"/srv/p/a.rs"}}"#),
+        ];
+        for (event, raw) in cases {
+            let input = HookInput::parse(raw);
+            let lane = input.neutral(event, "s").into_iter().flat_map(|n| ways_hooks::lanes(&n)).find(|l| Some(l.name()) == lane_name(event));
+            let want = match input.request(event) {
+                Request::Prompt { query, .. } => Lane::Prompt { query },
+                Request::Command { command, description, .. } => Lane::Command { command, description },
+                Request::File { path, .. } => Lane::File { path },
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(lane, Some(want), "{raw}");
+        }
+        assert!(HookInput::parse(r#"{"session_id":"s"}"#).neutral(E::Stop, "s").is_none());
     }
 
     #[test]
