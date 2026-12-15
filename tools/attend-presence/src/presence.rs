@@ -41,6 +41,10 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 static ADAPTERS: OnceLock<Vec<Box<dyn Lifecycle>>> = OnceLock::new();
+
+/// How long after its end an attachment's lease is kept, as long as the
+/// instance registry keeps an idle name.
+pub const PRUNE_AFTER: std::time::Duration = std::time::Duration::from_secs(7 * 86_400);
 static RECONCILED: OnceLock<()> = OnceLock::new();
 
 /// Install the adapters this binary links. Its composition root calls this
@@ -94,30 +98,36 @@ impl<'a> Mesh<'a> {
         Mesh { registry, adapters }
     }
 
-    /// What the adapters' evidence says of `member_id`: the adapter of
-    /// `harness`, or with none named, the first adapter that knows it.
-    fn evidence(&self, harness: Option<HarnessKind>, member_id: &str) -> Evidence {
+    /// The installed adapter of `harness`.
+    fn adapter(&self, harness: HarnessKind) -> Option<&dyn Lifecycle> {
+        self.adapters.iter().find(|a| a.harness() == harness).map(|a| a.as_ref())
+    }
+
+    /// What the adapters' evidence says of `member_id`, registered with
+    /// `process`: the adapter of `harness`, or with none named, the first
+    /// adapter that knows it.
+    fn evidence(&self, harness: Option<HarnessKind>, member_id: &str, process: Option<&str>) -> Evidence {
         self.adapters
             .iter()
             .filter(|a| harness.is_none_or(|h| a.harness() == h))
-            .map(|a| a.evidence(member_id))
+            .map(|a| a.evidence(member_id, process))
             .find(|e| *e != Evidence::Unknown)
             .unwrap_or(Evidence::Unknown)
     }
 
     /// Where registered session `record` stands: ended once its current
-    /// attachment ended, live while its lease is fresh, and past that as
-    /// its adapter sees it, offline where no adapter can tell.
+    /// attachment ended, or once its adapter sees its process gone, which
+    /// a fresh lease does not outweigh; live while its lease is fresh or
+    /// its adapter sees it run; offline where no adapter can tell.
     fn presence_of(&self, record: &crate::registry::Record) -> Presence {
-        if self.registry.lease(&record.member_id).ended {
+        let lease = self.registry.lease(&record.member_id);
+        if lease.ended {
             return Presence::Ended;
         }
-        if self.registry.is_fresh(record) {
-            return Presence::Live;
-        }
-        match self.evidence(Some(record.harness), record.member_id.as_str()) {
-            Evidence::Running => Presence::Live,
+        match self.evidence(Some(record.harness), record.member_id.as_str(), lease.process.as_deref()) {
             Evidence::Exited => Presence::Ended,
+            _ if self.registry.is_fresh(record) => Presence::Live,
+            Evidence::Running => Presence::Live,
             Evidence::Unknown => Presence::Offline,
         }
     }
@@ -128,9 +138,13 @@ impl<'a> Mesh<'a> {
     }
 
     /// Register each session an adapter sees running that attend does not
-    /// hold, or whose attachment ended, and end each held session whose
-    /// adapter saw it exit. Idempotent: a session already held keeps its
-    /// generation. Returns the running sessions the registry cannot hold.
+    /// hold, or whose attachment ended, and end each held attachment whose
+    /// recorded process its adapter sees gone, with nothing else of it
+    /// running. An attachment is ended only from its own process: a
+    /// judgement from other evidence holds for one read and is not written.
+    /// Leases of attachments that ended over [`PRUNE_AFTER`] ago are pruned.
+    /// Idempotent: a session already held keeps its generation. Returns the
+    /// running sessions the registry cannot hold.
     ///
     /// References:
     /// - ADR-420 item 4: the Claude Code adapter registers the sessions
@@ -140,7 +154,7 @@ impl<'a> Mesh<'a> {
         for adapter in self.adapters {
             let harness = adapter.harness();
             for s in adapter.running() {
-                if let Err(RegisterError::Id(_)) = self.registry.ensure(harness, s.native_id.as_str(), &s.origin) {
+                if let Err(RegisterError::Id(_)) = self.registry.ensure(harness, s.native_id.as_str(), &s.origin, s.process.as_deref()) {
                     let origin = crate::session::normalize_origin(&s.origin);
                     unheld.push(Member { member_id: s.native_id.to_string(), harness, origin, presence: Presence::Live });
                 }
@@ -148,10 +162,13 @@ impl<'a> Mesh<'a> {
         }
         for r in self.registry.members() {
             let lease = self.registry.lease(&r.member_id);
-            if !lease.ended && !self.registry.is_fresh(&r) && self.evidence(Some(r.harness), r.member_id.as_str()) == Evidence::Exited {
+            let Some(process) = lease.process.as_deref().filter(|_| !lease.ended) else { continue };
+            let Some(adapter) = self.adapter(r.harness) else { continue };
+            if adapter.exited(process) && adapter.evidence(r.member_id.as_str(), Some(process)) == Evidence::Exited {
                 let _ = self.registry.end(r.harness, r.native_id.as_str(), Some(lease.generation));
             }
         }
+        self.registry.prune(PRUNE_AFTER);
         unheld
     }
 
@@ -189,7 +206,20 @@ impl<'a> Mesh<'a> {
     /// Whether an adapter sees `member_id`'s process run, registered or
     /// not.
     pub fn runs(&self, member_id: &str) -> bool {
-        self.evidence(None, member_id) == Evidence::Running
+        self.evidence(None, member_id, None) == Evidence::Running
+    }
+
+    /// Whether a membership sweep keeps `member_id`: a registered session
+    /// until it ends, offline included, and another id while it is live.
+    ///
+    /// References:
+    /// - ADR-420 item 4: a sweep removes a member whose session has ended,
+    ///   not one that is offline.
+    pub fn holds(&self, member_id: &str) -> bool {
+        match self.presence(member_id) {
+            Some(p) => p != Presence::Ended,
+            None => self.alive(member_id, &HashSet::new()),
+        }
     }
 
     /// Whether `member_id` is known to have exited: a registered session
@@ -202,7 +232,7 @@ impl<'a> Mesh<'a> {
         if self.alive(member_id, &HashSet::new()) {
             return false;
         }
-        match self.evidence(None, member_id) {
+        match self.evidence(None, member_id, None) {
             Evidence::Exited => true,
             Evidence::Running => false,
             Evidence::Unknown => crate::enrollment::process_has_exited(member_id),
@@ -220,22 +250,21 @@ impl<'a> Mesh<'a> {
         if self.has_exited(member_id) {
             return true;
         }
-        if self.alive(member_id, &HashSet::new()) || self.evidence(None, member_id) == Evidence::Running {
+        if self.alive(member_id, &HashSet::new()) || self.evidence(None, member_id, None) == Evidence::Running {
             return false;
         }
         crate::heartbeat::last_seen(member_id)
             .is_none_or(|t| std::time::SystemTime::now().duration_since(t).unwrap_or_default() >= crate::UNJUDGED_HOLD)
     }
 
-    /// Whether a registered session that has not ended works in the project
-    /// whose tray is `tray`: such a tray outlives every other test of its
-    /// project.
+    /// The trays of the projects where a registered session that has not
+    /// ended works: such a tray outlives every other test of its project.
     ///
     /// References:
     /// - ADR-420 item 4: a tray lives while any adapter has a live or
     ///   offline session in its project.
-    pub fn keeps_tray(&self, tray: &str) -> bool {
-        self.registry.members().iter().any(|r| crate::key::attend_key(&r.origin) == tray && self.presence_of(r) != Presence::Ended)
+    pub fn kept_trays(&self) -> HashSet<String> {
+        self.registry.members().iter().filter(|r| self.presence_of(r) != Presence::Ended).map(|r| crate::key::attend_key(&r.origin)).collect()
     }
 }
 
@@ -259,9 +288,14 @@ pub fn runs(member_id: &str) -> bool {
     Mesh::user().runs(member_id)
 }
 
-/// [`Mesh::keeps_tray`] over attend's registry and the installed adapters.
-pub fn keeps_tray(tray: &str) -> bool {
-    Mesh::user().keeps_tray(tray)
+/// [`Mesh::kept_trays`] over attend's registry and the installed adapters.
+pub fn kept_trays() -> HashSet<String> {
+    Mesh::user().kept_trays()
+}
+
+/// [`Mesh::holds`] over attend's registry and the installed adapters.
+pub fn holds(member_id: &str) -> bool {
+    Mesh::user().holds(member_id)
 }
 
 #[cfg(test)]
@@ -273,32 +307,41 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     type Shared<T> = Arc<Mutex<Vec<T>>>;
-    /// A fake adapter and the handles that set its evidence and its running
-    /// sessions.
-    type Handles = (Box<dyn Lifecycle>, Shared<(String, Evidence)>, Shared<(String, String)>);
 
-    /// An adapter whose evidence and running sessions a test sets through
-    /// the handles [`fake`] returns.
-    struct Fake {
-        harness: HarnessKind,
+    /// What a test sets on a [`Fake`]: the evidence per member id, the
+    /// sessions running, and the recorded processes that are gone.
+    #[derive(Clone, Default)]
+    struct Set {
         evidence: Shared<(String, Evidence)>,
         running: Shared<(String, String)>,
+        gone: Shared<String>,
     }
 
-    fn fake(harness: HarnessKind) -> Handles {
-        let (evidence, running) = (Shared::default(), Shared::default());
-        (Box::new(Fake { harness, evidence: evidence.clone(), running: running.clone() }), evidence, running)
+    /// An adapter whose evidence, running sessions and gone processes a
+    /// test sets through the [`Set`] [`fake`] returns.
+    struct Fake {
+        harness: HarnessKind,
+        set: Set,
+    }
+
+    fn fake(harness: HarnessKind) -> (Box<dyn Lifecycle>, Set) {
+        let set = Set::default();
+        (Box::new(Fake { harness, set: set.clone() }), set)
     }
 
     impl Lifecycle for Fake {
         fn harness(&self) -> HarnessKind {
             self.harness
         }
-        fn evidence(&self, member_id: &str) -> Evidence {
-            self.evidence.lock().unwrap().iter().find(|(id, _)| id == member_id).map_or(Evidence::Unknown, |(_, e)| *e)
+        fn evidence(&self, member_id: &str, _process: Option<&str>) -> Evidence {
+            self.set.evidence.lock().unwrap().iter().find(|(id, _)| id == member_id).map_or(Evidence::Unknown, |(_, e)| *e)
+        }
+        fn exited(&self, process: &str) -> bool {
+            self.set.gone.lock().unwrap().iter().any(|p| p == process)
         }
         fn running(&self) -> Vec<Sighting> {
-            self.running.lock().unwrap().iter().map(|(id, origin)| Sighting { native_id: NativeId::new(id.as_str()).unwrap(), origin: origin.clone() }).collect()
+            let sighting = |(id, origin): &(String, String)| Sighting { native_id: NativeId::new(id.as_str()).unwrap(), origin: origin.clone(), process: None };
+            self.set.running.lock().unwrap().iter().map(sighting).collect()
         }
     }
 
@@ -330,42 +373,60 @@ mod tests {
     const CLAUDE: &str = "0b6f3a52-91c4-4d0e-8f7a-2c5d1e9b7a60";
     const HOUR: Duration = Duration::from_secs(3600);
 
-    /// A crash: the process died while the lease was fresh, so the session
-    /// stays live until the lease lapses, then ends, since its adapter saw
-    /// the exit. One whose adapter can tell nothing goes offline instead,
-    /// and an end ends it. Both keep their member id and origin.
+    /// A crash: the adapter sees the session's process gone, which ends
+    /// it at once, fresh lease or not; reconciliation writes the end only
+    /// once the attachment's own recorded process is gone. One whose
+    /// adapter can tell nothing goes offline when its lease lapses, and an
+    /// end ends it. Both keep their member id and origin.
     #[test]
     fn a_crashed_session_ends_and_an_unjudged_one_goes_offline() {
         let (root, registry) = root("crash");
-        let (claude, evidence, _) = fake(HarnessKind::ClaudeCode);
+        let (claude, set) = fake(HarnessKind::ClaudeCode);
         let adapters = [claude];
         let mesh = Mesh::new(registry.clone(), &adapters);
-        let (record, generation) = registry.register(HarnessKind::ClaudeCode, CLAUDE, "/w/proj").unwrap();
+        let (record, _) = registry.register_in(HarnessKind::ClaudeCode, CLAUDE, "/w/proj", Some("p1")).unwrap();
         let (codex, _) = registry.register(HarnessKind::Codex, "thread-c", "/w/proj").unwrap();
-        *evidence.lock().unwrap() = vec![(CLAUDE.to_string(), Evidence::Running)];
+        *set.evidence.lock().unwrap() = vec![(CLAUDE.to_string(), Evidence::Running)];
         lapse(&root, CLAUDE, HOUR);
         assert_eq!(mesh.presence(CLAUDE), Some(Presence::Live), "the lease lapsed, and the process runs");
 
-        *evidence.lock().unwrap() = vec![(CLAUDE.to_string(), Evidence::Exited)];
-        registry.renew(HarnessKind::ClaudeCode, CLAUDE, generation).unwrap();
-        assert_eq!(mesh.presence(CLAUDE), Some(Presence::Live), "the process died, and the lease is fresh");
-        lapse(&root, CLAUDE, HOUR);
-        assert_eq!(mesh.presence(CLAUDE), Some(Presence::Ended), "the lease lapsed, and the adapter saw the exit");
+        *set.evidence.lock().unwrap() = vec![(CLAUDE.to_string(), Evidence::Exited)];
+        registry.ensure(HarnessKind::ClaudeCode, CLAUDE, "/w/proj", None).unwrap();
+        assert!(registry.is_fresh(&record));
+        assert_eq!(mesh.presence(CLAUDE), Some(Presence::Ended), "the adapter saw the exit, fresh lease or not");
         assert!(mesh.gone(CLAUDE) && mesh.has_exited(CLAUDE));
+        mesh.reconcile();
+        assert!(!registry.lease(&record.member_id).ended, "another reader's view is not written as an end");
+        set.gone.lock().unwrap().push("p1".to_string());
+        mesh.reconcile();
+        assert!(registry.lease(&record.member_id).ended, "the attachment's own process is gone: the end is written");
 
         let codex_id = codex.member_id.as_str();
         lapse(&root, codex_id, HOUR);
         assert_eq!(mesh.presence(codex_id), Some(Presence::Offline), "no adapter speaks for it");
-        assert!(!mesh.gone(codex_id) && !mesh.alive(codex_id, &HashSet::new()), "offline is neither live nor gone");
+        assert!(!mesh.gone(codex_id) && !mesh.alive(codex_id, &HashSet::new()) && mesh.holds(codex_id), "offline is neither live nor gone, and a sweep keeps it");
         registry.end(HarnessKind::Codex, "thread-c", None).unwrap();
         assert_eq!(mesh.presence(codex_id), Some(Presence::Ended));
-        assert!(mesh.gone(codex_id));
-
-        mesh.reconcile();
-        assert!(registry.lease(&record.member_id).ended, "reconciliation records the end the adapter saw");
+        assert!(mesh.gone(codex_id) && !mesh.holds(codex_id));
         for id in [CLAUDE, codex_id] {
             assert_eq!(registry.read(id).map(|r| r.origin), Some("/w/proj".to_string()), "{id} keeps its member id and origin");
         }
+    }
+
+    /// An ended attachment's lease is pruned once it is old, and the member
+    /// then leaves the scan while its durable record stays.
+    #[test]
+    fn an_old_ended_lease_is_pruned_and_the_record_kept() {
+        let (root, registry) = root("prune");
+        let (record, _) = registry.register(HarnessKind::Codex, "thread-p", "/w").unwrap();
+        registry.end(HarnessKind::Codex, "thread-p", None).unwrap();
+        registry.prune(PRUNE_AFTER);
+        assert_eq!(registry.members().len(), 1, "a recent end stays");
+        let lease = root.0.join("cache/leases").join(record.member_id.as_str());
+        std::fs::File::options().write(true).open(lease).unwrap().set_modified(SystemTime::now() - PRUNE_AFTER - HOUR).unwrap();
+        registry.prune(PRUNE_AFTER);
+        assert!(registry.members().is_empty());
+        assert_eq!(registry.read(record.member_id.as_str()).map(|r| r.origin), Some("/w".to_string()));
     }
 
     /// A session whose lease is renewed while it idles stays live past the
@@ -406,8 +467,8 @@ mod tests {
     #[test]
     fn reconciliation_registers_running_sessions_once() {
         let (_root, registry) = root("reconcile");
-        let (claude, _, running) = fake(HarnessKind::ClaudeCode);
-        *running.lock().unwrap() = vec![(CLAUDE.to_string(), "/w/proj/.claude/worktrees/x".to_string()), ("sess-fixture".to_string(), "/w/other".to_string())];
+        let (claude, set) = fake(HarnessKind::ClaudeCode);
+        *set.running.lock().unwrap() = vec![(CLAUDE.to_string(), "/w/proj/.claude/worktrees/x".to_string()), ("sess-fixture".to_string(), "/w/other".to_string())];
         let adapters = [claude];
         let mesh = Mesh::new(registry.clone(), &adapters);
         assert_eq!(mesh.presence(CLAUDE), None, "not registered before the pass");
@@ -428,12 +489,12 @@ mod tests {
         let (root, registry) = root("tray");
         let mesh = Mesh::new(registry.clone(), &[]);
         let tray = crate::key::attend_key("/w/codex-only");
-        assert!(!mesh.keeps_tray(&tray));
+        assert!(!mesh.kept_trays().contains(&tray));
         let (record, _) = registry.register(HarnessKind::Codex, "thread-t", "/w/codex-only").unwrap();
-        assert!(mesh.keeps_tray(&tray), "live");
+        assert!(mesh.kept_trays().contains(&tray), "live");
         lapse(&root, record.member_id.as_str(), HOUR);
-        assert!(mesh.keeps_tray(&tray), "offline");
+        assert!(mesh.kept_trays().contains(&tray), "offline");
         registry.end(HarnessKind::Codex, "thread-t", None).unwrap();
-        assert!(!mesh.keeps_tray(&tray), "ended");
+        assert!(!mesh.kept_trays().contains(&tray), "ended");
     }
 }

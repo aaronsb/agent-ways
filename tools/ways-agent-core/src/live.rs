@@ -419,7 +419,7 @@ mod tests {
     }
 
     fn rec(started_at_ms: Option<u64>, proc_start: Option<u64>) -> SessionRecord {
-        SessionRecord { pid: 1, session_id: "s".into(), cwd: None, started_at_ms, proc_start, path: PathBuf::new() }
+        SessionRecord { pid: 1, session_id: "s".into(), cwd: None, started_at_ms, proc_start, pid_domain: None, path: PathBuf::new() }
     }
 
     #[test]

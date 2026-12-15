@@ -88,7 +88,8 @@ fn project_dir_in(projects: &[PathBuf], tray: &str) -> Option<PathBuf> {
 
 /// Whether the project owning tray `tray` is live: Claude Code keeps its
 /// directory in one of `projects`, or `kept` says a registered session
-/// works there ([`attend_presence::presence::keeps_tray`]).
+/// works there ([`attend_presence::presence::kept_trays`], read once per
+/// sweep).
 fn tray_live(projects: &[PathBuf], kept: &dyn Fn(&str) -> bool, tray: &str) -> bool {
     project_dir_in(projects, tray).is_some() || kept(tray)
 }
@@ -141,7 +142,8 @@ fn mark_expired(at: SystemTime, now: SystemTime, starts: Option<&[SystemTime]>) 
 ///
 /// On `dry_run`, prints a line per candidate instead of deleting.
 pub(crate) fn run_cleanup(base: &Path, dry_run: bool, nuke_all: bool) -> CleanupStats {
-    run_cleanup_in(base, &projects_dirs(), &attend_presence::presence::keeps_tray, dry_run, nuke_all)
+    let kept = attend_presence::presence::kept_trays();
+    run_cleanup_in(base, &projects_dirs(), &|tray| kept.contains(tray), dry_run, nuke_all)
 }
 
 /// [`run_cleanup`] against explicit roots and registry, for tests.

@@ -198,6 +198,23 @@ fn a_sweep_keeps_an_offline_member_and_removes_an_ended_one() {
     assert_eq!(members, [offline], "the offline member stays");
 }
 
+/// The membership sweep a channel listing runs keeps an idle Codex
+/// session, offline, in its channels, and drops one that ended.
+#[test]
+fn a_channel_listing_keeps_an_offline_member_and_drops_an_ended_one() {
+    let f = Fixture::new("roster-listing");
+    let offline = register_codex(&f, "thread-idle", &f.origin)["member_id"].as_str().unwrap().to_string();
+    let ended = register_codex(&f, "thread-gone", &f.origin)["member_id"].as_str().unwrap().to_string();
+    for m in [&offline, &ended] {
+        attend_groups::Groups::new(&f.signals(), m).join("deploy", true).unwrap();
+    }
+    lapse(&f, &offline, HOUR);
+    f.ok(&["session", "end", "--harness", "codex", "--session", "thread-gone"]);
+    f.ok(&["channel"]);
+    let members = attend_groups::Groups::new(&f.signals(), "x").members("deploy").unwrap();
+    assert_eq!(members, [offline], "the offline member stays; the ended one goes");
+}
+
 /// A tray that only a Codex session uses, with no Claude Code project
 /// directory behind it, survives cleanup while the session is live, and
 /// while it is offline; once the session ends, cleanup reaps it.

@@ -311,7 +311,8 @@ fn attach(session: &str, cwd: &str, moved_from: Option<&str>) -> Option<u64> {
     if let Some(old) = moved_from {
         let _ = Registry::user().end(HarnessKind::ClaudeCode, old, None);
     }
-    let attached = Registry::user().register(HarnessKind::ClaudeCode, session, cwd);
+    let process = harness_claude::ClaudeSessions::user().process_of(session);
+    let attached = Registry::user().register_in(HarnessKind::ClaudeCode, session, cwd, process.as_deref());
     attend_presence::presence::reconcile();
     match attached {
         Ok((_, generation)) => {
@@ -339,7 +340,10 @@ pub(super) fn renew(session: &str, cwd: &str, attachment: &mut Option<u64>) {
             emit::log(&format!("attachment {current} registered since; this host renews no more"));
             *attachment = None;
         }
-        Ok(Renew::Ended) => *attachment = Registry::user().register(HarnessKind::ClaudeCode, session, cwd).ok().map(|(_, g)| g),
+        Ok(Renew::Ended) => {
+            let process = harness_claude::ClaudeSessions::user().process_of(session);
+            *attachment = Registry::user().register_in(HarnessKind::ClaudeCode, session, cwd, process.as_deref()).ok().map(|(_, g)| g);
+        }
     }
 }
 

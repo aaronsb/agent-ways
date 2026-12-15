@@ -29,7 +29,7 @@ pub(crate) fn keepwarm_dir() -> std::path::PathBuf {
 /// project whose encoded-cwd subdir exists in one of them is one where
 /// Claude Code keeps a session that may come back, so its message tray
 /// lives, as it does while a registered session of any harness works there
-/// ([`attend_presence::presence::keeps_tray`]).
+/// ([`attend_presence::presence::kept_trays`]).
 ///
 /// References:
 /// - ADR-136: tray lifetime follows the project.
@@ -61,7 +61,8 @@ pub(crate) fn install_adapters() {
 pub(crate) fn register_own() {
     let me = current_session();
     if me.harness == Some(harness_api::HarnessKind::ClaudeCode) && me.resolved() {
-        let _ = attend_presence::registry::Registry::user().ensure(harness_api::HarnessKind::ClaudeCode, &me.session_id, &me.origin_path);
+        let process = harness_claude::ClaudeSessions::user().process_of(&me.session_id);
+        let _ = attend_presence::registry::Registry::user().ensure(harness_api::HarnessKind::ClaudeCode, &me.session_id, &me.origin_path, process.as_deref());
     }
 }
 

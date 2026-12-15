@@ -56,11 +56,14 @@ pub enum Evidence {
 }
 
 /// A session an adapter sees running now, with the origin its harness
-/// reports for it.
+/// reports for it and the process that runs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sighting {
     pub native_id: NativeId,
     pub origin: String,
+    /// The process, in a form only this adapter reads (see
+    /// [`Lifecycle::exited`]); `None` where the adapter sees none.
+    pub process: Option<String>,
 }
 
 /// One harness's lifecycle evidence. attend's core holds the adapters a
@@ -70,9 +73,15 @@ pub trait Lifecycle: Send + Sync {
     /// The harness this adapter speaks for.
     fn harness(&self) -> HarnessKind;
 
-    /// What this harness's evidence says of the session attend knows as
-    /// `member_id`.
-    fn evidence(&self, member_id: &str) -> Evidence;
+    /// What this harness's evidence says now of the session attend knows
+    /// as `member_id`, whose attachment was registered with `process` (as
+    /// this adapter wrote it). A judgement per read: it ends nothing.
+    fn evidence(&self, member_id: &str, process: Option<&str>) -> Evidence;
+
+    /// Whether the process this adapter recorded for an attachment
+    /// (`process`) is gone: the one fact that lets attend end a session no
+    /// end event reached.
+    fn exited(&self, process: &str) -> bool;
 
     /// The sessions of this harness running now. The core registers each
     /// one that attend does not hold yet, so a session that never ran

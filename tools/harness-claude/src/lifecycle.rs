@@ -43,13 +43,62 @@ impl ClaudeSessions {
         Self { dirs: Some(dirs), is_claude }
     }
 
-    /// Every record in the directories. A roster build asks for evidence
-    /// only of a member whose lease has lapsed, since reconciliation renews
-    /// the lease of each session it sees running, so this is read for few.
+    /// Every record in the directories whose pid this reader can judge: a
+    /// record from another pid namespace or host (its `pidDomain`) names a
+    /// process this reader does not see, so it is left out. Evidence reads
+    /// them only for a session whose recorded process is gone or unknown.
     fn records(&self) -> Vec<SessionRecord> {
         let dirs = self.dirs.clone().unwrap_or_else(claude_sessions::sessions_dirs);
-        dirs.iter().flat_map(|d| claude_sessions::read_session_records(d)).collect()
+        let own = own_pid_domain();
+        dirs.iter()
+            .flat_map(|d| claude_sessions::read_session_records(d))
+            .filter(|r| r.pid_domain.as_deref().zip(own.as_deref()).is_none_or(|(theirs, ours)| theirs == ours))
+            .collect()
     }
+
+    /// The process that runs session `session_id` now, as attend's registry
+    /// keeps it for an attachment ([`Lifecycle::exited`] reads it back):
+    /// the pid of a record naming the session whose process runs, with the
+    /// record's start time, or the host's own start stamp where the record
+    /// gives none.
+    pub fn process_of(&self, session_id: &str) -> Option<String> {
+        self.records().iter().filter(|r| r.session_id == session_id).find(|r| attend_presence::record_process_runs(r.pid, r.started_at_ms)).and_then(stamp)
+    }
+}
+
+/// The stamp of the process `record` names: `<pid>@<startedAt ms>`, or
+/// `<pid>#<start>` with the host's start stamp where the record gives no
+/// start time. `None` when neither start is known.
+fn stamp(record: &SessionRecord) -> Option<String> {
+    match record.started_at_ms {
+        Some(ms) => Some(format!("{}@{ms}", record.pid)),
+        None => attend_presence::process::start_time(record.pid).map(|start| format!("{}#{start}", record.pid)),
+    }
+}
+
+/// Whether the process `stamp` names still runs, the same one: its pid is
+/// held by a process that started when the stamp says.
+fn stamp_runs(stamp: &str) -> Option<bool> {
+    if let Some((pid, ms)) = stamp.split_once('@') {
+        return Some(attend_presence::record_process_runs(pid.parse().ok()?, Some(ms.parse().ok()?)));
+    }
+    let (pid, start) = stamp.split_once('#')?;
+    let pid: u32 = pid.parse().ok()?;
+    Some(attend_presence::process::is_running(pid) && attend_presence::process::start_time(pid).as_deref() == Some(start))
+}
+
+/// This reader's pid namespace, named as Claude Code names it in a
+/// record's `pidDomain`: `linux:<machine id>:pid:[<namespace inode>]`.
+/// `None` where it cannot be read, and then no record is left out.
+fn own_pid_domain() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let machine = std::fs::read_to_string("/etc/machine-id").ok()?;
+        let ns = std::fs::read_link("/proc/self/ns/pid").ok()?;
+        Some(format!("linux:{}:{}", machine.trim(), ns.to_string_lossy()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 impl Lifecycle for ClaudeSessions {
@@ -57,15 +106,18 @@ impl Lifecycle for ClaudeSessions {
         HarnessKind::ClaudeCode
     }
 
-    /// Running while the session listens in a Claude Code process that
-    /// runs, or a record names it and its process runs (judged with the
-    /// record's start time, so a pid a later process took does not count).
-    /// Exited when every record naming it names a process gone, or, with no
-    /// record, its enrollment names a process of this host that exited.
-    /// Unknown otherwise: a session on another host, or one whose record
-    /// Claude Code removed and that never enrolled.
-    fn evidence(&self, member_id: &str) -> Evidence {
-        if attend_presence::enrollment::process_is_live(member_id) {
+    /// Running while the attachment's recorded process (`process`) runs,
+    /// the session listens in a Claude Code process that runs, or a record
+    /// names it and its process runs (each judged with its start time, so a
+    /// pid a later process took does not count). Exited when every record
+    /// naming it names a process gone; with no record, when its recorded
+    /// process is gone (Claude Code removes a session's record at exit) or
+    /// its enrollment names a process of this host that exited. Unknown
+    /// otherwise: a session on another host, or one registered with no
+    /// process whose record is gone and that never enrolled.
+    fn evidence(&self, member_id: &str, process: Option<&str>) -> Evidence {
+        let recorded = process.and_then(stamp_runs);
+        if recorded == Some(true) || attend_presence::enrollment::process_is_live(member_id) {
             return Evidence::Running;
         }
         let records: Vec<SessionRecord> = self.records().into_iter().filter(|r| r.session_id == member_id).collect();
@@ -73,27 +125,32 @@ impl Lifecycle for ClaudeSessions {
             let runs = records.iter().any(|r| attend_presence::record_process_runs(r.pid, r.started_at_ms));
             return if runs { Evidence::Running } else { Evidence::Exited };
         }
-        if attend_presence::enrollment::process_has_exited(member_id) {
+        if recorded == Some(false) || attend_presence::enrollment::process_has_exited(member_id) {
             return Evidence::Exited;
         }
         Evidence::Unknown
     }
 
+    fn exited(&self, process: &str) -> bool {
+        stamp_runs(process) == Some(false)
+    }
+
     /// The sessions whose record names a process that still runs, with the
     /// record's origin. The process is the record's when the record gives
     /// its start time and the process started by then; a record with no
-    /// start time counts only when its process is Claude Code, so a pid
-    /// another program took does not put a session on the roster. A record
-    /// with no cwd names no origin and is left out.
+    /// start time, or whose process's start this host cannot read, counts
+    /// only when its process is Claude Code, so a pid another program took
+    /// does not put a session on the roster. A record with no cwd names no
+    /// origin and is left out.
     fn running(&self) -> Vec<Sighting> {
         let mut seen: Vec<Sighting> = Vec::new();
         for r in self.records() {
             let (Some(cwd), Ok(native_id)) = (r.cwd.as_deref(), NativeId::new(r.session_id.as_str())) else { continue };
-            let vouched = r.started_at_ms.is_some() || (self.is_claude)(r.pid);
-            if seen.iter().any(|s| s.native_id == native_id) || !vouched || !attend_presence::record_process_runs(r.pid, r.started_at_ms) {
+            let dated = r.started_at_ms.is_some() && attend_presence::process::started_at(r.pid).is_some();
+            if seen.iter().any(|s| s.native_id == native_id) || !(dated || (self.is_claude)(r.pid)) || !attend_presence::record_process_runs(r.pid, r.started_at_ms) {
                 continue;
             }
-            seen.push(Sighting { native_id, origin: attend_presence::session::normalize_origin(cwd) });
+            seen.push(Sighting { native_id, origin: attend_presence::session::normalize_origin(cwd), process: stamp(&r) });
         }
         seen
     }
@@ -140,7 +197,7 @@ mod tests {
         record(&d, "c", pid, "hc-lifecycle-undated", None);
         let sessions = ClaudeSessions::at(vec![d.0.clone()], |_| false);
         let judged: Vec<Evidence> =
-            ["hc-lifecycle-current", "hc-lifecycle-reused", "hc-lifecycle-undated", "hc-lifecycle-unseen"].iter().map(|id| sessions.evidence(id)).collect();
+            ["hc-lifecycle-current", "hc-lifecycle-reused", "hc-lifecycle-undated", "hc-lifecycle-unseen"].iter().map(|id| sessions.evidence(id, None)).collect();
         assert_eq!(judged, [Evidence::Running, Evidence::Exited, Evidence::Running, Evidence::Unknown]);
     }
 
@@ -161,5 +218,56 @@ mod tests {
         };
         assert_eq!(running(|_| true), [("current".to_string(), "/w/proj".to_string()), ("undated".to_string(), "/w/proj".to_string())]);
         assert_eq!(running(|_| false), [("current".to_string(), "/w/proj".to_string())], "an undated record of a process that is not Claude Code");
+    }
+
+    /// Claude Code removes a session's record when it exits. A session it
+    /// registered with its process ends once that process is gone, with no
+    /// record left to say so, even before its lease lapses, and it has gone
+    /// for every sweep; reconciliation writes the end. Its member id and
+    /// origin stay recorded.
+    #[test]
+    fn a_session_whose_record_left_with_its_process_ends() {
+        use attend_presence::presence::Mesh;
+        use attend_presence::registry::Registry;
+        const SID: &str = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+        let d = dir("record-gone");
+        let (sessions, state) = (d.0.join("sessions"), d.0.join("state"));
+        std::fs::create_dir_all(&sessions).unwrap();
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let path = sessions.join(format!("{}.json", child.id()));
+        let started = UNIX_EPOCH.elapsed().unwrap().as_millis() + 1000;
+        std::fs::write(&path, format!(r#"{{"pid":{},"sessionId":"{SID}","cwd":"/w/proj","startedAt":{started}}}"#, child.id())).unwrap();
+        let adapters: [Box<dyn Lifecycle>; 1] = [Box::new(ClaudeSessions::at(vec![sessions.clone()], |_| true))];
+        let registry = Registry::at(&state, &d.0.join("cache"));
+        let mesh = Mesh::new(registry.clone(), &adapters);
+        mesh.reconcile();
+        let process = registry.lease(&harness_api::MemberId::parse(SID).unwrap()).process;
+        assert_eq!(process, Some(format!("{}@{started}", child.id())), "registered with its process");
+        assert_eq!(mesh.presence(SID), Some(harness_api::Presence::Live));
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(mesh.presence(SID), Some(harness_api::Presence::Ended), "ended at once, the lease still fresh");
+        assert!(mesh.gone(SID) && mesh.has_exited(SID) && !mesh.holds(SID));
+        mesh.reconcile();
+        assert!(registry.lease(&harness_api::MemberId::parse(SID).unwrap()).ended, "the end is written");
+        assert_eq!(registry.read(SID).map(|r| r.origin), Some("/w/proj".to_string()));
+    }
+
+    /// A record from another pid namespace names a process this reader
+    /// cannot see: it is left out, whatever its pid holds here.
+    #[test]
+    fn a_record_of_another_pid_domain_is_left_out() {
+        let Some(own) = own_pid_domain() else { return };
+        let d = dir("domain");
+        let pid = std::process::id();
+        for (name, sid, domain) in [("a", "here", own.as_str()), ("b", "elsewhere", "linux:other:pid:[1]")] {
+            std::fs::write(d.0.join(format!("{name}.json")), format!(r#"{{"pid":{pid},"sessionId":"{sid}","cwd":"/w","pidDomain":"{domain}"}}"#)).unwrap();
+        }
+        let sessions = ClaudeSessions::at(vec![d.0.clone()], |_| true);
+        let seen: Vec<String> = sessions.running().into_iter().map(|s| s.native_id.to_string()).collect();
+        assert_eq!(seen, ["here"]);
+        assert_eq!(sessions.evidence("elsewhere", None), Evidence::Unknown);
     }
 }

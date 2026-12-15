@@ -94,8 +94,8 @@ pub fn peers() -> Peers {
     let cwd = session.origin_path.clone();
     let self_sid = session.session_resolved.then(|| session.session_id.clone());
     let self_instance = self_sid.as_deref().and_then(|sid| registry.lookup(&cwd, sid));
-    let harnesses = peer_harnesses();
-    let listed: Vec<_> = list_peers()
+    let (listed, harnesses) = list_peers();
+    let listed: Vec<_> = listed
         .into_iter()
         .map(|(sid, peer_cwd, _project, status, ctx)| {
             let instance = registry.lookup(&peer_cwd, &sid);
@@ -289,25 +289,20 @@ pub(crate) fn names(cwd: &str, session_id: &str, instance: Option<&str>, rowless
     (nickname, name)
 }
 
+/// A live peer: `(session_id, cwd, project, status, context_percent)`, as
+/// the peer sensor lists it.
+type Listed = (String, String, String, String, Option<f64>);
+
+/// The live peers and the harness of each, by its member id, from one read
+/// of the roster.
 #[cfg(feature = "sensor-peers")]
-fn list_peers() -> Vec<(String, String, String, String, Option<f64>)> {
-    crate::sensors::PeerSensor::new().list_peers()
+fn list_peers() -> (Vec<Listed>, std::collections::HashMap<String, harness_api::HarnessKind>) {
+    crate::sensors::PeerSensor::new().listing()
 }
 
 #[cfg(not(feature = "sensor-peers"))]
-fn list_peers() -> Vec<(String, String, String, String, Option<f64>)> {
-    Vec::new()
-}
-
-/// The harness of each live peer, by its member id.
-#[cfg(feature = "sensor-peers")]
-fn peer_harnesses() -> std::collections::HashMap<String, harness_api::HarnessKind> {
-    crate::sensors::PeerSensor::new().harnesses()
-}
-
-#[cfg(not(feature = "sensor-peers"))]
-fn peer_harnesses() -> std::collections::HashMap<String, harness_api::HarnessKind> {
-    std::collections::HashMap::new()
+fn list_peers() -> (Vec<Listed>, std::collections::HashMap<String, harness_api::HarnessKind>) {
+    (Vec::new(), std::collections::HashMap::new())
 }
 
 #[cfg(test)]

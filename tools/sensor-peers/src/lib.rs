@@ -39,6 +39,9 @@ pub struct PeerSensor {
     baseline_established: bool,
 }
 
+/// A live peer: `(session_id, cwd, project_name, status, context_percent)`.
+pub type Listed = (String, String, String, String, Option<f64>);
+
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 struct PeerSummary {
@@ -86,8 +89,15 @@ impl PeerSensor {
     /// `session_id` is included so renderers can look up the
     /// per-cwd instance suffix (ADR-129) without separately
     /// re-walking session.json files.
-    pub fn list_peers(&self) -> Vec<(String, String, String, String, Option<f64>)> {
+    pub fn list_peers(&self) -> Vec<Listed> {
+        self.listing().0
+    }
+
+    /// [`Self::list_peers`] and the harness of each peer, by its member id,
+    /// from one read of the roster.
+    pub fn listing(&self) -> (Vec<Listed>, HashMap<String, harness_api::HarnessKind>) {
         let peers = self.discover_peers();
+        let harnesses = peers.iter().map(|(id, p)| (id.clone(), p.harness)).collect();
         let mut result: Vec<_> = peers.iter()
             .map(|(sid, p)| (
                 sid.clone(),
@@ -98,12 +108,7 @@ impl PeerSensor {
             ))
             .collect();
         result.sort_by(|a, b| a.1.cmp(&b.1));
-        result
-    }
-
-    /// The harness of each live peer, by its member id.
-    pub fn harnesses(&self) -> HashMap<String, harness_api::HarnessKind> {
-        self.discover_peers().into_iter().map(|(id, p)| (id, p.harness)).collect()
+        (result, harnesses)
     }
 
     /// Return the set of live session IDs currently visible to the peer
