@@ -137,9 +137,14 @@ fn shell_vars() -> Vec<&'static str> {
     harness_api::DESCRIPTORS.iter().map(|d| d.session_var).chain(std::iter::once(handoff::CLAUDE_SESSION_VAR)).collect()
 }
 
+/// `p` made absolute against `cwd` and canonical, without the verbatim
+/// prefix `canonicalize` adds on Windows: a harness reports a session's
+/// directory as `C:\...`, never `\\?\C:\...`, and the project key hashes
+/// the path as written, so `--project` keys the folder the session's own
+/// directory does.
 fn absolute(p: &Path, cwd: &Path) -> PathBuf {
     let p = if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) };
-    std::fs::canonicalize(&p).unwrap_or(p)
+    std::fs::canonicalize(&p).map_or(p, |c| ways_core::util::strip_verbatim(&c))
 }
 
 /// One listed handoff, as `--json` prints it.

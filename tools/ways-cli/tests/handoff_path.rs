@@ -28,12 +28,14 @@ impl Drop for Dir {
     }
 }
 
-/// A scratch dir holding a home, a state folder and a git repository.
+/// A scratch dir holding a home, a state folder and a git repository. The
+/// dir is canonical and, on Windows, written as a harness reports a
+/// session's directory: `C:\...`, not `canonicalize`'s `\\?\C:\...`.
 fn repo(tag: &str) -> (Dir, PathBuf) {
     let d = std::env::temp_dir().join(format!("ways-handoff-path-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("home")).unwrap();
-    let d = std::fs::canonicalize(&d).unwrap();
+    let d = ways_core::util::strip_verbatim(&std::fs::canonicalize(&d).unwrap());
     let root = d.join("repo");
     std::fs::create_dir_all(root.join("src")).unwrap();
     assert!(Command::new("git").arg("-C").arg(&root).args(["init", "-q"]).status().unwrap().success());
@@ -42,13 +44,15 @@ fn repo(tag: &str) -> (Dir, PathBuf) {
 
 /// Runs the handoff verb with `args` in `cwd`, with only `env` naming a
 /// session, and the home and the state folder under the scratch dir `d`.
+/// The home is named by `USERPROFILE` as well as `HOME`, since Windows
+/// reads `USERPROFILE` first.
 fn ways(d: &Path, cwd: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
     cmd.current_dir(cwd).arg("handoff").args(args);
     for v in ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR"] {
         cmd.env_remove(v);
     }
-    cmd.env("HOME", d.join("home")).env("XDG_STATE_HOME", d.join("state")).env("XDG_RUNTIME_DIR", d.join("run"));
+    cmd.env("HOME", d.join("home")).env("USERPROFILE", d.join("home")).env("XDG_STATE_HOME", d.join("state")).env("XDG_RUNTIME_DIR", d.join("run"));
     cmd.envs(env.iter().copied());
     cmd.output().unwrap()
 }
