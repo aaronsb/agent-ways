@@ -11,22 +11,23 @@
 //! start; a probe that fails or runs past it reports `"unknown"`, and the
 //! verb exits 0 whatever the probes did.
 //!
-//! The project is the one the session's handoff sits in. The attend mod
-//! passes the handoff it reads, `<project>/.agents/handoffs/<member id>.md`
-//! as `ways handoff path` names it, with `--handoff`, and the git measures
-//! run in that project. Without the flag the handoff is the session's own
-//! in the project of the directory the session record names, which for a
-//! session in a managed worktree, or one that moved into a worktree, is the
-//! main checkout instead. The status and the commits and merges since the
-//! wrap are limited to the project, so a session in a project nested in a
-//! repository does not read the rest of the repository's work as its own.
+//! The git measures run in the directory the session started in. The attend
+//! mod passes it with `--dir`, and the handoff it reads, as
+//! `ways handoff path` names it, with `--handoff`. Without `--dir` git is
+//! measured in the directory the session record names, which for a session
+//! in a managed worktree, or one that moved into a worktree, is the main
+//! checkout instead; without `--handoff` the handoff is the session's own,
+//! keyed by the project of that same directory. The status and the commits
+//! and merges since the wrap are limited to the directory, so a session in
+//! one subdirectory of a repository does not read another's work as its
+//! own.
 //!
 //! References:
 //! - ADR-418 §10: the conditions row of the brief table. Amended
-//!   2026-12-10: the handoff and the git measures belong to the session's
-//!   project directory.
-//! - ADR-519 item 1: one handoff per session under the project's
-//!   `.agents/handoffs/`.
+//!   2026-12-10: the git measures belong to the directory the session
+//!   started in.
+//! - ADR-519 item 1 (amended 2026-12-15): one handoff per session in the
+//!   state folder, keyed by attend's project key.
 //! - ADR-418 §13 (amended 2026-12-03): the judge reads the focus, whether
 //!   the operator is in the turn, and the turns and minutes since the last
 //!   compaction.
@@ -195,9 +196,9 @@ pub(crate) fn cmd_brief(ident: &attend_presence::session::SessionIdentity, args:
     let deadline = Instant::now() + PROBE;
     let now = sensor_trait::epoch_secs();
     let session = ident.session_resolved.then(|| ident.session_id.clone());
-    // Where git is measured: the project of the handoff the mod passed,
-    // else the one the session record names.
-    let project = args.handoff.as_deref().and_then(ways_core::handoff::project_of_file).unwrap_or_else(|| PathBuf::from(&ident.origin_path));
+    // Where git is measured: the directory the session started in, as the
+    // mod passes it, else the one the session record names.
+    let project = args.dir.clone().filter(|d| d.is_absolute()).unwrap_or_else(|| PathBuf::from(&ident.origin_path));
 
     let stdin = probe(read_stdin);
     let reading = probe({
@@ -412,7 +413,7 @@ fn handoff_head(text: &str) -> Option<&str> {
 }
 
 /// The handoff's text: `handoff`, by default the handoff of session
-/// `member` in `project` (`ways_core::handoff::session_path`).
+/// `member` that started in `project` (`ways_core::handoff::session_path`).
 fn handoff_text(project: &Path, handoff: Option<PathBuf>, member: Option<&str>) -> Option<String> {
     let path = handoff.or_else(|| ways_core::handoff::session_path(project, member?))?;
     std::fs::read_to_string(path).ok()
@@ -429,8 +430,8 @@ fn waiting_on_operator(text: &str, wait: Option<&sensor_keepwarm::policy::hold::
 /// The commits since the head the handoff's `text` names, and the merges
 /// among them, one `<short> <subject>` line each, newest first, at most
 /// [`MAX_LISTED`] of each and then `… N more`. In a session started below
-/// the repository's root they are the ones under its project directory
-/// ([`since_wrap_under`]).
+/// the repository's root they are the ones under the directory it started
+/// in ([`since_wrap_under`]).
 fn since_wrap(project: &Path, text: &str, deadline: Instant) -> Option<(Vec<String>, Vec<String>)> {
     let range = format!("{}..HEAD", handoff_head(text)?);
     if !git(project, &["rev-parse", "--show-prefix"], deadline)?.trim().is_empty() {

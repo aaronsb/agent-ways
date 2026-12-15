@@ -900,13 +900,13 @@ fn a_handoff_mode_wrap_after_a_relay_wrap_is_the_last_wrap() {
 /// passed.
 ///
 /// References:
-/// - ADR-519 item 1: the handoff is the session's own, in the project of
-///   the directory the session started in.
+/// - ADR-519 item 1 (amended 2026-12-15): the handoff is the session's
+///   own, keyed by the project of the directory the session started in.
 #[test]
 fn a_relay_compaction_takes_the_handoff_the_mod_passes() {
     let w = Warm::new("ka-relay-handoff-file");
     let (_, at_origin) = relay_wrap_judged(&w, "continue");
-    let started = w.f.home.join("started").join(".agents").join("handoffs").join(format!("{}.md", w.f.sid));
+    let started = handoff_of(&w, &w.f.home.join("started"), &w.f.sid);
     std::fs::create_dir_all(started.parent().unwrap()).unwrap();
     std::fs::rename(&at_origin, &started).unwrap();
     let out = w.run(&["keepwarm", "check", "--policy", "--json", "--autocompact", "off", "--skills", "wrap,handoff,start", "--handoff-file", started.to_str().unwrap()]);
@@ -941,9 +941,15 @@ fn a_deferred_relay_compaction_is_asked_for_again_and_a_lost_resume_stops() {
     assert_eq!((d["state"].as_str(), d["relay_count"].as_u64(), d["send_handoff"].as_bool()), (Some("stopped"), Some(0), Some(false)), "a late resume report counts nothing: {d}");
 }
 
-/// The fixture session's handoff, `<project>/.agents/handoffs/<session>.md`.
+/// The handoff of session `member` that started in `start`, in the
+/// fixture's state folder, as `ways handoff path` names it.
+fn handoff_of(w: &Warm, start: &std::path::Path, member: &str) -> PathBuf {
+    ways_core::handoff::path_in(&w.f.home.join("state/agent-ways/handoffs"), start, member).unwrap()
+}
+
+/// The fixture session's handoff, keyed by its project.
 fn own_handoff(w: &Warm) -> PathBuf {
-    PathBuf::from(&w.f.origin).join(".agents").join("handoffs").join(format!("{}.md", w.f.sid))
+    handoff_of(w, std::path::Path::new(&w.f.origin), &w.f.sid)
 }
 
 /// A repository at the fixture's project with the handoff the wrap `id`
@@ -1402,7 +1408,7 @@ fn a_session_reads_its_own_handoff_and_not_another_sessions() {
     w.settings(RELAY_ON);
     let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&w.f.origin).status().unwrap();
     assert!(init.success());
-    let theirs = PathBuf::from(&w.f.origin).join(".agents").join("handoffs").join("another-session.md");
+    let theirs = handoff_of(&w, std::path::Path::new(&w.f.origin), "another-session");
     std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
     std::fs::write(&theirs, format!("2026-11-27 e6bbfbdd wrap={WRAP}\nContinue the conductor's work.\n\nDO NEXT — start.\n")).unwrap();
     assert_eq!(judged(&w, WRAP, "stop").status.code(), Some(1), "another session's handoff is not this session's");

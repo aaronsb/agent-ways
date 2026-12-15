@@ -618,18 +618,17 @@ fn process_started_at(ident: &attend_presence::session::SessionIdentity) -> Opti
 /// first line, the compaction instructions built from it, and its text.
 /// `None` where the file cannot be read. The file is `given`, the one the
 /// attend mod reads, as `ways handoff path` names it from the directory the
-/// session started in, else session `member`'s own handoff in the project
-/// of `origin`, the directory the session record names
-/// (`ways_core::handoff::session_path`). The two differ for a session in a
-/// managed worktree, which the record names by its main checkout, and for
-/// one that moved into a worktree after it started, so the mod passes its
-/// file.
+/// session started in, else session `member`'s own handoff keyed by the
+/// project of `origin`, the directory the session record names
+/// (`ways_core::handoff::session_path`). Both key a managed worktree by its
+/// main checkout, but they differ for a session that started in a project
+/// nested in the checkout and moved out of it, so the mod passes its file.
 ///
 /// References:
 /// - ADR-417 item 4: the relay compacts with the handoff only when it is
 ///   fresh.
-/// - ADR-519 item 1: one handoff per session at
-///   `.agents/handoffs/<member-id>.md`.
+/// - ADR-519 item 1 (amended 2026-12-15): one handoff per session in the
+///   state folder, keyed by attend's project key and the member id.
 fn read_handoff(given: Option<&Path>, origin: &str, member: &str) -> Option<Handoff> {
     read_handoff_at(given.map(Path::to_path_buf).or_else(|| ways_core::handoff::session_path(Path::new(origin), member))?)
 }

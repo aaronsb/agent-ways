@@ -832,7 +832,7 @@ Record the judge's verdict for a boundary wrap, its answer on the handoff, the a
 * `--reason <REASON>` — The judge's one line of reason
 * `--operator-turn` — An operator's prompt started this turn, or waits to start the next: no resume follows a compact, and a doubt does not compact
 * `--focus <FOCUS>` — The compact message the agent gave the boundary tool: the compaction's instructions open with it, then a blank line, then the instructions built from the handoff
-* `--handoff-file <PATH>` — The handoff file to check and build from, as the attend mod reads it: the path `ways handoff path` prints for the directory the session started in. Without it, the session's handoff in the project of the directory the session record names (.agents/handoffs/<member id>.md), which for a session in a managed worktree is the main checkout's
+* `--handoff-file <PATH>` — The handoff file to check and build from, as the attend mod reads it: the path `ways handoff path` prints for the directory the session started in. Without it, the session's handoff keyed by the project of the directory the session record names
 * `--json` — Print one JSON object, every field present: recorded; armed; acted_on, false where mods.attend.keepwarm is off and otherwise armed; the move recorded; compact_refused, why a compact was recorded as another move, or null; no_resume, why no resume follows a compact, or null; wrap, the route the handoff takes for a doubt (where it goes and the handoff: line it opens with), or null; instructions, the compaction's, for a compact or a doubt the mod compacts on, or null; and resume, the turn after a compact that may resume, or null. A refusal prints none
 
 
@@ -901,7 +901,8 @@ Print the conditions the continuance judge reads at a work boundary, as one JSON
 
 ###### **Options:**
 
-* `--handoff <PATH>` — The handoff whose first line, <date> <short HEAD> wrap=<ID>, names the head the commits and merges are counted from (default the session's handoff, .agents/handoffs/<member id>.md in the project of the directory the session record names). When the file sits in a project's .agents/handoffs/, git is measured in that project
+* `--handoff <PATH>` — The handoff whose first line, <date> <short HEAD> wrap=<ID>, names the head the commits and merges are counted from (default the session's handoff, as `ways handoff path` names it for the directory git is measured in)
+* `--dir <DIR>` — The directory the session started in, where git is measured: the status, and the commits and merges since the wrap, limited to it (default the directory the session record names, which for a session in a managed worktree is the main checkout)
 
 
 

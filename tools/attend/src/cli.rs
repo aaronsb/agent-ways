@@ -976,10 +976,8 @@ pub enum KeepwarmCmd {
         focus: Option<String>,
         /// The handoff file to check and build from, as the attend mod
         /// reads it: the path `ways handoff path` prints for the directory
-        /// the session started in. Without it, the session's handoff in
-        /// the project of the directory the session record names
-        /// (.agents/handoffs/<member id>.md), which for a session in a
-        /// managed worktree is the main checkout's
+        /// the session started in. Without it, the session's handoff keyed
+        /// by the project of the directory the session record names
         #[arg(long, value_name = "PATH")]
         handoff_file: Option<std::path::PathBuf>,
         /// Print one JSON object, every field present: recorded; armed;
@@ -1065,11 +1063,16 @@ pub struct KeepwarmStatusArgs {
 pub struct KeepwarmBriefArgs {
     /// The handoff whose first line, <date> <short HEAD> wrap=<ID>, names
     /// the head the commits and merges are counted from (default the
-    /// session's handoff, .agents/handoffs/<member id>.md in the project of
-    /// the directory the session record names). When the file sits in a
-    /// project's .agents/handoffs/, git is measured in that project
+    /// session's handoff, as `ways handoff path` names it for the
+    /// directory git is measured in)
     #[arg(long, value_name = "PATH")]
     pub handoff: Option<std::path::PathBuf>,
+    /// The directory the session started in, where git is measured: the
+    /// status, and the commits and merges since the wrap, limited to it
+    /// (default the directory the session record names, which for a
+    /// session in a managed worktree is the main checkout)
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<std::path::PathBuf>,
 }
 
 #[derive(Args, Clone, Debug, Default)]
