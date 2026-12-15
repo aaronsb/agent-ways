@@ -29,7 +29,6 @@ name = "agent-fmt"
 version = "0.6.0"
 dependencies = [
  "agent-theme",
- "claude-sessions",
  "figlet-rs",
  "libc",
  "serde_json",
@@ -787,6 +786,8 @@ dependencies = [
  "attend-presence",
  "claude-sessions",
  "harness-api",
+ "serde_json",
+ "ways-core",
 ]
 
 [[package]]
@@ -1092,6 +1093,7 @@ dependencies = [
  "anyhow",
  "clap",
  "command-describer",
+ "harness-claude",
  "regex",
  "serde",
  "serde_json",
@@ -1712,6 +1714,7 @@ dependencies = [
  "attend-groups",
  "attend-presence",
  "claude-sessions",
+ "harness-claude",
  "sensor-trait",
  "serde_json",
  "ways-core",
@@ -2226,6 +2229,7 @@ dependencies = [
  "claude-sessions",
  "command-describer",
  "glob",
+ "harness-claude",
  "libc",
  "memchr",
  "regex",
@@ -2297,8 +2301,8 @@ dependencies = [
  "agent-settings",
  "agent-theme",
  "anyhow",
- "claude-sessions",
  "flate2",
+ "harness-api",
  "libc",
  "pulldown-cmark",
  "sensor-trait",

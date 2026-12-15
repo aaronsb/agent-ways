@@ -232,7 +232,7 @@ pub fn files_holding(project: Option<&Path>) -> Vec<Held> {
         candidates.push((t.config_path(), Kind::Target(t.dir())));
     }
     let mut projects: Vec<PathBuf> = project.map(Path::to_path_buf).into_iter().collect();
-    projects.extend(known_projects(&ways_core::paths::transcripts_root()));
+    projects.extend(known_projects(&harness_claude::transcripts_root()));
     for p in projects {
         candidates.push((ways_core::settings::project_file(&p), Kind::Project(p)));
     }

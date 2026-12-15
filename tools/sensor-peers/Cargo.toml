@@ -12,4 +12,6 @@ attend-presence = { path = "../attend-presence" }
 claude-sessions = { path = "../claude-sessions" }
 sensor-trait = { path = "../sensor-trait" }
 ways-core = { path = "../ways-core" }
+# A peer transcript's fill: Claude Code's Usage (ADR-420 increment 7).
+harness-claude = { path = "../harness-claude" }
 serde_json = "1"

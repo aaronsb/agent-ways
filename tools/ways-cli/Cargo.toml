@@ -27,6 +27,9 @@ agent-theme = { path = "../agent-theme" }
 sensor-trait = { path = "../sensor-trait" }
 ways-core = { path = "../ways-core" }
 claude-sessions = { path = "../claude-sessions" }
+# Claude Code's adapter: its config directory, transcripts and Usage
+# (ADR-420 increment 7).
+harness-claude = { path = "../harness-claude" }
 # Profiles and key locations only; the provider HTTP clients stay in ways-agent.
 ways-agent-core = { path = "../ways-agent-core" }
 agent-settings = { path = "../agent-settings" }

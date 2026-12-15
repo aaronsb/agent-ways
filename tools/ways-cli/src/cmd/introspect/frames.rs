@@ -59,7 +59,7 @@ pub(crate) fn reconstruct_all(
     context_window: u64,
 ) -> Vec<Frame> {
     let context_window_k = context_window / 1000;
-    let claude = ways_core::paths::claude_dir();
+    let claude = harness_claude::claude_dir();
     let mut agents: Vec<String> = events.iter().map(fired_by).collect();
     agents.sort();
     agents.dedup();

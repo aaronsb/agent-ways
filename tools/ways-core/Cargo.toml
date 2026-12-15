@@ -25,7 +25,8 @@ libc = "0.2"
 # already in the workspace lock); licence MIT OR Apache-2.0.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 sensor-trait = { path = "../sensor-trait" }
-claude-sessions = { path = "../claude-sessions" }
+# The Usage capability and its figures (ADR-420 item 2); no adapter.
+harness-api = { path = "../harness-api" }
 agent-settings = { path = "../agent-settings" }
 # The `theme` section's declarations, shared with attend (ADR-503).
 agent-theme = { path = "../agent-theme", features = ["settings"] }

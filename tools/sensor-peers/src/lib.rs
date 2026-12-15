@@ -211,10 +211,11 @@ fn usage_tail(path: &std::path::Path) -> Option<String> {
 /// of its transcript. The fill is `None` when the tail holds no
 /// API-measured figure.
 fn transcript_summary(path: &std::path::Path) -> Option<(Option<f64>, String)> {
-    use ways_core::context_fill::{measure, Method, Owner};
+    use harness_claude::usage::measure;
+    use ways_core::context_fill::{Method, Owner};
     let tail = usage_tail(path)?;
 
-    // The measurement `ways context` prints (ways_core::context_fill), with
+    // The measurement `ways context` prints (harness_claude::usage), with
     // the window resolved as a foreign session's: this window belongs to the
     // *peer's* session, and `CLAUDE_CONTEXT_WINDOW` states the window of the
     // process that set it. Applying the operator's override to a peer would

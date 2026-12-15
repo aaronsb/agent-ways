@@ -51,7 +51,7 @@ const FIRST_LINE_CAP: u64 = 1024 * 1024;
 /// [`intent_in`].
 pub(crate) fn intent(session_id: &str) -> Option<String> {
     intent_in(
-        &ways_core::paths::claude_dir(),
+        &harness_claude::claude_dir(),
         crate::cmd::show::firing_transcript(),
         &crate::util::project_dir(),
         session_id,
@@ -71,7 +71,7 @@ pub(crate) fn intent(session_id: &str) -> Option<String> {
 /// - ADR-712 §4: the operator's choice of the request and the call.
 pub(crate) fn recent_turns(session_id: &str) -> Vec<ways_agent_core::judge::Turn> {
     recent_turns_in(
-        &ways_core::paths::claude_dir(),
+        &harness_claude::claude_dir(),
         crate::cmd::show::firing_transcript(),
         &crate::util::project_dir(),
         session_id,
