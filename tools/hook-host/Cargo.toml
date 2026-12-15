@@ -1,0 +1,14 @@
+[package]
+name = "hook-host"
+version = "0.1.0"
+edition = "2021"
+description = "Mechanical hook I/O that every thin hook host shares: the stdin cap, the deadline, logging, running the shared operations in order and the output budget"
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "hook_host"
+path = "src/lib.rs"
+
+[dependencies]
+harness-api = { path = "../harness-api" }
+serde_json = "1"
