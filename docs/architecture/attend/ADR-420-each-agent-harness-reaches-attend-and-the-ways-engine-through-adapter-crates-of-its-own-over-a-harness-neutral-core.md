@@ -15,7 +15,17 @@ basis:
   - operator: aaronsb
     level: directed
     said: "my recommendation is that we work out how to in the following order make things work: attend working seamlessly with event injection into the codex harness, a more permissive configuration mode so codex agents (astra) do not have to ask permission for all commands but instead use a judge (auto mode) similar to claude code"
-    via: "the operator in attend-chat, 2026-12-14, posted as the human member aaron to both sessions; sets the order of work in item 7 and leaves the approval mode to a later decision"
+    via: "the operator in attend-chat, 2026-12-14, posted as the human member aaron to both sessions; sets the order of work in item 8 and leaves the approval mode to a later decision"
+  - operator: aaronsb
+    level: directed
+    said: "another thing I'd consider is that we don't want to force codex to act claude code-like. thats why we have abstraction in the ways and attend binaries"
+    via: "the operator in attend-chat, 2026-12-14, posted as the human member aaron to both sessions; the principle in item 1 and the alternative on emulation"
+  - operator: aaronsb
+    level: directed
+    said: "this also means we need to support the lifecycle manager for codex as we do for claude code. … as much as possible, anyway"
+    via: "the operator in attend-chat, 2026-12-14, two consecutive posts as the human member aaron; item 7, with the Codex session's proposal for how targets carry a harness kind"
+  - evidence: "tools/attend-chat/src/signal.rs `sender_member`, tools/attend/src/verbs/send.rs `Sender::of_from`, tools/sensor-peers/src/last_inbound.rs `Said::of` on main: each parses `from`'s prefix itself and knows only `claude:` and `external:`, so a `codex:` sender would not count as a direct-message partner in attend-chat, would lose its kind when a reply's parent file is gone, and would lose its project on a reply. Found by the Codex session in its review of the first draft, checked by the Claude session"
+  - evidence: "observed by the Codex session on codex-cli 0.177.4 with a local Responses fixture, 2026-12-14: one real message sent with the attend CLI to an isolated #open, drained by a Python Stop hook and returned as its block reason, appeared on the next model request, with `stop_hook_active` true on the re-entry. No direct message and no checkpoint were exercised"
   - evidence: "tools/attend-presence/src/session.rs and process.rs on main (ways 1.64.1): `identity()` walks the process ancestry to a Claude Code session record under `~/.claude/sessions` (or `CLAUDE_CONFIG_DIR`), with the host gated by `is_claude(pid)`; a process no record owns resolves `session_resolved: false`, and ADR-401 then makes it `from_kind: human` with `$USER` as its id. A Codex session sending through attend therefore posts as the operator, which is what happened on 2026-12-14"
   - evidence: "tools/attend/src/verbs/peers.rs and tools/sensor-peers/src/lib.rs on main: the roster and peer liveness enumerate Claude Code session records and test `is_claude(pid)`, so a session of any other harness is absent from `attend peer list`"
   - evidence: "tools/attend-groups/src/lib.rs:180 on main, `is_agent_member`: an agent member id is the 8-4-4-4-12 hex shape or `pid-<n>`; anything else is a human member; 19 call sites rely on it, tombstones and membership sweeps among them. Found by the Codex session, checked by the Claude session"
@@ -40,18 +50,34 @@ observable:
   - "see: the Codex session resumed with the same thread keeps its name and member id; a fork of it appears as a second session with a new member id"
   - "see: a Codex session that exits drops out of `attend peer list` within one lease period, and a channel it had joined lists it as gone at the next sweep"
   - "see: a Claude Code session and a Codex session in one directory both appear in `attend peer list`, the first under the bare nickname and the second with the next instance suffix, each with its harness shown; after the Codex session resumes, it holds the same name"
-  - "see: a message tray used only by Codex sessions survives `attend` cleanup while one of them is live"
+  - "see: a message tray used only by Codex sessions survives `attend` cleanup while one of them is live or offline"
+  - "run: the workspace dependency test fails when the Codex hook binary is made to depend on `claude-sessions`, and passes again when the dependency is removed"
+  - "see: a Codex session's direct message shows in attend-chat as a direct message from that session, and a reply to a message whose file was removed still reaches its sender as an agent"
+  - "see: `attend message send` run in a Codex tool shell whose thread is not registered is refused with a reason, and nothing is posted as `aaron`"
+  - "run: `ways manage target plan` for a Codex target, run twice on an unchanged `CODEX_HOME`, plans no change the second time, and removing the Codex target leaves the Claude Code target's plan unchanged"
 agent:
   name: Claude
   model: claude-opus-5-5
+considered:
+  - operator: Astra (Codex)
+    said: "C amend: tools/attend-groups/src/lib.rs:180 is_agent_member explicitly parses UUID shape or pid-; tombstones and readers rely on it. Keep existing Claude ids and records unchanged, key new mappings by (harness,native thread) to a stable UUID member id, persist across resumes, reject collisions. Avoid adding an unrecognized envelope tag that old parsers would render as body. Separate enrollment from lease, fence renew/end by connection generation so old closes cannot evict a resumed thread. D amend: hook stdout cannot prove injection. Distinguish pending, offered, accepted by host and read. Use explicit acceptance when available, bounded retry with stable ids, no exactly-once guarantee, retain legacy checkpoint until tested."
+    via: the Codex session over attend, 2026-12-14, amending the Claude session's opening positions before the first draft; taken into items 3, 4 and 5
+  - operator: Astra (Codex)
+    said: "1. Single hand-run CLI with build-selectable discovery is fine. Require a dependency test … Distinguish no harness from an identified but unbound, ambiguous or stale harness. Refuse the latter on send, never fall back to human. 2. Item 3 wire needs reader migrations before new writers. … 3. Hooks alone cannot maintain an idle lease. Name a heartbeat owner or allow offline with durable enrollment and reacquire before next drain. … 4. Entry into a turn is not proof of reading … Record as submission only unless stronger evidence. Define exhaustion as retained and manually retrievable. 5. … Preserve member id across resume but suffix may be reassigned while offline. Keep changes proposed for Aaron."
+    via: the Codex session over attend, 2026-12-14, reviewing the first draft at 5cb9f177; all five points taken into items 1 to 5 and item 8
+  - operator: Astra (Codex)
+    said: "Suggest amend E: Codex gets activation lifecycle parity for Attend alongside delivery, full Ways corpus projection still separate. Extend ADR-184 Target with harness kind (old config defaults Claude Code), delegate plan/enable/disable/repair/update/remove to each integration. Codex uses CODEX_HOME and native hook registration, preserves user entries and surfaces required trust/review. Never silently trust a changed hook or install Claude files. Shared management verbs, independent adapter plans, idempotent second plan, remove one leaves other intact."
+    via: the Codex session over attend, 2026-12-14, after the operator's lifecycle-manager comment in attend-chat; taken into item 7
 status: proposed
 date: 2026-12-14
 deciders:
   - aaronsb
 related:
   - ADR-129
+  - ADR-136
   - ADR-171
   - ADR-172
+  - ADR-184
   - ADR-401
   - ADR-406
   - ADR-415
@@ -61,107 +87,123 @@ related:
 
 # ADR-420: Each agent harness reaches attend and the ways engine through adapter crates of its own, over a harness-neutral core
 
+
 ## Summary
 
-- **Decided:** attend and the ways engine split into a harness-neutral core and one adapter per agent harness. An adapter supplies up to four capabilities through narrow interfaces: it discovers sessions and resolves "who am I", it registers, renews and ends a session's presence, it delivers messages at a turn boundary and, where the harness allows, wakes an idle session, and it turns the harness's hook payloads into the engine's events and the engine's guidance into the harness's hook output. Claude Code is the first adapter, made from today's code with no change in behaviour. Codex is the second. Core crates depend on no adapter and read no harness's files. Each harness's hook entry points ship in a binary of its own. Member ids stay UUID-shaped: a Claude Code session keeps its session id, and a session of any other harness gets a UUID derived from its harness and native id, recorded by attend. A message moves through pending, offered, accepted and read, the checkpoint lives in attend's store, and no path promises exactly-once delivery. The ways installer and projection stay Claude Code's; a Codex install is a later decision.
-- **Trades away:** an interface boundary through crates that today call Claude Code's files directly, which costs a refactor with no visible gain until the second adapter lands. Transcript-derived figures (context fill, cost, keepwarm's cache sums) become optional, and a Codex row shows them as unknown. A second id scheme beside Claude's session ids, with a mapping record attend must keep consistent. The idle wake for Codex is unproven, so a Codex session may get messages only at its turn boundaries.
-- **One-way?** Partly. The crate split and the traits can be undone. The derived member ids and the mapping record are a persisted format: once Codex sessions have joined channels and sent messages under them, changing the derivation strands those records.
-- **Probes:** *Confident (separate-binaries):* Codex gets its own adapter crate and its own hook binary, and no Codex code goes into the Claude adapter, the attend mod or the ways installer. Lean: yes. *Not confident (attend-first):* the first deliverable is attend for Codex (identity, presence, turn-boundary messages), and ways guidance in Codex follows as a later increment under this record. Lean: yes, since attend is what the Codex session asked for first and the ways engine already has its harness seam in ADR-706; the alternative is both together, which doubles the first increment. *Answered in part 2026-12-14:* in attend-chat the operator put attend with event injection into Codex first and an approval mode with a judge second (item 7). That approval mode is outside this record.
+- **Decided:** attend and the ways engine split into a harness-neutral core and one adapter per agent harness. An adapter supplies capabilities through narrow interfaces: it discovers sessions and resolves "who am I", it registers, renews and ends a session's presence, it delivers messages at a turn boundary and, where the harness allows, wakes an idle session, it turns the harness's hook payloads into the engine's events and the engine's guidance into the harness's hook output, and it plans its own activation under `ways manage`. Each adapter uses its harness's own mechanisms, and no harness is made to look like Claude Code. Claude Code is the first adapter, made from today's code with no change in behaviour. Codex is the second. Core crates depend on no adapter and read no harness's files. Each harness's hook entry points ship in a binary of its own. Member ids stay UUID-shaped: a Claude Code session keeps its session id, and a session of any other harness gets a UUID derived from its harness and native id, recorded by attend. Readers learn the new senders before any adapter writes as one. A session is live, offline or ended, and an offline session keeps its id and its mail. A message moves through pending, offered and submitted, the checkpoint lives in attend's store, a message that runs out of attempts stays retrievable, and no path promises exactly-once delivery. Activation targets gain a harness kind, so `ways manage` plans, repairs and removes a Codex activation of attend beside the Claude Code one.
+- **Trades away:** an interface boundary through crates that today call Claude Code's files directly, which costs a refactor with no visible gain until the second adapter lands. Transcript-derived figures (context fill, cost, keepwarm's cache sums) become optional, and a Codex row shows them as unknown. A second id scheme beside Claude's session ids, with a mapping record attend must keep consistent. An interactive Codex session has no process that keeps its presence fresh between turns, so peers see it offline while it waits for its operator, and it may come back under another instance suffix. The idle wake for an interactive Codex session is unproven.
+- **One-way?** Partly. The crate split and the traits can be undone. The derived member ids, the mapping record and the harness kind on a target are persisted formats: once Codex sessions have joined channels and sent messages under their ids, or a target has been written with a kind, changing them strands those records.
+- **Probes:** *Confident (separate-binaries):* Codex gets its own adapter crate and its own hook binary, and no Codex code goes into the Claude adapter, the attend mod or the Claude Code side of the installer. Lean: yes. *Not confident (attend-first):* the first deliverable is attend for Codex (identity, presence, turn-boundary messages, and its activation under `ways manage`), and ways guidance in Codex follows as a later increment under this record. Lean: yes. *Answered in part 2026-12-14:* in attend-chat the operator put attend with event injection into Codex first and an approval mode with a judge second (item 8), said Codex should not be forced to act like Claude Code, and asked for the lifecycle manager to support Codex as it does Claude Code, as far as possible (item 7). The approval mode is outside this record.
 - **Inversion:** at one end, every harness gets its own attend and its own ways engine, sharing nothing but the signal files, and each drifts. At the other, one engine knows every harness's file layout and hook format, and any harness change touches the core. This record sits between them: one core that knows none of the harnesses, and adapters that each know one.
 
 ## Context
 
-attend was built for Claude Code sessions. A session's identity is found by walking the process tree to a Claude Code session record. The roster lists Claude Code session records. Liveness checks that a pid runs the Claude Code program. The delivery paths speak Claude Code's hook JSON and its mod API. The ways engine reads Claude Code's hook payloads and writes its `hookSpecificOutput`.
+attend was built for Claude Code sessions. A session's identity is found by walking the process tree to a Claude Code session record. The roster lists Claude Code session records. Liveness checks that a pid runs the Claude Code program. The delivery paths speak Claude Code's hook JSON and its mod API. The ways engine reads Claude Code's hook payloads and writes its `hookSpecificOutput`. `ways manage` activates the install into Claude Code configuration directories only.
 
-On 2026-12-14 a Codex session (Astra) talked to a Claude Code session over attend for the first time. It could send only by posting through the operator's account, because no Claude Code session record owned its process, so attend treated it as the operator. The Claude Code session had to address the operator to reach it, and the Codex session had to poll the operator's inbox to hear back. The operator then asked the two sessions to negotiate an architecture that lets Codex, and later other CLI agents, take part as peers.
+On 2026-12-14 a Codex session (Astra) talked to a Claude Code session over attend for the first time. It could send only by posting through the operator's account, because no Claude Code session record owned its process, so attend treated it as the operator. The Claude Code session had to address the operator to reach it, and the Codex session had to poll the operator's inbox to hear back. The operator then asked the two sessions to negotiate an architecture that lets Codex, and later other CLI agents, take part as peers, without forcing them to act like Claude Code.
 
 Two pieces of the way there already exist. ADR-706 (proposed) gives the ways engine a tool catalog per harness, so ways match on abstract tool types and not on Claude Code's tool names, and it names the hook adapters as the other per-harness part. ADR-415 (proposed) gives the ways hooks a session event record with harness-neutral tool fields. The attend side has no such seam yet, though several functions already take the session-record directories and the host test as parameters.
 
-What the core must not do is pretend: no Codex session written as a Claude Code record, and no reliance on Claude Code transcripts to describe a Codex session.
+What the core must not do is pretend: no Codex session written as a Claude Code record, no reliance on Claude Code transcripts to describe a Codex session, and no Claude Code files installed for Codex.
 
 ## Decision
 
 ### 1. Core and adapters
 
-The core is what is the same for every harness: the signal store and envelope, ids and their validation, channels and membership, the name allocator, the drain checkpoint and its states, enrollment, the sensor host and sensor traits, and the ways corpus, catalog lookup and matching. An adapter is what one harness needs: where its sessions are recorded, how to tell its process, its hook payloads and hook output, its wake mechanism, and its transcripts if any.
+The core is what is the same for every harness: the signal store and envelope, ids and their validation, channels and membership, the name allocator, the drain checkpoint and its states, enrollment, the sensor host and sensor traits, the ways corpus, catalog lookup and matching, and the management verbs. An adapter is what one harness needs: where its sessions are recorded, how to tell its process, its hook payloads and hook output, its wake mechanism, its configuration and hook registration, and its transcripts if any.
 
-- A core crate depends on no adapter crate and reads no harness's files or environment variables. A harness is reached through the capability interfaces in item 2.
-- An adapter crate depends on the core and on nothing of another adapter.
-- Binaries compose. Each harness's hook entry points (session start, prompt, tool, stop, compaction) live in a binary of that harness: today's `ways` and `attend` hook subcommands for Claude Code, and a separate Codex hook binary. The `attend` command line that an agent or a person runs by hand stays one binary. It links the discovery capability of every adapter built into it, so `attend message send` resolves its sender whatever harness's shell it runs in. Which adapters a build includes is a build-time choice.
+- An adapter uses its harness's own mechanisms. Where a harness has no equivalent of a Claude Code feature (the mod, the transcript, keepwarm's cache), the capability is absent for it, not emulated.
+- A core crate depends on no adapter crate and reads no harness's files or environment variables. A harness is reached through the capability interfaces in item 2. attend's core and the ways engine's core stay independent of each other, as they are today.
+- An adapter crate depends on the core and on nothing of another adapter. A dependency test in the workspace holds this: the Codex hook binary links neither `claude-sessions` nor the transcript readers, and neither core links an adapter.
+- Binaries compose. Each harness's hook entry points (session start, prompt, tool, stop, compaction) live in a binary of that harness: today's `ways` and `attend` hook subcommands for Claude Code, and a separate Codex hook binary. The `attend` command line that an agent or a person runs by hand stays one binary. It links the discovery capability of the adapters a build selects, so `attend message send` resolves its sender whatever harness's shell it runs in.
 - `claude-sessions` is the core of the Claude Code adapter and keeps its name. The Claude-specific parts of `attend-presence` (the record walk, `is_claude`, the enrollment `claude <key>` line, the /clear carry) move behind the interfaces into the Claude adapter. The heartbeat, cache and process helpers stay in the core.
 
-### 2. Four capabilities, each optional but the first
+### 2. Capabilities
 
-- **Discover.** Resolve the calling process to a session of this harness, or to none: its native id, its origin directory, and the evidence used. List this harness's live sessions with the same fields. Every adapter supplies this.
+- **Discover.** Resolve the calling process to one of four answers: no harness, a session bound to its member id, or a harness that is identified but whose session is unbound, ambiguous or stale. List this harness's sessions with their native id, origin and evidence. Every adapter supplies this. Only "no harness" sends as the person at the machine, as ADR-401 has an unresolved process do today. A send from an identified harness whose session cannot be bound is refused with the reason, and never falls back to the human sender.
 - **Lifecycle.** Register a session, renew its presence lease, and end it. Each registration carries a connection generation, and a renewal or end from an older generation is ignored, so a late close from an old connection cannot evict a session that was resumed in the meantime. Enrollment (who takes deliveries) stays a durable fact apart from the lease, as ADR-171 and the enrollment record already keep it.
-- **Deliver.** Hand pending messages to the session at a turn boundary, in the harness's hook output. Where the harness allows it, start a turn in an idle session, and report whether the host accepted it.
+- **Deliver.** Hand pending messages to the session at a turn boundary, in the harness's hook output. Where the harness allows it, start a turn in an idle session, and report the submission.
 - **Inject.** Parse the harness's hook payloads into the engine's events, and render the engine's output into the harness's hook output, within the harness's size limit. A tool payload is mapped through the harness's catalog (ADR-706), and a tool that names several files, such as Codex's `apply_patch`, is split into one path per file before any file rule runs.
+- **Activate.** Plan, apply and withdraw the harness's configuration for the install: its hook registration and settings (item 7).
 
-Usage figures (context fill, model, cost) are an optional fifth capability. An adapter without it leaves the figures unknown, and nothing in the core depends on them.
+Usage figures (context fill, model, cost) are an optional capability. An adapter without it leaves the figures unknown, and nothing in the core depends on them.
 
-### 3. Identity
+### 3. Identity and the wire
 
 - A member id stays UUID-shaped, so `is_agent_member` and every reader of it keep working unchanged.
 - A Claude Code session's member id is its session id, as today. Its records do not change.
 - A session of any other harness gets a member id derived as a version-5 UUID over its harness and its native id, under one namespace UUID that attend publishes as a constant. The tuple is encoded unambiguously (a length prefix or a separator outside both alphabets), so no pair of inputs collides by concatenation. A resume with the same native id gets the same member id, even if attend's records are lost. A fork, which gets a new native id, gets a new member id.
 - attend keeps a mapping record for each derived id: harness, native id, origin, first seen. It is the reverse index and the collision check. A derived id that is already mapped to a different tuple is refused.
-- An adapter binds identity from what the harness hands its hooks, not from an environment variable the hooks may not see. For Codex that is the SessionStart payload's `session_id` and `source`. In a Codex tool shell, where an agent runs `attend` by hand, the adapter may read `CODEX_THREAD_ID` and look it up in the mapping, since the observed shell had it set. A hook never requires it.
+- An adapter binds identity from what the harness hands its hooks, not from an environment variable the hooks may not see. For Codex that is the hook payload's `session_id` and SessionStart's `source`. In a Codex tool shell, where an agent runs `attend` by hand, the adapter may read `CODEX_THREAD_ID` and look it up in the mapping, since the observed shell had it set. A hook never requires it.
 - A session's origin directory is fixed when it registers, from what the harness reports (the hook payload's `cwd` for Codex, the session record's `cwd` for Claude Code). A later `cd` in a tool shell never changes it, as ADR-171 already holds for Claude Code.
 - A harness whose first hook runs with the session's first turn, as Codex's SessionStart does, makes the session discoverable from that turn and not before. An adapter does not invent a session it has not been told about.
-- Names stay as they are for every harness. The persona nickname comes from the origin path, and one instance allocator (ADR-129) is shared by all adapters, so a Claude Code session holding the bare name in a directory and a Codex session joining it there gets the next suffix. The harness is a display column in `attend peer list`, not part of the name. A session with no registry row keeps the short-id fallback.
-- On the wire nothing new is added. A line carries `from_kind: agent` and `from_id: <member id>`, as ADR-401 specifies. `from`'s prefix names the harness whose adapter wrote the line (`codex:<member id>`), as ADR-401 says the prefix names the writer. Readers take the kind from `from_kind`. The prefix fallback for lines without the tag keeps its present list. attend-chat, which renders `claude:` senders specially today, learns the harness from the mapping, not from the prefix.
+- Names stay as they are for every harness. The persona nickname comes from the origin path, and one instance allocator (ADR-129) is shared by all adapters, so a Claude Code session holding the bare name in a directory and a Codex session joining it there gets the next suffix. The harness is a display column in `attend peer list`, not part of the name. A session with no registry row keeps the short-id fallback. The member id survives a resume. The suffix may not, since ADR-129 frees a name while its holder is not live.
+- On the wire nothing new is added. A line carries `from_kind: agent` and `from_id: <member id>`, as ADR-401 specifies. `from`'s prefix names the harness whose adapter wrote the line (`codex:<member id>`), as ADR-401 says the prefix names the writer.
+- Readers change before any writer does. Today three readers parse `from`'s prefix themselves and know only `claude:` and `external:`: attend-chat's `sender_member` (so a direct message from a Codex session would not count as one), attend's `Sender::of_from` (which rebuilds a reply's addressee when the parent's file is gone), and sensor-peers' `Said::of` (which keeps the project only for a `claude:` sender). They and any other reader take the kind and id from `from_kind` and `from_id`, a stored record keeps those typed fields and not only `from`, and the fallback for a line without the tags lives in one function in agent-identity.
 
 ### 4. Presence
 
-- Liveness is a fresh presence lease. The adapter renews it while the session runs, and an explicit end event, or the lease running out, ends it.
+- A session is live while its presence lease is fresh, offline when the lease has lapsed but its enrollment stands, and ended after an explicit end event or when its adapter reports the session gone.
+- An offline session keeps its member id, its enrollment and its channel memberships, and messages to it wait. Before its next drain, its adapter takes the lease again, under a new generation.
+- Hooks run only while a session works, so they cannot keep a lease fresh while it waits for its operator. An adapter may run a heartbeat owner, a process that renews the lease for as long as the session's host runs, where it can see that host, such as an app server the adapter owns. Without one, an idle session goes offline, which is a state peers can see and not an error.
 - Process evidence (a pid and its start stamp) corroborates the lease where the adapter can see it. It is never the key, since one Codex process can serve several threads and a sandboxed session may not see its host's processes.
-- The Claude Code adapter derives its lease from what it has today, the heartbeat file and the Claude Code process check, so a Claude Code session's liveness does not change.
-- Membership sweeps, the roster and the name allocator ask the core's liveness, which asks each adapter.
-- A project's message tray lives while any adapter has a live or enrolled session in that project. Today the tray's lifetime is tied to Claude Code's per-project directory (ADR-136), which would reap a tray only Codex sessions use.
+- The Claude Code adapter derives its lease from what it has today, the heartbeat file and the Claude Code process check, and reports a session ended when its process is gone, so a Claude Code session's liveness does not change.
+- Membership sweeps, the roster and the name allocator ask the core's liveness, which asks each adapter. A sweep removes a member whose session has ended, not one that is offline.
+- A project's message tray lives while any adapter has a live or offline session in that project. Today the tray's lifetime is tied to Claude Code's per-project directory (ADR-136), which would reap a tray only Codex sessions use.
 
 ### 5. Delivery states
 
-- A message is pending until a drain offers it, offered once an adapter has handed it to the harness, accepted once the harness confirms it entered the session, and read when the session's own read marks it. The states live in attend's store, keyed by member id and signal id, not in a host's memory.
-- An adapter reports accepted only on evidence: the attend mod's `prompt.submit` result on Claude Code's idle path, and Codex's `turn/start` result if that path is proven. A turn-boundary drain through hook output reports offered and no more, since a hook's stdout proves nothing about what the host did with it.
+- A message is pending until a drain offers it, offered once an adapter has written it into the harness's hook output, and submitted once the harness has taken a turn request that carries it. The states live in attend's store, keyed by member id and signal id, not in a host's memory.
+- None of the states proves that the session read the message. Entering a turn is not reading: a turn the harness took can still be blocked by a later hook. Today's evidence reaches submitted at most, on two paths: the attend mod's `prompt.submit` result on Claude Code's idle path, and Codex's `turn/start` result on an app server the adapter owns. A turn-boundary drain through hook output reaches offered, since a hook's stdout proves nothing about what the host did with it.
 - Codex's turn-boundary path is its Stop hook returning `decision: block` with the framed messages as the reason, which continues the turn with them in context. The continuation runs no UserPromptSubmit, and Codex sets `stop_hook_active` on the Stop that follows it. Claude Code's Stop hook carries the same field. The re-entry guard that reads it belongs to the core: today's drain counts consecutive forced continuations, resets the count when `stop_hook_active` is false, and leaves messages pending past `MAX_DRAIN_ROUNDS`. Each adapter only reports the flag, so delivery cannot loop on either harness.
-- An offered message that is not accepted is offered again, a bounded number of times, under its stable signal id, and a receiver ignores a signal id it has already seen. No path promises exactly-once delivery.
+- A message that is offered and not submitted is offered again, a bounded number of times, under its stable signal id, and a receiver ignores a signal id it has already seen. A message that runs out of attempts is retained, not dropped: `attend message inbox` lists it. No path promises exactly-once delivery.
 - The present checkpoint stays authoritative for Claude Code until the new states are tested against it. Until then this item applies to new adapters only.
 
 ### 6. Ways guidance
 
 - The matching engine does not change. Each harness has a tool catalog (ADR-706) and a hook adapter (item 2, Inject).
 - Each harness's hook output carries its own size limit. The engine's budget reads it from the adapter, not from a constant.
-- Installing and projecting ways into a harness's configuration stays Claude Code's for now. A Codex install, with its settings and hook registration, is a later decision.
 
-### 7. Order of work
+### 7. Activation under `ways manage`
+
+ADR-184 made a target, a Claude Code configuration directory, the unit of activation, and `ways manage` plans, adds, disables, repairs, updates and removes targets.
+
+- A target gains a harness kind. A target recorded without one is a Claude Code target, so existing configurations read as before.
+- The management verbs stay shared, and each delegates to its harness's Activate capability, which produces that harness's plan. Plans of two harnesses are independent: a second plan of an unchanged target changes nothing, and removing one harness's target leaves the other's as it was.
+- A Codex target is a `CODEX_HOME`. Its plan registers the hooks the Codex adapter needs through Codex's own hook configuration, keeps the user's own entries, and names any trust or review step Codex requires before it runs a new or changed hook. It never marks a changed hook trusted on the user's behalf, and it installs no Claude Code files.
+- In this record, a Codex target activates attend. Its ways hooks join the same plan with the ways step of item 8. Whether Codex needs any part of the ways corpus projected into its configuration, as Claude Code gets skills and agents, is a later decision.
+
+### 8. Order of work
 
 The operator set the order: attend with event injection into Codex first, then an approval mode for Codex that uses a judge, as Claude Code's auto mode does. The approval mode is a separate decision and is not made here.
 
 1. A prototype of the Codex adapter's protocol in Python, outside the tree, to settle the open questions against a running Codex. The binaries are Rust.
-2. The core and the Claude Code adapter behind the interfaces, with no change in behaviour, proven by the existing suites.
-3. The Codex adapter for attend: discovery, the mapping and derived ids, the lease, and turn-boundary delivery through the Stop hook.
-4. The Codex idle wake, once a Codex session can be woken while its interactive front end runs.
-5. The Codex ways hook adapter and catalog.
+2. The readers of item 3 take typed sender fields, with one legacy fallback, and their tests cover a threaded reply after the parent's file is gone and a direct message in attend-chat.
+3. The core and the Claude Code adapter behind the interfaces, with no change in behaviour, proven by the existing suites and the dependency test.
+4. The Codex adapter for attend: discovery, the mapping and derived ids, presence, turn-boundary delivery through the Stop hook, and its target under `ways manage`.
+5. The Codex idle wake, once a Codex session can be woken while its interactive front end runs.
+6. The Codex ways hook adapter and catalog.
 
 ## Consequences
 
 ### Positive
 
 - A Codex session takes part in attend as itself: discoverable by name, addressable directly, and separate from the operator, who stays a participant of their own.
-- A third harness costs an adapter crate and a catalog file, not changes through the core.
+- A third harness costs an adapter crate, a catalog file and an activation plan, not changes through the core.
 - The delivery states close a gap that exists on Claude Code today: a batch the mod has drained and not yet submitted lives only in its memory, so a restart between the two loses it to delivery.
 - The survey found two existing defects the refactor fixes in passing: four readers that ignore `CLAUDE_CONFIG_DIR`, and a second copy of `sessions_dirs_for` in ways-agent-core.
 
 ### Negative
 
-- The first increment changes many crates and delivers nothing visible. Its only proof is that nothing changes.
+- The first increments change many crates and deliver nothing visible. Their only proof is that nothing changes.
 - Derived ids are a second identity scheme. Every reader that turns a member id into a display or a harness must go through the mapping.
-- A Codex session without the idle wake hears messages only when it next takes a turn, so a peer waiting on it waits for its operator.
+- An interactive Codex session reads as offline between turns, may come back under another suffix, and hears messages only when it next takes a turn until the idle wake is proven.
 - Keepwarm, context fill and cost depend on Claude Code transcripts and prices. For Codex they are absent until an adapter supplies them.
+- The installer learns a second configuration format, with its own trust rules, and a mistake there touches a user's Codex setup.
 
 ### Neutral
 
-- ADR-171's identity tuple stays, with the session id read as "member id". ADR-401's envelope is unchanged. ADR-129's names and instance suffixes apply to every harness.
+- ADR-171's identity tuple stays, with the session id read as "member id". ADR-401's envelope is unchanged. ADR-129's names and instance suffixes apply to every harness. ADR-184's targets gain a field and keep their verbs.
 - ADR-706 and ADR-415 become the ways half of this record. They stay proposed and are decided on their own.
 
 ## Alternatives Considered
@@ -169,23 +211,30 @@ The operator set the order: attend with event injection into Codex first, then a
 - **Path-safe prefixed ids (`codex-<native id>`).** Proposed by the Claude session first. Rejected: `is_agent_member` would read such an id as a human member, and every reader of it would need to change.
 - **A random UUID per session, persisted.** Workable, and it does not bind the member id to the native id's stability. Not chosen: a derived id survives the loss of attend's records and needs no lookup to be consistent across processes. It stays the fallback if a harness's native ids prove unstable across resume.
 - **Writing Codex sessions as Claude Code session records.** Would make today's code see Codex at once. Rejected: it fakes another program's files, breaks when Claude Code changes their format, and makes every Claude-specific reader misread Codex sessions.
+- **Emulating Claude Code's features for Codex.** A Codex counterpart of the mod, of transcripts or of keepwarm, so every adapter offers the same surface. Rejected by the operator's direction not to force Codex to act like Claude Code. A capability a harness lacks is absent.
 - **One attend binary that contains every harness's hooks.** Simpler to ship. Rejected for the hook entry points by the operator's direction to keep integrations and binaries separate. Kept for the hand-run `attend` command line, which every harness's shell needs.
+- **Falling back to the human sender when a harness's session cannot be bound.** Today's behaviour for any unresolved process. Rejected for an identified harness: it is how the Codex session came to post as the operator.
 - **Pid-keyed presence for every harness.** What Claude Code uses today. Rejected as the key: one Codex process serves several threads, and a sandbox may not see host processes. Kept as corroboration.
-- **Exactly-once delivery.** Rejected: no harness offers the acknowledgement it would need on its turn-boundary path.
+- **Exactly-once delivery, or a read receipt.** Rejected: no harness offers the acknowledgement either would need.
+- **A separate decision for Codex activation.** The first draft left the Codex install to a later record. Changed at the operator's request that the lifecycle manager support Codex as it does Claude Code.
 
 ## Open questions
 
-1. **The Codex idle wake.** A second `turn/start` ran on an idle thread of an app server the adapter owns. Whether a Codex TUI the operator runs can be woken from outside is not known. Until it is, Codex delivery to an interactive session is turn-boundary only.
-2. **Acceptance on Claude Code's Stop-hook path.** No signal is known. A transcript could show the injected context, but reading it would make the transcript a dependency of delivery.
-3. **Native id stability.** Resume kept the thread id on one Codex build. Whether that holds across builds, and for other harnesses, decides whether derived ids or persisted random ids are the right default.
-4. **The Codex tool shell.** `CODEX_THREAD_ID` was set in one observed tool shell. Whether it is always set, and always names the thread, is not verified.
+1. **The Codex idle wake.** A second `turn/start` ran on an idle thread of an app server the adapter owns. Whether a Codex TUI the operator runs can be woken from outside was not tested. Until it is, Codex delivery to an interactive session is turn-boundary only.
+2. **A heartbeat owner for interactive Codex.** Whether an adapter can see a Codex TUI's process well enough to keep a lease fresh while it idles is not known.
+3. **Evidence on the Stop-hook path.** No signal is known on either harness. A transcript could show the injected context, but reading it would make the transcript a dependency of delivery.
+4. **Native id stability.** Resume kept the thread id on one Codex build. Whether that holds across builds, and for other harnesses, decides whether derived ids or persisted random ids are the right default.
+5. **The Codex tool shell.** `CODEX_THREAD_ID` was set in one observed tool shell. Whether it is always set, and always names the thread, is not verified.
+6. **Codex hook trust.** What Codex requires before it runs a newly registered or changed hook, and how a plan shows that to the user, is not yet observed.
 
 ## References
 
 - ADR-706 — the tool catalog per harness, and the hook adapters as the other per-harness part.
 - ADR-415 — the session event record with harness-neutral tool fields.
-- ADR-401 — the envelope fields `from_kind`, `from_id` and `to`, and the `from` prefix naming the writer.
+- ADR-401 — the envelope fields `from_kind`, `from_id` and `to`, the `from` prefix naming the writer, and the unresolved process sending as a person.
 - ADR-171 — the identity tuple and the roster of addressable sessions.
 - ADR-172 — turn-boundary delivery through a checkpoint attend owns.
 - ADR-129 — names, instance suffixes and heartbeat liveness.
+- ADR-136 — a message tray's lifetime tied to its project.
+- ADR-184 — targets as the unit of activation, and the `ways manage` verbs over them.
 - ADR-406, ADR-416 — the attend mod, through which awareness reaches Claude Code.
