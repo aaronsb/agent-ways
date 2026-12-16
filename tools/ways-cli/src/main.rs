@@ -1432,6 +1432,11 @@ fn hook(args: Vec<std::ffi::OsString>) -> ! {
             std::process::exit(0);
         }));
     }
+    // A debug build panics here on request, so a test can see a panic end 0.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("WAYS_HOOK_TEST_PANIC").is_some() {
+        panic!("WAYS_HOOK_TEST_PANIC is set");
+    }
     match cmd::hook::run(event) {
         Ok(()) => std::process::exit(0),
         Err(e) => {

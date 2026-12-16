@@ -29,7 +29,13 @@ fn scratch(tag: &str) -> Dir {
 /// `ways hook <args>` with `stdin` on its standard input, in a sandbox of
 /// its own.
 fn hook(dir: &Dir, args: &[&str], stdin: &[u8]) -> Output {
+    hook_with(dir, args, stdin, &[])
+}
+
+/// [`hook`] with `env` set besides.
+fn hook_with(dir: &Dir, args: &[&str], stdin: &[u8], env: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
+    cmd.envs(env.iter().copied());
     cmd.arg("hook").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     for (var, sub) in [
         ("HOME", "home"),
@@ -41,8 +47,10 @@ fn hook(dir: &Dir, args: &[&str], stdin: &[u8]) -> Output {
     ] {
         cmd.env(var, dir.0.join(sub));
     }
-    for var in ["CLAUDE_PROJECT_DIR", "CLAUDE_AGENT_ID", "CLAUDE_CONFIG_DIR", "WAYS_AGENT_SOCK"] {
-        cmd.env_remove(var);
+    for var in ["CLAUDE_PROJECT_DIR", "CLAUDE_AGENT_ID", "CLAUDE_CONFIG_DIR", "WAYS_AGENT_SOCK", "WAYS_HOOK_TEST_PANIC"] {
+        if !env.iter().any(|(k, _)| *k == var) {
+            cmd.env_remove(var);
+        }
     }
     let mut child = cmd.spawn().unwrap();
     child.stdin.take().unwrap().write_all(stdin).unwrap();
@@ -75,6 +83,19 @@ fn an_event_that_fails_exits_0_and_says_why() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("ways hook:"), "{event}: {}", String::from_utf8_lossy(&out.stderr));
         assert!(out.stdout.is_empty(), "{event}");
     }
+}
+
+/// A debug build panics on `WAYS_HOOK_TEST_PANIC`, after the hook installs
+/// its panic handler.
+#[cfg(debug_assertions)]
+#[test]
+fn a_panic_exits_0_and_says_why() {
+    let dir = scratch("panic");
+    let out = hook_with(&dir, &["prompt"], b"{}", &[("WAYS_HOOK_TEST_PANIC", "1")]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(err.contains("WAYS_HOOK_TEST_PANIC is set"), "{err}");
+    assert!(out.stdout.is_empty());
 }
 
 #[test]
