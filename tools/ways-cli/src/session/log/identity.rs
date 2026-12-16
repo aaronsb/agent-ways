@@ -30,10 +30,16 @@
 //!    native id, and the member id is derived from it.
 //! 4. A tool shell whose harness variable names the id, such as Codex's
 //!    `CODEX_THREAD_ID`: that harness, and the derived member id.
-//! 5. Otherwise Claude Code, which has no variable: the id itself.
+//! 5. A store under the state root (the refire counts, the judge state or
+//!    the subagent switch) that holds an entry named by the member id a
+//!    harness other than Claude Code derives from the id: that harness,
+//!    and that member id. It finds a session whose runtime folder is gone,
+//!    as after a reboot or a logout clears the runtime directory, for a
+//!    command run outside the session's tool shell.
+//! 6. Otherwise Claude Code, which has no variable: the id itself.
 //!
 //! A process with no hook, such as a detached judge a hook started or a
-//! command run by hand, takes steps 2 to 5. A row that names no session,
+//! command run by hand, takes steps 2 to 6. A row that names no session,
 //! in a process with no hook session, carries neither field.
 //!
 //! References:
@@ -168,7 +174,7 @@ fn known(session: &str) -> bool {
     !session.is_empty() && session != "unknown"
 }
 
-/// Where the resolver looks a session up past the hook (steps 2 to 4).
+/// Where the resolver looks a session up past the hook (steps 2 to 5).
 struct Lookup<'a> {
     /// Whether a runtime folder has this name.
     folder: &'a dyn Fn(&str) -> bool,
@@ -181,10 +187,12 @@ struct Lookup<'a> {
     native: &'a dyn Fn(&str) -> Option<(String, HarnessKind)>,
     /// An environment variable.
     var: &'a dyn Fn(&str) -> Option<String>,
+    /// Whether a store under the state root holds an entry of this name.
+    stored: &'a dyn Fn(&str) -> bool,
 }
 
 /// The harness and member id of `id` under `hook`, else from `lookup`, in
-/// the module's five-step order.
+/// the module's six-step order.
 fn resolve_with(id: &str, hook: Option<&Hook>, lookup: &Lookup<'_>) -> (HarnessKind, String) {
     if let Some(Hook { harness, session: Some(own) }) = hook {
         let member = member_id(*harness, own);
@@ -211,6 +219,12 @@ fn resolve_with(id: &str, hook: Option<&Hook>, lookup: &Lookup<'_>) -> (HarnessK
     }
     if let Some(harness) = shell_harness(id, lookup.var) {
         return (harness, member_id(harness, id));
+    }
+    // The runtime folder is gone and no shell names the id: a store the
+    // session wrote under a derived member id outlives the folder.
+    let derived = DESCRIPTORS.iter().map(|d| (d.harness, member_id(d.harness, id)));
+    if let Some(found) = derived.filter(|(_, member)| member != id).find(|(_, member)| (lookup.stored)(member)) {
+        return found;
     }
     (HarnessKind::ClaudeCode, id.to_string())
 }
@@ -245,10 +259,24 @@ pub(crate) fn resolve_in(root: &str, id: &str) -> (HarnessKind, String) {
             recorded: &|name| recorded_at(&root.join(name).join(MARKER)),
             native: &|native| native_folder(root, native),
             var: &|name| std::env::var(name).ok(),
+            stored: &stored,
         },
     );
     RESOLVED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, found.clone());
     found
+}
+
+/// Whether a store under the state root that is keyed by member id holds
+/// an entry named `member`: the refire counts, the judge state or the
+/// subagent switch.
+fn stored(member: &str) -> bool {
+    [
+        crate::session::refire_count::root(),
+        ways_agent_core::engine::judge_state_root(),
+        crate::session::subagent_switch_root(),
+    ]
+    .iter()
+    .any(|root| root.join(member).exists())
 }
 
 /// The folder under `root` whose native file holds `native`, with the
@@ -307,7 +335,7 @@ mod tests {
 
     /// A sessions root that holds no folder.
     fn empty<'a>(var: &'a dyn Fn(&str) -> Option<String>) -> Lookup<'a> {
-        Lookup { folder: &|_| false, has_native: &|_| false, recorded: &|_| None, native: &|_| None, var }
+        Lookup { folder: &|_| false, has_native: &|_| false, recorded: &|_| None, native: &|_| None, var, stored: &|_| false }
     }
 
     /// A sessions root holding the folder a Codex hook for `THREAD` made:
@@ -320,6 +348,7 @@ mod tests {
             recorded: &|name| (name == THREAD_MEMBER).then_some(HarnessKind::Codex),
             native: &|native| (native == THREAD).then(|| (THREAD_MEMBER.to_string(), HarnessKind::Codex)),
             var,
+            stored: &|_| false,
         }
     }
 
@@ -365,8 +394,14 @@ mod tests {
     /// a shell names the id for another harness.
     #[test]
     fn step_two_a_folder_of_the_ids_name_is_used() {
-        let claude_folder =
-            Lookup { folder: &|name| name == CLAUDE, has_native: &|name| name == CLAUDE, recorded: &|_| None, native: &|_| None, var: &|_| Some(CLAUDE.into()) };
+        let claude_folder = Lookup {
+            folder: &|name| name == CLAUDE,
+            has_native: &|name| name == CLAUDE,
+            recorded: &|_| None,
+            native: &|_| None,
+            var: &|_| Some(CLAUDE.into()),
+            stored: &|_| false,
+        };
         assert_eq!(resolve_with(CLAUDE, None, &claude_folder), pair(HarnessKind::ClaudeCode, CLAUDE));
     }
 
@@ -382,6 +417,7 @@ mod tests {
             recorded: &|_| None,
             native: &|native| (native == THREAD).then(|| (CLAUDE.to_string(), HarnessKind::ClaudeCode)),
             var: &codex_shell,
+            stored: &|_| false,
         };
         assert_eq!(resolve_with(THREAD, None, &claude_named), pair(HarnessKind::ClaudeCode, CLAUDE));
     }
@@ -398,6 +434,7 @@ mod tests {
                 recorded: &|name| if name == THREAD { marker } else { (name == THREAD_MEMBER).then_some(HarnessKind::Codex) },
                 native: &|native| (native == THREAD).then(|| (THREAD_MEMBER.to_string(), HarnessKind::Codex)),
                 var: &no_env,
+                stored: &|_| false,
             };
             assert_eq!(resolve_with(THREAD, None, &both), pair(HarnessKind::Codex, THREAD_MEMBER), "{marker:?}");
         }
@@ -410,7 +447,7 @@ mod tests {
     #[test]
     fn a_codex_folder_without_a_native_file_gives_the_derived_member_id() {
         let alone = |marker: Option<HarnessKind>| {
-            let lookup = Lookup { folder: &|name| name == THREAD, has_native: &|_| false, recorded: &move |name| marker.filter(|_| name == THREAD), native: &|_| None, var: &no_env };
+            let lookup = Lookup { folder: &|name| name == THREAD, has_native: &|_| false, recorded: &move |name| marker.filter(|_| name == THREAD), native: &|_| None, var: &no_env, stored: &|_| false };
             resolve_with(THREAD, None, &lookup)
         };
         assert_eq!(alone(Some(HarnessKind::Codex)), pair(HarnessKind::Codex, THREAD_MEMBER));
@@ -418,7 +455,7 @@ mod tests {
     }
 
     /// An answer found before the process names its hook is dropped when it
-    /// does: the hook is step 1, and the answer was found by steps 2 to 5.
+    /// does: the hook is step 1, and the answer was found by steps 2 to 6.
     #[test]
     fn naming_a_hook_drops_the_answers_found_before_it() {
         struct Unhook;
@@ -442,8 +479,41 @@ mod tests {
         assert_eq!(resolve_with(THREAD, None, &empty(&codex_shell)), pair(HarnessKind::Codex, THREAD_MEMBER));
     }
 
+    /// With the runtime folder gone and no shell, a hand-run verb handed
+    /// the thread id finds the session by the store its derived member id
+    /// names.
     #[test]
-    fn step_five_otherwise_the_id_is_claude_codes() {
+    fn step_five_a_store_named_by_a_derived_member_id_names_the_harness() {
+        let stored = Lookup { stored: &|name| name == THREAD_MEMBER, ..empty(&no_env) };
+        assert_eq!(resolve_with(THREAD, None, &stored), pair(HarnessKind::Codex, THREAD_MEMBER));
+        // The member id itself is not derived again: no store names the id
+        // derived from it.
+        assert_eq!(resolve_with(THREAD_MEMBER, None, &stored), pair(HarnessKind::ClaudeCode, THREAD_MEMBER));
+    }
+
+    /// Step 5 does not pre-empt steps 1 to 4: with a store under every
+    /// derived name, each earlier step still answers as it does alone.
+    #[test]
+    fn step_five_yields_to_steps_one_to_four() {
+        let everywhere = |name: &str| name != CLAUDE && name != THREAD;
+        let claude = Hook { harness: HarnessKind::ClaudeCode, session: Some(CLAUDE.into()) };
+        let step_one = Lookup { stored: &everywhere, ..empty(&no_env) };
+        assert_eq!(resolve_with(CLAUDE, Some(&claude), &step_one), pair(HarnessKind::ClaudeCode, CLAUDE));
+        let step_two = Lookup { folder: &|name| name == CLAUDE, has_native: &|name| name == CLAUDE, stored: &everywhere, ..empty(&no_env) };
+        assert_eq!(resolve_with(CLAUDE, None, &step_two), pair(HarnessKind::ClaudeCode, CLAUDE));
+        let step_three = Lookup { native: &|native| (native == THREAD).then(|| (CLAUDE.to_string(), HarnessKind::ClaudeCode)), stored: &everywhere, ..empty(&no_env) };
+        assert_eq!(resolve_with(THREAD, None, &step_three), pair(HarnessKind::ClaudeCode, CLAUDE));
+        // A folder named by the thread id with no marker is Claude Code's.
+        let step_three_bare = Lookup { folder: &|name| name == THREAD, stored: &everywhere, ..empty(&no_env) };
+        assert_eq!(resolve_with(THREAD, None, &step_three_bare), pair(HarnessKind::ClaudeCode, THREAD));
+        // Codex is the one descriptor, so step 4 gives the answer step 5
+        // would; it is checked to answer, not for its order.
+        let step_four = Lookup { stored: &everywhere, ..empty(&codex_shell) };
+        assert_eq!(resolve_with(THREAD, None, &step_four), pair(HarnessKind::Codex, THREAD_MEMBER));
+    }
+
+    #[test]
+    fn step_six_otherwise_the_id_is_claude_codes() {
         assert_eq!(resolve_with(THREAD, None, &empty(&no_env)), pair(HarnessKind::ClaudeCode, THREAD));
         // A hook for another session does not claim this one.
         assert_eq!(resolve_with(CLAUDE, Some(&codex_hook()), &empty(&no_env)), pair(HarnessKind::ClaudeCode, CLAUDE));

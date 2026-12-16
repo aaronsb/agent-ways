@@ -9,7 +9,9 @@
 //! switch: the SessionStart clear runs after a compaction too, and the
 //! session holds its engine for its whole life. Its jobs and answers carry
 //! conversation text, so they live in the session's runtime directory, which
-//! that clear removes.
+//! that clear removes. Both are named by the session's member id
+//! ([`super::member_key`]), so a hook and a hand-run verb given either id
+//! of the session reach the same state.
 //!
 //! - `resolution.json`: the session's engine and why, written once. The
 //!   first request on either lane publishes it with an exclusive create, and
@@ -21,6 +23,9 @@
 //!
 //! Every file appears whole: written beside its name, then renamed or linked
 //! into place.
+//!
+//! References:
+//! - ADR-519 item 4: each session's state is keyed by member id.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -89,7 +94,7 @@ impl Store {
     /// ([`super::is_plain_session_id`]).
     pub fn for_session(session_id: &str) -> Option<Store> {
         super::is_plain_session_id(session_id).then(|| Store {
-            state: ways_agent_core::engine::judge_state_root().join(session_id),
+            state: ways_agent_core::engine::judge_state_root().join(super::member_key(session_id)),
             run: super::session_dir(session_id).join("judge"),
         })
     }
