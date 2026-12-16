@@ -64,11 +64,32 @@ impl ClaudeCode {
     }
 
     /// Whether `dst`, a gen1 projection path, is a link into the app: into
-    /// `source` or into the installed app.
+    /// `source` or into the installed app. Each path resolves through its
+    /// nearest folder that exists, so a link to a binary the app no longer
+    /// has still counts.
     fn links_into_app(&self, dst: &Path, rel: &str) -> bool {
         let Ok(target) = std::fs::read_link(dst) else { return false };
         let resolved = if target.is_absolute() { target } else { dst.parent().unwrap_or(dst).join(target) };
-        [self.source.clone(), paths::data_root()].iter().any(|app| same_path(&resolved, &app.join(rel)))
+        [self.source.clone(), paths::data_root()].iter().any(|app| resolve_existing(&resolved) == resolve_existing(&app.join(rel)))
+    }
+}
+
+/// `p` with its longest leading part that exists resolved, links and all,
+/// and the rest appended as written.
+fn resolve_existing(p: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut head = p;
+    loop {
+        if let Ok(real) = std::fs::canonicalize(head) {
+            return rest.iter().rev().fold(real, |acc, part| acc.join(part));
+        }
+        match (head.parent(), head.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                head = parent;
+            }
+            _ => return p.to_path_buf(),
+        }
     }
 }
 
@@ -1687,6 +1708,22 @@ mod tests {
         for rel in ["hooks/ways", "hooks/check-config-updates.sh", "bin/ways"] {
             assert!(std::fs::symlink_metadata(dst.join(rel)).is_err(), "{rel} stays");
         }
+        assert!(std::fs::read_link(dst.join("bin/attend")).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_gen1_link_to_a_binary_the_app_no_longer_has_is_still_ours() {
+        let (base, src, dst, state) = gen1_host("gen1-dangling", true);
+        make_symlink(&src.join("bin/ways-agent"), &dst.join("bin/ways-agent"), false).unwrap();
+        // An app with no bin/ at all, reached through a link to it.
+        let app = base.join("app-link");
+        make_symlink(&src, &app, true).unwrap();
+        std::fs::remove_file(src.join("bin/ways")).unwrap();
+        std::fs::remove_dir(src.join("bin")).unwrap();
+        run_targets_in(&state, &claude_code(&app), &[target(&dst, true)], false, true, false).unwrap();
+        assert!(std::fs::symlink_metadata(dst.join("bin/ways-agent")).is_err(), "the dangling link into the app stays");
+        assert!(std::fs::symlink_metadata(dst.join("bin/ways")).is_err(), "a link into a missing bin/ stays");
         assert!(std::fs::read_link(dst.join("bin/attend")).is_ok());
         let _ = std::fs::remove_dir_all(&base);
     }
