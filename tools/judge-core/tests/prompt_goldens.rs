@@ -120,7 +120,7 @@ fn the_text_json_form_is_unchanged() {
 
 #[test]
 fn the_continuance_prompt_is_unchanged() {
-    let conditions: Conditions = serde_json::from_str(include_str!("../../ways-agent-core/tests/fixtures/conditions.json")).unwrap();
+    let conditions: Conditions = serde_json::from_str(include_str!("fixtures/conditions.json")).unwrap();
     let handoff = "<!-- wrap=w1 head=abc -->\nThe socket test fix is pushed.\n```\nDO NEXT: watch CI on the branch\n";
     check(
         "continuance",

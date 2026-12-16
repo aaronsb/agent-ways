@@ -248,7 +248,7 @@ mod tests {
     const VALID: &str = r#"{"verdict":"continue","handoff":"sufficient","reason":"two tasks remain and the fill is low","turns_left":6,"next_step":"wire the verb into the boundary tool"}"#;
 
     fn conditions() -> Conditions {
-        serde_json::from_str(include_str!("../../../ways-agent-core/tests/fixtures/conditions.json")).unwrap()
+        serde_json::from_str(include_str!("../../../judge-core/tests/fixtures/conditions.json")).unwrap()
     }
 
     fn handoff(tag: &str) -> PathBuf {

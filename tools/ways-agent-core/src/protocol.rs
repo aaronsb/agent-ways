@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn a_continuance_request_and_its_reply_round_trip() {
-        let conditions: continuance::Conditions = serde_json::from_str(include_str!("../tests/fixtures/conditions.json")).unwrap();
+        let conditions: continuance::Conditions = serde_json::from_str(include_str!("../../judge-core/tests/fixtures/conditions.json")).unwrap();
         let req = Envelope {
             protocol: PROTOCOL,
             request: Request::Continuance(Box::new(ContinuanceRequest {

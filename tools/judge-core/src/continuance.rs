@@ -313,8 +313,8 @@ pub fn parse_reply(text: &str) -> Result<Verdict, InvalidReply> {
 mod tests {
     use super::*;
 
-    const FIXTURE: &str = include_str!("../../ways-agent-core/tests/fixtures/conditions.json");
-    const UNKNOWN_FIXTURE: &str = include_str!("../../ways-agent-core/tests/fixtures/conditions-unknown.json");
+    const FIXTURE: &str = include_str!("../tests/fixtures/conditions.json");
+    const UNKNOWN_FIXTURE: &str = include_str!("../tests/fixtures/conditions-unknown.json");
 
     const VALID: &str = r#"{"verdict":"stop","handoff":"sufficient","reason":"the release landed and nothing is pending","turns_left":0,"next_step":"open the follow-up issue for the docs sweep"}"#;
 

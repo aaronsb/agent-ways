@@ -16,7 +16,7 @@ use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
-const CONDITIONS: &str = include_str!("../../ways-agent-core/tests/fixtures/conditions.json");
+const CONDITIONS: &str = include_str!("../../judge-core/tests/fixtures/conditions.json");
 const VERDICT: &str = r#"{"verdict":"stop","handoff":"sufficient","reason":"the card landed and nothing is pending","turns_left":0,"next_step":"start the brief card"}"#;
 
 struct Fx {
