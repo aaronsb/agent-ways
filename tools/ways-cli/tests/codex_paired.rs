@@ -153,9 +153,10 @@ impl Fixture {
         std::fs::write(self.base.join("home/.local/share/agent-ways/hooks/ways/core.md"), core).unwrap();
     }
 
-    /// The way's fire count for `session`'s main agent.
+    /// The way's fire count for Codex session `session`'s main agent, from
+    /// the counts its member id names.
     fn fire_count(&self, session: &str, way: &str) -> u64 {
-        let path = self.base.join(format!("home/.local/state/agent-ways/refire-counts/{session}/main.json"));
+        let path = self.state("refire-counts").join(member(session)).join("main.json");
         let counts: Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
         counts[way].as_u64().unwrap_or(0)
     }
@@ -169,6 +170,20 @@ impl Fixture {
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
             .filter(|v| v["session"].as_str() == Some(session))
             .collect()
+    }
+
+    /// The store `name` under the state root, such as `refire-counts`.
+    fn state(&self, name: &str) -> PathBuf {
+        self.base.join("home/.local/state/agent-ways").join(name)
+    }
+
+    /// The names of the entries in the store `name` under the state root.
+    fn state_entries(&self, name: &str) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.state(name))
+            .map(|d| d.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
     }
 
     /// The runtime folder named `name` under the sessions root.
@@ -446,7 +461,11 @@ fn each_side_logs_its_harness_and_member_id() {
 }
 
 /// `ways session reset` run by hand, outside any Codex shell, takes either
-/// id of a Codex session and removes the one folder its member id names.
+/// id of a Codex session and removes the one folder its member id names,
+/// and the refire counts that member id names.
+///
+/// References:
+/// - ADR-519 item 4: each session's state is keyed by member id.
 #[test]
 fn a_reset_by_thread_id_or_member_id_removes_the_member_folder() {
     let f = Fixture::new();
@@ -455,6 +474,7 @@ fn a_reset_by_thread_id_or_member_id_removes_the_member_folder() {
     for id in [x.as_str(), derived.as_str()] {
         codex_context(&codex_payload(&f, "prompt-submit", &x));
         assert!(f.folder(&derived).is_dir(), "the prompt made the member folder");
+        assert_eq!(f.fire_count(&x, "paired/probe"), 1, "the prompt counted the way's fire under the member id");
         let out = Command::new(env!("CARGO_BIN_EXE_ways"))
             .args(["session", "reset", "--session", id, "--confirm"])
             .env_remove("CODEX_THREAD_ID")
@@ -463,7 +483,48 @@ fn a_reset_by_thread_id_or_member_id_removes_the_member_folder() {
         assert!(out.status.success(), "reset --session {id}: {}", String::from_utf8_lossy(&out.stderr));
         assert!(!f.folder(&derived).exists(), "reset --session {id} left the member folder");
         assert!(f.folders().is_empty(), "reset --session {id}: {:?}", f.folders());
+        assert!(f.state_entries("refire-counts").is_empty(), "reset --session {id} left counts: {:?}", f.state_entries("refire-counts"));
     }
+}
+
+/// A Codex session's refire counts, compaction epoch, subagent switch and
+/// judge state sit under its derived member id, beside its runtime folder,
+/// never under the thread id. The hooks write the counts and the epoch; a
+/// verb run by hand, outside any Codex shell, given either id, writes and
+/// reads the switch and the judge state there.
+///
+/// References:
+/// - ADR-519 item 4: each session's state is keyed by member id.
+#[test]
+fn a_codex_sessions_stores_are_named_by_its_member_id() {
+    let f = Fixture::new();
+    let x = session("stores-codex");
+    let derived = member(&x);
+    let ways = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(args).env_remove("CODEX_THREAD_ID").current_dir(&f.project).output().unwrap();
+        assert!(out.status.success(), "ways {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    codex_context(&codex_payload(&f, "prompt-submit", &x));
+    let mut compact: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
+    compact["source"] = json!("compact");
+    codex_context(&serde_json::to_vec(&compact).unwrap());
+    assert_eq!(f.fire_count(&x, "paired/probe"), 1);
+    let epoch = std::fs::read_to_string(f.state("refire-counts").join(&derived).join("compactions")).unwrap_or_default();
+    assert_eq!(epoch.trim(), "1", "the compaction epoch");
+    assert_eq!(f.state_entries("refire-counts"), vec![derived.clone()]);
+
+    ways(&["session", "subagents", "off", "--session", &x]);
+    assert_eq!(f.state_entries("subagent-switch"), vec![derived.clone()]);
+    let report: Value = serde_json::from_str(&ways(&["session", "subagents", "--session", &derived, "--json"])).unwrap();
+    assert_eq!(report["session_switch"], "off", "the member id reads the switch the thread id set: {report}");
+
+    ways(&["judge", "host", "--session", &x]);
+    assert_eq!(f.state_entries("judge"), vec![derived.clone()]);
+    assert!(f.state("judge").join(&derived).join("host").is_file(), "the host registration");
+    ways(&["judge", "host", "--session", &derived]);
+    assert_eq!(f.state_entries("judge"), vec![derived.clone()], "the member id registers in the same place");
 }
 
 #[test]

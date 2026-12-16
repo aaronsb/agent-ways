@@ -8,15 +8,17 @@
 //! Unjams stale session state without restarting Claude Code. A session's
 //! clocks and markers live under `sessions_root()/{member_id}/`, and its
 //! per-thread fire counts and compaction epoch under the state root's
-//! `refire-counts/{session_id}/`. A confirmed reset removes both, so every
-//! way's next match fires as the session's first. The SessionStart hook
-//! (`ways hook session-start`) clears through [`clear_session`], which
-//! removes the session directory only: the counts survive a compaction or
-//! a resume.
+//! `refire-counts/{member_id}/`. `--session` takes either id of the
+//! session, its native id or its member id. A confirmed reset removes
+//! both, so every way's next match fires as the session's first. The
+//! SessionStart hook (`ways hook session-start`) clears through
+//! [`clear_session`], which removes the session directory only: the counts
+//! survive a compaction or a resume.
 //!
 //! References:
 //! - ADR-711 §1: the fire count lives outside the session directory so the
 //!   compaction reset does not erase it.
+//! - ADR-519 item 4: each session's state is keyed by member id.
 
 use anyhow::Result;
 use std::path::Path;
@@ -55,7 +57,9 @@ pub fn run(session: Option<&str>, all: bool, confirm: bool) -> Result<()> {
     let sessions = if all {
         session::list_sessions()
     } else if let Some(sid) = session {
-        vec![sid.to_string()]
+        // Resolved once, before anything is removed: the runtime folder's
+        // native file is what maps a native id to the member id.
+        vec![session::member_key(sid)]
     } else {
         let all_sessions = session::list_sessions();
         if all_sessions.is_empty() {

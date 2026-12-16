@@ -153,6 +153,21 @@ pub fn session_dir(session_id: &str) -> PathBuf {
     PathBuf::from(format!("{root}/{member}"))
 }
 
+/// The member id of the session `session_id` names, by the resolver
+/// [`session_dir`] uses. The stores outside the runtime folder (the refire
+/// counts, the subagent switch and the judge state) are keyed by it, so
+/// every store of a session names it alike and either id reaches the same
+/// entries. An id that is not a plain session id is returned as it is.
+///
+/// References:
+/// - ADR-519 item 4: each session's state is keyed by member id.
+pub fn member_key(session_id: &str) -> String {
+    if !is_plain_session_id(session_id) {
+        return session_id.to_string();
+    }
+    log::resolve_session_in(&sessions_root(), session_id).1
+}
+
 /// Whether `session_id` names one directory directly under the sessions root:
 /// no separator, no leading dot, not empty. Every path that removes a
 /// session's state checks it first, so an id from a hook payload or the
@@ -706,11 +721,12 @@ pub fn detect_team(session_id: &str) -> Option<String> {
 // ── Subagent switch (#768) ──────────────────────────────────────
 
 /// The marker that switches ways off for one session's subagents and
-/// teammates, keyed by the parent's session id, which subagent hooks report.
-/// It lives under the durable state root, outside the session directory that
-/// compaction and `ways session reset` clear, so a long workflow keeps it.
+/// teammates, named by the parent session's member id ([`member_key`]);
+/// subagent hooks report the parent's session id. It lives under the
+/// durable state root, outside the session directory that compaction and
+/// `ways session reset` clear, so a long workflow keeps it.
 fn subagents_off_marker(session_id: &str) -> PathBuf {
-    crate::paths::state_root().join("subagent-switch").join(session_id)
+    crate::paths::state_root().join("subagent-switch").join(member_key(session_id))
 }
 
 /// Whether this session switched ways off for its subagents and teammates.

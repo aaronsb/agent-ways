@@ -10,12 +10,14 @@
 //! survive compaction, so it lives under the durable state root instead:
 //!
 //! ```text
-//! $XDG_STATE_HOME/agent-ways/refire-counts/<session>/<agent>.json   {"<way>": n, ...}
-//! $XDG_STATE_HOME/agent-ways/refire-counts/<session>/compactions    a number
+//! $XDG_STATE_HOME/agent-ways/refire-counts/<member>/<agent>.json   {"<way>": n, ...}
+//! $XDG_STATE_HOME/agent-ways/refire-counts/<member>/compactions    a number
 //! ```
 //!
-//! `<agent>` is `main` or the subagent's key ([`super::agent_key`]), as the
-//! session state names it. A missing or unparsable count file reads as no
+//! `<member>` is the session's member id ([`super::member_key`]), the name
+//! of its runtime folder; each function takes either id of the session and
+//! resolves it. `<agent>` is `main` or the subagent's key
+//! ([`super::agent_key`]), as the session state names it. A missing or unparsable count file reads as no
 //! fires, so state from before this record, and a file a crash cut short,
 //! start each way at n = 0. `compactions` is the session's compaction epoch:
 //! it grows by one at each compaction, which clears every thread at once.
@@ -25,11 +27,12 @@
 //! References:
 //! - ADR-711 §1: a fire count per agent thread, kept outside the session
 //!   directory so compaction does not erase it.
+//! - ADR-519 item 4: each session's state is keyed by member id.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use super::is_plain_session_id;
+use super::{is_plain_session_id, member_key};
 
 type Counts = BTreeMap<String, u64>;
 
@@ -124,7 +127,7 @@ impl Store {
 
 /// The fires recorded for `way_id` in `agent`'s thread of `session_id`.
 pub fn fire_count_for(session_id: &str, agent: &str, way_id: &str) -> u64 {
-    Store::live().count(session_id, agent, way_id)
+    Store::live().count(&member_key(session_id), agent, way_id)
 }
 
 /// [`fire_count_for`] the agent this process serves.
@@ -138,17 +141,17 @@ pub fn fire_count(session_id: &str, way_id: &str) -> u64 {
 /// the write replaces the file whole. Best effort: a store that cannot be
 /// written leaves n where it was, which only shortens the next wait.
 pub fn bump_fire_count(session_id: &str, way_id: &str) -> u64 {
-    Store::live().bump(session_id, &super::current_agent(), way_id)
+    Store::live().bump(&member_key(session_id), &super::current_agent(), way_id)
 }
 
 /// The session's compaction epoch: how many compactions it has had.
 pub fn compaction_epoch(session_id: &str) -> u64 {
-    Store::live().epoch(session_id)
+    Store::live().epoch(&member_key(session_id))
 }
 
 /// Record one compaction of the session and return the new epoch.
 pub fn bump_compaction_epoch(session_id: &str) -> u64 {
-    Store::live().bump_epoch(session_id)
+    Store::live().bump_epoch(&member_key(session_id))
 }
 
 /// Remove the session's thread counts and its compaction epoch, so every
@@ -156,7 +159,7 @@ pub fn bump_compaction_epoch(session_id: &str) -> u64 {
 /// SessionStart and compaction keep the counts. Returns the files
 /// removed, `None` when the session has none.
 pub fn clear(session_id: &str) -> Option<usize> {
-    Store::live().clear(session_id)
+    Store::live().clear(&member_key(session_id))
 }
 
 /// Remove the counts of sessions untouched for longer than `max_age`. A
