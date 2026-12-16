@@ -41,7 +41,7 @@ impl Env {
         let _ = std::fs::remove_dir_all(&base);
         let home = base.join("home");
         let project = base.join("project");
-        std::fs::create_dir_all(home.join(".claude/hooks/ways")).unwrap();
+        std::fs::create_dir_all(home.join(".local/share/agent-ways/hooks/ways")).unwrap();
         std::fs::create_dir_all(project.join(".agents")).unwrap();
         let session = format!("lookup-{name}-{}", std::process::id());
         let _ = std::fs::remove_dir_all(format!("{}/{session}", sessions_root()));
@@ -49,7 +49,7 @@ impl Env {
     }
 
     fn ways_root(&self) -> PathBuf {
-        self.home.join(".claude/hooks/ways")
+        self.home.join(".local/share/agent-ways/hooks/ways")
     }
 
     fn state(&self) -> PathBuf {

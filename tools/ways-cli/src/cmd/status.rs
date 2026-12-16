@@ -12,7 +12,7 @@ use std::path::Path;
 
 pub fn run(json_output: bool) -> Result<()> {
     let xdg_cache = crate::paths::corpus_dir();
-    let ways_dir = crate::paths::projected_ways_root();
+    let ways_dir = crate::paths::shipped_ways_root();
     // Engine detection
     let way_embed = crate::paths::way_embed_in(&xdg_cache);
     let model_path = xdg_cache.join(crate::paths::EN_MODEL);

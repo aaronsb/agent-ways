@@ -19,11 +19,11 @@ impl Fx {
     fn new(name: &str) -> Fx {
         let root = std::env::temp_dir().join(format!("ways-lint-corpus-e2e-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for d in ["config", "cache", "state", "runtime", "proj", ".claude/hooks/ways"] {
+        for d in ["config", "cache", "state", "runtime", "proj", ".local/share/agent-ways/hooks/ways"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         // The fallback schema for a root that carries none.
-        std::fs::copy(schema(), root.join(".claude/hooks/ways/frontmatter-schema.yaml")).unwrap();
+        std::fs::copy(schema(), root.join(".local/share/agent-ways/hooks/ways/frontmatter-schema.yaml")).unwrap();
         Fx { root }
     }
 

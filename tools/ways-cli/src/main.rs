@@ -150,7 +150,7 @@ enum Commands {
     },
     /// Rebuild the matching corpus
     Corpus {
-        /// Ways root directory (default: ~/.claude/hooks/ways, or $XDG_DATA_HOME/agent-ways/hooks/ways before the projection exists)
+        /// Ways root directory (default: $XDG_DATA_HOME/agent-ways/hooks/ways)
         #[arg(long)]
         ways_dir: Option<String>,
         /// Output directory for corpus artifacts (default: canonical XDG cache).
@@ -608,7 +608,7 @@ enum AuthorCommand {
         /// Show Jaccard similarity between siblings
         #[arg(long)]
         jaccard: bool,
-        /// Ways root directory (default: ~/.claude/hooks/ways)
+        /// Ways root directory (default: $XDG_DATA_HOME/agent-ways/hooks/ways)
         #[arg(long)]
         ways_dir: Option<String>,
     },
@@ -636,7 +636,7 @@ enum AuthorCommand {
     },
     /// Export ways as a JSONL graph of nodes and edges
     Graph {
-        /// Ways root directory (default: ~/.claude/hooks/ways)
+        /// Ways root directory (default: $XDG_DATA_HOME/agent-ways/hooks/ways)
         #[arg(long)]
         ways_dir: Option<String>,
         /// Output file (default: stdout)
@@ -699,7 +699,7 @@ enum TuneCommand {
     ///
     /// Flags locale stubs to re-author.
     Locale {
-        /// Ways root directory (default: ~/.claude/hooks/ways)
+        /// Ways root directory (default: $XDG_DATA_HOME/agent-ways/hooks/ways)
         #[arg(long)]
         ways_dir: Option<String>,
         /// Filter to ways matching this substring (e.g., "security", "ea/")

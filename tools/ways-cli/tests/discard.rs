@@ -4,8 +4,9 @@
 
 //! A switched-off way does not fire on any lane, whatever switched it off.
 //!
-//! Each test builds its own home (ways under `~/.claude/hooks/ways`, user
-//! config, XDG state) and project, so the event log it reads is its own.
+//! Each test builds its own home (ways under
+//! `$XDG_DATA_HOME/agent-ways/hooks/ways`, user config, XDG state) and
+//! project, so the event log it reads is its own.
 //! The helpers are copied from `session_sim.rs`, which has no shared module.
 
 use std::path::{Path, PathBuf};
@@ -327,7 +328,7 @@ impl Fixture {
     }
 
     fn ways_root(&self) -> PathBuf {
-        self.home.join(".claude/hooks/ways")
+        self.home.join(".local/share/agent-ways/hooks/ways")
     }
 
     /// Where the embedding engine and corpus live.
@@ -703,7 +704,7 @@ fn prompt_semantic_lane_logs_a_discarded_fire_with_its_scores() {
 /// Add a check to `lab/kw` firing on its command, and a state way `lab/st`
 /// triggered by a file the project holds.
 fn add_check_and_state_ways(f: &Fixture) {
-    let ways = f.home.join(".claude/hooks/ways");
+    let ways = f.home.join(".local/share/agent-ways/hooks/ways");
     std::fs::write(
         ways.join("lab/kw/kw.check.md"),
         "---\ndescription: kw check\nvocabulary: kw\ncommands: ^widgetctl\\b\nscope: agent\n---\n## anchor\n\nAnchor.\n\n## check\n\n- [ ] Checked\n",

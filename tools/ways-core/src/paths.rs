@@ -116,8 +116,12 @@ pub fn projection_root() -> PathBuf {
 
 // --- app ($XDG_DATA) ---
 
-/// Shipped (core) ways: `$XDG_DATA/agent-ways/hooks/ways`.
-pub fn core_ways_root() -> PathBuf {
+/// The shipped (core) ways: `$XDG_DATA/agent-ways/hooks/ways`. Every
+/// runtime reader of the core ways reads them here, never from `~/.claude`.
+///
+/// References:
+/// - ADR-519 item 1: agent-ways keeps nothing of its own in `~/.claude`.
+pub fn shipped_ways_root() -> PathBuf {
     data_root().join("hooks").join("ways")
 }
 
@@ -232,22 +236,6 @@ pub fn settings_json() -> PathBuf {
     projection_root().join("settings.json")
 }
 
-/// The core ways as a session reads them: `~/.claude/hooks/ways`, the
-/// projection of [`core_ways_root`] (a link into the app, or into a dev
-/// checkout after `ways manage repair`). Every runtime reader of the core ways
-/// resolves them here; [`core_ways_root`] is the app copy behind it.
-pub fn projected_ways_root() -> PathBuf {
-    projection_root().join("hooks").join("ways")
-}
-
-/// The shipped ways as the engine reads them: the projection, or the app
-/// copy itself before the projection exists (a fresh install builds the
-/// corpus first).
-pub fn shipped_ways_root() -> PathBuf {
-    let projected = projected_ways_root();
-    if projected.is_dir() { projected } else { core_ways_root() }
-}
-
 // --- project (`<project>/.agents`, the project's own files) ---
 
 /// The folder at a project's root that holds its agent-ways files. gen2
@@ -301,14 +289,11 @@ pub fn containing_ways_root(path: &Path, project: Option<&Path>) -> Option<PathB
     })
 }
 
-/// Whether `root` is the core corpus: it carries [`SCHEMA_FILE`], or it is the
-/// shipped, app or projected ways root. User and project roots are not core.
+/// Whether `root` is the core corpus: it carries [`SCHEMA_FILE`], or it is
+/// the shipped ways root. User and project roots are not core.
 pub fn is_core_root(root: &Path) -> bool {
     let root = canonical(root);
-    root.join(SCHEMA_FILE).is_file()
-        || [shipped_ways_root(), core_ways_root(), projected_ways_root()]
-            .iter()
-            .any(|c| canonical(c) == root)
+    root.join(SCHEMA_FILE).is_file() || canonical(&shipped_ways_root()) == root
 }
 
 /// The trusted-project-macros list: `~/.claude/trusted-project-macros`. The
@@ -316,11 +301,6 @@ pub fn is_core_root(root: &Path) -> bool {
 /// author permissions` reports it.
 pub fn trusted_project_macros() -> PathBuf {
     projection_root().join("trusted-project-macros")
-}
-
-/// The projected binaries: `~/.claude/bin`.
-pub fn projected_bin_root() -> PathBuf {
-    projection_root().join("bin")
 }
 
 // --- the embedding engine ---
@@ -332,11 +312,14 @@ pub const EN_MODEL: &str = "minilm-l6-v2.gguf";
 pub const MULTI_MODEL: &str = "multilingual-minilm-l12-v2-q8.gguf";
 
 /// The `way-embed` binary for the engine dir `engine_dir`: its own copy, else
-/// the projected `~/.claude/bin` one. On a projection install the binary lives
-/// only in `~/.claude/bin`, so a lookup that checks the engine dir alone
-/// silently disables semantic matching.
+/// the app's one in [`bin_root`]. An install keeps the binary only in the
+/// app, so a lookup that checks the engine dir alone silently disables
+/// semantic matching.
+///
+/// References:
+/// - ADR-519 item 3: the binaries live at one stable path, [`bin_root`].
 pub fn way_embed_in(engine_dir: &Path) -> Option<PathBuf> {
-    [engine_dir.join("way-embed"), projected_bin_root().join("way-embed")]
+    [engine_dir.join("way-embed"), bin_root().join("way-embed")]
         .into_iter()
         .find(|p| p.is_file())
 }
@@ -357,10 +340,10 @@ mod tests {
     }
 
     #[test]
-    fn projected_ways_root_is_the_claude_hooks_ways_projection() {
-        let p = projected_ways_root();
-        assert!(p.ends_with(".claude/hooks/ways"), "{}", p.display());
-        assert!(p.starts_with(projection_root()));
+    fn shipped_ways_live_in_the_app() {
+        let p = shipped_ways_root();
+        assert!(p.ends_with("agent-ways/hooks/ways"), "{}", p.display());
+        assert!(p.starts_with(data_root()));
     }
 
     #[test]
@@ -448,8 +431,8 @@ mod tests {
     #[test]
     fn ways_term_survives_inside_roots() {
         // The app dir renames to agent-ways, but "ways" persists as the domain term.
-        assert!(core_ways_root().ends_with("ways"));
-        assert!(core_ways_root().parent().unwrap().ends_with("hooks"));
+        assert!(shipped_ways_root().ends_with("ways"));
+        assert!(shipped_ways_root().parent().unwrap().ends_with("hooks"));
         assert!(user_ways_root().ends_with("ways"));
         // ...and the user ways root sits *inside* the agent-ways app dir.
         assert!(user_ways_root().parent().unwrap().ends_with("agent-ways"));

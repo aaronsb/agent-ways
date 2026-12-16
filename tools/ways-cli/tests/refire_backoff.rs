@@ -60,7 +60,7 @@ impl Sim {
         let state = base.join("state");
         let project = base.join("project");
         std::fs::create_dir_all(&project).unwrap();
-        let ways = home.join(".claude/hooks/ways/bo");
+        let ways = home.join(".local/share/agent-ways/hooks/ways/bo");
         for (id, fields) in [
             ("w", "commands: ^git\\ commit\nscope: agent\nrefire: 0.05"),
             ("once", "commands: ^git\\ tag\nscope: agent\nrefire: once"),

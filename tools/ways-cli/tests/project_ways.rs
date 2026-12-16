@@ -358,8 +358,7 @@ fn ways_dir_without_output_warns_about_canonical() {
 #[test]
 fn user_way_shadows_core_way() {
     let env = Env::new("shadow");
-    // core ways at $XDG_DATA_HOME/agent-ways/hooks/ways (the default core root:
-    // the app itself, which exists before the ~/.claude projection does).
+    // core ways at $XDG_DATA_HOME/agent-ways/hooks/ways, the shipped ways root.
     let xdg_data = env.home.join(".local/share");
     let core = xdg_data.join("agent-ways/hooks/ways");
     Env::write_way(&core, "meta/foo", "CORE foo about deployment", "deploy ci release");

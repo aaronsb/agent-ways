@@ -277,10 +277,10 @@ fn sim_root() -> &'static Path {
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(root.join("project")).unwrap();
 
-        let ways_link = root.join("home/.claude/hooks/ways");
+        let ways_link = root.join("home/.local/share/agent-ways/hooks/ways");
         std::fs::create_dir_all(ways_link.parent().unwrap()).unwrap();
         // Put the fixture ways where the binary expects them
-        // ($HOME/.claude/hooks/ways).
+        // ($XDG_DATA_HOME/agent-ways/hooks/ways).
         #[cfg(unix)]
         std::os::unix::fs::symlink(fixture_ways_dir(), &ways_link).unwrap();
         // Windows symlinks need admin / Developer Mode (the Makefile copies for
@@ -313,7 +313,7 @@ fn sweep_stale_sim_roots(tmp: &Path, own: &Path) {
     }
 }
 
-/// The fixture HOME — ways looks for ~/.claude/hooks/ways/
+/// The fixture HOME — ways looks for $XDG_DATA_HOME/agent-ways/hooks/ways/
 fn fixture_home() -> PathBuf {
     sim_root().join("home")
 }
@@ -685,10 +685,8 @@ fn scenario_9_domain_disable() {
     // (inside this process's sim root, so no other run shares it)
     let home = sim_root().join("home-s9");
     let _ = std::fs::remove_dir_all(&home);
-    let claude_dir = home.join(".claude");
-
     // Place fixture ways under this scenario's private home.
-    let ways_link = claude_dir.join("hooks/ways");
+    let ways_link = home.join(".local/share/agent-ways/hooks/ways");
     std::fs::create_dir_all(ways_link.parent().unwrap()).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(fixture_ways_dir(), &ways_link).unwrap();
@@ -852,7 +850,7 @@ fn scenario_12_pretooluse_cap_withholds_without_firing() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    let ways_root = home.join(".claude/hooks/ways/capdomain");
+    let ways_root = home.join(".local/share/agent-ways/hooks/ways/capdomain");
 
     // Three ways on the same command, about 4,000 characters each: any two
     // fit under the 10,000-character cap, all three do not.
@@ -950,7 +948,7 @@ fn scenario_13_concurrent_scans_fire_a_way_once() {
     // The macro sleeps between the refire decision and the record, which is
     // the window two parallel PreToolUse hooks race through without a lock.
     write_commit_way(
-        &home.join(".claude/hooks/ways/racedomain"),
+        &home.join(".local/share/agent-ways/hooks/ways/racedomain"),
         "slow",
         200,
         Some("sleep 1\necho macro-done\n"),
@@ -1007,7 +1005,7 @@ fn scenario_14_post_tool_scan_shares_one_budget_across_postchecks() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    let root = home.join(".claude/hooks/ways/postdomain");
+    let root = home.join(".local/share/agent-ways/hooks/ways/postdomain");
     // Two 6,000-character ways whose postchecks both request firing: the
     // first is admitted, the second does not fit what is left of the cap.
     for id in ["a", "b"] {
@@ -1088,7 +1086,7 @@ fn scenario_15_file_lane_orders_by_specificity_and_skips_what_does_not_fit() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    let root = home.join(".claude/hooks/ways/orderdomain");
+    let root = home.join(".local/share/agent-ways/hooks/ways/orderdomain");
 
     // `zz-named` names the file; `aa-glob` and `mm-small` match it by
     // extension. By id alone `aa-glob` would go first and take the room
@@ -1136,7 +1134,7 @@ fn scenario_16_readme_edit_delivers_validate_in_the_first_hook() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    let root = home.join(".claude/hooks/ways");
+    let root = home.join(".local/share/agent-ways/hooks/ways");
 
     write_file_way(&root, "documentation", r"README\.md$|docs/.*\.md$|mkdocs\.ya?ml$", 2940);
     write_file_way(&root, "documentation/markdown", r"\.md$", 3720);
@@ -1209,7 +1207,7 @@ fn scenario_17_token_position_ignores_a_newer_sibling_session() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    write_commit_way(&home.join(".claude/hooks/ways/tickdomain"), "tick", 200, None);
+    write_commit_way(&home.join(".local/share/agent-ways/hooks/ways/tickdomain"), "tick", 200, None);
 
     let project = "/srv/tick-project";
     let session = format!("sim-s17-{}", std::process::id());
@@ -1232,7 +1230,7 @@ fn scenario_18_token_position_finds_an_underscore_project() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    write_commit_way(&home.join(".claude/hooks/ways/slugdomain"), "slug", 200, None);
+    write_commit_way(&home.join(".local/share/agent-ways/hooks/ways/slugdomain"), "slug", 200, None);
 
     let project = "/srv/mcp/_prod";
     let session = format!("sim-s18-{}", std::process::id());
@@ -1314,7 +1312,7 @@ fn scenario_subagent_switch_keeps_ways_from_subagents_only() {
     let project = base.join("project");
     std::fs::create_dir_all(project.join(".agents")).unwrap();
     // A way that reaches the main agent and subagents alike.
-    let dir = home.join(".claude/hooks/ways/subdomain/w");
+    let dir = home.join(".local/share/agent-ways/hooks/ways/subdomain/w");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("w.md"),
@@ -1431,7 +1429,7 @@ fn per_agent_fixture(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let home = base.join("home");
     let project = base.join("project");
     std::fs::create_dir_all(project.join(".agents")).unwrap();
-    let ways = home.join(".claude/hooks/ways/agentdomain");
+    let ways = home.join(".local/share/agent-ways/hooks/ways/agentdomain");
     std::fs::create_dir_all(ways.join("w")).unwrap();
     std::fs::write(
         ways.join("w/w.md"),
@@ -1714,7 +1712,7 @@ fn scenario_event_log_rotates_old_lines_on_a_scan() {
     let s = Session::new("rot");
     let home = sim_root().join("home-rot");
     let _ = std::fs::remove_dir_all(&home);
-    let ways_link = home.join(".claude/hooks/ways");
+    let ways_link = home.join(".local/share/agent-ways/hooks/ways");
     std::fs::create_dir_all(ways_link.parent().unwrap()).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(fixture_ways_dir(), &ways_link).unwrap();
@@ -1828,7 +1826,7 @@ fn scenario_event_history_is_archived_expired_and_read_back() {
     let s = Session::new("arch");
     let home = sim_root().join("home-arch");
     let _ = std::fs::remove_dir_all(&home);
-    let ways_link = home.join(".claude/hooks/ways");
+    let ways_link = home.join(".local/share/agent-ways/hooks/ways");
     std::fs::create_dir_all(ways_link.parent().unwrap()).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(fixture_ways_dir(), &ways_link).unwrap();
@@ -2116,7 +2114,7 @@ fn scenario_decision_records_name_floor_vetoes_near_misses_and_the_gate() {
     let tag = format!("lanes-{}", std::process::id());
     let home = sim_root().join(format!("home-{tag}"));
     let _ = std::fs::remove_dir_all(&home);
-    let ways = home.join(".claude/hooks/ways");
+    let ways = home.join(".local/share/agent-ways/hooks/ways");
     // `gated` matches the prompt's keyword but scores under the floor
     // (cosine 0.07 → p ≈ 0.142 < 0.15); `close` has no keyword hit and scores
     // just under the semantic bar (cosine 0.245 → p ≈ 0.488 < 0.5).
@@ -2251,7 +2249,7 @@ fn scenario_admission_setting_reaches_the_prompt_and_task_lanes() {
         let tag = format!("admission-{mode}-{}", std::process::id());
         let home = sim_root().join(format!("home-{tag}"));
         let _ = std::fs::remove_dir_all(&home);
-        let ways = home.join(".claude/hooks/ways");
+        let ways = home.join(".local/share/agent-ways/hooks/ways");
         for id in &ids {
             write_lane_way(&ways, id, r"\bzzzneverzzz\b");
         }
@@ -2297,7 +2295,7 @@ fn scenario_author_match_reads_admission_for_its_project() {
     let tag = format!("admission-project-{}", std::process::id());
     let home = sim_root().join(format!("home-{tag}"));
     let _ = std::fs::remove_dir_all(&home);
-    let ways = home.join(".claude/hooks/ways");
+    let ways = home.join(".local/share/agent-ways/hooks/ways");
     for id in &ids {
         write_lane_way(&ways, id, r"\bzzzneverzzz\b");
     }
@@ -2334,7 +2332,7 @@ fn scenario_author_match_labels_a_cap_cut_row() {
     let tag = format!("admission-cap-{}", std::process::id());
     let home = sim_root().join(format!("home-{tag}"));
     let _ = std::fs::remove_dir_all(&home);
-    let ways = home.join(".claude/hooks/ways");
+    let ways = home.join(".local/share/agent-ways/hooks/ways");
     for id in &ids {
         write_lane_way(&ways, id, r"\bzzzneverzzz\b");
     }

@@ -94,7 +94,7 @@ impl Fixture {
         let project = base.join("project");
         std::fs::create_dir_all(project.join(".agents")).unwrap();
         std::fs::write(project.join(".agents/ways.yaml"), "").unwrap();
-        let ways = home.join(".claude/hooks/ways");
+        let ways = home.join(".local/share/agent-ways/hooks/ways");
         std::fs::create_dir_all(&ways).unwrap();
         std::fs::write(ways.join("core.md"), core).unwrap();
         if let Some(n) = macro_bytes {
@@ -143,14 +143,14 @@ impl Fixture {
     #[cfg(unix)]
     fn write_macro(&self, body: &str) {
         use std::os::unix::fs::PermissionsExt;
-        let script = self.base.join("home/.claude/hooks/ways/macro.sh");
+        let script = self.base.join("home/.local/share/agent-ways/hooks/ways/macro.sh");
         std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// Replaces the corpus's `core.md`.
     fn write_core(&self, core: &str) {
-        std::fs::write(self.base.join("home/.claude/hooks/ways/core.md"), core).unwrap();
+        std::fs::write(self.base.join("home/.local/share/agent-ways/hooks/ways/core.md"), core).unwrap();
     }
 
     /// The way's fire count for `session`'s main agent.

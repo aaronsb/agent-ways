@@ -77,7 +77,7 @@ fn broken_see_also(own: &[WayFile], root: &Path, scope: &Path, lookup: &[PathBuf
 
 /// Symlinks under `scope`, files and directories alike. The walk does not
 /// follow links, so each is reported once at its own path. `scope` itself may
-/// be a link: the projection (`~/.claude/hooks/ways`) is one.
+/// be a link.
 fn symlinks(root: &Path, scope: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
     for entry in WalkDir::new(scope).follow_links(false).into_iter().filter_map(|e| e.ok()) {

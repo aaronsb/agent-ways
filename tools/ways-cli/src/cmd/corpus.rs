@@ -34,8 +34,7 @@ pub fn run(
         }
     };
 
-    // The shipped ways: the projection the scanner reads, or the app itself
-    // before the projection exists (a fresh install builds the corpus first).
+    // The shipped ways, in the app.
     let default_core = crate::paths::shipped_ways_root();
     let global_dir = ways_dir.as_ref().map(PathBuf::from).unwrap_or_else(|| default_core.clone());
 
@@ -52,8 +51,7 @@ pub fn run(
     // re-embeds and wipes the global + project ways. Steer it to --output.
     // Naming the shipped ways themselves, as setup does, is a canonical build.
     let names_shipped = |d: &PathBuf| {
-        let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
-        same(d, &default_core) || same(d, &crate::paths::core_ways_root())
+        d.canonicalize().ok().zip(default_core.canonicalize().ok()).is_some_and(|(a, b)| a == b)
     };
     if ways_dir.is_some() && output_dir.is_none() && out_dir == engine_dir && !names_shipped(&global_dir) {
         eprintln!(

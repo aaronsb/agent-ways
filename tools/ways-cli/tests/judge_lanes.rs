@@ -102,7 +102,7 @@ impl Sim {
         let state = base.join("state");
         let project = base.join("project");
         std::fs::create_dir_all(&project).unwrap();
-        let ways = home.join(".claude/hooks/ways/judged");
+        let ways = home.join(".local/share/agent-ways/hooks/ways/judged");
         for (id, trigger) in [
             ("keep", "commands: ^git\\ commit"),
             ("drop", "commands: ^git\\ commit"),
@@ -190,7 +190,7 @@ impl Sim {
     /// Writes a way `judged/<rel>` with the frontmatter lines `extra`.
     fn way(&self, rel: &str, extra: &str) {
         let name = rel.rsplit('/').next().unwrap();
-        let dir = self.home.join(".claude/hooks/ways/judged").join(rel);
+        let dir = self.home.join(".local/share/agent-ways/hooks/ways/judged").join(rel);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join(format!("{name}.md")),
@@ -519,8 +519,8 @@ fn a_hung_judge_and_slow_macros_fail_open_inside_the_hook_bound() {
     let mut s = Sim::new("hung", Some(ENFORCE));
     s.shipped_timing = true;
     for id in ["keep", "drop"] {
-        std::fs::write(s.home.join(format!(".claude/hooks/ways/judged/{id}/macro.sh")), "sleep 5\necho late\n").unwrap();
-        let md = s.home.join(format!(".claude/hooks/ways/judged/{id}/{id}.md"));
+        std::fs::write(s.home.join(format!(".local/share/agent-ways/hooks/ways/judged/{id}/macro.sh")), "sleep 5\necho late\n").unwrap();
+        let md = s.home.join(format!(".local/share/agent-ways/hooks/ways/judged/{id}/{id}.md"));
         let text = std::fs::read_to_string(&md).unwrap().replacen("refire: 0.15\n", "refire: 0.15\nmacro: append\n", 1);
         std::fs::write(&md, text).unwrap();
     }
@@ -656,7 +656,7 @@ fn the_post_tool_lane_judges_what_the_postchecks_ask_for() {
     let s = Sim::new("post", Some(ENFORCE));
     for id in ["postkeep", "postdrop"] {
         s.way(id, "scope: agent");
-        let script = s.home.join(format!(".claude/hooks/ways/judged/{id}/postcheck.sh"));
+        let script = s.home.join(format!(".local/share/agent-ways/hooks/ways/judged/{id}/postcheck.sh"));
         std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::PermissionsExt::set_mode(&mut std::fs::metadata(&script).unwrap().permissions(), 0o755);
