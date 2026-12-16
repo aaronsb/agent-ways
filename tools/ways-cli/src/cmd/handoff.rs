@@ -390,7 +390,7 @@ mod tests {
         assert!(lines[1].contains(&format!("1m ago  {codex}  codex  wrap=20261215T1200Z-019b1f7e  {}", theirs.display())), "{text}");
         assert!(lines[2].contains("harness unknown") && lines[2].ends_with("(this session)"), "{text}");
         // A project with none says so.
-        let empty = t.join("empty");
+        let empty = ways_core::util::strip_verbatim(&t.join("empty"));
         std::fs::create_dir_all(empty.join(".git")).unwrap();
         let l = listing(&ListArgs { project: Some(empty.clone()), json: false }, &world(&t, &shell, Path::new("/"), &no_transcript), &harness).unwrap();
         assert!(l.handoffs.is_empty());
