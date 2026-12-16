@@ -254,7 +254,7 @@ Ways load from three roots. When the same way id (its path under the root) exist
 |---|---|---|
 | Project | `$PROJECT/.agents/ways/{domain}/{wayname}/` | Ways for one repository, checked in with it |
 | User | `$XDG_CONFIG_HOME/agent-ways/ways/{domain}/{wayname}/` | Your own ways, and overrides of shipped ways; updates never touch it |
-| Core | the app's `hooks/ways/`, projected to `~/.claude/hooks/ways/` | The shipped corpus; change it in a fork, since a local edit can block `ways manage update` |
+| Core | the app's `hooks/ways/`, at `$XDG_DATA_HOME/agent-ways/hooks/ways/` | The shipped corpus; change it in a fork, since a local edit can block `ways manage update` |
 
 A project's agent-ways files sit under `.agents/`, not `.claude/`. [Where ways live](docs/hooks-and-ways/extending.md#where-ways-live) says why, and how to move an older project's files.
 
@@ -294,7 +294,7 @@ After creating or tuning a way, verify it matches what you expect — and doesn'
 ways author lint --global
 
 # Vocabulary gap analysis
-ways author suggest ~/.claude/hooks/ways/softwaredev/code/security/security.md
+ways author suggest "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/code/security/security.md"
 
 # How a prompt matches under the live matcher (ADR-160)
 ways author match "pin lockfile versions"

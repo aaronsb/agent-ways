@@ -327,7 +327,7 @@ flowchart LR
         ToolN["Tool name + hook event"]:::input
     end
 
-    Cand["collect_candidates<br/>project .agents/ways<br/>> user $XDG_CONFIG_HOME/agent-ways/ways<br/>> core ~/.claude/hooks/ways<br/>(a higher root shadows the same id, tree order)"]:::scan
+    Cand["collect_candidates<br/>project .agents/ways<br/>> user $XDG_CONFIG_HOME/agent-ways/ways<br/>> core $XDG_DATA_HOME/agent-ways/hooks/ways<br/>(a higher root shadows the same id, tree order)"]:::scan
     Pre["scope · when: preconditions<br/>(disabled domains and ways already dropped)"]:::scan
 
     Prompt --> Cand
@@ -484,10 +484,10 @@ A project-local macro runs only if the project is listed in `~/.claude/trusted-p
 ## Directory Structure
 
 ```
-$XDG_DATA_HOME/agent-ways/hooks/ways/      # shipped ways, projected as ~/.claude/hooks/ways/
+$XDG_DATA_HOME/agent-ways/hooks/ways/      # shipped ways
 ├── core.md                     # base guidance, shown by the state scan
 ├── macro.sh                    # core.md's macro: the Available Ways list
-├── require-ways.sh             # shared by the adapters: runs ~/.claude/bin/ways hook <event>
+├── require-ways.sh             # shared by the adapters: runs $XDG_DATA_HOME/agent-ways/bin/ways hook <event>
 │
 ├── clear-markers.sh            # SessionStart → ways hook session-start
 ├── check-state.sh              # SessionStart, UserPromptSubmit → ways hook state
@@ -601,7 +601,7 @@ flowchart TB
     P -->|found| UseP["project way"]:::proj
     P -->|not found| U{"2. User<br/>$XDG_CONFIG_HOME/agent-ways/ways/"}:::user
     U -->|found| UseU["user way"]:::user
-    U -->|not found| C{"3. Core<br/>~/.claude/hooks/ways/<br/>→ $XDG_DATA_HOME/agent-ways/hooks/ways/"}:::core
+    U -->|not found| C{"3. Core<br/>$XDG_DATA_HOME/agent-ways/hooks/ways/"}:::core
     C -->|found| UseC["shipped way"]:::core
     C -->|not found| Skip["no way"]:::skip
 

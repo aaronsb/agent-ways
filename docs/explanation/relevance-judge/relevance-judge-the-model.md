@@ -145,7 +145,7 @@ Before the agent, in the hook:
 | Reason | Meaning | What happens |
 |---|---|---|
 | `config: …` | `agent.yaml` does not parse, `gate.mode` is invalid, or the engine is a profile of your own that does not build | Gate off, nothing sent until the file is fixed. The hook prints the error on stderr. Any other change that does not build is dropped with a stderr line, and the gate runs: a shipped profile as shipped, a profile of your own left out. |
-| `agent_missing` | The `ways-agent` binary was not found beside `ways`, in `~/.claude/bin`, or on `PATH` | Counts as a failed start. |
+| `agent_missing` | The `ways-agent` binary was not found beside `ways`, in the app's `$XDG_DATA_HOME/agent-ways/bin`, or on `PATH` | Counts as a failed start. |
 | `agent_start: …` | The agent was started but did not listen within 1.5 s | Starts are not retried for 5 minutes. |
 | `agent_start_backoff` | A start failed in the last 5 minutes | `ways agent load` clears the back-off. |
 | `connect: …` | The socket exists but refused the hook for another reason, such as permissions | A new agent would not fix it, so none is started. |

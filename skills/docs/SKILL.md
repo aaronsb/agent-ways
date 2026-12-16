@@ -57,14 +57,14 @@ aliases: []
 
 ## Vendoring the tool into a project
 
-`docs/scripts/doc` is **not** part of a project by default — it's vendored from the agent-ways install. When it's missing (the `documentation` way's macro will observe this and remind you), install a standalone **copy** — never a symlink, as a symlink into `~/.claude` breaks for collaborators and CI:
+`docs/scripts/doc` is **not** part of a project by default — it's vendored from the agent-ways install. When it's missing (the `documentation` way's macro will observe this and remind you), install a standalone **copy** — never a symlink, as a symlink into the agent-ways install breaks for collaborators and CI:
 
-The tools are a **pair**: `doc` (the librarian) does `import doclint` and shells out to a sibling, so the linter **must be copied as a file named `doclint.py` beside `doc`** — not renamed, not symlinked into `~/.claude`.
+The tools are a **pair**: `doc` (the librarian) does `import doclint` and shells out to a sibling, so the linter **must be copied as a file named `doclint.py` beside `doc`** — not renamed, not symlinked into the install.
 
 ```bash
 mkdir -p docs/scripts
-cp ~/.claude/hooks/ways/documentation/linting/doc-tool docs/scripts/doc
-cp ~/.claude/hooks/ways/documentation/linting/doclint.py docs/scripts/doclint.py
+cp "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/documentation/linting/doc-tool" docs/scripts/doc
+cp "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/documentation/linting/doclint.py" docs/scripts/doclint.py
 chmod +x docs/scripts/doc docs/scripts/doclint.py
 # Optional: a relative, in-repo symlink so `doclint` works as a bare command
 # (points at a sibling that travels with the repo — NOT into ~/.claude):

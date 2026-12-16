@@ -38,7 +38,7 @@ A claim is a `provenance.yaml` file in the way's directory (ADR-110). The runtim
 
 `ways-audit` is a sibling of the `ways` binary (ADR-151). It reads the sidecars on each run and builds its view in memory; nothing is persisted except by `assemble --write`. It is run by an operator on purpose; no hook or CI job runs it.
 
-It reads one ways root: the current project's `.agents/ways/` when there is one, otherwise the shipped ways at `~/.claude/hooks/ways/`. `--global` skips the project. It does not read the personal root, `$XDG_CONFIG_HOME/agent-ways/ways/`.
+It reads one ways root: the current project's `.agents/ways/` when there is one, otherwise the shipped ways at `$XDG_DATA_HOME/agent-ways/hooks/ways/`. `--global` skips the project. It does not read the personal root, `$XDG_CONFIG_HOME/agent-ways/ways/`.
 
 | Command | Output |
 |---------|--------|

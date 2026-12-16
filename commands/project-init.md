@@ -25,9 +25,9 @@ Mark each task `in_progress` as you start it, `completed` when done. This is you
 
 **Read these docs first** — you need the full landscape before your first question:
 
-1. Read `~/.claude/hooks/ways/documentation/adr/migration/migration.md` — understand the starting states (greenfield, flat directory, v0 frontmatter, inline metadata, other tools) and the conversion path. Existing records named `ADR-NNN-*.md` with YAML frontmatter convert into adr/v1 through `docs/scripts/adr import scan <paths>` then `adr import apply` (ADR-306). Sequential `0001-*.md` files and inline metadata need renaming and frontmatter first, as the migration way describes.
-2. Read `~/.claude/hooks/ways/softwaredev/delivery/github/github.md` — understand PR-always stance, repo health expectations
-3. Read `~/.claude/hooks/ways/softwaredev/docs/docs.md` — understand documentation scaling by project complexity
+1. Read `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/documentation/adr/migration/migration.md` — understand the starting states (greenfield, flat directory, v0 frontmatter, inline metadata, other tools) and the conversion path. Existing records named `ADR-NNN-*.md` with YAML frontmatter convert into adr/v1 through `docs/scripts/adr import scan <paths>` then `adr import apply`. Sequential `0001-*.md` files and inline metadata need renaming and frontmatter first, as the migration way describes.
+2. Read `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/delivery/github/github.md` — understand PR-always stance, repo health expectations
+3. Read `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/docs/docs.md` — understand documentation scaling by project complexity
 
 Do NOT skip this step. You need the migration framework and repo health model loaded.
 
@@ -160,7 +160,7 @@ If ADRs need setup or reorganization:
 ### GitHub Interview
 
 If GitHub is configured:
-- Run the repo health macro logic (check all 12 items from `~/.claude/hooks/ways/softwaredev/delivery/github/macro.sh`)
+- Run the repo health macro logic (check all 12 items from `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/delivery/github/macro.sh`)
 - Show what's missing
 - Ask: "Which of these should we set up now?" (multiselect)
 
@@ -371,7 +371,7 @@ when the project wants linted, classified documentation.
 
 ### GitHub Setup
 
-Reference: `~/.claude/hooks/ways/softwaredev/delivery/github/macro.sh`
+Reference: `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/delivery/github/macro.sh`
 
 For each elected item (from the interview):
 
@@ -433,7 +433,7 @@ agents:
 
 ### Project-Local Ways
 
-Reference: `~/.claude/hooks/ways/init-project-ways.sh`, `/ways` command
+Reference: `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/init-project-ways.sh`, `/ways` command
 
 For each elected way:
 

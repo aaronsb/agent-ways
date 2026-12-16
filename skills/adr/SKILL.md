@@ -177,12 +177,12 @@ related: []
 
 ## Vendoring the tool into a project
 
-`docs/scripts/adr` is **not** part of a project by default — it's vendored from the agent-ways install. When it's missing (the `adr` way's macro will observe this and remind you), install a standalone **copy** — never a symlink, since a symlink into `~/.claude` breaks for collaborators and CI who don't have that directory:
+`docs/scripts/adr` is **not** part of a project by default — it's vendored from the agent-ways install. When it's missing (the `adr` way's macro will observe this and remind you), install a standalone **copy** — never a symlink, since a symlink into the agent-ways install breaks for collaborators and CI who don't have that directory:
 
 ```bash
 mkdir -p docs/scripts docs/architecture
-cp ~/.claude/hooks/ways/documentation/adr/adr-tool docs/scripts/adr
-cp ~/.claude/hooks/ways/documentation/adr/adr.yaml.template docs/architecture/adr.yaml
+cp "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/documentation/adr/adr-tool" docs/scripts/adr
+cp "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/documentation/adr/adr.yaml.template" docs/architecture/adr.yaml
 chmod +x docs/scripts/adr
 ```
 
@@ -202,7 +202,7 @@ The tool carries a `TOOL_VERSION` stamp (`docs/scripts/adr --version`), and the 
 - **Customized copy**: diff first, then carry the local changes forward onto the new version — never overwrite on sight:
 
 ```bash
-diff docs/scripts/adr ~/.claude/hooks/ways/documentation/adr/adr-tool
+diff docs/scripts/adr "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/documentation/adr/adr-tool"
 ```
 
 From 1.2.0, lint checks are registered rule functions in one "Lint rules" section, and `adr lint` runs them. They no longer run inline in `parse_adr`. A local check added to `parse_adr` in an older copy belongs there as a `@file_rule`, or as a `@corpus_rule` when it resolves against other ADRs.
