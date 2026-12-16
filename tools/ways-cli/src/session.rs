@@ -82,29 +82,50 @@ pub fn sessions_root() -> String {
         fallback_sessions_root(&win_user_base())
     }
 
-    // 3. Other Unix: /tmp with a UID namespace.
+    // 3. Other Unix: /tmp with a UID namespace. Resolved and checked once
+    // per process: the uid does not change, and a prompt hook asks for the
+    // root hundreds of times.
     #[cfg(not(windows))]
     {
-        let uid = std::env::var("EUID")
-            .or_else(|_| std::env::var("UID"))
-            .unwrap_or_else(|_| {
-                std::process::Command::new("id")
-                    .arg("-u")
-                    .output()
-                    .ok()
-                    .and_then(|o| String::from_utf8(o.stdout).ok())
-                    .map(|s| s.trim().to_string())
-                    .unwrap_or_else(|| "0".to_string())
-            });
-        let root = fallback_sessions_root(&uid);
-        #[cfg(unix)]
-        if let Err(e) = private_root(&root) {
-            eprintln!("ways: refusing the session state folder: {e}");
-            std::process::exit(1);
-        }
-        root
+        cached_fallback_root()
     }
 }
+
+#[cfg(not(windows))]
+fn cached_fallback_root() -> String {
+    static FALLBACK_ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FALLBACK_ROOT.get_or_init(compute_fallback_root).clone()
+}
+
+/// The `/tmp` root for this user, made private or refused. Runs once per
+/// process behind the cache in [`sessions_root`].
+#[cfg(not(windows))]
+fn compute_fallback_root() -> String {
+    #[cfg(test)]
+    FALLBACK_COMPUTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let uid = std::env::var("EUID").or_else(|_| std::env::var("UID")).unwrap_or_else(|_| {
+        #[cfg(unix)]
+        {
+            // SAFETY: geteuid has no preconditions and cannot fail.
+            unsafe { libc::geteuid() }.to_string()
+        }
+        #[cfg(not(unix))]
+        {
+            "0".to_string()
+        }
+    });
+    let root = fallback_sessions_root(&uid);
+    #[cfg(unix)]
+    if let Err(e) = private_root(&root) {
+        eprintln!("ways: refusing the session state folder: {e}");
+        std::process::exit(1);
+    }
+    root
+}
+
+/// Counts how many times the fallback root was computed in this process.
+#[cfg(all(test, not(windows)))]
+static FALLBACK_COMPUTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Makes `root` a directory only this user can reach, or says why it cannot
 /// be one: a missing root is created mode 0700, and an existing one must be
@@ -1008,6 +1029,19 @@ mod token_position_tests {
     fn empty_runtime_dir_is_unset() {
         assert_eq!(runtime_sessions_root(None), None);
         assert_eq!(runtime_sessions_root(Some(String::new())), None);
+    }
+
+    /// The `/tmp` fallback root is resolved and checked once per process,
+    /// however many times a hook asks for it.
+    #[cfg(unix)]
+    #[test]
+    fn the_fallback_root_is_computed_once() {
+        use std::sync::atomic::Ordering;
+        let first = cached_fallback_root();
+        for _ in 0..200 {
+            assert_eq!(cached_fallback_root(), first);
+        }
+        assert_eq!(FALLBACK_COMPUTED.load(Ordering::SeqCst), 1);
     }
 
     /// The root sits in agent-ways' runtime folder and names no harness,
