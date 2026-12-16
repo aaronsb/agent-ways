@@ -31,7 +31,7 @@ const ZERO = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, ca
 const VERDICT: ModelCompleteResult = { isAnswered: true, text: '{"judgements":[]}', usage: USAGE }
 
 /** How long the ways gate waits for a host to claim its job before it
- *  withdraws the job and fails open (CLAIM_WINDOW in scan/gate.rs). */
+ *  withdraws the job and fails open (CLAIM_WINDOW in tools/ways-cli/src/judge_engine.rs). */
 const CLAIM_MS = 500
 /** How long it waits for the answer once a host claimed the job. */
 const ANSWER_MS = 3000

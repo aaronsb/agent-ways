@@ -4,7 +4,7 @@
 
 // The ways-judge mod's plain parts: the ways CLI's argv, what `ways judge
 // take` prints, and the answer `ways judge answer` reads. The shapes mirror
-// JudgeJob and JudgeAnswer in tools/ways-agent-core/src/protocol.rs.
+// JudgeJob and JudgeAnswer in tools/judge-core/src/job.rs.
 //
 // References:
 // - ADR-708 §4, §5: the job and answer the verbs carry.

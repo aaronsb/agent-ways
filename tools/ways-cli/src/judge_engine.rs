@@ -70,7 +70,7 @@ pub trait JudgeEngine {
     /// not be reached.
     fn relevance(&mut self, settings: &Settings, req: JudgeRequest, budget: Duration) -> Result<Reply, String>;
 
-    /// Sends `req` under the continuance judgement `c`.
+    /// Carries `req` under `c`: the ways agent's reply, or a job for the caller.
     fn continuance(&mut self, req: ContinuanceRequest, c: &Continuance) -> Continuing;
 }
 
