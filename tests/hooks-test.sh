@@ -42,6 +42,9 @@ fi
 export HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/run"
 export XDG_CONFIG_HOME="$WORK/config" XDG_STATE_HOME="$WORK/state"
 export XDG_CACHE_HOME="$WORK/cache" XDG_DATA_HOME="$WORK/data"
+# check-config-updates.sh runs git in the app dir; stop git at $WORK so it
+# cannot find an enclosing repository.
+export GIT_CEILING_DIRECTORIES="$WORK"
 unset CLAUDE_PROJECT_DIR CLAUDE_AGENT_ID
 mkdir -p "$XDG_DATA_HOME/agent-ways/bin"
 ln -s "$WAYS_TEST_BIN" "$XDG_DATA_HOME/agent-ways/bin/ways"
