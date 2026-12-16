@@ -4,7 +4,7 @@
 APP="${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways"
 mkdir -p docs/scripts
 cp -r "$APP/docs/architecture" docs/
-cp "$HOME/.claude/hooks/ways/documentation/adr/adr-tool" docs/scripts/adr
+cp "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/documentation/adr/adr-tool" docs/scripts/adr
 chmod +x docs/scripts/adr
 # The records under test start from their v0 form, snapshotted beside this
 # script from main before #581 migrated them. The release flavor clones with
