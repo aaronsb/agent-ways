@@ -16,6 +16,7 @@ pub use ways_core::{agents, config, frontmatter, paths, scanner, util};
 mod clock;
 mod cmd;
 mod hook_deadline;
+mod judge_engine;
 pub mod session;
 #[cfg(test)]
 mod test_dir;
