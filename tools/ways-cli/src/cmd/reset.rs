@@ -6,7 +6,7 @@
 //! refire back-off counts.
 //!
 //! Unjams stale session state without restarting Claude Code. A session's
-//! clocks and markers live under `sessions_root()/{session_id}/`, and its
+//! clocks and markers live under `sessions_root()/{member_id}/`, and its
 //! per-thread fire counts and compaction epoch under the state root's
 //! `refire-counts/{session_id}/`. A confirmed reset removes both, so every
 //! way's next match fires as the session's first. The SessionStart hook

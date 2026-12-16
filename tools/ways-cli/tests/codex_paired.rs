@@ -139,6 +139,15 @@ impl Fixture {
         Fixture { _serial: serial, base, project }
     }
 
+    /// Writes `body` as the corpus's core `macro.sh`.
+    #[cfg(unix)]
+    fn write_macro(&self, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = self.base.join("home/.claude/hooks/ways/macro.sh");
+        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     /// Replaces the corpus's `core.md`.
     fn write_core(&self, core: &str) {
         std::fs::write(self.base.join("home/.claude/hooks/ways/core.md"), core).unwrap();
@@ -325,6 +334,50 @@ fn the_core_macro_output_leads_the_core_posture() {
     let f = Fixture::with_core(&format!("---\nname: core\n---\n{CORE}\n"), Some(40));
     let start = codex_context(&codex_payload(&f, "session-start", &session("macro-codex")));
     assert!(start.starts_with(&"m".repeat(40)) && start.contains(CORE), "{start}");
+}
+
+/// A Codex session's core macro gets `WAYS_SESSION_DIR`, the folder named
+/// by the thread's derived member id, not by the thread id.
+///
+/// References:
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id.
+#[cfg(unix)]
+#[test]
+fn a_codex_macro_gets_the_member_folder_as_its_session_dir() {
+    let f = Fixture::new();
+    f.write_macro("echo \"dir=$WAYS_SESSION_DIR\"");
+    let x = session("macro-dir-codex");
+    let start = codex_context(&codex_payload(&f, "session-start", &x));
+    let line = start.lines().find(|l| l.starts_with("dir=")).unwrap_or_else(|| panic!("the macro printed no dir: {start}"));
+    let want = format!("dir={}", f.folder(&member(&x)).display());
+    assert_eq!(line, want, "the macro's WAYS_SESSION_DIR is not the member folder");
+}
+
+/// A folder named by the thread id that holds no native file, as an
+/// earlier build left one or a commit made while the member folder had
+/// none, does not take the session's disclosures: each commit writes to
+/// the member folder the next inject reads, so the core posture is shown
+/// once. The folder either names Codex in its marker or holds nothing.
+///
+/// References:
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id.
+/// - ADR-420 item 3: another harness's member id is derived from its
+///   harness and native id.
+#[test]
+fn a_folder_named_by_the_thread_id_does_not_take_the_disclosures() {
+    let f = Fixture::new();
+    for (tag, marker) in [("marker", Some("codex")), ("bare", None)] {
+        let x = session(&format!("stale-{tag}"));
+        std::fs::create_dir_all(f.folder(&x)).unwrap();
+        if let Some(harness) = marker {
+            std::fs::write(f.folder(&x).join("harness"), harness).unwrap();
+        }
+        let prompt = codex_payload(&f, "prompt-submit", &x);
+        let (first, second) = (codex_context(&prompt), codex_context(&prompt));
+        assert_eq!(count(&first, CORE), 1, "{tag}: the first prompt shows the core posture: {first}");
+        assert_eq!(count(&second, CORE), 0, "{tag}: the core posture was shown twice: {second}");
+        assert!(f.folder(&member(&x)).join("core").exists(), "{tag}: the member folder holds no core record");
+    }
 }
 
 /// `n` bytes of filler lines, to append to a core body.

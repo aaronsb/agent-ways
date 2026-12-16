@@ -19,10 +19,15 @@
 //!
 //! 1. The hook's own session, by its native id or its member id: the
 //!    hook's harness, and the member id derived from the native id.
-//! 2. A folder of that name under the sessions root: the id is a member
-//!    id, and the folder's marker names the harness.
+//! 2. A folder of that name under the sessions root that holds a
+//!    [`NATIVE`] file: the id is a member id, and the folder's marker
+//!    names the harness.
 //! 3. A folder whose [`NATIVE`] file names the id: that folder, and the
-//!    harness its marker names.
+//!    harness its marker names. A folder of the id's name with no
+//!    [`NATIVE`] file, such as one a process with no hook made, is used
+//!    only when no folder's [`NATIVE`] file names the id. If its marker
+//!    names a harness other than Claude Code, its name is that harness's
+//!    native id, and the member id is derived from it.
 //! 4. A tool shell whose harness variable names the id, such as Codex's
 //!    `CODEX_THREAD_ID`: that harness, and the derived member id.
 //! 5. Otherwise Claude Code, which has no variable: the id itself.
@@ -75,10 +80,15 @@ const NATIVE: &str = "native";
 /// harness, and the session's runtime folder records it
 /// ([`record_hook_harness`]). Set once, at the hook's entry.
 pub fn set_hook_harness(harness: HarnessKind, session: Option<&str>) {
-    let hook = Hook { harness, session: session.map(str::to_string) };
-    *HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
-    *RESOLVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    name_hook(Some(Hook { harness, session: session.map(str::to_string) }));
     record_hook_harness();
+}
+
+/// Sets the hook this process serves and drops [`resolve`]'s answers,
+/// which were found without it.
+fn name_hook(hook: Option<Hook>) {
+    *HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    *RESOLVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// The harness of the hook this process serves, if it serves one.
@@ -100,11 +110,13 @@ pub fn record_hook_harness() {
         return;
     }
     let dir = crate::session::session_dir(&session);
-    if recorded_at(&dir.join(MARKER)) != Some(harness) {
-        write_whole(&dir, MARKER, harness.as_str());
-    }
+    // The native file first: a folder whose marker names another harness
+    // and that holds no native file is taken to be named by a native id.
     if read_trimmed(&dir.join(NATIVE)).as_deref() != Some(session.as_str()) {
         write_whole(&dir, NATIVE, &session);
+    }
+    if recorded_at(&dir.join(MARKER)) != Some(harness) {
+        write_whole(&dir, MARKER, harness.as_str());
     }
 }
 
@@ -160,6 +172,8 @@ fn known(session: &str) -> bool {
 struct Lookup<'a> {
     /// Whether a runtime folder has this name.
     folder: &'a dyn Fn(&str) -> bool,
+    /// Whether the folder of this name holds a native file.
+    has_native: &'a dyn Fn(&str) -> bool,
     /// The harness the marker in the folder of this name records.
     recorded: &'a dyn Fn(&str) -> Option<HarnessKind>,
     /// The folder whose native file holds this id, with the harness its
@@ -178,11 +192,22 @@ fn resolve_with(id: &str, hook: Option<&Hook>, lookup: &Lookup<'_>) -> (HarnessK
             return (*harness, member);
         }
     }
-    if (lookup.folder)(id) {
+    // A folder with a native file was named by a hook, by member id. One
+    // without may be named by a native id: a process with no hook made it
+    // while the member folder lacked its native file, or an earlier build
+    // named it so. It yields to the folder whose native file names the id.
+    let folder = (lookup.folder)(id);
+    if folder && (lookup.has_native)(id) {
         return ((lookup.recorded)(id).unwrap_or(HarnessKind::ClaudeCode), id.to_string());
     }
     if let Some((member, harness)) = (lookup.native)(id) {
         return (harness, member);
+    }
+    if folder {
+        // Only Claude Code's member id is its native id; another harness's
+        // is always derived from it.
+        let harness = (lookup.recorded)(id).unwrap_or(HarnessKind::ClaudeCode);
+        return (harness, member_id(harness, id));
     }
     if let Some(harness) = shell_harness(id, lookup.var) {
         return (harness, member_id(harness, id));
@@ -197,17 +222,26 @@ pub(crate) fn resolve(id: &str) -> (HarnessKind, String) {
     if !known(id) || !crate::session::is_plain_session_id(id) {
         return (HarnessKind::ClaudeCode, id.to_string());
     }
-    let root = crate::session::sessions_root();
-    let key = (root, id.to_string());
+    resolve_in(&crate::session::sessions_root(), id)
+}
+
+/// [`resolve`] under the sessions root `root`, for a caller that has
+/// looked the root up already.
+pub(crate) fn resolve_in(root: &str, id: &str) -> (HarnessKind, String) {
+    if !known(id) || !crate::session::is_plain_session_id(id) {
+        return (HarnessKind::ClaudeCode, id.to_string());
+    }
+    let key = (root.to_string(), id.to_string());
     if let Some(hit) = RESOLVED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)) {
         return hit.clone();
     }
-    let root = Path::new(&key.0);
+    let root = Path::new(root);
     let found = resolve_with(
         id,
         hook().as_ref(),
         &Lookup {
             folder: &|name| root.join(name).is_dir(),
+            has_native: &|name| root.join(name).join(NATIVE).is_file(),
             recorded: &|name| recorded_at(&root.join(name).join(MARKER)),
             native: &|native| native_folder(root, native),
             var: &|name| std::env::var(name).ok(),
@@ -273,7 +307,7 @@ mod tests {
 
     /// A sessions root that holds no folder.
     fn empty<'a>(var: &'a dyn Fn(&str) -> Option<String>) -> Lookup<'a> {
-        Lookup { folder: &|_| false, recorded: &|_| None, native: &|_| None, var }
+        Lookup { folder: &|_| false, has_native: &|_| false, recorded: &|_| None, native: &|_| None, var }
     }
 
     /// A sessions root holding the folder a Codex hook for `THREAD` made:
@@ -282,6 +316,7 @@ mod tests {
     fn codex_folder<'a>(var: &'a dyn Fn(&str) -> Option<String>) -> Lookup<'a> {
         Lookup {
             folder: &|name| name == THREAD_MEMBER,
+            has_native: &|name| name == THREAD_MEMBER,
             recorded: &|name| (name == THREAD_MEMBER).then_some(HarnessKind::Codex),
             native: &|native| (native == THREAD).then(|| (THREAD_MEMBER.to_string(), HarnessKind::Codex)),
             var,
@@ -330,7 +365,8 @@ mod tests {
     /// a shell names the id for another harness.
     #[test]
     fn step_two_a_folder_of_the_ids_name_is_used() {
-        let claude_folder = Lookup { folder: &|name| name == CLAUDE, recorded: &|_| None, native: &|_| None, var: &|_| Some(CLAUDE.into()) };
+        let claude_folder =
+            Lookup { folder: &|name| name == CLAUDE, has_native: &|name| name == CLAUDE, recorded: &|_| None, native: &|_| None, var: &|_| Some(CLAUDE.into()) };
         assert_eq!(resolve_with(CLAUDE, None, &claude_folder), pair(HarnessKind::ClaudeCode, CLAUDE));
     }
 
@@ -342,11 +378,63 @@ mod tests {
         // The native file wins over a shell that names the id.
         let claude_named = Lookup {
             folder: &|_| false,
+            has_native: &|_| false,
             recorded: &|_| None,
             native: &|native| (native == THREAD).then(|| (CLAUDE.to_string(), HarnessKind::ClaudeCode)),
             var: &codex_shell,
         };
         assert_eq!(resolve_with(THREAD, None, &claude_named), pair(HarnessKind::ClaudeCode, CLAUDE));
+    }
+
+    /// A folder named by the thread id that holds no native file, such as
+    /// one a commit made while the member folder had none, yields to the
+    /// member folder whose native file names the thread.
+    #[test]
+    fn a_folder_without_a_native_file_yields_to_the_native_files_folder() {
+        for marker in [None, Some(HarnessKind::Codex), Some(HarnessKind::ClaudeCode)] {
+            let both = Lookup {
+                folder: &|name| name == THREAD || name == THREAD_MEMBER,
+                has_native: &|name| name == THREAD_MEMBER,
+                recorded: &|name| if name == THREAD { marker } else { (name == THREAD_MEMBER).then_some(HarnessKind::Codex) },
+                native: &|native| (native == THREAD).then(|| (THREAD_MEMBER.to_string(), HarnessKind::Codex)),
+                var: &no_env,
+            };
+            assert_eq!(resolve_with(THREAD, None, &both), pair(HarnessKind::Codex, THREAD_MEMBER), "{marker:?}");
+        }
+    }
+
+    /// With no member folder, a folder named by the thread id whose marker
+    /// names Codex and that holds no native file, as an earlier build left
+    /// one, gives the derived member id, never the thread id. One with no
+    /// marker is Claude Code's and keeps its name.
+    #[test]
+    fn a_codex_folder_without_a_native_file_gives_the_derived_member_id() {
+        let alone = |marker: Option<HarnessKind>| {
+            let lookup = Lookup { folder: &|name| name == THREAD, has_native: &|_| false, recorded: &move |name| marker.filter(|_| name == THREAD), native: &|_| None, var: &no_env };
+            resolve_with(THREAD, None, &lookup)
+        };
+        assert_eq!(alone(Some(HarnessKind::Codex)), pair(HarnessKind::Codex, THREAD_MEMBER));
+        assert_eq!(alone(None), pair(HarnessKind::ClaudeCode, THREAD));
+    }
+
+    /// An answer found before the process names its hook is dropped when it
+    /// does: the hook is step 1, and the answer was found by steps 2 to 5.
+    #[test]
+    fn naming_a_hook_drops_the_answers_found_before_it() {
+        struct Unhook;
+        impl Drop for Unhook {
+            fn drop(&mut self) {
+                name_hook(None);
+            }
+        }
+        let root = crate::test_dir::TestDir::at(std::env::temp_dir().join(format!("ways-identity-hook-{}", std::process::id())));
+        let root = root.to_str().unwrap().to_string();
+        // A thread id no other test uses: the hook is the process's own.
+        let thread = "019b1f7e-3c2a-7d41-9e8b-0a0a0a0a0a0a";
+        assert_eq!(resolve_in(&root, thread), pair(HarnessKind::ClaudeCode, thread));
+        let _unhook = Unhook;
+        name_hook(Some(Hook { harness: HarnessKind::Codex, session: Some(thread.into()) }));
+        assert_eq!(resolve_in(&root, thread), pair(HarnessKind::Codex, &member_id(HarnessKind::Codex, thread)));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 //! Session state management — markers, epochs, token positions, scope detection.
 //!
-//! All session state lives under `sessions_root()/{session_id}/` as a directory
+//! All session state lives under `sessions_root()/{member_id}/` as a directory
 //! tree: `$XDG_RUNTIME_DIR/agent-ways/sessions/` where that variable is set,
 //! else `/tmp/agent-ways-sessions-{uid}/` on Unix and
 //! `%LOCALAPPDATA%/agent-ways/sessions/` on Windows ([`sessions_root`]). Way
@@ -148,8 +148,9 @@ fn win_user_base() -> String {
 /// References:
 /// - ADR-519 item 4: each session's runtime folder is keyed by member id.
 pub fn session_dir(session_id: &str) -> PathBuf {
-    let (_, member) = log::resolve_session(session_id);
-    PathBuf::from(format!("{}/{member}", sessions_root()))
+    let root = sessions_root();
+    let (_, member) = log::resolve_session_in(&root, session_id);
+    PathBuf::from(format!("{root}/{member}"))
 }
 
 /// Whether `session_id` names one directory directly under the sessions root:

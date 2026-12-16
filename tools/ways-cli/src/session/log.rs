@@ -18,7 +18,7 @@ mod identity;
 mod turns;
 
 pub use identity::{hook_harness, record_hook_harness as record_hook_markers, recorded_harness, set_hook_harness};
-pub(crate) use identity::resolve as resolve_session;
+pub(crate) use identity::resolve_in as resolve_session_in;
 
 /// Append one JSONL record as a single `write` on an `O_APPEND` handle.
 ///
