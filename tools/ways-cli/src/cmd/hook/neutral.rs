@@ -58,6 +58,10 @@ pub(super) fn run_lane(lane: &Lane, session: &str, project: &str, transcript: Op
 pub(super) fn reset(session: Option<&str>, source: &str, project: Option<&str>) {
     if let Some(sid) = session {
         crate::cmd::reset::clear_session(sid);
+        // The clear took the hook's harness and native-id records with
+        // the folder; a detached judge that names no harness finds the
+        // member folder through them, so they are written again at once.
+        session::record_hook_markers();
         // The clear ends this window's fire clocks; the fire counts
         // stay, and a compaction moves the epoch to mark the new
         // window. A resume clears the clocks the same way, keeps the

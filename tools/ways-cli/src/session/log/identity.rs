@@ -2,30 +2,46 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! The harness and the member id each log row carries.
+//! The harness and the member id of a session, for its runtime folder and
+//! for each log row about it.
 //!
 //! A hook names its harness when it starts ([`set_hook_harness`]): Claude
 //! Code's `ways hook <event>` names Claude Code, and `ways hook inject`
-//! names the harness its call carries. A row about a session then carries
-//! that harness and the session's member id, as attend knows the session.
-//! The hook also records its harness in the session's runtime folder
-//! ([`MARKER`]).
+//! names the harness its call carries. The hook records its harness and
+//! its native session id in the session's runtime folder ([`MARKER`],
+//! [`NATIVE`]).
+//!
+//! One resolver ([`resolve`]) maps any id a process is handed, a native
+//! session id or a member id, to the session's harness and member id. The
+//! runtime folder is named by that member id
+//! ([`crate::session::session_dir`]), and each log row about the session
+//! carries both, so the folder and the rows always agree. The order:
+//!
+//! 1. The hook's own session, by its native id or its member id: the
+//!    hook's harness, and the member id derived from the native id.
+//! 2. A folder of that name under the sessions root: the id is a member
+//!    id, and the folder's marker names the harness.
+//! 3. A folder whose [`NATIVE`] file names the id: that folder, and the
+//!    harness its marker names.
+//! 4. A tool shell whose harness variable names the id, such as Codex's
+//!    `CODEX_THREAD_ID`: that harness, and the derived member id.
+//! 5. Otherwise Claude Code, which has no variable: the id itself.
 //!
 //! A process with no hook, such as a detached judge a hook started or a
-//! command run by hand, reads a session's harness from that record. With
-//! no record, the session belongs to the harness whose tool shell names it
-//! (a descriptor's variable, such as Codex's `CODEX_THREAD_ID`), and
-//! otherwise to Claude Code, which has no descriptor. A row that names no
-//! session, in a process with no hook session, carries neither field.
+//! command run by hand, takes steps 2 to 5. A row that names no session,
+//! in a process with no hook session, carries neither field.
 //!
 //! References:
-//! - ADR-519 item 4: each row of the event log and the decision log
-//!   carries `harness` and `member_id`.
+//! - ADR-519 item 4: each session's runtime folder is named by its member
+//!   id, and each row of the event log and the decision log carries
+//!   `harness` and `member_id`.
 //! - ADR-420 item 3: a Claude Code session's member id is its session id,
 //!   and another harness's is derived from its harness and native id.
 
 use harness_api::{HarnessKind, MemberId, NativeId, DESCRIPTORS};
 use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// The hook this process serves: a hook of `harness` for `session`, when
@@ -38,9 +54,22 @@ pub(crate) struct Hook {
 
 static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
 
+/// What [`resolve`] found this process, by sessions root and id. A
+/// session's member id does not change, so an answer holds for the life of
+/// the process; naming a hook empties it, since the hook is step 1.
+static RESOLVED: Mutex<Option<Answers>> = Mutex::new(None);
+
+/// [`resolve`]'s answers: the harness and member id of each (sessions
+/// root, id) pair.
+type Answers = HashMap<(String, String), (HarnessKind, String)>;
+
 /// The file in a session's runtime folder that names the harness of the
 /// session's hooks, for the processes that run without one.
 const MARKER: &str = "harness";
+
+/// The file beside [`MARKER`] that holds the session's native id, so a
+/// process handed that id finds the folder its member id names.
+const NATIVE: &str = "native";
 
 /// Names the hook this process serves; every row written after carries its
 /// harness, and the session's runtime folder records it
@@ -48,6 +77,7 @@ const MARKER: &str = "harness";
 pub fn set_hook_harness(harness: HarnessKind, session: Option<&str>) {
     let hook = Hook { harness, session: session.map(str::to_string) };
     *HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    *RESOLVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     record_hook_harness();
 }
 
@@ -60,38 +90,49 @@ fn hook() -> Option<Hook> {
     HOOK.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// The marker of `session`, when the id can name a runtime folder.
-fn marker_path(session: &str) -> Option<std::path::PathBuf> {
-    (known(session) && crate::session::is_plain_session_id(session)).then(|| crate::session::session_dir(session).join(MARKER))
-}
-
-/// Writes the hook's harness to its session's marker, unless the marker
-/// names it already. The session-start clear removes the marker with the
-/// rest of the runtime folder, and the session's next hook writes it again.
-fn record_hook_harness() {
+/// Writes the hook's harness and native id to its session's runtime
+/// folder, unless the folder holds them already. The session-start clear
+/// removes both with the rest of the folder and writes them again
+/// ([`crate::session::record_hook_markers`]).
+pub fn record_hook_harness() {
     let Some(Hook { harness, session: Some(session) }) = hook() else { return };
-    let Some(path) = marker_path(&session) else { return };
-    if recorded_at(&path) == Some(harness) {
+    if !known(&session) || !crate::session::is_plain_session_id(&session) {
         return;
     }
-    let Some(dir) = path.parent() else { return };
+    let dir = crate::session::session_dir(&session);
+    if recorded_at(&dir.join(MARKER)) != Some(harness) {
+        write_whole(&dir, MARKER, harness.as_str());
+    }
+    if read_trimmed(&dir.join(NATIVE)).as_deref() != Some(session.as_str()) {
+        write_whole(&dir, NATIVE, &session);
+    }
+}
+
+/// Writes `text` to `name` in `dir`: beside and renamed over, so a reader
+/// sees a whole value.
+fn write_whole(dir: &Path, name: &str, text: &str) {
     let _ = std::fs::create_dir_all(dir);
-    // Written beside and renamed over, so a reader sees a whole name.
-    let tmp = dir.join(format!(".{MARKER}.{}", std::process::id()));
-    if std::fs::write(&tmp, harness.as_str()).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+    let tmp = dir.join(format!(".{name}.{}", std::process::id()));
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, dir.join(name)).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
 }
 
-fn recorded_at(path: &std::path::Path) -> Option<HarnessKind> {
-    let text = std::fs::read_to_string(path).ok()?;
-    HarnessKind::ALL.into_iter().find(|h| h.as_str() == text.trim())
+fn read_trimmed(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok().map(|s| s.trim().to_string())
+}
+
+fn recorded_at(path: &Path) -> Option<HarnessKind> {
+    let text = read_trimmed(path)?;
+    HarnessKind::ALL.into_iter().find(|h| h.as_str() == text)
 }
 
 /// The harness the marker of `session` names: that of the session's last
 /// hook.
 pub fn recorded_harness(session: &str) -> Option<HarnessKind> {
-    recorded_at(&marker_path(session)?)
+    (known(session) && crate::session::is_plain_session_id(session))
+        .then(|| recorded_at(&crate::session::session_dir(session).join(MARKER)))
+        .flatten()
 }
 
 /// The member id of `session` in `harness`: Claude Code's session id
@@ -115,40 +156,98 @@ fn known(session: &str) -> bool {
     !session.is_empty() && session != "unknown"
 }
 
-/// Where a process with no hook looks up a session's harness: the
-/// session's marker, then the environment.
+/// Where the resolver looks a session up past the hook (steps 2 to 4).
 struct Lookup<'a> {
+    /// Whether a runtime folder has this name.
+    folder: &'a dyn Fn(&str) -> bool,
+    /// The harness the marker in the folder of this name records.
     recorded: &'a dyn Fn(&str) -> Option<HarnessKind>,
+    /// The folder whose native file holds this id, with the harness its
+    /// marker records.
+    native: &'a dyn Fn(&str) -> Option<(String, HarnessKind)>,
+    /// An environment variable.
     var: &'a dyn Fn(&str) -> Option<String>,
 }
 
-/// The harness and member id of a row that names `row_session`, under
-/// `hook`, else from `lookup`.
-fn identity(row_session: Option<&str>, hook: Option<&Hook>, lookup: &Lookup<'_>) -> Option<(HarnessKind, String)> {
-    let row_session = row_session.filter(|s| known(s));
-    let (harness, session) = match hook {
-        Some(Hook { harness, session }) => (*harness, row_session.or(session.as_deref().filter(|s| known(s)))?),
-        None => {
-            let session = row_session?;
-            let harness = (lookup.recorded)(session).or_else(|| shell_harness(session, lookup.var)).unwrap_or(HarnessKind::ClaudeCode);
-            (harness, session)
+/// The harness and member id of `id` under `hook`, else from `lookup`, in
+/// the module's five-step order.
+fn resolve_with(id: &str, hook: Option<&Hook>, lookup: &Lookup<'_>) -> (HarnessKind, String) {
+    if let Some(Hook { harness, session: Some(own) }) = hook {
+        let member = member_id(*harness, own);
+        if id == own || id == member {
+            return (*harness, member);
         }
-    };
-    Some((harness, member_id(harness, session)))
+    }
+    if (lookup.folder)(id) {
+        return ((lookup.recorded)(id).unwrap_or(HarnessKind::ClaudeCode), id.to_string());
+    }
+    if let Some((member, harness)) = (lookup.native)(id) {
+        return (harness, member);
+    }
+    if let Some(harness) = shell_harness(id, lookup.var) {
+        return (harness, member_id(harness, id));
+    }
+    (HarnessKind::ClaudeCode, id.to_string())
+}
+
+/// The harness and member id of the session `id` names, a native id or a
+/// member id. An id that cannot name a runtime folder is Claude Code's and
+/// its own member id.
+pub(crate) fn resolve(id: &str) -> (HarnessKind, String) {
+    if !known(id) || !crate::session::is_plain_session_id(id) {
+        return (HarnessKind::ClaudeCode, id.to_string());
+    }
+    let root = crate::session::sessions_root();
+    let key = (root, id.to_string());
+    if let Some(hit) = RESOLVED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)) {
+        return hit.clone();
+    }
+    let root = Path::new(&key.0);
+    let found = resolve_with(
+        id,
+        hook().as_ref(),
+        &Lookup {
+            folder: &|name| root.join(name).is_dir(),
+            recorded: &|name| recorded_at(&root.join(name).join(MARKER)),
+            native: &|native| native_folder(root, native),
+            var: &|name| std::env::var(name).ok(),
+        },
+    );
+    RESOLVED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, found.clone());
+    found
+}
+
+/// The folder under `root` whose native file holds `native`, with the
+/// harness its marker records.
+fn native_folder(root: &Path, native: &str) -> Option<(String, HarnessKind)> {
+    std::fs::read_dir(root).ok()?.flatten().find_map(|entry| {
+        let dir: PathBuf = entry.path();
+        if read_trimmed(&dir.join(NATIVE)).as_deref() != Some(native) {
+            return None;
+        }
+        Some((entry.file_name().to_str()?.to_string(), recorded_at(&dir.join(MARKER))?))
+    })
+}
+
+/// The harness and member id of a row that names `row_session`, else of
+/// the hook's own session.
+fn identity(row_session: Option<&str>, hook: Option<&Hook>, resolve: &dyn Fn(&str) -> (HarnessKind, String)) -> Option<(HarnessKind, String)> {
+    let own = hook.and_then(|h| h.session.as_deref());
+    row_session.filter(|s| known(s)).or(own.filter(|s| known(s))).map(resolve)
 }
 
 /// Adds `harness` and `member_id` to `row` from its `session` field and the
 /// hook this process serves, unless the row has them already.
 pub fn stamp(row: &mut Map<String, Value>) {
-    stamp_with(row, hook().as_ref(), &Lookup { recorded: &recorded_harness, var: &|name| std::env::var(name).ok() });
+    stamp_with(row, hook().as_ref(), &resolve);
 }
 
-fn stamp_with(row: &mut Map<String, Value>, hook: Option<&Hook>, lookup: &Lookup<'_>) {
+fn stamp_with(row: &mut Map<String, Value>, hook: Option<&Hook>, resolve: &dyn Fn(&str) -> (HarnessKind, String)) {
     if row.contains_key("harness") && row.contains_key("member_id") {
         return;
     }
     let session = row.get("session").and_then(Value::as_str);
-    if let Some((harness, member)) = identity(session, hook, lookup) {
+    if let Some((harness, member)) = identity(session, hook, resolve) {
         row.entry("harness").or_insert_with(|| harness.as_str().into());
         row.entry("member_id").or_insert_with(|| member.into());
     }
@@ -168,79 +267,152 @@ mod tests {
         None
     }
 
-    fn no_record(_: &str) -> Option<HarnessKind> {
-        None
+    fn codex_shell(name: &str) -> Option<String> {
+        (name == "CODEX_THREAD_ID").then(|| THREAD.to_string())
     }
 
-    fn stamped(row: Value, hook: Option<&Hook>, var: &dyn Fn(&str) -> Option<String>) -> Value {
-        stamped_from(row, hook, &Lookup { recorded: &no_record, var })
+    /// A sessions root that holds no folder.
+    fn empty<'a>(var: &'a dyn Fn(&str) -> Option<String>) -> Lookup<'a> {
+        Lookup { folder: &|_| false, recorded: &|_| None, native: &|_| None, var }
     }
 
-    fn stamped_from(row: Value, hook: Option<&Hook>, lookup: &Lookup<'_>) -> Value {
+    /// A sessions root holding the folder a Codex hook for `THREAD` made:
+    /// named by the member id, its marker naming Codex, its native file
+    /// holding the thread id.
+    fn codex_folder<'a>(var: &'a dyn Fn(&str) -> Option<String>) -> Lookup<'a> {
+        Lookup {
+            folder: &|name| name == THREAD_MEMBER,
+            recorded: &|name| (name == THREAD_MEMBER).then_some(HarnessKind::Codex),
+            native: &|native| (native == THREAD).then(|| (THREAD_MEMBER.to_string(), HarnessKind::Codex)),
+            var,
+        }
+    }
+
+    fn stamped(row: Value, hook: Option<&Hook>, lookup: &Lookup<'_>) -> Value {
         let Value::Object(mut map) = row else { panic!("an object") };
-        stamp_with(&mut map, hook, lookup);
+        stamp_with(&mut map, hook, &|id| resolve_with(id, hook, lookup));
         Value::Object(map)
+    }
+
+    fn codex_hook() -> Hook {
+        Hook { harness: HarnessKind::Codex, session: Some(THREAD.into()) }
+    }
+
+    fn pair(harness: HarnessKind, member: &str) -> (HarnessKind, String) {
+        (harness, member.to_string())
+    }
+
+    #[test]
+    fn step_one_the_hooks_own_session_takes_the_hooks_harness() {
+        let hook = codex_hook();
+        // No folder yet, and no shell names the thread: the hook alone says
+        // the session is Codex's.
+        assert_eq!(resolve_with(THREAD, Some(&hook), &empty(&no_env)), pair(HarnessKind::Codex, THREAD_MEMBER));
+        let claude = Hook { harness: HarnessKind::ClaudeCode, session: Some(CLAUDE.into()) };
+        assert_eq!(resolve_with(CLAUDE, Some(&claude), &empty(&no_env)), pair(HarnessKind::ClaudeCode, CLAUDE));
+    }
+
+    /// A Codex hook that passes its own member id gets that id back, not an
+    /// id derived from it a second time, with or without its folder.
+    #[test]
+    fn a_codex_hook_passing_its_member_id_is_not_derived_twice() {
+        let hook = codex_hook();
+        for lookup in [empty(&no_env), codex_folder(&no_env)] {
+            assert_eq!(resolve_with(THREAD_MEMBER, Some(&hook), &lookup), pair(HarnessKind::Codex, THREAD_MEMBER));
+        }
+        // Nor in a process with no hook: the member id names its folder.
+        assert_eq!(resolve_with(THREAD_MEMBER, None, &codex_folder(&no_env)), pair(HarnessKind::Codex, THREAD_MEMBER));
+        // A member id with no folder and no hook is taken as it stands.
+        assert_eq!(resolve_with(THREAD_MEMBER, None, &empty(&codex_shell)).1, THREAD_MEMBER);
+    }
+
+    /// Step 2 wins over step 4: a folder of the id's name is used even when
+    /// a shell names the id for another harness.
+    #[test]
+    fn step_two_a_folder_of_the_ids_name_is_used() {
+        let claude_folder = Lookup { folder: &|name| name == CLAUDE, recorded: &|_| None, native: &|_| None, var: &|_| Some(CLAUDE.into()) };
+        assert_eq!(resolve_with(CLAUDE, None, &claude_folder), pair(HarnessKind::ClaudeCode, CLAUDE));
+    }
+
+    /// A detached judge or a hand-run verb handed the thread id finds the
+    /// member folder by its native file, with no hook and no shell.
+    #[test]
+    fn step_three_a_native_file_names_the_folder() {
+        assert_eq!(resolve_with(THREAD, None, &codex_folder(&no_env)), pair(HarnessKind::Codex, THREAD_MEMBER));
+        // The native file wins over a shell that names the id.
+        let claude_named = Lookup {
+            folder: &|_| false,
+            recorded: &|_| None,
+            native: &|native| (native == THREAD).then(|| (CLAUDE.to_string(), HarnessKind::ClaudeCode)),
+            var: &codex_shell,
+        };
+        assert_eq!(resolve_with(THREAD, None, &claude_named), pair(HarnessKind::ClaudeCode, CLAUDE));
+    }
+
+    #[test]
+    fn step_four_a_shell_variable_names_the_harness() {
+        assert_eq!(resolve_with(THREAD, None, &empty(&codex_shell)), pair(HarnessKind::Codex, THREAD_MEMBER));
+    }
+
+    #[test]
+    fn step_five_otherwise_the_id_is_claude_codes() {
+        assert_eq!(resolve_with(THREAD, None, &empty(&no_env)), pair(HarnessKind::ClaudeCode, THREAD));
+        // A hook for another session does not claim this one.
+        assert_eq!(resolve_with(CLAUDE, Some(&codex_hook()), &empty(&no_env)), pair(HarnessKind::ClaudeCode, CLAUDE));
     }
 
     #[test]
     fn a_claude_code_hook_row_carries_the_session_id_as_member_id() {
         let hook = Hook { harness: HarnessKind::ClaudeCode, session: Some(CLAUDE.into()) };
-        let row = stamped(json!({"event": "way_fired", "session": CLAUDE}), Some(&hook), &no_env);
+        let row = stamped(json!({"event": "way_fired", "session": CLAUDE}), Some(&hook), &empty(&no_env));
         assert_eq!(row["harness"], "claude-code");
         assert_eq!(row["member_id"], CLAUDE);
         // A row of the hook that names no session, such as
         // `judge_detach_failed`, takes the hook's.
-        let row = stamped(json!({"event": "judge_detach_failed", "reason": "spawn"}), Some(&hook), &no_env);
+        let row = stamped(json!({"event": "judge_detach_failed", "reason": "spawn"}), Some(&hook), &empty(&no_env));
         assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("claude-code"), Some(CLAUDE)));
     }
 
     #[test]
     fn a_codex_hook_row_carries_the_derived_member_id() {
-        let hook = Hook { harness: HarnessKind::Codex, session: Some(THREAD.into()) };
-        let row = stamped(json!({"event": "way_fired", "session": THREAD}), Some(&hook), &no_env);
+        let hook = codex_hook();
+        let row = stamped(json!({"event": "way_fired", "session": THREAD}), Some(&hook), &empty(&no_env));
         assert_eq!(row["harness"], "codex");
         assert_eq!(row["member_id"], THREAD_MEMBER);
         // A row of the hook that names no session takes the hook's.
-        let row = stamped(json!({"event": "macro_skipped"}), Some(&hook), &no_env);
+        let row = stamped(json!({"event": "macro_skipped"}), Some(&hook), &empty(&no_env));
         assert_eq!(row["member_id"], THREAD_MEMBER);
     }
 
     #[test]
     fn a_hand_run_command_reads_the_harness_from_its_shell() {
-        let codex_shell = |name: &str| (name == "CODEX_THREAD_ID").then(|| THREAD.to_string());
-        let row = stamped(json!({"event": "check_fired", "session": THREAD}), None, &codex_shell);
+        let row = stamped(json!({"event": "check_fired", "session": THREAD}), None, &empty(&codex_shell));
         assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("codex"), Some(THREAD_MEMBER)));
         // A session no descriptor names is Claude Code's.
-        let row = stamped(json!({"event": "check_fired", "session": CLAUDE}), None, &codex_shell);
+        let row = stamped(json!({"event": "check_fired", "session": CLAUDE}), None, &empty(&codex_shell));
         assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("claude-code"), Some(CLAUDE)));
     }
 
     /// A process a Codex hook started, such as its detached judge, runs with
-    /// no hook and no `CODEX_THREAD_ID`; the session's marker names Codex,
-    /// and it wins over a shell that names the session for another harness.
+    /// no hook and no `CODEX_THREAD_ID`; the session's folder names Codex.
     #[test]
     fn a_process_with_no_hook_reads_the_harness_its_session_recorded() {
-        let codex_recorded = |session: &str| (session == THREAD).then_some(HarnessKind::Codex);
-        let row = stamped_from(json!({"event": "way_judged", "session": THREAD}), None, &Lookup { recorded: &codex_recorded, var: &no_env });
+        let row = stamped(json!({"event": "way_judged", "session": THREAD}), None, &codex_folder(&no_env));
         assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("codex"), Some(THREAD_MEMBER)));
-        let claude_recorded = |session: &str| (session == THREAD).then_some(HarnessKind::ClaudeCode);
-        let codex_shell = |name: &str| (name == "CODEX_THREAD_ID").then(|| THREAD.to_string());
-        let row = stamped_from(json!({"session": THREAD}), None, &Lookup { recorded: &claude_recorded, var: &codex_shell });
-        assert_eq!(row["harness"], "claude-code");
     }
 
     #[test]
     fn a_row_with_no_session_carries_neither() {
         for row in [json!({"event": "event_log_dropped"}), json!({"event": "session_start", "session": "unknown"})] {
-            let row = stamped(row, None, &no_env);
+            let row = stamped(row, None, &empty(&no_env));
             assert!(row.get("harness").is_none() && row.get("member_id").is_none(), "{row}");
         }
     }
 
     #[test]
     fn fields_a_caller_set_are_kept() {
-        let hook = Hook { harness: HarnessKind::Codex, session: Some(THREAD.into()) };
-        let row = stamped(json!({"session": THREAD, "harness": "claude-code", "member_id": CLAUDE}), Some(&hook), &no_env);
+        let hook = codex_hook();
+        let row = stamped(json!({"session": THREAD, "harness": "claude-code", "member_id": CLAUDE}), Some(&hook), &empty(&no_env));
         assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("claude-code"), Some(CLAUDE)));
     }
 }

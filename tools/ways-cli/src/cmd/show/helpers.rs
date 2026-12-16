@@ -60,8 +60,9 @@ pub(crate) trait MacroFacts {
 }
 
 /// The environment a macro runs with. Always: `CLAUDE_SESSION_ID`,
-/// `CLAUDE_PROJECT_DIR` (resolved, never empty), `WAYS_SESSIONS_ROOT` and
-/// `WAYS_SCOPE`. On demand, when the macro's source names them:
+/// `CLAUDE_PROJECT_DIR` (resolved, never empty), `WAYS_SESSIONS_ROOT`,
+/// `WAYS_SESSION_DIR` (the session's runtime folder, named by its member
+/// id; removed when the run names no session) and `WAYS_SCOPE`. On demand, when the macro's source names them:
 /// `WAYS_CONTEXT_USED`, `WAYS_CONTEXT_REMAINING`, `WAYS_CONTEXT_PCT_REMAINING`,
 /// `WAYS_ENABLED_PLUGINS` (one id per line), `WAYS_ADR_TOOL` and
 /// `WAYS_DOC_TOOL`. A name with no value is removed from the environment
@@ -71,6 +72,7 @@ pub(crate) fn macro_env(source: &str, run: &MacroRun, facts: &dyn MacroFacts) ->
         ("CLAUDE_SESSION_ID", Some(run.session_id.to_string())),
         ("CLAUDE_PROJECT_DIR", Some(run.project_dir.to_string())),
         ("WAYS_SESSIONS_ROOT", Some(crate::session::sessions_root())),
+        ("WAYS_SESSION_DIR", session_dir_var(run.session_id)),
         ("WAYS_SCOPE", Some(run.scope.to_string())),
     ];
     // Each on-demand name is pushed whether computed or not: a name the macro
@@ -85,6 +87,18 @@ pub(crate) fn macro_env(source: &str, run: &MacroRun, facts: &dyn MacroFacts) ->
         env.push((var, source.contains(var).then(|| facts.project_tool(run, tool)).flatten()));
     }
     env
+}
+
+/// `WAYS_SESSION_DIR` for a macro or postcheck run for `session_id`: the
+/// session's runtime folder, named by its member id, or `None` for an id
+/// that names no folder. A script reads this rather than joining the root
+/// and `CLAUDE_SESSION_ID`, which is the native id.
+///
+/// References:
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id.
+pub(crate) fn session_dir_var(session_id: &str) -> Option<String> {
+    (!session_id.is_empty() && session_id != "unknown" && crate::session::is_plain_session_id(session_id))
+        .then(|| crate::session::session_dir(session_id).to_string_lossy().into_owned())
 }
 
 /// [`MacroFacts`] read from the session, the settings files and the project.
@@ -351,6 +365,8 @@ mod tests {
         assert_eq!(value(&env, "CLAUDE_PROJECT_DIR"), Some("/srv/p"));
         assert_eq!(value(&env, "WAYS_SCOPE"), Some("subagent"));
         assert_eq!(value(&env, "WAYS_SESSIONS_ROOT").map(str::to_string), Some(crate::session::sessions_root()));
+        let dir = crate::session::session_dir("parent-sess").to_string_lossy().into_owned();
+        assert_eq!(value(&env, "WAYS_SESSION_DIR"), Some(dir.as_str()));
         assert!(fake.reads.borrow().is_empty(), "nothing named, nothing read");
         // Every on-demand name is removed, so the hook's own environment
         // (a parent that exported WAYS_CONTEXT_USED, say) cannot leak in.

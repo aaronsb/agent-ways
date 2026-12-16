@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 use crate::{frontmatter, session};
 use crate::session::deferred;
 use helpers::{extract_attend_signals, check_sections_text, run_macro, MacroRun};
-pub(crate) use helpers::{is_executable, is_project_trusted};
+pub(crate) use helpers::{is_executable, is_project_trusted, session_dir_var};
 use crate::frontmatter::body_text;
 use metrics::{compute_tree_metrics, count_siblings, update_status_text};
 

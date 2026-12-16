@@ -162,9 +162,23 @@ impl Fixture {
             .collect()
     }
 
-    /// The check's fire count for `session`'s main agent.
+    /// The runtime folder named `name` under the sessions root.
+    fn folder(&self, name: &str) -> PathBuf {
+        self.base.join("run/agent-ways/sessions").join(name)
+    }
+
+    /// The names of the folders under the sessions root.
+    fn folders(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.base.join("run/agent-ways/sessions"))
+            .map(|d| d.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().to_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// The check's fire count for Codex session `session`'s main agent.
     fn check_count(&self, session: &str, check: &str) -> u64 {
-        let path = self.base.join(format!("run/agent-ways/sessions/{session}/check-fires/{check}/.value"));
+        let path = self.folder(&member(session)).join(format!("check-fires/{check}/.value"));
         std::fs::read_to_string(path).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
     }
 }
@@ -173,6 +187,11 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.base);
     }
+}
+
+/// The member id of Codex thread `thread`: the name of its runtime folder.
+fn member(thread: &str) -> String {
+    harness_api::MemberId::derive(harness_api::HarnessKind::Codex, &harness_api::NativeId::new(thread).unwrap()).to_string()
 }
 
 /// A session id for one side of one pair.
@@ -337,12 +356,14 @@ fn the_prompt_lane_fires_the_same_way() {
 
 /// Each side's log rows name its harness and its member id: a Claude Code
 /// session's own id, and the id derived from a Codex thread's. Each side's
-/// hook also records its harness in the session's runtime folder, where a
-/// process with no hook of its own reads it.
+/// runtime folder is named by that member id, and its hook records there
+/// its harness and its native id, where a process with no hook of its own
+/// reads them.
 ///
 /// References:
-/// - ADR-519 item 4: each row of the event and decision logs carries
-///   `harness` and `member_id`.
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id,
+///   and each row of the event and decision logs carries `harness` and
+///   `member_id`.
 #[test]
 fn each_side_logs_its_harness_and_member_id() {
     let f = Fixture::new();
@@ -351,7 +372,7 @@ fn each_side_logs_its_harness_and_member_id() {
     let prompt = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "probe" });
     claude(&f, &[("state", claude_payload(&f, &c, prompt.clone())), ("prompt", claude_payload(&f, &c, prompt))]);
     codex_context(&codex_payload(&f, "prompt-submit", &x));
-    let derived = harness_api::MemberId::derive(harness_api::HarnessKind::Codex, &harness_api::NativeId::new(x.clone()).unwrap()).to_string();
+    let derived = member(&x);
     for (session, harness, member) in [(c.as_str(), "claude-code", c.as_str()), (x.as_str(), "codex", derived.as_str())] {
         for log in ["events", "decisions"] {
             let rows = f.rows(log, session);
@@ -361,8 +382,34 @@ fn each_side_logs_its_harness_and_member_id() {
             }
         }
         assert!(f.rows("events", session).iter().any(|r| r["event"] == "way_fired"), "{harness} logged no fire");
-        let recorded = std::fs::read_to_string(f.base.join(format!("run/agent-ways/sessions/{session}/harness"))).unwrap_or_default();
+        let recorded = std::fs::read_to_string(f.folder(member).join("harness")).unwrap_or_default();
         assert_eq!(recorded, harness, "the runtime folder's record of {session}");
+        let native = std::fs::read_to_string(f.folder(member).join("native")).unwrap_or_default();
+        assert_eq!(native, session, "the runtime folder's native id of {session}");
+    }
+    let mut want = vec![c.clone(), derived];
+    want.sort();
+    assert_eq!(f.folders(), want, "no folder is named by the Codex thread id");
+}
+
+/// `ways session reset` run by hand, outside any Codex shell, takes either
+/// id of a Codex session and removes the one folder its member id names.
+#[test]
+fn a_reset_by_thread_id_or_member_id_removes_the_member_folder() {
+    let f = Fixture::new();
+    let x = session("reset-codex");
+    let derived = member(&x);
+    for id in [x.as_str(), derived.as_str()] {
+        codex_context(&codex_payload(&f, "prompt-submit", &x));
+        assert!(f.folder(&derived).is_dir(), "the prompt made the member folder");
+        let out = Command::new(env!("CARGO_BIN_EXE_ways"))
+            .args(["session", "reset", "--session", id, "--confirm"])
+            .env_remove("CODEX_THREAD_ID")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "reset --session {id}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!f.folder(&derived).exists(), "reset --session {id} left the member folder");
+        assert!(f.folders().is_empty(), "reset --session {id}: {:?}", f.folders());
     }
 }
 
@@ -444,12 +491,15 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
 
 /// A detached judge a Codex hook starts runs with no hook of its own and no
 /// `CODEX_THREAD_ID`. Its rows still name Codex and the thread's derived
-/// member id: from the harness its job carries, or, for a job that names
-/// none, from the marker the session's Codex hooks left in its runtime
-/// folder.
+/// member id, and its state lands in the member folder: from the harness
+/// its job carries, or, for a job that names none, from the records the
+/// session's Codex hooks left in that folder. A SessionStart clears the
+/// folder and writes those records again, so a judge started right after
+/// one finds them.
 ///
 /// References:
-/// - ADR-519 item 4: each log row carries `harness` and `member_id`.
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id,
+///   and each log row carries `harness` and `member_id`.
 /// - ADR-420 item 3: another harness's member id is derived from its
 ///   harness and native id.
 #[test]
@@ -460,10 +510,13 @@ fn a_detached_judge_for_a_codex_session_logs_codex() {
     let config = f.base.join("home/.config/agent-ways");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join("agent.yaml"), "gate: [\n").unwrap();
-    for (tag, job_names_it) in [("job", true), ("marker", false)] {
+    for (tag, job_names_it, cleared) in [("job", true, false), ("marker", false, false), ("cleared", false, true)] {
         let x = session(&format!("detached-{tag}"));
         if !job_names_it {
             codex_context(&codex_payload(&f, "prompt-submit", &x));
+        }
+        if cleared {
+            codex_context(&codex_payload(&f, "session-start", &x));
         }
         let mut job = json!({
             "lane": {"surface": "file", "hook_event": "PreToolUse", "scope": "agent", "project_dir": f.project.to_str().unwrap(), "session_id": x},
@@ -485,7 +538,8 @@ fn a_detached_judge_for_a_codex_session_logs_codex() {
             .unwrap();
         child.stdin.take().unwrap().write_all(&serde_json::to_vec(&job).unwrap()).unwrap();
         assert!(child.wait().unwrap().success(), "{tag}: ways judge detached");
-        let derived = harness_api::MemberId::derive(harness_api::HarnessKind::Codex, &harness_api::NativeId::new(x.clone()).unwrap()).to_string();
+        let derived = member(&x);
+        assert!(!f.folder(&x).exists(), "{tag}: the judge made a folder named by the thread id");
         for (log, detached) in [("events", json!("true")), ("decisions", json!(true))] {
             let rows: Vec<Value> = f.rows(log, &x).into_iter().filter(|r| r["detached"] == detached).collect();
             assert!(!rows.is_empty(), "{tag}: the judge wrote no {log} rows");

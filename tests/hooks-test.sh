@@ -54,7 +54,10 @@ seed_sessions() {
 # clear-markers.sh with a session id clears that session alone.
 seed_sessions
 echo '{"session_id":"sess-a","cwd":"/srv/p"}' | bash "$HOOKS/clear-markers.sh"
-check "clear-markers removes its own session" "absent" "$([[ -e $SESSIONS/sess-a ]] && echo present || echo absent)"
+check "clear-markers removes its own session's state" "absent" "$([[ -e $SESSIONS/sess-a/way-epochs ]] && echo present || echo absent)"
+# The clear writes the hook's harness and native-id records again (#1513),
+# and nothing else.
+check "clear-markers leaves only the session's records" "harness native" "$(cd "$SESSIONS/sess-a" 2>/dev/null && ls | sort | xargs)"
 check "clear-markers keeps another session" "present" "$([[ -e $SESSIONS/sess-b ]] && echo present || echo absent)"
 
 # Without a session id it has nothing to clear, so every session survives.
@@ -279,7 +282,7 @@ postcheck() {  # dir body
     chmod +x "$1/postcheck.sh"
 }
 way "$CORE" postdom/fires agent "# Fires body"
-postcheck "$CORE/postdom/fires" "echo \"\$WAYS_SESSIONS_ROOT\" > \"$WORK/postcheck-root\"; exit 0"
+postcheck "$CORE/postdom/fires" "echo \"\$WAYS_SESSIONS_ROOT\" > \"$WORK/postcheck-root\"; echo \"\$WAYS_SESSION_DIR\" > \"$WORK/postcheck-dir\"; exit 0"
 way "$CORE" postdom/shadowed agent "# Core shadowed body"
 postcheck "$CORE/postdom/shadowed" "exit 0"
 way "$PROJ/.agents/ways" postdom/shadowed agent "# Project shadowed body"
@@ -293,6 +296,7 @@ check "post-tool envelope names PostToolUseFailure" "PostToolUseFailure" "$(jq -
 check "post-tool fires the way whose postcheck exits 0" "yes" "$(grep -q 'Fires body' <<< "$out" && echo yes || echo no)"
 check "a project postcheck shadows the core one" "no" "$(grep -q 'shadowed body' <<< "$out" && echo yes || echo no)"
 check "a postcheck sees WAYS_SESSIONS_ROOT" "$SESSIONS" "$(cat "$WORK/postcheck-root" 2>/dev/null)"
+check "a postcheck sees WAYS_SESSION_DIR" "$SESSIONS/sess-post-1" "$(cat "$WORK/postcheck-dir" 2>/dev/null)"
 # `ways manage repair` projects the core root as a symlink into the app; the
 # scan walks through it (find(1) does not descend a symlinked start point).
 mv "$CORE" "$WORK/core-real" && ln -s "$WORK/core-real" "$CORE"
@@ -355,11 +359,12 @@ check "check-tool.sh fires the way on its tool" "yes" "$(grep -q 'Approved body'
 rm -rf "$CORE/tooldom"
 
 # #689: a macro run for a subagent gets the parent's session id, its own
-# agent id, the scope it runs for and the sessions root, and the markdown
-# queue macros leave the parent's queue for the parent.
+# agent id, the scope it runs for, the sessions root and the session's
+# runtime folder (#1513), and the markdown queue macros leave the parent's
+# queue for the parent.
 mkdir -p "$CORE/envdom/env"
 printf -- '---\ndescription: test way\nscope: subagent\nrefire: 0.15\nmacro: append\n---\n# Env way body\n' > "$CORE/envdom/env/env.md"
-printf '#!/bin/bash\necho "env=$CLAUDE_SESSION_ID|$WAYS_SCOPE|$CLAUDE_AGENT_ID|$WAYS_SESSIONS_ROOT|$CLAUDE_PROJECT_DIR"\n' > "$CORE/envdom/env/macro.sh"
+printf '#!/bin/bash\necho "env=$CLAUDE_SESSION_ID|$WAYS_SCOPE|$CLAUDE_AGENT_ID|$WAYS_SESSIONS_ROOT|$CLAUDE_PROJECT_DIR"\necho "dir=$WAYS_SESSION_DIR"\n' > "$CORE/envdom/env/macro.sh"
 mkdir -p "$CORE/documentation/markdown"
 cp -R "$HOOKS/documentation/markdown/density" "$CORE/documentation/markdown/density"
 rm -rf "$SESSIONS"
@@ -370,6 +375,8 @@ ctx=$(jq -cn --arg c "$PROJ" '{session_id:"sess-env",agent_id:"agent-9",cwd:$c}'
     | bash "$HOOKS/inject-subagent.sh" | jq -r '.hookSpecificOutput.additionalContext // empty')
 check "a subagent macro gets session, scope, agent, root and project" \
     "env=sess-env|subagent|agent-9|$SESSIONS|$PROJ" "$(grep '^env=' <<< "$ctx")"
+check "a macro gets the session's runtime folder as WAYS_SESSION_DIR" \
+    "dir=$SESSIONS/sess-env" "$(grep '^dir=' <<< "$ctx")"
 check "a subagent leaves the parent's density queue" "present" \
     "$([[ -s $SESSIONS/sess-env/markdown-density/pending ]] && echo present || echo absent)"
 rm -rf "$CORE/envdom" "$CORE/documentation"

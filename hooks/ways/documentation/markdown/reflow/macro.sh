@@ -26,7 +26,7 @@ SESSION="${CLAUDE_SESSION_ID:-}"
 # wrote. The queue is the session's own agent's to consume.
 [[ "${WAYS_SCOPE:-}" == subagent ]] && exit 0
 
-PENDING="${WAYS_SESSIONS_ROOT:?}/${SESSION}/markdown-reflow/pending"
+PENDING="${WAYS_SESSION_DIR:-${WAYS_SESSIONS_ROOT:?}/${SESSION}}/markdown-reflow/pending"
 [[ -f "$PENDING" ]] || exit 0
 
 NOW=$(date +%s)

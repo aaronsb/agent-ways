@@ -22,12 +22,13 @@ A macro gets no stdin and no arguments. The `ways` binary runs it with bash and 
 | `CLAUDE_SESSION_ID` | The session the way fires for. Inside a subagent this is the parent's id, since subagent hooks report it |
 | `CLAUDE_PROJECT_DIR` | The resolved project directory, never empty |
 | `WAYS_SESSIONS_ROOT` | The per-user root of session state (`{root}/{session}/…`) |
+| `WAYS_SESSION_DIR` | This session's runtime folder under `WAYS_SESSIONS_ROOT`, named by its member id: a Claude Code session's own id, and an id derived from the native id for another harness, such as Codex. `CLAUDE_SESSION_ID` stays the native id, so a script keeps session state in `${WAYS_SESSION_DIR:-$WAYS_SESSIONS_ROOT/$CLAUDE_SESSION_ID}` rather than joining the root and the native id. Unset when the run names no session |
 | `WAYS_SCOPE` | `agent`, `teammate` or `subagent`: who the way is rendered for. `subagent` means injected at SubagentStart; a way a subagent's own tool hooks fire reads `agent`, with `CLAUDE_AGENT_ID` set to the subagent's id. A macro that consumes session state skips `subagent`, or it would take the parent's |
 | `WAYS_CONTEXT_USED`, `WAYS_CONTEXT_REMAINING`, `WAYS_CONTEXT_PCT_REMAINING` | The context budget, read from the session's transcript |
 | `WAYS_ENABLED_PLUGINS` | Enabled plugin ids (`name@marketplace`), one per line, from the `enabledPlugins` maps in Claude Code's settings files |
 | `WAYS_ADR_TOOL`, `WAYS_DOC_TOOL` | The project-relative path of the first executable `docs/scripts/`, `scripts/` or `tools/` `adr` (`doc`), when there is one |
 
-The last three rows cost a transcript read, a settings read or a few stats, so the binary computes each only for a macro whose source names the variable. A value is set only when the macro's own source names it: every other name in those rows is removed from the macro's environment, so a value exported by the shell that ran the hook never leaks in. A named variable with no value is unset too. A `postcheck.sh` gets `CLAUDE_SESSION_ID`, `CLAUDE_PROJECT_DIR` and `WAYS_SESSIONS_ROOT`, with the hook payload on stdin. A project-local postcheck runs under the same trust rule as a project-local macro (below).
+The last three rows cost a transcript read, a settings read or a few stats, so the binary computes each only for a macro whose source names the variable. A value is set only when the macro's own source names it: every other name in those rows is removed from the macro's environment, so a value exported by the shell that ran the hook never leaks in. A named variable with no value is unset too. A `postcheck.sh` gets `CLAUDE_SESSION_ID`, `CLAUDE_PROJECT_DIR`, `WAYS_SESSIONS_ROOT` and `WAYS_SESSION_DIR`, with the hook payload on stdin. A project-local postcheck runs under the same trust rule as a project-local macro (below).
 
 ## Why Macros Exist
 

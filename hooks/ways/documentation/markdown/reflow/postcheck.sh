@@ -40,7 +40,7 @@ case "$tool" in Write | Edit | MultiEdit) ;; *) exit 1 ;; esac
 WAYS_BIN="${HOME}/.claude/bin/ways"
 [[ -x "$WAYS_BIN" ]] || exit 1
 
-STATE_DIR="${WAYS_SESSIONS_ROOT:?}/${session}/markdown-reflow"
+STATE_DIR="${WAYS_SESSION_DIR:-${WAYS_SESSIONS_ROOT:?}/${session}}/markdown-reflow"
 SEEN="${STATE_DIR}/seen"
 PENDING="${STATE_DIR}/pending"
 
