@@ -426,11 +426,10 @@ fn plan_with(state_root: &Path, cc: &ClaudeCode, dest_root: &Path, want_theme: b
         let base = sm::base_for(&live, &base_path, &templates)?;
         let merged = sm::merge(&live, &desired_hooks, &base, crate::config::global().secret_path_deny, claim_ahead(want_theme, dest_root))?;
         // Classify against the base as it exists on disk. A first apply's
-        // seeded base claims entries by shape, and the plan must show those
-        // as claimed rather than as ours from a prior version.
-        let roots = base.roots.clone();
-        let recorded = if base_path.exists() { base } else { sm::Owned::default() };
-        Some(diff_settings(&live, &merged.settings, &recorded, &roots))
+        // seeded base claims entries, and the plan must show those as
+        // claimed rather than as ours from a prior version.
+        let recorded = if base_path.exists() { base.clone() } else { sm::Owned::default() };
+        Some(diff_settings(&live, &merged.settings, &recorded, &base))
     } else {
         None
     };
@@ -465,11 +464,14 @@ fn hook_refs(event: &str, entry: &serde_json::Value) -> HookRef {
     HookRef { event: event.to_string(), command }
 }
 
+/// The merge's change to the hooks and permissions, classified: `base` is
+/// the merge base on disk (empty on a first apply), `claimed` the base the
+/// merge ran with, whose entries and roots say which live hooks are ours.
 fn diff_settings(
     live: &serde_json::Value,
     merged: &serde_json::Value,
     base: &crate::cmd::settings_merge::Owned,
-    roots: &[String],
+    claimed: &crate::cmd::settings_merge::Owned,
 ) -> SettingsPlan {
     use crate::cmd::settings_merge::entry_is_ours;
     let empty = serde_json::Map::new();
@@ -487,6 +489,8 @@ fn diff_settings(
         let l = live_hooks.get(event).and_then(|v| v.as_array()).cloned().unwrap_or_default();
         let m = merged_hooks.get(event).and_then(|v| v.as_array()).cloned().unwrap_or_default();
         let recorded = base.hooks.get(event).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let seeded = claimed.hooks.get(event).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let ours = |e: &serde_json::Value| seeded.contains(e) || entry_is_ours(e, &claimed.roots);
         for e in &m {
             if !l.contains(e) {
                 added.push(hook_refs(event, e));
@@ -494,12 +498,12 @@ fn diff_settings(
         }
         for e in &l {
             if m.contains(e) {
-                if !entry_is_ours(e, roots) {
+                if !ours(e) {
                     kept += 1;
                 }
             } else if recorded.contains(e) {
                 refreshed.push(hook_refs(event, e));
-            } else if entry_is_ours(e, roots) {
+            } else if ours(e) {
                 replaced.push(hook_refs(event, e));
             } else {
                 removed.push(hook_refs(event, e));
@@ -1850,6 +1854,51 @@ mod tests {
         want.sort();
         got.sort();
         assert_eq!(got, want, "each hook once, by the app's path");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_guessed_root_claims_only_the_hooks_rendered_for_it() {
+        // With no base, the checkout is guessed from its shipped hooks. A
+        // hook of the user's that runs the checkout's ways with arguments
+        // of its own, in an event agent-ways does not ship, is the user's.
+        let (base, app, checkout, dst, state) = app_and_checkout("guessed-root");
+        run_targets_in(&state, &claude_code(&checkout), &[target(&dst, true)], false, true, false).unwrap();
+        std::fs::remove_file(base_path_for(&state, &dst)).unwrap();
+        let mine = format!("\"{}\" corpus --my-own-flag", checkout.join("bin/ways").display());
+        let mut live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
+        live["hooks"]["Notification"] = serde_json::json!([{"hooks":[{"type":"command","command": mine}]}]);
+        std::fs::write(dst.join("settings.json"), live.to_string()).unwrap();
+        let plan = plan_with(&state, &claude_code(&app), &dst, false).unwrap();
+        let s = plan.settings.as_ref().unwrap();
+        assert!(s.hooks_removed.iter().all(|h| h.command != mine), "{s:?}");
+        assert_eq!(s.hooks_replaced.len(), 2, "the checkout's hooks show as claimed: {s:?}");
+        run_targets_in(&state, &claude_code(&app), &[target(&dst, true)], false, true, false).unwrap();
+        let live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
+        assert_eq!(hook_commands(&live, "Notification"), std::slice::from_ref(&mine), "{live}");
+        assert!(
+            every_command(&live).iter().all(|c| c == &mine || !c.contains(&checkout.display().to_string())),
+            "the checkout's shipped hooks are replaced: {live}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_withdrawal_with_no_base_removes_a_guessed_root_s_hooks_only() {
+        let (base, app, checkout, dst, state) = app_and_checkout("guessed-withdraw");
+        run_targets_in(&state, &claude_code(&checkout), &[target(&dst, true)], false, true, false).unwrap();
+        std::fs::remove_file(base_path_for(&state, &dst)).unwrap();
+        let mine = format!("\"{}\" corpus --my-own-flag", checkout.join("bin/ways").display());
+        let mut live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
+        live["hooks"]["Notification"] = serde_json::json!([{"hooks":[{"type":"command","command": mine}]}]);
+        std::fs::write(dst.join("settings.json"), live.to_string()).unwrap();
+        run_targets_in(&state, &claude_code(&app), &[target(&dst, false)], false, true, false).unwrap();
+        let live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
+        let mut got = every_command(&live);
+        got.sort();
+        let mut want = vec!["echo user-start".to_string(), "echo user-stop".to_string(), mine];
+        want.sort();
+        assert_eq!(got, want, "{live}");
         let _ = std::fs::remove_dir_all(&base);
     }
 

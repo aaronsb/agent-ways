@@ -492,36 +492,25 @@ pub fn stripped_user_view(settings: &Value, base: &Owned) -> Value {
 /// strips everything we own (old deprecated entries *and* current ones), so a
 /// base whose hooks were lost can't trigger a spurious revert.
 fn union_owned(a: &Owned, b: &Owned) -> Owned {
-    let mut hooks = a.hooks.clone();
-    for (event, entries) in &b.hooks {
-        let mut combined =
-            hooks.get(event).and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        if let Some(src) = entries.as_array() {
-            for e in src {
-                if !combined.contains(e) {
-                    combined.push(e.clone());
-                }
-            }
-        }
-        hooks.insert(event.clone(), Value::Array(combined));
-    }
-    let union_vec = |a: &[String], b: &[String]| {
-        let mut out = a.to_vec();
-        for x in b {
-            if !out.contains(x) {
-                out.push(x.clone());
-            }
-        }
-        out
-    };
     Owned {
-        hooks,
+        hooks: union_hooks(&[Value::Object(a.hooks.clone()), Value::Object(b.hooks.clone())]),
         perms: union_vec(&a.perms, &b.perms),
         deny: union_vec(&a.deny, &b.deny),
         theme: b.theme.clone().or_else(|| a.theme.clone()),
         prior_theme: b.prior_theme.clone().or_else(|| a.prior_theme.clone()),
         roots: union_vec(&a.roots, &b.roots),
     }
+}
+
+/// `a`, then each string of `b` it lacks.
+fn union_vec(a: &[String], b: &[String]) -> Vec<String> {
+    let mut out = a.to_vec();
+    for x in b {
+        if !out.contains(x) {
+            out.push(x.clone());
+        }
+    }
+    out
 }
 
 /// Quote the first whitespace-bearing command-path token so a `${HOME}` that
@@ -601,10 +590,13 @@ pub(crate) fn hook_executables(settings: &Value) -> Vec<std::path::PathBuf> {
 
 /// The app roots other than the installed app that `live`'s hooks were
 /// rendered for: each root for which a live command equals one of the
-/// `templates` rendered for it. A base lost after `ways manage repair
-/// --source <checkout>` is seeded with the checkout this way, so the next
-/// merge replaces the checkout's hooks rather than adding the app's beside
-/// them.
+/// `templates` rendered for it. A guess, used only with no merge base on
+/// disk and only to match entries exactly ([`base_for`],
+/// [`withdraw_from_files`]): a base lost after `ways manage repair --source
+/// <checkout>` is seeded with the checkout's hooks this way, so the next
+/// merge replaces them rather than adding the app's beside them. A guessed
+/// root never widens [`command_is_ours`], so a user's own hook that runs
+/// the guessed root's `bin/ways` with other arguments stays the user's.
 fn rendered_roots(live: &Value, templates: &Value) -> Vec<String> {
     let shipped = commands_of(templates);
     let installed = crate::paths::data_root();
@@ -718,12 +710,14 @@ pub(crate) fn entry_is_ours(entry: &Value, roots: &[String]) -> bool {
 
 /// The merge base for a live settings doc. With a last-applied record, that
 /// record. Without one, the first apply: seed from the live entries that are
-/// structurally ours (`entry_is_ours`), so a pre-existing agent-ways install is
-/// replaced rather than duplicated, and a user's own hooks are never claimed.
-/// Deny seeds empty: agent-ways never wrote `permissions.deny` before ADR-152,
-/// so a matching entry there is the user's. The seed's roots are those the
-/// live hooks were rendered for ([`rendered_roots`] against `templates`, the
-/// app's unrendered hooks block).
+/// structurally ours (`entry_is_ours`, for the installed app and gen1), so a
+/// pre-existing agent-ways install is replaced rather than duplicated, and a
+/// user's own hooks are never claimed. A live entry equal to one rendered
+/// for a root the live hooks were rendered for ([`rendered_roots`] against
+/// `templates`, the app's unrendered hooks block) is seeded too, matched
+/// exactly; the seed records no roots, so a guessed root claims nothing by
+/// shape. Deny seeds empty: agent-ways never wrote `permissions.deny`
+/// before ADR-152, so a matching entry there is the user's.
 pub fn base_for(live: &Value, base_path: &Path, templates: &Value) -> Result<Owned> {
     if base_path.exists() {
         return Ok(read_json_or_empty(base_path).map(|v| Owned::from_value(&v)).unwrap_or_default());
@@ -733,8 +727,19 @@ pub fn base_for(live: &Value, base_path: &Path, templates: &Value) -> Result<Own
     // withdrawal remove it. The merge dedups against the constants anyway,
     // so nothing is duplicated; what is lost is only the cleanup of an entry
     // a legacy install added that a later version stops shipping.
-    let roots = rendered_roots(live, templates);
-    Ok(Owned { hooks: seed_ours_from_live(live, &roots), perms: Vec::new(), deny: Vec::new(), theme: None, prior_theme: None, roots })
+    let rendered = root_hooks(templates, &rendered_roots(live, templates));
+    let mut matched: Map<String, Value> = Map::new();
+    for (event, entries) in live.get("hooks").and_then(|h| h.as_object()).into_iter().flatten() {
+        let shipped = rendered.get(event).and_then(Value::as_array).cloned().unwrap_or_default();
+        let shipped_quoted: Vec<Value> = shipped.iter().map(quote_entry_commands).collect();
+        let exact: Vec<Value> =
+            entries.as_array().into_iter().flatten().filter(|e| shipped.contains(e) || shipped_quoted.contains(e)).cloned().collect();
+        if !exact.is_empty() {
+            matched.insert(event.clone(), Value::Array(exact));
+        }
+    }
+    let seed = Value::Object(seed_ours_from_live(live, &[]));
+    Ok(Owned { hooks: union_hooks(&[seed, Value::Object(matched)]), ..Owned::default() })
 }
 
 /// Apply the merge to the live files: back up, merge, atomic-write, persist the
@@ -814,12 +819,15 @@ pub fn apply_to_files(
 /// Withdraw our slices from a live settings file (ADR-184 item 4): the inverse
 /// of `apply_to_files`, with the same backup, atomic write, and self-audit.
 /// With no base on disk the ownership predicate decides what is ours, as on a
-/// first apply. Leaves an empty base behind so a later enable starts clean.
+/// first apply, and the shipped hooks rendered for each root the live hooks
+/// were rendered for go too. Leaves an empty base behind so a later enable
+/// starts clean.
 pub fn withdraw_from_files(source_settings: &Path, paths: &HookPaths, dest_settings: &Path, base_path: &Path) -> Result<String> {
     let templates = shipped_templates(source_settings)?;
     let live: Value = read_json_or_empty(dest_settings)?;
     let base = base_for(&live, base_path, &templates)?;
-    let shipped_hooks = withdrawn_hooks(&templates, paths, &base.roots);
+    let guessed = if base_path.exists() { Vec::new() } else { rendered_roots(&live, &templates) };
+    let shipped_hooks = withdrawn_hooks(&templates, paths, &union_vec(&base.roots, &guessed));
     let merged = withdraw(&live, &shipped_hooks, &base)?;
     if merged.settings == live {
         save_moved_base(base_path, &base, &merged.base)?;
@@ -927,10 +935,17 @@ fn gen1_hooks() -> Value {
 }
 
 /// Every hook entry withdrawal removes: the shipped `templates` rendered for
-/// `paths` and for each recorded root, that root's own shipped hooks when it
-/// has a settings.json, and gen1's shipped hooks.
+/// `paths` and for each of `roots` ([`root_hooks`]), and gen1's shipped
+/// hooks.
 fn withdrawn_hooks(templates: &Value, paths: &HookPaths, roots: &[String]) -> Value {
-    let mut sets = vec![paths.render_hooks(templates)];
+    let roots = Value::Object(root_hooks(templates, roots));
+    Value::Object(union_hooks(&[paths.render_hooks(templates), roots, gen1_hooks()]))
+}
+
+/// The hooks rendered for each of `roots`: the shipped `templates`, and the
+/// root's own shipped hooks when it has a settings.json.
+fn root_hooks(templates: &Value, roots: &[String]) -> Map<String, Value> {
+    let mut sets = Vec::new();
     for root in roots {
         let rendered = HookPaths::of_app(Path::new(root));
         sets.push(rendered.render_hooks(templates));
@@ -938,7 +953,11 @@ fn withdrawn_hooks(templates: &Value, paths: &HookPaths, roots: &[String]) -> Va
             sets.push(rendered.render_hooks(&own));
         }
     }
-    sets.push(gen1_hooks());
+    union_hooks(&sets)
+}
+
+/// The hooks blocks in `sets` as one, each entry once per event.
+fn union_hooks(sets: &[Value]) -> Map<String, Value> {
     let mut out: Map<String, Value> = Map::new();
     for set in sets {
         for (event, entries) in set.as_object().into_iter().flatten() {
@@ -951,7 +970,7 @@ fn withdrawn_hooks(templates: &Value, paths: &HookPaths, roots: &[String]) -> Va
             }
         }
     }
-    Value::Object(out)
+    out
 }
 
 pub(crate) fn read_json_or_empty(p: &Path) -> Result<Value> {
