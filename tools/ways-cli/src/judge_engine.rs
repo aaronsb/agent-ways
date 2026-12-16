@@ -247,3 +247,113 @@ pub(crate) fn handoff_on(clock: &dyn Clock, claim_window: Duration, store: &Stor
         Err(e) => Ok(Reply::Fallback { reason: e.reason(), latency_ms, call: Some(Box::new(call(usage))) }),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ways_agent_core::profile::{self, Mode};
+    use ways_agent_core::client::START_WAIT;
+
+    fn settings(engine: &str) -> Settings {
+        Settings { engine: engine.into(), engine_set: true, profile: profile::shipped()[engine].clone(), mode: Mode::Enforce }
+    }
+
+    fn judge_request() -> JudgeRequest {
+        JudgeRequest {
+            session: "s".into(),
+            tool: "claude-code".into(),
+            turns: vec![],
+            candidates: vec![],
+            engine: None,
+            min_turns: None,
+            deadline_ms: None,
+        }
+    }
+
+    fn continuance_request() -> ContinuanceRequest {
+        ContinuanceRequest {
+            session: "s".into(),
+            engine: "claude-code".into(),
+            handoff: "the handoff".into(),
+            conditions: serde_json::from_str(include_str!("../../judge-core/tests/fixtures/conditions.json")).unwrap(),
+            deadline_ms: None,
+        }
+    }
+
+    fn judgement(provider: Provider) -> Continuance {
+        Continuance { engine: "e".into(), provider, model: "m".into(), timeout_ms: 7000, max_tokens: 300 }
+    }
+
+    fn fallback() -> Result<Reply, String> {
+        Ok(Reply::Fallback { reason: "test".into(), latency_ms: 0, call: None })
+    }
+
+    /// The API engine names the session's engine in the request and reads
+    /// until the budget plus the read grace.
+    #[test]
+    fn the_api_engine_reads_a_relevance_reply_for_the_budget_plus_the_grace() {
+        let mut seen = None;
+        let mut engine = ApiEngine::new(|req, wait| {
+            seen = Some((req, wait));
+            fallback()
+        });
+        let budget = Duration::from_millis(2000);
+        engine.relevance(&settings("anthropic"), judge_request(), budget).unwrap();
+        let (req, wait) = seen.unwrap();
+        let Request::Judge(sent) = req else { panic!("not a judge request") };
+        assert_eq!(sent.engine.as_deref(), Some("anthropic"));
+        assert_eq!(wait, budget + READ_GRACE);
+    }
+
+    /// A continuance reply is read until the deadline, an agent start and the
+    /// read grace.
+    #[test]
+    fn the_api_engine_reads_a_continuance_reply_for_the_deadline_plus_a_start_and_the_grace() {
+        let mut seen = None;
+        let mut engine = ApiEngine::new(|req, wait| {
+            seen = Some((req, wait));
+            fallback()
+        });
+        let c = judgement(Provider::Anthropic);
+        let got = engine.continuance(continuance_request(), &c);
+        assert!(matches!(got, Continuing::Replied(Ok(Reply::Fallback { .. }))));
+        let (req, wait) = seen.unwrap();
+        assert!(matches!(req, Request::Continuance(_)));
+        assert_eq!(wait, Duration::from_millis(7000) + START_WAIT + READ_GRACE);
+    }
+
+    /// The job engine turns a continuance request into a job from the
+    /// judgement and the brief, with no effort of its own.
+    #[test]
+    fn the_job_engine_writes_a_continuance_job_with_no_effort() {
+        let req = continuance_request();
+        let prompt = continuance::render_prompt(&req.handoff, &req.conditions);
+        let c = judgement(Provider::ClaudeCode);
+        let Continuing::Job(job) = JobEngine::new(None).continuance(req, &c) else { panic!("not a job") };
+        assert_eq!(job.model, "m");
+        assert_eq!(job.system, continuance::SYSTEM);
+        assert_eq!(job.prompt, prompt);
+        assert_eq!(job.max_tokens, 300);
+        assert_eq!(job.timeout_ms, 7000);
+        assert_eq!(job.effort, None);
+    }
+
+    /// A relevance request on a job engine with no store fails, named.
+    #[test]
+    fn the_job_engine_without_a_store_refuses_a_relevance_request() {
+        let err = JobEngine::new(None).relevance(&settings("anthropic"), judge_request(), Duration::from_secs(1)).unwrap_err();
+        assert_eq!(err, NO_STORE);
+    }
+
+    /// `claude-code` judges on the job engine and every other provider on the
+    /// API engine; the two are told apart by what a continuance request becomes.
+    #[test]
+    fn for_provider_picks_the_job_engine_for_claude_code_and_the_api_engine_otherwise() {
+        let api = || ApiEngine::new(|_, _| fallback());
+        let c = judgement(Provider::ClaudeCode);
+        let mut engine = for_provider(Provider::ClaudeCode, api(), JobEngine::new(None));
+        assert!(matches!(engine.continuance(continuance_request(), &c), Continuing::Job(_)));
+        let mut engine = for_provider(Provider::Openrouter, api(), JobEngine::new(None));
+        assert!(matches!(engine.continuance(continuance_request(), &c), Continuing::Replied(_)));
+    }
+}
