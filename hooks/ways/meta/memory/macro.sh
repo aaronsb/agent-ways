@@ -15,7 +15,7 @@ fi
 
 # MEMORY.md state, under the dir Claude Code names the project by
 # (`ways project-slug` is the one copy of that rule).
-WAYS_BIN=$(command -v ways || echo "$HOME/.claude/bin/ways")
+WAYS_BIN=$(command -v ways || echo "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/bin/ways")
 NORMALIZED=$("$WAYS_BIN" project-slug "$PROJECT_DIR" 2>/dev/null)
 if [[ -z "$NORMALIZED" ]]; then
     echo "**MEMORY.md state unknown: \`ways project-slug\` is unavailable.**"

@@ -12,13 +12,16 @@ if ! command -v ways &>/dev/null; then
   exit 0
 fi
 
+# The shipped ways root, three levels above this macro.
+WAYS_DIR="$(cd "${BASH_SOURCE[0]%/*}/../../.." && pwd)"
+
 echo "## Current Way Health"
 echo ""
 printf "%-35s %6s %6s %6s %s\n" "Way" "Gaps" "Cover" "Unused" "Match"
 printf "%-35s %6s %6s %6s %s\n" "---" "----" "-----" "------" "-----"
 
-for wayfile in $(find -L "${HOME}/.claude/hooks/ways" -name "*.md" ! -name "*.check.md" -print 2>/dev/null | while IFS= read -r f; do head -1 "$f" 2>/dev/null | grep -q '^---$' && echo "$f"; done | sort); do
-  relpath="${wayfile#${HOME}/.claude/hooks/ways/}"
+for wayfile in $(find -L "$WAYS_DIR" -name "*.md" ! -name "*.check.md" -print 2>/dev/null | while IFS= read -r f; do head -1 "$f" 2>/dev/null | grep -q '^---$' && echo "$f"; done | sort); do
+  relpath="${wayfile#"$WAYS_DIR"/}"
   relpath="${relpath%/*}"
 
   # Check if this way has vocabulary (semantic matching)

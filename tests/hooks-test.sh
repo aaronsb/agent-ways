@@ -10,8 +10,9 @@
 # hook records the last response, the post-tool scan runs postchecks,
 # inject-subagent.sh injects stashed ways from every ways root, and a macro
 # gets its session, scope and sessions root. The hooks call the ways binary
-# at $HOME/.claude/bin/ways; the test links the build named by
-# $WAYS_TEST_BIN (default tools/target/debug/ways) there.
+# at $XDG_DATA_HOME/agent-ways/bin/ways; the test links the build named by
+# $WAYS_TEST_BIN (default tools/target/debug/ways) there. The shipped ways
+# the binary reads sit at $XDG_DATA_HOME/agent-ways/hooks/ways.
 
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,8 +43,8 @@ export HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/run"
 export XDG_CONFIG_HOME="$WORK/config" XDG_STATE_HOME="$WORK/state"
 export XDG_CACHE_HOME="$WORK/cache" XDG_DATA_HOME="$WORK/data"
 unset CLAUDE_PROJECT_DIR CLAUDE_AGENT_ID
-mkdir -p "$HOME/.claude/bin"
-ln -s "$WAYS_TEST_BIN" "$HOME/.claude/bin/ways"
+mkdir -p "$XDG_DATA_HOME/agent-ways/bin"
+ln -s "$WAYS_TEST_BIN" "$XDG_DATA_HOME/agent-ways/bin/ways"
 SESSIONS="$XDG_RUNTIME_DIR/agent-ways/sessions"
 
 seed_sessions() {
@@ -76,7 +77,7 @@ check "clear-markers ignores a session id that escapes the root" "present" "$([[
 # by: every non-alphanumeric character becomes '-'.
 mkdir -p "$HOME/.claude/projects/-srv-mcp--prod-x-y/memory"
 printf 'one\ntwo\n' > "$HOME/.claude/projects/-srv-mcp--prod-x-y/memory/MEMORY.md"
-out=$(PATH="$HOME/.claude/bin:/usr/bin:/bin" CLAUDE_PROJECT_DIR="/srv/mcp/_prod/x.y" bash "$HOOKS/meta/memory/macro.sh")
+out=$(PATH="$XDG_DATA_HOME/agent-ways/bin:/usr/bin:/bin" CLAUDE_PROJECT_DIR="/srv/mcp/_prod/x.y" bash "$HOOKS/meta/memory/macro.sh")
 check "memory macro finds an underscore project's MEMORY.md" "**MEMORY.md has 2 lines.**" "${out%% Review*}"
 
 # `ways project-slug` is the rule the macro reads; non-ASCII takes UTF-16 units.
@@ -93,14 +94,14 @@ way() {  # root id scope body
         > "$1/$2/$(basename "$2").md"
 }
 way "$XDG_CONFIG_HOME/agent-ways/ways" userdom/mine "subagent" "# User way body"
-way "$HOME/.claude/hooks/ways" coredom/shipped "agent, subagent" "# Core way body"
+way "$XDG_DATA_HOME/agent-ways/hooks/ways" coredom/shipped "agent, subagent" "# Core way body"
 # A way with a check file that sorts before it: the way body is what injects.
-way "$HOME/.claude/hooks/ways" coredom/checked "subagent" "# Checked way body"
-printf -- '---\ndescription: test check\n---\n# Check text\n' > "$HOME/.claude/hooks/ways/coredom/checked/checked.check.md"
+way "$XDG_DATA_HOME/agent-ways/hooks/ways" coredom/checked "subagent" "# Checked way body"
+printf -- '---\ndescription: test check\n---\n# Check text\n' > "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/checked/checked.check.md"
 printf -- '---\ndescription: test way\nscope: subagent\nrefire: 0.15\nmacro: append\n---\n# Macro way body\n' \
-    > "$(mkdir -p "$HOME/.claude/hooks/ways/coredom/withmacro" && echo "$HOME/.claude/hooks/ways/coredom/withmacro")/withmacro.md"
-printf '#!/bin/bash\necho macro-output\n' > "$HOME/.claude/hooks/ways/coredom/withmacro/macro.sh"
-chmod +x "$HOME/.claude/hooks/ways/coredom/withmacro/macro.sh"
+    > "$(mkdir -p "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/withmacro" && echo "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/withmacro")/withmacro.md"
+printf '#!/bin/bash\necho macro-output\n' > "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/withmacro/macro.sh"
+chmod +x "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/withmacro/macro.sh"
 
 inject() {  # session -> additionalContext
     mkdir -p "$SESSIONS/$1/subagent-stash"
@@ -132,7 +133,7 @@ big_way() {  # dir scope
 }
 utf8=$(locale -a 2>/dev/null | grep -iE '^(C|en_US)\.utf-?8$' | head -1)
 if [[ -n "$utf8" ]]; then
-    big_way "$HOME/.claude/hooks/ways/coredom/big" subagent
+    big_way "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/big" subagent
     mkdir -p "$SESSIONS/sess-big/subagent-stash"
     echo '{"ways":["coredom/big"],"channels":["prompt"]}' > "$SESSIONS/sess-big/subagent-stash/001.json"
     payload="{\"session_id\":\"sess-big\",\"cwd\":\"$WORK/project\"}"
@@ -143,15 +144,15 @@ if [[ -n "$utf8" ]]; then
 
     # check-post.sh (PostToolUse) fires a way whose postcheck exits 0; the
     # 10,000-character cap still admits an oversized first body.
-    big_way "$HOME/.claude/hooks/ways/coredom/bigpost" agent
-    printf '#!/bin/sh\nexit 0\n' > "$HOME/.claude/hooks/ways/coredom/bigpost/postcheck.sh"
-    chmod +x "$HOME/.claude/hooks/ways/coredom/bigpost/postcheck.sh"
+    big_way "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/bigpost" agent
+    printf '#!/bin/sh\nexit 0\n' > "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/bigpost/postcheck.sh"
+    chmod +x "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/bigpost/postcheck.sh"
     payload="{\"session_id\":\"sess-post\",\"cwd\":\"$WORK/project\",\"tool_name\":\"Edit\"}"
     secs=$( { time ( echo "$payload" | LC_ALL="$utf8" bash "$HOOKS/check-post.sh" > "$WORK/post.json" 2>/dev/null ); } 2>&1 )
     check "check-post injects a 100 KB way" "2000" \
         "$(jq -r '.hookSpecificOutput.additionalContext' "$WORK/post.json" | wc -l | tr -d ' ')"
     check "check-post handles a 100 KB way in under 2 s (took ${secs} s)" "yes" "$(under "$secs" 2)"
-    rm -rf "$HOME/.claude/hooks/ways/coredom/bigpost"
+    rm -rf "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/bigpost"
 else
     echo "  SKIP: no UTF-8 locale for the context size checks"
 fi
@@ -240,7 +241,9 @@ git -C "$APP" remote set-url origin https://example.com/fork/agent-ways.git
 bash "$ROOT/hooks/check-config-updates.sh"
 check "config-updates: a non-upstream origin stamps behind=0" "0" "$(sed -n 's/^behind=//p' "$CFG_CACHE")"
 restore_cfg_cache
-rm -rf "$APP"
+# The app folder also holds the binary and the shipped ways the later checks
+# read, so only its git source goes.
+rm -rf "$APP/.git"
 
 # ── ways hook (#702): the hooks are adapters over the binary ──────────────
 
@@ -275,7 +278,7 @@ check "stop hook clears the record after a turn without text" "absent" "$([[ -e 
 # The post-tool scan: a fired way's envelope names the event that ran it; a
 # postcheck sees the sessions root; a project way's postcheck shadows the
 # core way's of the same id, as the way itself does.
-CORE="$HOME/.claude/hooks/ways"
+CORE="$XDG_DATA_HOME/agent-ways/hooks/ways"
 PROJ="$WORK/project"
 postcheck() {  # dir body
     printf '#!/bin/sh\n%s\n' "$2" > "$1/postcheck.sh"
@@ -572,7 +575,7 @@ rm -rf "$CORE/slowdom"
 # the ways mod registers as host, runs `ways judge take --wait` beside the
 # hook as the mod's prompt.submit handler does, and pipes a canned verdict
 # to `ways judge answer`.
-W="$HOME/.claude/bin/ways"
+W="$XDG_DATA_HOME/agent-ways/bin/ways"
 mkdir -p "$CORE/judgedom/frob"
 printf -- '---\ndescription: frobnication guidance\npattern: \\bfrobnicate\\b\nrefire: 0.15\n---\n# Frob way body\n' \
     > "$CORE/judgedom/frob/frob.md"
@@ -718,6 +721,17 @@ check "a usage error from attend ends the turn normally" "0:" \
 check "any other failure from attend ends the turn normally" "0:" "$(drain_with 'echo partial; exit 1')"
 check "no attend on PATH ends the turn normally" "0:" \
     "$(rc=0; out=$(PATH="$WORK/empty-bin" /bin/bash "$HOOKS/attend-drain-stop.sh" </dev/null) || rc=$?; echo "$rc:$out")"
+
+echo ""
+echo "=== check-setup.sh checks the app, not ~/.claude ==="
+# The SessionStart check reads the app folder alone. An app with its ways and
+# no binary gets the setup notice, though ~/.claude holds no hooks/ways; with
+# no app there is nothing to check.
+mkdir -p "$WORK/nobin/agent-ways/hooks/ways"
+check "check-setup names the missing binary in an app without one" "notice" \
+    "$(XDG_DATA_HOME="$WORK/nobin" bash "$HOOKS/check-setup.sh" </dev/null | grep -q 'binary is not installed' && echo notice || echo silent)"
+check "check-setup is silent without the app" "" \
+    "$(XDG_DATA_HOME="$WORK/noapp" bash "$HOOKS/check-setup.sh" </dev/null)"
 
 echo ""
 echo "=== Usage text read from a script's own comments carries no license header ==="

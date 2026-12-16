@@ -11,7 +11,8 @@
 # Its stdout is prepended to the way content before injection.
 # Keep macros fast (no network, no heavy computation).
 
-WAYS_DIR="${HOME}/.claude/hooks/ways"
+# The shipped ways root: this macro sits at its top.
+WAYS_DIR="${BASH_SOURCE[0]%/*}"
 
 # ── Skills context cost ────────────────────────────────────────
 # Skills front-load instructions into early context (ROPE position 0-N).

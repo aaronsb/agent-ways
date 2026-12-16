@@ -8,7 +8,7 @@
 set -euo pipefail
 
 DRY_RUN=false
-WAYS_DIR="${HOME}/.claude/hooks/ways"
+WAYS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways"
 
 for arg in "$@"; do
   case "$arg" in

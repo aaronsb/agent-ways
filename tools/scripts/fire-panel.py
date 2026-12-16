@@ -31,7 +31,6 @@ from pathlib import Path
 
 HOME = Path.home()
 BIN_CANDIDATES = [
-    HOME / ".claude/bin/way-embed",
     HOME / ".local/share/agent-ways/bin/way-embed",
     HOME / ".cache/agent-ways/user/way-embed",
 ]

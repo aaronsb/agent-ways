@@ -13,7 +13,7 @@
 # If the binary is missing, the hook exits 0 with no output. The SessionStart
 # check-setup.sh hook handles the user-facing diagnostic.
 
-WAYS_BIN="${HOME}/.claude/bin/ways"
+WAYS_BIN="${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/bin/ways"
 if [[ ! -x "$WAYS_BIN" ]]; then
   exit 0
 fi
