@@ -12,8 +12,13 @@ if ! command -v ways &>/dev/null; then
   exit 0
 fi
 
-# The shipped ways root, three levels above this macro.
-WAYS_DIR="$(cd "${BASH_SOURCE[0]%/*}/../../.." && pwd)"
+# The shipped ways root, three levels above this macro. The macro's own
+# folder is BASH_SOURCE cut at the last / or \ (Git Bash can hand a
+# backslash path), or . when it has neither.
+MACRO_SRC="${BASH_SOURCE[0]}"
+MACRO_DIR="${MACRO_SRC%[/\\]*}"
+[[ "$MACRO_DIR" == "$MACRO_SRC" ]] && MACRO_DIR=.
+WAYS_DIR="$(cd "$MACRO_DIR/../../.." && pwd)"
 
 echo "## Current Way Health"
 echo ""
