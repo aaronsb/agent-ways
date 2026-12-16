@@ -11,7 +11,7 @@
 #   ways manage update | ways manage repair | ways manage uninstall | make cut-release
 
 .DEFAULT_GOAL := help
-.PHONY: site site-serve explainer-video explainer-stills setup link relink install update sync-to-home update-binaries dev-install dev-restore _unix_only clean help deps way-embed-rebuild lint test test-unit test-sim test-adr test-statusline test-hooks test-plugins test-lang test-locales test-multilingual test-live test-live-matrix purge-attend-state tldr-data
+.PHONY: site site-serve explainer-video explainer-stills setup link relink install update sync-to-home update-binaries dev-install dev-restore _dev_swap _unix_only clean help deps way-embed-rebuild lint test test-unit test-sim test-adr test-statusline test-hooks test-plugins test-lang test-locales test-multilingual test-live test-live-matrix purge-attend-state tldr-data
 
 ifeq ($(OS),Windows_NT)
     SHELL := C:/Program Files/Git/usr/bin/bash.exe
@@ -38,7 +38,6 @@ endif
 WAYS_BIN = bin/ways
 WAY_EMBED_BIN = bin/way-embed
 XDG_BIN = $(or $(XDG_BIN_HOME),$(HOME)/.local/bin)
-CLAUDE_BIN = $(HOME)/.claude/bin
 
 # --- Primary targets ---
 
@@ -54,8 +53,8 @@ help:
 	@echo "  make ways-audit   Get ways-audit compliance binary (download or build)"
 	@echo "  make attend       Build attend binary"
 	@echo "  make attend-rebuild Force rebuild attend from source"
-	@echo "  make dev-install  Build every suite binary for this host and point the live install at it"
-	@echo "  make dev-restore  Point the live install back at the installed app's binaries"
+	@echo "  make dev-install  Build every suite binary for this host and swap it into the installed app's bin/"
+	@echo "  make dev-restore  Put the installed app's own binaries back in its bin/"
 	@echo "  make lint         Run clippy on Rust workspace (warnings = errors)"
 	@echo "  make test         Run all tests (lint + smoke + unit + sim + adr + statusline + hooks)"
 	@echo "  make test-unit    Run Rust unit tests"
@@ -139,10 +138,10 @@ setup: ways ways-audit attend attend-chat
 	@# does not exist yet on a fresh install.
 	@$(WAYS_BIN) corpus --quiet --ways-dir "$(CURDIR)/hooks/ways" || echo "  ⚠ Corpus built without embeddings (see above); keyword ways still work."
 
-# Idempotent linking of the suite binaries onto PATH. Only links what exists in
-# bin/, so it is safe to run before every binary is built and safe to re-run.
-# The suite binaries (tools/suite-bins) link into $(XDG_BIN); way-embed lives
-# in $(CLAUDE_BIN).
+# Idempotent linking of the suite binaries (tools/suite-bins) onto PATH, in
+# $(XDG_BIN). Only links what exists in bin/, so it is safe to run before every
+# binary is built and safe to re-run. way-embed stays in bin/, where the engine
+# finds it; nothing links into ~/.claude (ADR-519).
 link:
 	@mkdir -p "$(XDG_BIN)"
 	@for b in $(SUITE_BINS); do \
@@ -150,13 +149,6 @@ link:
 			$(LINK) "$(CURDIR)/bin/$$b" "$(XDG_BIN)/$$b"; \
 		fi; \
 	done
-	@if [ -e "$(CURDIR)/$(WAY_EMBED_BIN)" ]; then \
-		mkdir -p "$(CLAUDE_BIN)"; dst="$(CLAUDE_BIN)/way-embed"; \
-		if [ "$(CURDIR)/$(WAY_EMBED_BIN)" -ef "$$dst" ]; then :; \
-		elif [ -e "$$dst" ] && [ ! -L "$$dst" ]; then \
-			echo "  ⚠ $$dst is a real file; not replacing it ($(REPAIR_CMD) --force moves it aside)"; \
-		else $(LINK) "$(CURDIR)/$(WAY_EMBED_BIN)" "$$dst"; fi; \
-	fi
 
 # Install any suite binary the install lacks, then link. `ways manage update` runs this
 # after every pull, from the freshly pulled Makefile, so a component added to the
@@ -178,8 +170,6 @@ relink:
 # The update command bin/ways takes: a ways from before ADR-511 has no
 # --commit and updates with the bare form.
 UPDATE_CMD = $(shell ./bin/ways manage update --help 2>/dev/null | grep -- '--commit' >/dev/null && echo 'ways manage update --commit' || echo 'ways manage update')
-# The repair command, the same way.
-REPAIR_CMD = $(shell ./bin/ways manage repair --help 2>/dev/null | grep -- '--commit' >/dev/null && echo 'ways manage repair --commit' || echo 'ways manage repair')
 
 install: link
 	@echo "note: 'make install' is retired; use '$(UPDATE_CMD)'."
@@ -198,30 +188,23 @@ sync-to-home:
 update-binaries: $(SUITE_BINS:%=%-rebuild) way-embed-rebuild
 
 # Contributor dev cadence (.claude/CLAUDE.md). dev-install builds every suite
-# binary for this host from this checkout and points the live install's links
-# at it: $(XDG_BIN)/<bin>, and $(CLAUDE_BIN)/<bin> where the projection holds a
-# link there. dev-restore points the same links back at the installed app.
-# Neither writes to the app's bin/, and a real file in place of a link is left
-# alone. Binaries only: hooks, ways, skills and the attend mod still come from
-# the app. way-embed is not rebuilt. Unix only: the links are symlinks.
+# binary for this host from this checkout and swaps each one in the installed
+# app's bin/ for a link to that build, keeping the installed binary aside in
+# bin/$(DEV_KEPT)/. The hooks, the MCP registration and the PATH links all name
+# the app's bin/, so each of them runs the dev build. dev-restore puts each kept
+# binary back. A binary something else replaced after dev-install (an update)
+# is left in place, and its stale kept copy is dropped. way-embed is not
+# rebuilt. Unix only: the swap is a symlink.
 APP_DIR = $(or $(filter /%,$(XDG_DATA_HOME)),$(HOME)/.local/share)/agent-ways
+DEV_KEPT = .dev-installed
 
-# $(1): the directory whose bin/ the links point at. Prints each link it
-# repointed, and fails when it repointed none.
-define point_bins
-	@n=0; for b in $(SUITE_BINS); do \
-		src="$(1)/bin/$$b"; \
-		[ -e "$$src" ] || { echo "  ⚠ $$src missing; $$b left as it was"; continue; }; \
-		for dst in "$(XDG_BIN)/$$b" "$(CLAUDE_BIN)/$$b"; do \
-			if [ -L "$$dst" ]; then ln -sfn "$$src" "$$dst"; echo "  $$dst -> $$src"; n=$$((n+1)); \
-			elif [ -e "$$dst" ]; then echo "  ⚠ $$dst is a real file; not replacing it"; fi; \
-		done; \
-	done; \
-	if [ $$n -eq 0 ]; then echo "  ⚠ no link repointed: no suite binary is linked in $(XDG_BIN) or $(CLAUDE_BIN)"; exit 1; fi; \
-	echo "  repointed $$n links"
+# A dev link: $(1) is a symlink, a kept copy waits in $(2), and the link does
+# not point into the app.
+define is_dev_link
+[ -L "$(1)" ] && { [ -e "$(2)" ] || [ -L "$(2)" ]; } && case "$$(readlink "$(1)")" in "$(APP_DIR)"/*) false ;; *) true ;; esac
 endef
 
-dev-install dev-restore: _unix_only
+dev-install dev-restore _dev_swap: _unix_only
 _unix_only:
 	@[ "$(OS)" != Windows_NT ] || { echo "error: dev-install and dev-restore are Unix only"; exit 1; }
 
@@ -230,12 +213,40 @@ dev-install:
 	cargo build --release --manifest-path tools/Cargo.toml $(SUITE_BINS:%=-p %)
 	@mkdir -p bin
 	@for b in $(SUITE_BINS); do ln -sf "$(CURDIR)/tools/target/release/$$b" bin/$$b; done
-	$(call point_bins,$(CURDIR))
+	@$(MAKE) -s --no-print-directory _dev_swap
 	@echo "Running processes keep the old binary: start a new session, and run 'ways-agent unload'."
+
+# The swap alone, on this checkout's bin/: dev-install's last step.
+_dev_swap:
+	@[ -d "$(APP_DIR)/bin" ] || { echo "error: no installed app at $(APP_DIR)"; exit 1; }
+	@[ ! "$(CURDIR)" -ef "$(APP_DIR)" ] || { echo "error: this checkout is the installed app; run dev-install in another checkout"; exit 1; }
+	@kept="$(APP_DIR)/bin/$(DEV_KEPT)"; mkdir -p "$$kept"; n=0; \
+	for b in $(SUITE_BINS); do \
+		src="$(CURDIR)/bin/$$b"; dst="$(APP_DIR)/bin/$$b"; \
+		[ -e "$$src" ] || { echo "  ⚠ $$src missing; $$b left as it was"; continue; }; \
+		if ! { $(call is_dev_link,$$dst,$$kept/$$b); } && { [ -e "$$dst" ] || [ -L "$$dst" ]; }; then \
+			rm -f "$$kept/$$b"; mv "$$dst" "$$kept/$$b"; \
+		fi; \
+		ln -sfn "$$src" "$$dst"; echo "  $$dst -> $$src"; n=$$((n+1)); \
+	done; \
+	if [ $$n -eq 0 ]; then echo "  ⚠ no binary swapped: none is built in $(CURDIR)/bin"; exit 1; fi; \
+	echo "  swapped $$n binaries; the installed ones are kept in $$kept"
 
 dev-restore:
 	@[ -d "$(APP_DIR)/bin" ] || { echo "error: no installed app at $(APP_DIR)"; exit 1; }
-	$(call point_bins,$(APP_DIR))
+	@kept="$(APP_DIR)/bin/$(DEV_KEPT)"; n=0; \
+	for b in $(SUITE_BINS); do \
+		dst="$(APP_DIR)/bin/$$b"; \
+		{ [ -e "$$kept/$$b" ] || [ -L "$$kept/$$b" ]; } || continue; \
+		if { $(call is_dev_link,$$dst,$$kept/$$b); } || ! { [ -e "$$dst" ] || [ -L "$$dst" ]; }; then \
+			rm -f "$$dst"; mv "$$kept/$$b" "$$dst"; echo "  restored $$dst"; n=$$((n+1)); \
+		else \
+			rm -f "$$kept/$$b"; echo "  $$dst was replaced since dev-install; it stays, and the kept copy goes"; \
+		fi; \
+	done; \
+	rmdir "$$kept" 2>/dev/null; \
+	if [ $$n -eq 0 ]; then echo "  ⚠ nothing restored: no dev build is swapped into $(APP_DIR)/bin"; exit 1; fi; \
+	echo "  restored $$n binaries"
 	@echo "Running processes keep the dev binary: start a new session, and run 'ways-agent unload'."
 
 # --- Build ---

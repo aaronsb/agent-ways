@@ -79,14 +79,14 @@ impl Sandbox {
         let bin = s.base.join("home/.local/bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::os::unix::fs::symlink(s.app().join("bin/ways"), bin.join("ways")).unwrap();
+        // `make dev-install` swaps the app's own bin/ways for a link to a
+        // checkout's build, keeping the installed one aside.
         let dev = s.base.join("dev");
         std::fs::create_dir_all(dev.join(".git")).unwrap();
-        exec(&dev.join("bin/way-embed"), "#!/bin/sh\n");
-        // way-embed links into a target's bin/, where the repair projects it;
-        // `make link` never puts it in ~/.local/bin.
-        let claude_bin = s.base.join("home/.claude/bin");
-        std::fs::create_dir_all(&claude_bin).unwrap();
-        std::os::unix::fs::symlink(dev.join("bin/way-embed"), claude_bin.join("way-embed")).unwrap();
+        exec(&dev.join("bin/ways"), "#!/bin/sh\necho 'ways 1.0.0 (ways-v1.0.0-0-gabc1234)'\n");
+        std::fs::create_dir_all(s.app().join("bin/.dev-installed")).unwrap();
+        std::fs::rename(s.app().join("bin/ways"), s.app().join("bin/.dev-installed/ways")).unwrap();
+        std::os::unix::fs::symlink(dev.join("bin/ways"), s.app().join("bin/ways")).unwrap();
         write(&s.base.join("releases.json"), RELEASES);
         for d in ["config", "state", "cache", "tmp", "home/.claude"] {
             std::fs::create_dir_all(s.base.join(d)).unwrap();

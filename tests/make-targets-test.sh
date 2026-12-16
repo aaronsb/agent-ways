@@ -92,32 +92,28 @@ expected=$(printf '%s\n' $bins | sort | tr '\n' ' ')
 check "make link links every suite binary" "$expected" "$(ls "$WORK/make-bin" | sort | tr '\n' ' ')"
 check "install.sh links every suite binary" "$expected" "$(ls "$WORK/install-bin" | sort | tr '\n' ' ')"
 
-# dev-install builds every suite binary in one cargo call.
+# dev-install builds every suite binary in one cargo call, then swaps the
+# builds into the installed app's bin/ (tests/make-link-test.sh runs the swap).
 dev=$(make -s -n -C "$ROOT" dev-install 2>&1)
 check "dev-install builds every suite binary" "yes" \
     "$(has "$dev" "cargo build --release --manifest-path tools/Cargo.toml$(printf -- ' -p %s' $bins)")"
+check "dev-install swaps the builds into the app" "yes" "$(has "$dev" "_dev_swap")"
 
-# dev-restore points existing links at the app and leaves real files alone.
-# The links start out pointing at a dev checkout.
-DEVB="$WORK/dev-xdg" DEVC="$WORK/dev-claude"
-mkdir -p "$DEVB" "$DEVC"
-for b in $bins; do ln -s "$WORK/checkout/bin/$b" "$DEVB/$b"; done
-ln -s "$WORK/checkout/bin/ways" "$DEVC/ways"
-printf 'mine\n' > "$DEVC/attend"
-make -s -C "$ROOT" dev-restore APP_DIR="$APP" XDG_BIN="$DEVB" CLAUDE_BIN="$DEVC" >/dev/null 2>&1
+# The swap and the restore cover every suite binary and nothing else.
+DEVAPP="$WORK/devapp" DEVCO="$WORK/devco"
+mkdir -p "$DEVAPP/bin" "$DEVCO/bin"
+for b in $bins way-embed; do printf 'app\n' > "$DEVAPP/bin/$b"; printf 'dev\n' > "$DEVCO/bin/$b"; done
+make -s -C "$DEVCO" -f "$ROOT/Makefile" _dev_swap APP_DIR="$DEVAPP" >/dev/null 2>&1
+check "the swap succeeds" "0" "$?"
+check "the swap links each suite binary" "$(echo $bins)" \
+    "$(for b in $bins; do [[ $(readlink "$DEVAPP/bin/$b") == "$DEVCO/bin/$b" ]] && printf '%s ' "$b"; done | xargs)"
+check "the swap leaves way-embed" "app" "$(cat "$DEVAPP/bin/way-embed")"
+make -s -C "$DEVCO" -f "$ROOT/Makefile" dev-restore APP_DIR="$DEVAPP" >/dev/null 2>&1
 check "dev-restore succeeds" "0" "$?"
-for b in $bins; do
-    check "dev-restore points $b at the app" "$APP/bin/$b" "$(readlink "$DEVB/$b")"
-done
-check "dev-restore repoints a projected link" "$APP/bin/ways" "$(readlink "$DEVC/ways")"
-check "dev-restore leaves a real file" "mine" "$(cat "$DEVC/attend")"
-check "dev-restore adds no link that was absent" "no" "$([[ -e $DEVC/ways-audit || -L $DEVC/ways-audit ]] && echo yes || echo no)"
-make -s -C "$ROOT" dev-restore APP_DIR="$WORK/no-app" XDG_BIN="$DEVB" CLAUDE_BIN="$DEVC" >/dev/null 2>&1
+check "dev-restore restores each suite binary" "$(echo $bins)" \
+    "$(for b in $bins; do [[ ! -L $DEVAPP/bin/$b && $(cat "$DEVAPP/bin/$b") == app ]] && printf '%s ' "$b"; done | xargs)"
+make -s -C "$ROOT" dev-restore APP_DIR="$WORK/no-app" >/dev/null 2>&1
 check "dev-restore refuses a missing app" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"
-mkdir -p "$WORK/empty-xdg" "$WORK/empty-claude"
-none=$(make -s -C "$ROOT" dev-restore APP_DIR="$APP" XDG_BIN="$WORK/empty-xdg" CLAUDE_BIN="$WORK/empty-claude" 2>&1)
-check "dev-restore fails when it repoints nothing" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"
-check "and says so" "yes" "$(has "$none" "no link repointed")"
 
 # purge-attend-state refuses while an `attend sensor host` is live. Its pgrep must not
 # match its own recipe, whose command line holds the pattern. The fake pgrep
