@@ -91,6 +91,16 @@ pub fn owns_theme(base_path: &Path) -> bool {
     base_path.exists() && read_json_or_empty(base_path).map(|v| Owned::from_value(&v).theme.is_some()).unwrap_or(false)
 }
 
+/// The app roots the last-applied base at `base_path` records the hooks as
+/// rendered for: the installed app, or the checkout `ways manage repair
+/// --source` named. None without a base.
+pub fn recorded_roots(base_path: &Path) -> Vec<String> {
+    if !base_path.exists() {
+        return Vec::new();
+    }
+    read_json_or_empty(base_path).map(|v| Owned::from_value(&v).roots).unwrap_or_default()
+}
+
 /// Whether the settings file at `dest_settings` selects `custom:ways`.
 pub fn selects_ways_theme(dest_settings: &Path) -> bool {
     read_json_or_empty(dest_settings).is_ok_and(|v| v.get("theme").and_then(Value::as_str) == Some(WAYS_THEME))

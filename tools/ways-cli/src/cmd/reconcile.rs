@@ -751,8 +751,10 @@ pub(crate) fn target_config_path(dest_root: &Path) -> PathBuf {
 
 /// Withdraw from a disabled target (ADR-184 item 4): remove every symlink of
 /// ours, gen1's into the app among them, remove our hooks block through the
-/// merge base, touch nothing else. A real path at a root is left where it
-/// is, and so is a symlink that points anywhere but our source.
+/// merge base, touch nothing else. A link of ours points into our source or
+/// into a root the merge base records, such as the checkout `ways manage
+/// repair --source` projected. A real path at a root is left where it is,
+/// and so is a symlink that points anywhere else.
 fn withdraw_one(
     cc: &ClaudeCode,
     dest_root: &Path,
@@ -760,6 +762,9 @@ fn withdraw_one(
     dry_run: bool,
     quiet: bool,
 ) -> Result<()> {
+    // Read before the withdrawal empties the base.
+    let roots: Vec<PathBuf> =
+        crate::cmd::settings_merge::recorded_roots(base_path).into_iter().map(PathBuf::from).collect();
     // Settings first: if the withdrawal's self-audit reverts, the links are
     // still in place and no hook entry points at a removed path.
     let mut settings_summary = None;
@@ -785,7 +790,7 @@ fn withdraw_one(
             Ok(target) => {
                 let resolved =
                     if target.is_absolute() { target } else { dst.parent().unwrap_or(dest_root).join(&target) };
-                if same_path(&resolved, &src) {
+                if same_path(&resolved, &src) || roots.iter().any(|r| same_path(&resolved, &r.join(&root.rel))) {
                     if dry_run {
                         Outcome { rel: root.rel.clone(), action: Action::Would, detail: "unlink".into() }
                     } else {
@@ -1894,11 +1899,16 @@ mod tests {
         run_targets_in(&state, &claude_code(&checkout), &[target(&dst, true)], false, true, false).unwrap();
         let live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
         assert!(every_command(&live).iter().any(|c| c.contains(&checkout.display().to_string())), "{live}");
+        let roots = claude_code(&checkout).roots;
+        assert!(!roots.is_empty() && roots.iter().all(|r| same_path(&dst.join(&r.rel), &checkout.join(&r.rel))), "the checkout is projected");
         run_targets_in(&state, &claude_code(&app), &[target(&dst, false)], false, true, false).unwrap();
         let live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
         let mut got = every_command(&live);
         got.sort();
         assert_eq!(got, ["echo user-start", "echo user-stop"], "{live}");
+        for root in &roots {
+            assert!(std::fs::symlink_metadata(dst.join(&root.rel)).is_err(), "{}: the link into the checkout goes", root.rel);
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 
