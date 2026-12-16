@@ -17,8 +17,8 @@
 use std::path::PathBuf;
 
 use serde_json::Value;
-use ways_agent_core::continuance::{self, Conditions};
-use ways_agent_core::judge::{self, way_text, Candidate, Role, Turn};
+use judge_core::continuance::{self, Conditions};
+use judge_core::judge::{self, way_text, Candidate, Role, Turn};
 
 /// The turns the request reads: the profile's three, each cut to 160
 /// characters, so the first turn is dropped and a long one is cut.
@@ -120,7 +120,7 @@ fn the_text_json_form_is_unchanged() {
 
 #[test]
 fn the_continuance_prompt_is_unchanged() {
-    let conditions: Conditions = serde_json::from_str(include_str!("fixtures/conditions.json")).unwrap();
+    let conditions: Conditions = serde_json::from_str(include_str!("../../ways-agent-core/tests/fixtures/conditions.json")).unwrap();
     let handoff = "<!-- wrap=w1 head=abc -->\nThe socket test fix is pushed.\n```\nDO NEXT: watch CI on the branch\n";
     check(
         "continuance",

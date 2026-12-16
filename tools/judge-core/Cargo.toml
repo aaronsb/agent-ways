@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
+[package]
+name = "judge-core"
+version = "0.1.0"
+edition = "2021"
+description = "The judge's question and its verdicts for every engine and harness (ADR-714): prompt rendering, reply parsing and the judge job. No I/O and no harness adapter."
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+# Object keys keep their insertion order, as in every binary that links this
+# crate, so the continuance brief quotes the conditions in field order.
+serde_json = { version = "1", features = ["preserve_order"] }
