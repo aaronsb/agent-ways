@@ -227,6 +227,8 @@ pub fn withdraw(dest_root: &Path, default_root: &Path, dry_run: bool) -> Option<
 /// has converged it to `server` (`Some`) or withdrawn it (`None`): what
 /// [`converge`] or [`withdraw`] leaves, read without running either. A step
 /// that needs `claude` leaves the registration as it is when there is none.
+/// A `claude` that is present is assumed to succeed; when its call fails,
+/// the commit leaves the registration as it was and differs from this.
 pub fn registered_after(server: Option<&Path>, dest_root: &Path, default_root: &Path) -> Option<String> {
     let existing = status(dest_root, default_root);
     let can_run = claude_bin().is_some();

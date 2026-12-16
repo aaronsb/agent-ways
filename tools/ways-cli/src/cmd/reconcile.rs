@@ -874,7 +874,10 @@ impl Left {
 /// the app, each with why it stays once a run has left `left`: a hook in
 /// its settings.json still runs it, or its MCP registration names it.
 /// [`plan_with`] and [`retire`] both read this, so a plan, a what-if and
-/// the commit agree.
+/// the commit agree, except where a `claude` that is present fails: the
+/// prediction assumes it succeeds, and a failed call leaves the
+/// registration, so the commit keeps a `bin/ways-mcp` the what-if said it
+/// would unlink.
 fn gen1_links(cc: &ClaudeCode, dest_root: &Path, left: &Left) -> Vec<(&'static str, Option<&'static str>)> {
     let run = crate::cmd::settings_merge::hook_executables(&left.settings);
     RETIRED_ROOTS
@@ -1097,14 +1100,32 @@ fn make_symlink(src: &Path, dst: &Path, is_dir: bool) -> Result<()> {
     Ok(())
 }
 
+/// One line for each root a withdrawal leaves in place, with why.
+fn kept_lines(outcomes: &[Outcome]) -> Vec<String> {
+    outcomes.iter().filter(|o| o.action == Action::Kept).map(|o| format!("kept {} ({})", o.rel, o.detail)).collect()
+}
+
 fn report(outcomes: &[Outcome], source: &Path, dest: &Path, dry_run: bool, quiet: bool, withdrawing: bool) {
     let changed: Vec<&Outcome> =
         outcomes.iter().filter(|o| o.action != Action::Ok && o.action != Action::Kept).collect();
+    // A withdrawal names each root it leaves in place, such as a link into a
+    // checkout it has no record of, so its summary never claims a root it
+    // did not withdraw.
+    let kept = if withdrawing { kept_lines(outcomes) } else { Vec::new() };
+    for line in &kept {
+        if quiet {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    }
 
     if changed.is_empty() {
         // Silent-on-success: nothing to say unless explicitly asked.
         if !quiet {
-            if withdrawing {
+            if withdrawing && !kept.is_empty() {
+                eprintln!("withdrew 0 of {} roots, kept {} — {}", outcomes.len(), kept.len(), dest.display());
+            } else if withdrawing {
                 eprintln!("withdrawn ({} roots) — {}", outcomes.len(), dest.display());
             } else {
                 eprintln!("projection up to date ({} roots) — {}", outcomes.len(), dest.display());
@@ -1136,11 +1157,13 @@ fn report(outcomes: &[Outcome], source: &Path, dest: &Path, dry_run: bool, quiet
             (true, false) => "would reconcile",
             (false, false) => "reconciled",
         };
+        let kept_note = if kept.is_empty() { String::new() } else { format!(", kept {}", kept.len()) };
         eprintln!(
-            "{} {} of {} roots — {} → {}",
+            "{} {} of {} roots{} — {} → {}",
             what,
             changed.len(),
             outcomes.len(),
+            kept_note,
             source.display(),
             dest.display()
         );
@@ -1909,6 +1932,30 @@ mod tests {
         for root in &roots {
             assert!(std::fs::symlink_metadata(dst.join(&root.rel)).is_err(), "{}: the link into the checkout goes", root.rel);
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_withdrawal_with_the_base_lost_names_the_links_it_keeps() {
+        // `--source <checkout>`, the base lost, then a disable: the hooks
+        // go, the links into a checkout it has no record of stay, and the
+        // withdrawal says so for each one.
+        let (base, app, checkout, dst, state) = app_and_checkout("source-base-lost-disable");
+        run_targets_in(&state, &claude_code(&checkout), &[target(&dst, true)], false, true, false).unwrap();
+        std::fs::remove_file(base_path_for(&state, &dst)).unwrap();
+        run_targets_in(&state, &claude_code(&app), &[target(&dst, false)], false, true, false).unwrap();
+        let roots = claude_code(&checkout).roots;
+        let outcomes: Vec<Outcome> = roots
+            .iter()
+            .map(|r| {
+                assert!(same_path(&dst.join(&r.rel), &checkout.join(&r.rel)), "{}: kept", r.rel);
+                Outcome { rel: r.rel.clone(), action: Action::Kept, detail: "symlink elsewhere".into() }
+            })
+            .collect();
+        let lines = kept_lines(&outcomes);
+        assert_eq!(lines.len(), roots.len());
+        assert!(lines.iter().all(|l| l.starts_with("kept ") && l.ends_with("(symlink elsewhere)")), "{lines:?}");
+        assert!(kept_lines(&[Outcome { rel: "skills".into(), action: Action::Unlinked, detail: String::new() }]).is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
 
