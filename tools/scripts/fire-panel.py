@@ -26,15 +26,17 @@ Caveat: measures RAW semantic fires at tau_s. It does NOT model parent-boost
 (which only LOWERS a child's bar when its parent fired), so real fire counts are
 >= these. That makes it a sound LOWER BOUND and a consistent before/after proxy.
 """
-import argparse, json, math, subprocess, sys
+import argparse, json, math, os, subprocess, sys
 from pathlib import Path
 
 HOME = Path.home()
+DATA = Path(os.environ.get("XDG_DATA_HOME") or (HOME / ".local/share"))
+XDG_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or (HOME / ".cache"))
 BIN_CANDIDATES = [
-    HOME / ".local/share/agent-ways/bin/way-embed",
-    HOME / ".cache/agent-ways/user/way-embed",
+    DATA / "agent-ways/bin/way-embed",
+    XDG_CACHE / "agent-ways/user/way-embed",
 ]
-CACHE = HOME / ".cache/agent-ways/user"
+CACHE = XDG_CACHE / "agent-ways/user"
 CORPUS = CACHE / "ways-corpus-en.jsonl"
 MANIFEST = CACHE / "embed-manifest.json"
 EN_MODEL = CACHE / "minilm-l6-v2.gguf"

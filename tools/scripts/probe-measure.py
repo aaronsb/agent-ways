@@ -22,11 +22,13 @@ import argparse, json, math, os, subprocess, sys
 from pathlib import Path
 
 HOME = Path.home()
+DATA = Path(os.environ.get("XDG_DATA_HOME") or (HOME / ".local/share"))
+XDG_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or (HOME / ".cache"))
 BIN_CANDIDATES = [
-    HOME / ".local/share/agent-ways/bin/way-embed",
-    HOME / ".cache/agent-ways/user/way-embed",
+    DATA / "agent-ways/bin/way-embed",
+    XDG_CACHE / "agent-ways/user/way-embed",
 ]
-CACHE = HOME / ".cache/agent-ways/user"
+CACHE = XDG_CACHE / "agent-ways/user"
 # Override with --cache-dir to score against an isolated corpus build (e.g. a
 # `ways corpus --output <dir>` refit of an un-deployed branch). The model always
 # lives in the canonical cache.
