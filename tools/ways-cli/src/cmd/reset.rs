@@ -8,15 +8,19 @@
 //! Unjams stale session state without restarting Claude Code. A session's
 //! clocks and markers live under `sessions_root()/{member_id}/`, and its
 //! per-thread fire counts and compaction epoch under the state root's
-//! `refire-counts/{session_id}/`. A confirmed reset removes both, so every
-//! way's next match fires as the session's first. The SessionStart hook
-//! (`ways hook session-start`) clears through [`clear_session`], which
-//! removes the session directory only: the counts survive a compaction or
-//! a resume.
+//! `refire-counts/{member_id}/`. `--session` takes either id of the
+//! session, its native id or its member id; with the runtime folder gone,
+//! a native id other than Claude Code's resolves through the stores its
+//! member id names, and the dry run still reports the counts. A confirmed
+//! reset removes both, so every way's next match fires as the session's
+//! first. The SessionStart hook (`ways hook session-start`) clears through
+//! [`clear_session`], which removes the session directory only: the
+//! counts survive a compaction or a resume.
 //!
 //! References:
 //! - ADR-711 §1: the fire count lives outside the session directory so the
 //!   compaction reset does not erase it.
+//! - ADR-519 item 4: each session's state is keyed by member id.
 
 use anyhow::Result;
 use std::path::Path;
@@ -55,7 +59,10 @@ pub fn run(session: Option<&str>, all: bool, confirm: bool) -> Result<()> {
     let sessions = if all {
         session::list_sessions()
     } else if let Some(sid) = session {
-        vec![sid.to_string()]
+        // Resolved once, before anything is removed: the runtime folder's
+        // native file, or a store the member id names, is what maps a
+        // native id to the member id.
+        vec![session::member_key(sid)]
     } else {
         let all_sessions = session::list_sessions();
         if all_sessions.is_empty() {
@@ -87,8 +94,19 @@ pub fn run(session: Option<&str>, all: bool, confirm: bool) -> Result<()> {
     for sid in &sessions {
         let short_id = &sid[..sid.len().min(12)];
         if dry_run {
-            let Some(dir) = session_state(sid) else { continue };
-            say!(out, "Session {short_id}... ({} state files)", count_files(&dir));
+            // The counts outlive the runtime folder, as after a reboot, and
+            // a confirmed reset removes them, so they are reported without
+            // it too.
+            let dir = session_state(sid);
+            let counts = session::refire_count::files(sid);
+            if dir.is_none() && counts.is_none() {
+                continue;
+            }
+            let files = dir.as_deref().map_or(0, count_files) + counts.unwrap_or(0);
+            say!(out, "Session {short_id}... ({files} state files)");
+            if let Some(n) = counts {
+                say!(out, "  refire counts: {n} files");
+            }
             let ways = session::list_fired_ways(sid);
             if !ways.is_empty() {
                 say!(out, "  ways: {}", ways.len());
