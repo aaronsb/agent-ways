@@ -31,14 +31,14 @@ The repo's settings.json names each command with a placeholder, `{bin}/ways hook
 
 ## What Each Hook Does
 
-Each hook that touches ways is one `ways hook <event>` call, which reads Claude Code's JSON payload on stdin, makes every decision, and prints what the hook returns. It exits 0 whatever fails, because a guidance hook never blocks a prompt or a tool, and it runs git with optional locks off, so it never races a foreground commit. `ways scan` and `ways show` are internal subcommands the dispatcher uses. They are not part of the interface.
+Each hook that touches ways is one `ways hook <event>` call, which reads Claude Code's JSON payload on stdin, makes every decision, and prints what the hook returns. It exits 0 whatever fails inside it, because a guidance hook never blocks a prompt or a tool, and it runs git with optional locks off, so it never races a foreground commit. When the binary itself is missing, the shell exits 127, which Claude Code reports as a hook error and does not treat as a block. `ways manage update` and `make dev-install` replace a binary by renaming the new one over it, so the binary is never missing while they run. `ways scan` and `ways show` are internal subcommands the dispatcher uses. They are not part of the interface.
 
 Before any injecting lane runs, `ways hook` checks the switches described in [Switching ways off](#switching-ways-off). Ways are on for subagents by default: a subagent's own tool calls run the main agent's lanes except the queued-message scan, which runs for the main agent only.
 
 ### Session lifecycle
 
 - **`ways hook session-start`** - Clears this session's state under `{SESSIONS_ROOT}/{session_id}/`. On a compaction (`source: compact`) it adds one to the session's compaction epoch. It keeps the session's refire back-off counts under `$XDG_STATE_HOME/agent-ways/refire-counts/{session_id}/`, so a way's waits keep growing across compactions. It prunes subagent switches and back-off counts untouched for 30 days, and logs `session_start` with the payload's `source` and the compaction epoch. A resume clears the session directory the same way, keeps the counts and leaves the epoch where it was. An id that is not a plain session id clears nothing. `ways session reset --session <id> --confirm` clears the same session directory and also removes the session's back-off counts and compaction epoch.
-- **`check-setup.sh`** - Prints a setup notice when `$XDG_DATA_HOME/agent-ways/bin/ways` is missing, since every other ways hook is inert without it.
+- **`check-setup.sh`** - Prints a setup notice when `$XDG_DATA_HOME/agent-ways/bin/ways` is missing. Without it every `ways hook` command exits 127, and Claude Code reports a hook error on each event.
 - **`ways init`** - If the project has a `.agents/` or `.git` directory, writes `$PROJECT/.agents/ways.yaml`, `$PROJECT/.agents/.gitignore` and `$PROJECT/.agents/ways/_template.md` when they are missing, then seeds `MEMORY.md`. It sets up nothing in the home directory. A fresh repo therefore gets these files as untracked files. `.agents/.gitignore` is where developer-local files go, and `_template.md` is a starting point for writing a project way. Its empty frontmatter means it never fires. `ways init` does not overwrite any of these files.
 - **`ways corpus --if-stale --quiet`** - Regenerates the embedding corpus if way files have changed since the last build.
 - **`check-config-updates.sh`** - Checks the app source in `$XDG_DATA_HOME/agent-ways` against `aaronsb/agent-ways`. The `git fetch` is rate-limited to once per hour, and the notice shows every session while the install is behind. See [Updating](../README.md#updating) in the README.
@@ -316,11 +316,11 @@ sequenceDiagram
     participant CP as ways hook prompt
     participant CS as ways hook state
     participant WA as ways agent
-    participant CB as check-bash-pre / check-file-pre
+    participant CB as ways hook command / ways hook file
     participant CT as ways hook task
     participant IS as ways hook subagent-start
-    participant PQ as check-post / check-queued
-    participant CR as check-response / attend-drain-stop
+    participant PQ as ways hook post-tool / ways hook queued
+    participant CR as ways hook stop / attend-drain-stop
     participant Ctx as Claude context
 
     rect rgba(21, 101, 192, 0.12)
