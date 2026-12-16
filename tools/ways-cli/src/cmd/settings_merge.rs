@@ -726,8 +726,12 @@ pub(crate) fn entry_is_ours(entry: &Value, roots: &[String]) -> bool {
 /// for a root the live hooks were rendered for ([`rendered_roots`] against
 /// `templates`, the app's unrendered hooks block) is seeded too, matched
 /// exactly; the seed records no roots, so a guessed root claims nothing by
-/// shape. Deny seeds empty: agent-ways never wrote `permissions.deny`
-/// before ADR-152, so a matching entry there is the user's.
+/// shape. Deny seeds empty: agent-ways wrote no `permissions.deny` entries
+/// before its secret-path deny baseline, so a matching entry there is the
+/// user's.
+///
+/// References:
+/// - ADR-152: the secret-path deny baseline agent-ways writes.
 pub fn base_for(live: &Value, base_path: &Path, templates: &Value) -> Result<Owned> {
     if base_path.exists() {
         return Ok(read_json_or_empty(base_path).map(|v| Owned::from_value(&v)).unwrap_or_default());
