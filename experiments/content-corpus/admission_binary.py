@@ -29,7 +29,8 @@ rows are present:
 
 The engine, `way-embed`, is resolved once, before anything runs, as the binary
 resolves it (ways-core paths::way_embed): $XDG_CACHE_HOME/agent-ways/user/way-embed
-(an empty or relative $XDG_CACHE_HOME counts as unset), else ~/.claude/bin/way-embed,
+(an empty or relative $XDG_CACHE_HOME counts as unset), else the app's
+$XDG_DATA_HOME/agent-ways/bin/way-embed,
 each a file. `--way-embed PATH` overrides. That one path serves the binary run
 (linked into the scratch cache) and the port (confirm.EMBED), so both measure
 the same engine; it is printed as `way-embed: PATH` and written to
@@ -93,14 +94,16 @@ def die(msg):
 
 def find_way_embed(flag):
     """The way-embed the binary would use (ways-core paths::way_embed): the
-    cache dir, then ~/.claude/bin, each a file. A flag overrides."""
+    cache dir, then the app's bin/, each a file. A flag overrides."""
     xdg = Path(os.environ.get("XDG_CACHE_HOME", ""))
     cache = (xdg if xdg.is_absolute() else Path.home() / ".cache") / "agent-ways" / "user"
     if flag:  # an explicit choice is not silently replaced by a fallback
         if not Path(flag).exists():
             die(f"--way-embed {flag} does not exist")
         return Path(flag).resolve()
-    tried = [cache / "way-embed", Path.home() / ".claude" / "bin" / "way-embed"]
+    data = Path(os.environ.get("XDG_DATA_HOME", ""))
+    app = (data if data.is_absolute() else Path.home() / ".local" / "share") / "agent-ways"
+    tried = [cache / "way-embed", app / "bin" / "way-embed"]
     for c in tried:
         if c.is_file():
             return c.resolve()

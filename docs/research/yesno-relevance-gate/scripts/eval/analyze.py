@@ -18,7 +18,7 @@ from pathlib import Path
 
 P = Path(__file__).resolve().parent
 DATA = P.parent / "data"
-ROOT = Path(os.path.expanduser("~/.claude/hooks/ways"))
+ROOT = Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")) / "agent-ways" / "hooks" / "ways"
 THRESHOLDS = [0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7]
 B = 1000
 WVS, CVS = ["A", "B", "C"], ["T1", "T4", "TX", "TXG"]
