@@ -55,7 +55,10 @@ pub fn attend_key_slug(name: &str) -> Option<&str> {
 /// into a worktree does not change the session's persona or its project.
 /// Every other cwd passes through unchanged.
 pub fn normalize_origin(cwd: &str) -> String {
-    match cwd.find("/.claude/worktrees/") {
+    // A Windows path names the same folder with backslashes, so either
+    // separator marks the managed worktree; the earliest match wins.
+    let at = ["/.claude/worktrees/", "\\.claude\\worktrees\\"].iter().filter_map(|m| cwd.find(m)).min();
+    match at {
         // idx == 0 would leave an empty root — a pathological cwd like
         // "/.claude/worktrees/x" is passed through rather than emptied.
         Some(idx) if idx > 0 => cwd[..idx].to_string(),
@@ -150,6 +153,9 @@ mod tests {
     fn normalize_strips_managed_worktree_suffix() {
         assert_eq!(normalize_origin("/home/a/proj/.claude/worktrees/feature-x"), "/home/a/proj");
         assert_eq!(normalize_origin("/home/a/proj/.claude/worktrees/x/nested/dir"), "/home/a/proj");
+        // A Windows path, written with backslashes, folds the same way.
+        assert_eq!(normalize_origin(r"C:\Users\a\proj\.claude\worktrees\feature-x"), r"C:\Users\a\proj");
+        assert_eq!(normalize_origin(r"\\?\C:\Users\a\proj\.claude\worktrees\x\deep"), r"\\?\C:\Users\a\proj");
     }
 
     #[test]
