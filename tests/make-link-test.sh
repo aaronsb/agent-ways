@@ -104,6 +104,54 @@ check "a source-built app's link is kept aside" "$APP/tools/target/release/ways"
 restore >/dev/null
 check "and restored" "$APP/tools/target/release/ways" "$(readlink "$APP/bin/ways")"
 
+# A binary the app does not have: the swap records its absence, a second
+# swap keeps that record, and dev-restore removes the dev link.
+mv "$APP/bin/attend-chat" "$WORK/attend-chat.app"
+swap >/dev/null
+check "a swap records a binary the app lacks" "yes" "$([[ -e $kept/attend-chat.absent ]] && echo yes || echo no)"
+swap >/dev/null
+check "a second swap does not keep the dev link aside" "no" "$([[ -e $kept/attend-chat || -L $kept/attend-chat ]] && echo yes || echo no)"
+out=$(restore)
+check "dev-restore removes a dev link the app had no binary for" "no" "$([[ -e $APP/bin/attend-chat || -L $APP/bin/attend-chat ]] && echo yes || echo no)"
+check "and says so" "yes" "$(grep -q "removed $APP/bin/attend-chat" <<< "$out" && echo yes || echo no)"
+check "and restores the others" "file app ways-mcp" "$([[ -L $APP/bin/ways-mcp ]] && echo link || echo file) $(cat "$APP/bin/ways-mcp")"
+
+# A kept copy that is itself a dev link, from an older dev-install, is
+# never moved back into bin/.
+mkdir -p "$kept"
+ln -s "$DEV/bin/attend-chat" "$kept/attend-chat"
+ln -s "$DEV/bin/attend-chat" "$APP/bin/attend-chat"
+restore >/dev/null
+check "dev-restore never restores a dev link" "no" "$([[ -e $APP/bin/attend-chat || -L $APP/bin/attend-chat ]] && echo yes || echo no)"
+check "and drops it from the kept folder" "no" "$([[ -e $kept ]] && echo yes || echo no)"
+mv "$WORK/attend-chat.app" "$APP/bin/attend-chat"
+
+# An older dev-install linked the PATH into a checkout: dev-restore points
+# those links back at the app.
+ln -sfn "$DEV/bin/ways" "$XDG_BIN_HOME/ways"
+ln -sfn "$DEV/bin/attend" "$XDG_BIN_HOME/attend"
+out=$(restore)
+check "dev-restore repoints PATH links into a checkout" "0" "$?"
+check "ways on PATH names the app again" "$APP/bin/ways" "$(readlink "$XDG_BIN_HOME/ways")"
+check "attend on PATH names the app again" "$APP/bin/attend" "$(readlink "$XDG_BIN_HOME/attend")"
+check "a PATH link into the app is left as it is" "$APP/bin/ways-mcp" "$(readlink "$XDG_BIN_HOME/ways-mcp")"
+
+# The swap and the restore never leave a binary missing: each link is made
+# beside its path and renamed over it. A spy on ln and mv records whether
+# the app's ways is there whenever either runs.
+SPY="$WORK/spy"
+mkdir -p "$SPY"
+for tool in ln mv; do
+    printf '#!/usr/bin/env bash\n{ [[ -e "%s" || -L "%s" ]] && echo present || echo missing; } >> "%s"\nexec "%s" "$@"\n' \
+        "$APP/bin/ways" "$APP/bin/ways" "$WORK/spy.log" "$(command -v "$tool")" > "$SPY/$tool"
+    chmod +x "$SPY/$tool"
+done
+PATH="$SPY:$PATH" swap >/dev/null
+PATH="$SPY:$PATH" restore >/dev/null
+check "the app's ways is never missing during a swap or a restore" "0" "$(grep -c missing "$WORK/spy.log")"
+check "the spy saw the swap and the restore" "yes" "$([[ $(wc -l < "$WORK/spy.log") -gt 4 ]] && echo yes || echo no)"
+check "and the restore brought the app's ways back" "$APP/tools/target/release/ways" "$(readlink "$APP/bin/ways")"
+
 # Refusals: no app, and the app itself as the checkout.
 out=$(make -s -f "$MAKEFILE" -C "$DEV" _dev_swap APP_DIR="$WORK/no-app" 2>&1)
 check "the swap refuses a missing app" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"

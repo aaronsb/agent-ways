@@ -12,7 +12,7 @@ A local build for this host takes about a minute. A tagged release takes a bump 
    make dev-install
    ```
 
-   It builds every binary in `tools/suite-bins` for this host and swaps each one in the app's `bin/` (`$XDG_DATA_HOME/agent-ways/bin/<bin>`) for a link to this checkout's build, keeping the installed binary in `bin/.dev-installed/`. The hook commands, the MCP registration and `~/.local/bin` all name the app's `bin/`, so each of them runs the dev build. It prints each binary it swapped and fails when it swapped none. Running processes keep the old binary, so start a new Claude Code session and run `ways-agent unload`. Run `make dev-install` again after each change. `way-embed` is not rebuilt. The targets are Unix only.
+   It builds every binary in `tools/suite-bins` for this host and swaps each one in the app's `bin/` (`$XDG_DATA_HOME/agent-ways/bin/<bin>`) for a link to this checkout's build, keeping a copy of the installed binary in `bin/.dev-installed/`, or a `<bin>.absent` marker when the app has none. The hook commands, the MCP registration and `~/.local/bin` all name the app's `bin/`, so each of them runs the dev build. It prints each binary it swapped and fails when it swapped none. Running processes keep the old binary, so start a new Claude Code session and run `ways-agent unload`. Run `make dev-install` again after each change. `way-embed` is not rebuilt. The targets are Unix only.
 
    `dev-install` changes binaries only. The hook scripts, skills and the attend mod still come from the app. To evaluate those, project the checkout with `ways manage repair --commit --source <checkout>`, which links its skills, agents and commands and points the hook commands and the MCP registration at its scripts and `bin/`, or load a branch's mod for one session with `claude --plugin-dir <checkout>/plugins/attend`. The mod calls `attend` on `PATH`, so it runs against the dev-install build. The engine reads the shipped ways from the app whatever `--source` names. To evaluate a corpus change, start the session with `XDG_DATA_HOME` set to a directory whose `agent-ways` entry is a link to the checkout; that moves the XDG data of every program the session starts.
 
@@ -24,7 +24,7 @@ A local build for this host takes about a minute. A tagged release takes a bump 
    make dev-restore
    ```
 
-   It puts each kept binary back in the app's `bin/`. A binary an update replaced since the swap stays, and its kept copy is dropped. It does not undo a `repair --source <checkout>` projection; `ways manage repair --commit` with no `--source` projects the app again. Restore before removing a worktree the links point into.
+   It puts each kept binary back in the app's `bin/`, removes a dev link for a binary the app did not have, and points a `~/.local/bin/<bin>` link that names a checkout back at the app. A binary an update replaced since the swap stays, and its kept copy is dropped. It does not undo a `repair --source <checkout>` projection; `ways manage repair --commit` with no `--source` projects the app again. Restore before removing a worktree the links point into.
 
 3. **Go to CI once the behaviour holds.** Push and open the PR. The PR runs `test.yml`, `clippy.yml`, and `build-<bin>.yml` for each binary the change touches, which builds linux-x86_64, linux-aarch64, darwin-x86_64 and darwin-arm64. Fix platform-specific breakage on the branch.
 

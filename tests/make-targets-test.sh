@@ -35,7 +35,7 @@ for b in $bins; do
     get=$(make -s -n -C "$ROOT" "$b" 2>&1)
     check "make $b downloads $b first" "yes" "$(has "$get" "tools/scripts/download-prebuilt.sh $b;")"
     check "make $b falls back to cargo -p $b" "yes" "$(has "$get" "cargo build --release --manifest-path tools/Cargo.toml -p $b ")"
-    check "make $b links bin/$b" "yes" "$(has "$get" "tools/target/release/$b\" bin/$b")"
+    check "make $b links bin/$b" "yes" "$(has "$get" "tools/target/release/$b\" \"bin/$b.tmp\" && mv -f \"bin/$b.tmp\" \"bin/$b\"")"
     re=$(make -s -n -C "$ROOT" "$b-rebuild" 2>&1)
     check "make $b-rebuild builds with cargo -p $b" "yes" "$(has "$re" "cargo build --release --manifest-path tools/Cargo.toml -p $b")"
     check "make $b-rebuild skips the download" "no" "$(has "$re" "download-prebuilt")"
@@ -94,7 +94,7 @@ check "install.sh links every suite binary" "$expected" "$(ls "$WORK/install-bin
 
 # dev-install builds every suite binary in one cargo call, then swaps the
 # builds into the installed app's bin/ (tests/make-link-test.sh runs the swap).
-dev=$(make -s -n -C "$ROOT" dev-install 2>&1)
+dev=$(HOME="$WORK/home" XDG_BIN_HOME="$WORK/home/.local/bin" make -s -n -C "$ROOT" dev-install APP_DIR="$WORK/devapp" 2>&1)
 check "dev-install builds every suite binary" "yes" \
     "$(has "$dev" "cargo build --release --manifest-path tools/Cargo.toml$(printf -- ' -p %s' $bins)")"
 check "dev-install swaps the builds into the app" "yes" "$(has "$dev" "_dev_swap")"
@@ -103,16 +103,16 @@ check "dev-install swaps the builds into the app" "yes" "$(has "$dev" "_dev_swap
 DEVAPP="$WORK/devapp" DEVCO="$WORK/devco"
 mkdir -p "$DEVAPP/bin" "$DEVCO/bin"
 for b in $bins way-embed; do printf 'app\n' > "$DEVAPP/bin/$b"; printf 'dev\n' > "$DEVCO/bin/$b"; done
-make -s -C "$DEVCO" -f "$ROOT/Makefile" _dev_swap APP_DIR="$DEVAPP" >/dev/null 2>&1
+HOME="$WORK/home" XDG_BIN_HOME="$WORK/home/.local/bin" make -s -C "$DEVCO" -f "$ROOT/Makefile" _dev_swap APP_DIR="$DEVAPP" >/dev/null 2>&1
 check "the swap succeeds" "0" "$?"
 check "the swap links each suite binary" "$(echo $bins)" \
     "$(for b in $bins; do [[ $(readlink "$DEVAPP/bin/$b") == "$DEVCO/bin/$b" ]] && printf '%s ' "$b"; done | xargs)"
 check "the swap leaves way-embed" "app" "$(cat "$DEVAPP/bin/way-embed")"
-make -s -C "$DEVCO" -f "$ROOT/Makefile" dev-restore APP_DIR="$DEVAPP" >/dev/null 2>&1
+HOME="$WORK/home" XDG_BIN_HOME="$WORK/home/.local/bin" make -s -C "$DEVCO" -f "$ROOT/Makefile" dev-restore APP_DIR="$DEVAPP" >/dev/null 2>&1
 check "dev-restore succeeds" "0" "$?"
 check "dev-restore restores each suite binary" "$(echo $bins)" \
     "$(for b in $bins; do [[ ! -L $DEVAPP/bin/$b && $(cat "$DEVAPP/bin/$b") == app ]] && printf '%s ' "$b"; done | xargs)"
-make -s -C "$ROOT" dev-restore APP_DIR="$WORK/no-app" >/dev/null 2>&1
+HOME="$WORK/home" XDG_BIN_HOME="$WORK/home/.local/bin" make -s -C "$ROOT" dev-restore APP_DIR="$WORK/no-app" >/dev/null 2>&1
 check "dev-restore refuses a missing app" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"
 
 # purge-attend-state refuses while an `attend sensor host` is live. Its pgrep must not

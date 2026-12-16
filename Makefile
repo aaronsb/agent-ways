@@ -18,10 +18,14 @@ ifeq ($(OS),Windows_NT)
     .SHELLFLAGS := -c
     LINK := cp -f
     EXE := .exe
+    PLACE = cp -f "$(1)" "$(2)"
 else
     SHELL := bash
     LINK := ln -sf
     EXE :=
+    # A link at $(2) to $(1), made beside it and renamed over it, so $(2)
+    # is never missing: hooks run the binaries in bin/.
+    PLACE = ln -sf "$(1)" "$(2).tmp" && mv -f "$(2).tmp" "$(2)"
 endif
 
 # The suite binaries `link` puts on PATH, `relink` installs when missing, and
@@ -189,19 +193,27 @@ update-binaries: $(SUITE_BINS:%=%-rebuild) way-embed-rebuild
 
 # Contributor dev cadence (.claude/CLAUDE.md). dev-install builds every suite
 # binary for this host from this checkout and swaps each one in the installed
-# app's bin/ for a link to that build, keeping the installed binary aside in
-# bin/$(DEV_KEPT)/. The hooks, the MCP registration and the PATH links all name
-# the app's bin/, so each of them runs the dev build. dev-restore puts each kept
-# binary back. A binary something else replaced after dev-install (an update)
-# is left in place, and its stale kept copy is dropped. way-embed is not
-# rebuilt. Unix only: the swap is a symlink.
+# app's bin/ for a link to that build, keeping a copy of the installed binary
+# in bin/$(DEV_KEPT)/, or a <name>.absent marker when the app has none. The
+# hooks, the MCP registration and the PATH links all name the app's bin/, so
+# each of them runs the dev build. dev-restore puts each kept binary back,
+# removes a dev link the app had no binary for, and repoints a PATH link an
+# older dev-install aimed at a checkout. A binary something else replaced
+# after dev-install (an update) is left in place, and its stale kept copy is
+# dropped. Each link is made beside its path and renamed over it, so a hook
+# never finds a binary missing. way-embed is not rebuilt. Unix only: the swap
+# is a symlink.
 APP_DIR = $(or $(filter /%,$(XDG_DATA_HOME)),$(HOME)/.local/share)/agent-ways
 DEV_KEPT = .dev-installed
 
-# A dev link: $(1) is a symlink, a kept copy waits in $(2), and the link does
-# not point into the app.
+# A dev link: $(1) is a symlink to an absolute path outside the app.
 define is_dev_link
-[ -L "$(1)" ] && { [ -e "$(2)" ] || [ -L "$(2)" ]; } && case "$$(readlink "$(1)")" in "$(APP_DIR)"/*) false ;; *) true ;; esac
+{ [ -L "$(1)" ] && case "$$(readlink "$(1)")" in "$(APP_DIR)"/*) false ;; /*) true ;; *) false ;; esac; }
+endef
+
+# $(2) made a link to $(1) by a rename over it.
+define swap_link
+ln -sfn "$(1)" "$(2).dev-tmp" && mv -f "$(2).dev-tmp" "$(2)"
 endef
 
 dev-install dev-restore _dev_swap: _unix_only
@@ -216,7 +228,8 @@ dev-install:
 	@$(MAKE) -s --no-print-directory _dev_swap
 	@echo "Running processes keep the old binary: start a new session, and run 'ways-agent unload'."
 
-# The swap alone, on this checkout's bin/: dev-install's last step.
+# The swap alone, on this checkout's bin/: dev-install's last step. A dev
+# link already in place keeps the record the first swap made.
 _dev_swap:
 	@[ -d "$(APP_DIR)/bin" ] || { echo "error: no installed app at $(APP_DIR)"; exit 1; }
 	@[ ! "$(CURDIR)" -ef "$(APP_DIR)" ] || { echo "error: this checkout is the installed app; run dev-install in another checkout"; exit 1; }
@@ -224,10 +237,14 @@ _dev_swap:
 	for b in $(SUITE_BINS); do \
 		src="$(CURDIR)/bin/$$b"; dst="$(APP_DIR)/bin/$$b"; \
 		[ -e "$$src" ] || { echo "  ⚠ $$src missing; $$b left as it was"; continue; }; \
-		if ! { $(call is_dev_link,$$dst,$$kept/$$b); } && { [ -e "$$dst" ] || [ -L "$$dst" ]; }; then \
-			rm -f "$$kept/$$b"; mv "$$dst" "$$kept/$$b"; \
+		if $(call is_dev_link,$$dst); then \
+			[ -e "$$kept/$$b" ] || [ -L "$$kept/$$b" ] || : > "$$kept/$$b.absent"; \
+		elif [ -e "$$dst" ] || [ -L "$$dst" ]; then \
+			rm -f "$$kept/$$b" "$$kept/$$b.absent"; cp -pP "$$dst" "$$kept/$$b" || exit 1; \
+		else \
+			rm -f "$$kept/$$b"; : > "$$kept/$$b.absent"; \
 		fi; \
-		ln -sfn "$$src" "$$dst"; echo "  $$dst -> $$src"; n=$$((n+1)); \
+		$(call swap_link,$$src,$$dst) || exit 1; echo "  $$dst -> $$src"; n=$$((n+1)); \
 	done; \
 	if [ $$n -eq 0 ]; then echo "  ⚠ no binary swapped: none is built in $(CURDIR)/bin"; exit 1; fi; \
 	echo "  swapped $$n binaries; the installed ones are kept in $$kept"
@@ -237,16 +254,27 @@ dev-restore:
 	@kept="$(APP_DIR)/bin/$(DEV_KEPT)"; n=0; \
 	for b in $(SUITE_BINS); do \
 		dst="$(APP_DIR)/bin/$$b"; \
+		if [ -e "$$kept/$$b.absent" ] || $(call is_dev_link,$$kept/$$b); then \
+			rm -f "$$kept/$$b" "$$kept/$$b.absent"; \
+			if $(call is_dev_link,$$dst); then rm -f "$$dst"; echo "  removed $$dst: the app had no $$b"; n=$$((n+1)); fi; \
+			continue; \
+		fi; \
 		{ [ -e "$$kept/$$b" ] || [ -L "$$kept/$$b" ]; } || continue; \
-		if { $(call is_dev_link,$$dst,$$kept/$$b); } || ! { [ -e "$$dst" ] || [ -L "$$dst" ]; }; then \
-			rm -f "$$dst"; mv "$$kept/$$b" "$$dst"; echo "  restored $$dst"; n=$$((n+1)); \
+		if $(call is_dev_link,$$dst) || ! { [ -e "$$dst" ] || [ -L "$$dst" ]; }; then \
+			mv -f "$$kept/$$b" "$$dst"; echo "  restored $$dst"; n=$$((n+1)); \
 		else \
 			rm -f "$$kept/$$b"; echo "  $$dst was replaced since dev-install; it stays, and the kept copy goes"; \
 		fi; \
 	done; \
+	for b in $(SUITE_BINS); do \
+		lnk="$(XDG_BIN)/$$b"; \
+		if $(call is_dev_link,$$lnk) && [ -e "$(APP_DIR)/bin/$$b" ]; then \
+			$(call swap_link,$(APP_DIR)/bin/$$b,$$lnk) || exit 1; echo "  $$lnk -> $(APP_DIR)/bin/$$b"; n=$$((n+1)); \
+		fi; \
+	done; \
 	rmdir "$$kept" 2>/dev/null; \
 	if [ $$n -eq 0 ]; then echo "  ⚠ nothing restored: no dev build is swapped into $(APP_DIR)/bin"; exit 1; fi; \
-	echo "  restored $$n binaries"
+	echo "  restored $$n links and binaries"
 	@echo "Running processes keep the dev binary: start a new session, and run 'ways-agent unload'."
 
 # --- Build ---
@@ -258,9 +286,10 @@ ATTEND_STATE_HINT = $(if $(filter attend attend-chat,$*),$(MAKE) -s --no-print-d
 .PHONY: $(SUITE_BINS) $(SUITE_BINS:%=%-rebuild)
 
 # Get a suite binary: keep a working bin/<name>, else download the pre-built
-# release, else build from source with cargo.
+# release, else build from source with cargo. WAYS_REFRESH=1 (the updater's
+# refresh) skips the keep, and the download replaces the binary in place.
 $(SUITE_BINS): %:
-	@if [ -x bin/$* ] && bin/$* --version >/dev/null 2>&1; then \
+	@if [ -z "$$WAYS_REFRESH" ] && [ -x bin/$* ] && bin/$* --version >/dev/null 2>&1; then \
 		echo "$* already installed: $$(bin/$* --version)"; \
 	elif bash tools/scripts/download-prebuilt.sh $*; then \
 		echo "Pre-built $* binary installed."; \
@@ -270,7 +299,7 @@ $(SUITE_BINS): %:
 		bash scripts/check-rust.sh || exit 1; \
 		cargo build --release --manifest-path tools/Cargo.toml -p $* || exit 1; \
 		mkdir -p bin; \
-		$(LINK) "$(CURDIR)/tools/target/release/$*$(EXE)" bin/$*; \
+		$(call PLACE,$(CURDIR)/tools/target/release/$*$(EXE),bin/$*) || exit 1; \
 		echo "Built: bin/$* ($$(ls -lh bin/$* | awk '{print $$5}'))"; \
 		$(ATTEND_STATE_HINT) \
 	else \
@@ -289,7 +318,7 @@ $(SUITE_BINS:%=%-rebuild): %-rebuild:
 	@bash scripts/check-rust.sh
 	cargo build --release --manifest-path tools/Cargo.toml -p $*
 	@mkdir -p bin
-	@$(LINK) "$(CURDIR)/tools/target/release/$*$(EXE)" bin/$*
+	@$(call PLACE,$(CURDIR)/tools/target/release/$*$(EXE),bin/$*)
 	@echo "Built: bin/$* ($$(ls -lh bin/$* | awk '{print $$5}'))"
 	$(if $(filter attend attend-chat,$*),@$(MAKE) -s --no-print-directory _attend_state_hint)
 
