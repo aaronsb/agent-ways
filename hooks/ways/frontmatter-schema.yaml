@@ -19,7 +19,7 @@
 #   bash      commands                                     → scan bash surface
 #   file      files                                        → scan Edit/Write surface
 #   tool      tool_name (+ tool_event)                     → scan tool lane (ADR-704)
-#             (the events and tools the settings.json check-tool.sh entries wire)
+#             (the events and tools the settings.json ways hook tool entries wire)
 #   state     trigger: session-start|context-threshold|file-exists (flat)  → scan/state.rs
 #             (context-threshold also needs threshold; file-exists needs path)
 #   attend    trigger: { type: attend, signals: [...] } (NESTED)           → attend binary
@@ -102,7 +102,7 @@ way:
     tool_name:
       type: regex
       required: optional
-      # The tools the shipped settings.json matcher on check-tool.sh names.
+      # The tools the shipped settings.json matcher on ways hook tool names.
       # A user or project way cannot widen it. Keep in step with settings.json;
       # a lint unit test compares the two.
       wired: [EnterPlanMode, ExitPlanMode, Workflow, WebFetch]
@@ -114,7 +114,7 @@ way:
       type: array
       # The hook events Claude Code filters by tool name.
       values: [PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, PermissionDenied]
-      # The events the shipped settings.json wires check-tool.sh on.
+      # The events the shipped settings.json wires ways hook tool on.
       wired: [PreToolUse, PostToolUse]
       required: optional
       default: [PreToolUse]

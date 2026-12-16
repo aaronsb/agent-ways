@@ -12,13 +12,11 @@ A local build for this host takes about a minute. A tagged release takes a bump 
    make dev-install
    ```
 
-   It builds every binary in `tools/suite-bins` for this host and points the live install's links at this checkout's `bin/`: `~/.local/bin/<bin>`, and `~/.claude/bin/<bin>` where the projection has a link. It prints each link it repointed and fails when it repointed none. It writes nothing in the app dir. Running processes keep the old binary, so start a new Claude Code session and run `ways-agent unload`. Run `make dev-install` again after each change. `way-embed` is not rebuilt. The targets are Unix only.
+   It builds every binary in `tools/suite-bins` for this host and swaps each one in the app's `bin/` (`$XDG_DATA_HOME/agent-ways/bin/<bin>`) for a link to this checkout's build, keeping the installed binary in `bin/.dev-installed/`. The hook commands, the MCP registration and `~/.local/bin` all name the app's `bin/`, so each of them runs the dev build. It prints each binary it swapped and fails when it swapped none. Running processes keep the old binary, so start a new Claude Code session and run `ways-agent unload`. Run `make dev-install` again after each change. `way-embed` is not rebuilt. The targets are Unix only.
 
-   On gen2, until #1515 card 2 lands, `make dev-install` and `ways manage repair --commit --source` do not reach what the hooks run or read. The hook scripts run `$XDG_DATA_HOME/agent-ways/bin/ways`, the engine reads the shipped ways from `$XDG_DATA_HOME/agent-ways/hooks/ways`, and neither command writes there. To evaluate a gen2 checkout, start the session with `XDG_DATA_HOME` set to a directory whose `agent-ways` entry is a link to the checkout, with the checkout's `bin/` built by `make dev-install` or `make update-binaries`, or wait for card 2. That variable moves the XDG data of every program the session starts, not only agent-ways, so another tool there that keeps its data under `~/.local/share` does not find it.
+   `dev-install` changes binaries only. The hook scripts, skills and the attend mod still come from the app. To evaluate those, project the checkout with `ways manage repair --commit --source <checkout>`, which links its skills, agents and commands and points the hook commands and the MCP registration at its scripts and `bin/`, or load a branch's mod for one session with `claude --plugin-dir <checkout>/plugins/attend`. The mod calls `attend` on `PATH`, so it runs against the dev-install build. The engine reads the shipped ways from the app whatever `--source` names. To evaluate a corpus change, start the session with `XDG_DATA_HOME` set to a directory whose `agent-ways` entry is a link to the checkout; that moves the XDG data of every program the session starts.
 
-   `dev-install` changes binaries only. Hooks, ways, skills and the attend mod still come from the app. To evaluate those, project the checkout with `ways manage repair --commit --source <checkout>`, or load a branch's mod for one session with `claude --plugin-dir <checkout>/plugins/attend`. The mod calls `attend` on `PATH`, so it runs against the dev-install build.
-
-   Two commands undo part of a dev install when given `--commit`. `ways manage repair --commit` relinks `~/.claude/bin/<bin>` to the app. `ways manage update --commit` runs `make relink`, which relinks `~/.local/bin/<bin>` to the app. Without `--commit` both report the dev links they would move and change nothing. Do not run either with `--commit` during an evaluation, or run `make dev-install` again after them.
+   `ways manage update --commit` replaces each binary it refreshes in the app's `bin/`, dev link included. Without `--commit` it names the dev links it finds. Run `make dev-install` again after an update.
 
 2. **Restore the released install.**
 
@@ -26,7 +24,7 @@ A local build for this host takes about a minute. A tagged release takes a bump 
    make dev-restore
    ```
 
-   It points the binary links back at `$XDG_DATA_HOME/agent-ways/bin/`. It does not undo a `repair --source <checkout>` projection; `ways manage repair --commit` with no `--source` projects the app again, binaries included. Restore before removing a worktree the links point into.
+   It puts each kept binary back in the app's `bin/`. A binary an update replaced since the swap stays, and its kept copy is dropped. It does not undo a `repair --source <checkout>` projection; `ways manage repair --commit` with no `--source` projects the app again. Restore before removing a worktree the links point into.
 
 3. **Go to CI once the behaviour holds.** Push and open the PR. The PR runs `test.yml`, `clippy.yml`, and `build-<bin>.yml` for each binary the change touches, which builds linux-x86_64, linux-aarch64, darwin-x86_64 and darwin-arm64. Fix platform-specific breakage on the branch.
 

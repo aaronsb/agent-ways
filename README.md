@@ -162,7 +162,7 @@ The installer:
 
 - stages the app into `$XDG_DATA_HOME/agent-ways` and builds the binaries, fetching the embedding model (~21MB);
 - links the suite binaries into `~/.local/bin`;
-- runs the projection repair (under the hidden fixed name of `ways manage repair --commit`, which applies with no flag), which symlinks the projected roots (`skills/`, `agents/`, `commands/`, `hooks/ways/`, built binaries) into `~/.claude`, merges its hook entries and permissions into `settings.json`, and registers the `agent-ways` MCP server in `~/.claude.json`;
+- runs the projection repair (under the hidden fixed name of `ways manage repair --commit`, which applies with no flag), which symlinks the projected roots (`skills/`, `agents/`, `commands/`) into `~/.claude`, merges its hook entries, which name the app's `bin/ways` and scripts by absolute path, and its permissions into `settings.json`, and registers the `agent-ways` MCP server in `~/.claude.json`;
 - checks for a relevance-judge key and, on a terminal, offers to add one.
 
 Your existing `~/.claude` (sessions, credentials, your own `settings.json` values, `projects/`) is preserved. If one of the projected root paths is already a real directory of yours, reconcile stops and names it; it never deletes it. The [install guide](docs/install-guide.md) covers that case, forks and previous installs. Restart Claude Code and the ways are active.
