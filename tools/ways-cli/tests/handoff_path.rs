@@ -64,7 +64,7 @@ fn stdout(o: &Output) -> String {
 
 /// The handoffs folder of the project at `root`.
 fn folder(d: &Path, root: &Path) -> PathBuf {
-    d.join("state/agent-ways/handoffs").join(attend_presence::key::attend_key(&root.to_string_lossy()))
+    d.join("state").join("agent-ways").join("handoffs").join(attend_presence::key::attend_key(&root.to_string_lossy()))
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn a_claude_shell_and_a_codex_shell_get_their_own_paths() {
     assert_eq!(codex, folder(&d.0, &root).join(format!("{member}.md")).display().to_string());
     // The same session named by hand gives the same path.
     assert_eq!(stdout(&ways(&d.0, Path::new("/"), &[], &["path", "--session", THREAD, "--harness", "codex", "--project", root.to_str().unwrap()])), codex);
-    assert!(!d.0.join("state/agent-ways/handoffs").exists(), "printing the path creates nothing");
+    assert!(!d.0.join("state").join("agent-ways").join("handoffs").exists(), "printing the path creates nothing");
 }
 
 #[cfg(unix)]
