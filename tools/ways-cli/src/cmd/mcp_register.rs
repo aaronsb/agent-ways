@@ -223,6 +223,29 @@ pub fn withdraw(dest_root: &Path, default_root: &Path, dry_run: bool) -> Option<
     }
 }
 
+/// The command the registration for `dest_root` names once a committed run
+/// has converged it to `server` (`Some`) or withdrawn it (`None`): what
+/// [`converge`] or [`withdraw`] leaves, read without running either. A step
+/// that needs `claude` leaves the registration as it is when there is none.
+pub fn registered_after(server: Option<&Path>, dest_root: &Path, default_root: &Path) -> Option<String> {
+    let existing = status(dest_root, default_root);
+    let can_run = claude_bin().is_some();
+    match server {
+        Some(server) if server.exists() => {
+            let desired = server.to_string_lossy().to_string();
+            match plan_converge(existing.as_deref(), &desired) {
+                Step::Add | Step::Replace if can_run => Some(desired),
+                _ => existing,
+            }
+        }
+        Some(_) => existing,
+        None => match plan_withdraw(existing.as_deref()) {
+            Step::Remove if can_run => None,
+            _ => existing,
+        },
+    }
+}
+
 /// For `ways status`: the command registered for `dest_root`, if any.
 pub fn status(dest_root: &Path, default_root: &Path) -> Option<String> {
     registered_command(&config_file(&config_dir(dest_root, default_root).1))

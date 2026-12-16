@@ -338,7 +338,8 @@ pub(crate) fn base_path_for(state_root: &Path, dest_root: &Path) -> PathBuf {
 pub struct Plan {
     pub dest: String,
     pub roots: Vec<RootPlan>,
-    /// gen1 links into the app that activation removes, each `unlink`.
+    /// gen1 links into the app: each `unlink`, or `kept` while a hook or
+    /// the MCP registration activation leaves still runs it.
     pub retired: Vec<RootPlan>,
     /// `None` when the source ships no settings.json.
     pub settings: Option<SettingsPlan>,
@@ -349,7 +350,8 @@ pub struct Plan {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RootPlan {
     pub rel: String,
-    /// `linked`, `link`, `relink`, or `refused`.
+    /// `linked`, `link`, `relink`, or `refused`; for a gen1 link, `unlink`
+    /// or `kept`.
     pub state: String,
     pub detail: String,
 }
@@ -409,30 +411,37 @@ fn plan_with(state_root: &Path, cc: &ClaudeCode, dest_root: &Path, want_theme: b
         root_plans.push(RootPlan { rel: root.rel.clone(), state: state.to_string(), detail });
     }
 
-    let retired = RETIRED_ROOTS
-        .iter()
-        .filter(|rel| cc.links_into_app(&dest_root.join(rel), rel))
-        .map(|rel| RootPlan { rel: rel.to_string(), state: "unlink".into(), detail: "gen1 link into the app".into() })
-        .collect();
-
+    use crate::cmd::settings_merge as sm;
     let src_settings = cc.settings();
-    let settings = if src_settings.exists() {
-        use crate::cmd::settings_merge as sm;
-        let templates = sm::shipped_templates(&src_settings)?;
-        let desired_hooks = cc.hooks.render_hooks(&templates);
-        let dest_settings = dest_root.join("settings.json");
-        let live: serde_json::Value = sm::read_json_or_empty(&dest_settings)?;
-        let base_path = base_path_for(state_root, dest_root);
-        let base = sm::base_for(&live, &base_path, &templates)?;
-        let merged = sm::merge(&live, &desired_hooks, &base, crate::config::global().secret_path_deny, claim_ahead(want_theme, dest_root))?;
-        // Classify against the base as it exists on disk. A first apply's
-        // seeded base claims entries, and the plan must show those as
-        // claimed rather than as ours from a prior version.
-        let recorded = if base_path.exists() { base.clone() } else { sm::Owned::default() };
-        Some(diff_settings(&live, &merged.settings, &recorded, &base))
+    let dest_settings = dest_root.join("settings.json");
+    let base_path = base_path_for(state_root, dest_root);
+    let prepared = if src_settings.exists() {
+        Some(sm::prepare_merge(&src_settings, &cc.hooks, &dest_settings, &base_path, claim_ahead(want_theme, dest_root))?)
     } else {
         None
     };
+    let left = Left {
+        settings: match &prepared {
+            Some(p) => p.merged.settings.clone(),
+            None => sm::read_json_or_empty(&dest_settings)?,
+        },
+        mcp: crate::cmd::mcp_register::registered_after(Some(&cc.mcp_server()), dest_root, &paths::projection_root()),
+    };
+    let retired = gen1_links(cc, dest_root, &left)
+        .into_iter()
+        .map(|(rel, kept)| match kept {
+            None => RootPlan { rel: rel.to_string(), state: "unlink".into(), detail: "gen1 link into the app".into() },
+            Some(why) => RootPlan { rel: rel.to_string(), state: "kept".into(), detail: format!("gen1 link: {why}") },
+        })
+        .collect();
+
+    // Classify against the base as it exists on disk. A first apply's
+    // seeded base claims entries, and the plan must show those as claimed
+    // rather than as ours from a prior version.
+    let settings = prepared.map(|p| {
+        let recorded = if base_path.exists() { p.base.clone() } else { sm::Owned::default() };
+        diff_settings(&p.live, &p.merged.settings, &recorded, &p.base)
+    });
 
     // A replaced entry blocks too: the merge would claim a hook the user wrote
     // at a path the ownership predicate claims, and withdrawal would later
@@ -604,7 +613,7 @@ fn converge_one(
 
     // gen1's links into the app go once no hook and no MCP registration
     // runs them.
-    report_retired(&retire(cc, dest_root, dry_run)?, quiet);
+    report_retired(&retire(cc, dest_root, base_path, true, dry_run)?, quiet);
 
     // The mods, last, through Claude Code's plugin CLI: each converged to
     // its wanted state, mods.<name>.install resolved over the user config
@@ -717,13 +726,9 @@ fn remove_theme_file(dest_root: &Path) -> Result<()> {
 /// theme file written or removed.
 pub(crate) fn theme_plan(src_settings: &Path, paths: &HookPaths, dest_root: &Path, base_path: &Path, claim: bool) -> Result<Vec<String>> {
     use crate::cmd::settings_merge as sm;
-    let templates = sm::shipped_templates(src_settings)?;
-    let hooks = paths.render_hooks(&templates);
     let dest_settings = dest_root.join("settings.json");
-    let live = sm::read_json_or_empty(&dest_settings)?;
-    let base = sm::base_for(&live, base_path, &templates)?;
-    let merged = sm::merge(&live, &hooks, &base, crate::config::global().secret_path_deny, claim)?;
-    let mut out: Vec<String> = sm::theme_change(&live, &merged.settings).map(|c| format!("would change {c}")).into_iter().collect();
+    let p = sm::prepare_merge(src_settings, paths, &dest_settings, base_path, claim)?;
+    let mut out: Vec<String> = sm::theme_change(&p.live, &p.merged.settings).map(|c| format!("would change {c}")).into_iter().collect();
     let file = theme_file(dest_root);
     if claim && !file.exists() {
         out.push(format!("would write {}", file.display()));
@@ -798,7 +803,8 @@ fn withdraw_one(
         };
         outcomes.push(outcome);
     }
-    let (kept, retired): (Vec<Outcome>, Vec<Outcome>) = retire(cc, dest_root, dry_run)?.into_iter().partition(|o| o.action == Action::Kept);
+    let (kept, retired): (Vec<Outcome>, Vec<Outcome>) =
+        retire(cc, dest_root, base_path, false, dry_run)?.into_iter().partition(|o| o.action == Action::Kept);
     outcomes.extend(retired);
 
     report(&outcomes, &cc.source, dest_root, dry_run, quiet, true);
@@ -815,30 +821,91 @@ fn withdraw_one(
     Ok(())
 }
 
+/// The settings.json and MCP registration a run leaves in a target: what
+/// gen1's links are kept for.
+struct Left {
+    settings: serde_json::Value,
+    mcp: Option<String>,
+}
+
+impl Left {
+    /// What the target holds now; after a committed run, what it left.
+    fn now(dest_root: &Path) -> Left {
+        Left {
+            settings: crate::cmd::settings_merge::read_json_or_empty(&dest_root.join("settings.json")).unwrap_or_default(),
+            mcp: crate::cmd::mcp_register::status(dest_root, &paths::projection_root()),
+        }
+    }
+
+    /// What a committed converge would leave: the merged settings, and the
+    /// registration converged to the app's server. The theme claim is left
+    /// out: it moves the `theme` key, never a hook.
+    fn after_converge(cc: &ClaudeCode, dest_root: &Path, base_path: &Path) -> Result<Left> {
+        let dest_settings = dest_root.join("settings.json");
+        let settings = if cc.settings().exists() {
+            crate::cmd::settings_merge::prepare_merge(&cc.settings(), &cc.hooks, &dest_settings, base_path, false)?.merged.settings
+        } else {
+            crate::cmd::settings_merge::read_json_or_empty(&dest_settings)?
+        };
+        let mcp = crate::cmd::mcp_register::registered_after(Some(&cc.mcp_server()), dest_root, &paths::projection_root());
+        Ok(Left { settings, mcp })
+    }
+
+    /// What a committed withdrawal would leave: the withdrawn settings, and
+    /// the registration withdrawn.
+    fn after_withdrawal(cc: &ClaudeCode, dest_root: &Path, base_path: &Path) -> Result<Left> {
+        let dest_settings = dest_root.join("settings.json");
+        let settings = if dest_settings.exists() {
+            crate::cmd::settings_merge::prepare_withdrawal(&cc.settings(), &cc.hooks, &dest_settings, base_path)?.merged.settings
+        } else {
+            serde_json::Value::Object(serde_json::Map::new())
+        };
+        let mcp = crate::cmd::mcp_register::registered_after(None, dest_root, &paths::projection_root());
+        Ok(Left { settings, mcp })
+    }
+}
+
+/// gen1's links of ours at the [`RETIRED_ROOTS`] paths, ones that point into
+/// the app, each with why it stays once a run has left `left`: a hook in
+/// its settings.json still runs it, or its MCP registration names it.
+/// [`plan_with`] and [`retire`] both read this, so a plan, a what-if and
+/// the commit agree.
+fn gen1_links(cc: &ClaudeCode, dest_root: &Path, left: &Left) -> Vec<(&'static str, Option<&'static str>)> {
+    let run = crate::cmd::settings_merge::hook_executables(&left.settings);
+    RETIRED_ROOTS
+        .iter()
+        .filter(|rel| cc.links_into_app(&dest_root.join(rel), rel))
+        .map(|rel| {
+            let dst = dest_root.join(rel);
+            let kept = if run.iter().any(|exe| exe.starts_with(&dst)) {
+                Some("a hook in settings.json still runs it")
+            } else if left.mcp.as_deref().is_some_and(|cmd| Path::new(cmd) == dst) {
+                Some("the MCP registration still names it")
+            } else {
+                None
+            };
+            (*rel, kept)
+        })
+        .collect()
+}
+
 /// Remove each gen1 link of ours at a [`RETIRED_ROOTS`] path: one that points
 /// into the app. A real path there, or a link anywhere else, is the
-/// operator's and stays. A link a hook left in the target's settings.json
-/// still runs, or the target's MCP registration still names, stays too, so
-/// neither fails on a removed path. A `hooks/` or `bin/` directory the
-/// removal empties goes too.
-fn retire(cc: &ClaudeCode, dest_root: &Path, dry_run: bool) -> Result<Vec<Outcome>> {
-    let settings = crate::cmd::settings_merge::read_json_or_empty(&dest_root.join("settings.json")).unwrap_or_default();
-    let run = crate::cmd::settings_merge::hook_executables(&settings);
-    let mcp = crate::cmd::mcp_register::status(dest_root, &paths::projection_root());
+/// operator's and stays. A link a hook in the settings the run leaves still
+/// runs, or the registration it leaves still names ([`gen1_links`]), stays
+/// too, so neither fails on a removed path. A committed run has already
+/// left them; a dry run reads what a converge (`enabling`) or a withdrawal
+/// would leave. A `hooks/` or `bin/` directory the removal empties goes too.
+fn retire(cc: &ClaudeCode, dest_root: &Path, base_path: &Path, enabling: bool, dry_run: bool) -> Result<Vec<Outcome>> {
+    let left = match (dry_run, enabling) {
+        (false, _) => Left::now(dest_root),
+        (true, true) => Left::after_converge(cc, dest_root, base_path)?,
+        (true, false) => Left::after_withdrawal(cc, dest_root, base_path)?,
+    };
     let mut outcomes = Vec::new();
-    for rel in RETIRED_ROOTS {
+    for (rel, kept) in gen1_links(cc, dest_root, &left) {
         let dst = dest_root.join(rel);
-        if !cc.links_into_app(&dst, rel) {
-            continue;
-        }
-        let still = if run.iter().any(|exe| exe.starts_with(&dst)) {
-            Some("a hook in settings.json still runs it")
-        } else if mcp.as_deref().is_some_and(|cmd| Path::new(cmd) == dst) {
-            Some("the MCP registration still names it")
-        } else {
-            None
-        };
-        if let Some(why) = still {
+        if let Some(why) = kept {
             outcomes.push(Outcome { rel: rel.to_string(), action: Action::Kept, detail: format!("gen1 link kept: {why}") });
             continue;
         }

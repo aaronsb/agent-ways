@@ -219,6 +219,7 @@ pub fn parse_plan(text: &str) -> Vec<PLine> {
                 Some("relink") => Some(Verb::Replaced),
                 Some("refused") => Some(Verb::Refused),
                 Some("unlink") => Some(Verb::Removed),
+                Some("kept") => Some(Verb::Kept),
                 _ => None,
             };
             if let Some(v) = verb {

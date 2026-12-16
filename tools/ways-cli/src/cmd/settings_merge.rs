@@ -742,6 +742,42 @@ pub fn base_for(live: &Value, base_path: &Path, templates: &Value) -> Result<Own
     Ok(Owned { hooks: union_hooks(&[seed, Value::Object(matched)]), ..Owned::default() })
 }
 
+/// A merge or a withdrawal computed in memory: the live settings, the base
+/// it ran with, the hooks it wrote or removed, and its result.
+pub struct Prepared {
+    pub live: Value,
+    pub base: Owned,
+    pub hooks: Value,
+    pub merged: Merged,
+}
+
+/// The merge [`apply_to_files`] writes, computed without writing: `paths`
+/// renders the hooks of `source_settings` for `dest_settings`, against the
+/// base at `base_path`. The result's base records the app it rendered for.
+pub fn prepare_merge(source_settings: &Path, paths: &HookPaths, dest_settings: &Path, base_path: &Path, want_theme: bool) -> Result<Prepared> {
+    let templates = shipped_templates(source_settings)?;
+    let hooks = paths.render_hooks(&templates);
+    let live: Value = read_json_or_empty(dest_settings)?;
+    let base = base_for(&live, base_path, &templates)?;
+    let mut merged = merge(&live, &hooks, &base, crate::config::global().secret_path_deny, want_theme)?;
+    merged.base.roots = vec![paths.app.to_string_lossy().into_owned()];
+    Ok(Prepared { live, base, hooks, merged })
+}
+
+/// The withdrawal [`withdraw_from_files`] writes, computed without writing.
+/// With no base on disk the ownership predicate decides what is ours, as on
+/// a first apply, and the shipped hooks rendered for each root the live
+/// hooks were rendered for go too. `hooks` holds every entry it removes.
+pub fn prepare_withdrawal(source_settings: &Path, paths: &HookPaths, dest_settings: &Path, base_path: &Path) -> Result<Prepared> {
+    let templates = shipped_templates(source_settings)?;
+    let live: Value = read_json_or_empty(dest_settings)?;
+    let base = base_for(&live, base_path, &templates)?;
+    let guessed = if base_path.exists() { Vec::new() } else { rendered_roots(&live, &templates) };
+    let hooks = withdrawn_hooks(&templates, paths, &union_vec(&base.roots, &guessed));
+    let merged = withdraw(&live, &hooks, &base)?;
+    Ok(Prepared { live, base, hooks, merged })
+}
+
 /// Apply the merge to the live files: back up, merge, atomic-write, persist the
 /// base, and verify the user's portion is unchanged (reverting if not).
 ///
@@ -756,13 +792,7 @@ pub fn apply_to_files(
     base_path: &Path,
     want_theme: bool,
 ) -> Result<String> {
-    let templates = shipped_templates(source_settings)?;
-    let desired_hooks = paths.render_hooks(&templates);
-
-    let live: Value = read_json_or_empty(dest_settings)?;
-    let base = base_for(&live, base_path, &templates)?;
-    let mut merged = merge(&live, &desired_hooks, &base, crate::config::global().secret_path_deny, want_theme)?;
-    merged.base.roots = vec![paths.app.to_string_lossy().into_owned()];
+    let Prepared { live, base, merged, .. } = prepare_merge(source_settings, paths, dest_settings, base_path, want_theme)?;
 
     // Idempotent: if nothing changed, don't churn the file or a backup. The
     // base can still move: a give-back of a theme the person replaced, or a
@@ -817,18 +847,11 @@ pub fn apply_to_files(
 }
 
 /// Withdraw our slices from a live settings file (ADR-184 item 4): the inverse
-/// of `apply_to_files`, with the same backup, atomic write, and self-audit.
-/// With no base on disk the ownership predicate decides what is ours, as on a
-/// first apply, and the shipped hooks rendered for each root the live hooks
-/// were rendered for go too. Leaves an empty base behind so a later enable
-/// starts clean.
+/// of `apply_to_files`, with the same backup, atomic write, and self-audit,
+/// writing what [`prepare_withdrawal`] computes. Leaves an empty base behind
+/// so a later enable starts clean.
 pub fn withdraw_from_files(source_settings: &Path, paths: &HookPaths, dest_settings: &Path, base_path: &Path) -> Result<String> {
-    let templates = shipped_templates(source_settings)?;
-    let live: Value = read_json_or_empty(dest_settings)?;
-    let base = base_for(&live, base_path, &templates)?;
-    let guessed = if base_path.exists() { Vec::new() } else { rendered_roots(&live, &templates) };
-    let shipped_hooks = withdrawn_hooks(&templates, paths, &union_vec(&base.roots, &guessed));
-    let merged = withdraw(&live, &shipped_hooks, &base)?;
+    let Prepared { live, base, hooks: shipped_hooks, merged } = prepare_withdrawal(source_settings, paths, dest_settings, base_path)?;
     if merged.settings == live {
         save_moved_base(base_path, &base, &merged.base)?;
         return Ok("settings.json holds nothing of ours".into());

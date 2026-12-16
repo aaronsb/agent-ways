@@ -43,7 +43,7 @@ impl Fx {
         self.root.join("src")
     }
 
-    fn ways(&self, args: &[&str]) -> Output {
+    fn command(&self, args: &[&str]) -> Command {
         let home = self.root.join("home");
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
         cmd.args(args)
@@ -59,7 +59,17 @@ impl Fx {
         for var in ["CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR", "CLAUDE_SESSION_ID", "WAYS_CLAUDE_BIN", "XDG_BIN_HOME", "CLICOLOR_FORCE", "FORCE_COLOR"] {
             cmd.env_remove(var);
         }
-        cmd.output().unwrap()
+        cmd
+    }
+
+    fn ways(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    /// `ways` with no `claude` to run: a step that would call it reports
+    /// instead.
+    fn ways_without_claude(&self, args: &[&str]) -> Output {
+        self.command(args).env("WAYS_CLAUDE_BIN", self.root.join("no-claude")).output().unwrap()
     }
 
     /// Every path under `dir`, with each symlink's target.
@@ -266,4 +276,95 @@ fn a_repair_from_a_checkout_names_the_gen1_link_into_the_installed_app_it_remove
     assert!(t.contains("would unlink bin/ways"), "a gen1 link into the installed app goes: {t}");
     assert!(!t.contains("Development setup"), "a link into the installed app is not a dev build: {t}");
     assert!(std::fs::read_link(dest.join("bin/ways")).is_ok(), "a what-if removes nothing");
+}
+
+/// The gen1 links a run reports: `(rel, kept)` for each line `would unlink
+/// <rel> (…)`, `unlinked <rel> (…)` or `kept <rel> (…)` naming one of them.
+fn gen1_rows(t: &str) -> Vec<(String, bool)> {
+    const GEN1: [&str; 4] = ["hooks/ways", "hooks/check-config-updates.sh", "bin/ways", "bin/ways-mcp"];
+    let mut out = Vec::new();
+    for line in t.lines().map(str::trim) {
+        let (rest, kept) = match line.strip_prefix("would unlink ").or_else(|| line.strip_prefix("unlinked ")) {
+            Some(rest) => (rest, false),
+            None => match line.strip_prefix("kept ") {
+                Some(rest) => (rest, true),
+                None => continue,
+            },
+        };
+        let rel = rest.split_whitespace().next().unwrap_or("");
+        if GEN1.contains(&rel) {
+            out.push((rel.to_string(), kept));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn a_what_if_on_a_gen1_target_names_what_the_commit_does_with_its_links() {
+    // ~/.claude in gen1 shape: gen1's shipped hooks, which run its
+    // hooks/ways link, the links into the app, and a registration naming
+    // its bin/ways-mcp link. The merge and the withdrawal both remove gen1's
+    // hooks, so hooks/ways goes; the app has no ways-mcp and there is no
+    // `claude`, so the registration stays and bin/ways-mcp with it.
+    for verb in ["repair", "disable"] {
+        let fx = Fx::new(&format!("gen1-what-if-{verb}"));
+        let app = fx.root.join("home/.local/share/agent-ways");
+        std::os::unix::fs::symlink(fx.src(), &app).unwrap();
+        write(&fx.src().join("bin/ways"), "#!/bin/sh\n");
+        let dest = fx.root.join("home/.claude");
+        let gen1: serde_json::Value = serde_json::from_str(include_str!("../src/cmd/gen1-hooks.json")).unwrap();
+        write(&dest.join("settings.json"), &serde_json::json!({ "hooks": gen1 }).to_string());
+        std::fs::create_dir_all(dest.join("bin")).unwrap();
+        for rel in ["hooks/ways", "hooks/check-config-updates.sh", "bin/ways", "bin/ways-mcp"] {
+            std::fs::create_dir_all(dest.join(rel).parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(app.join(rel), dest.join(rel)).unwrap();
+        }
+        let registered = serde_json::json!({"mcpServers":{"agent-ways":{"type":"stdio","command": dest.join("bin/ways-mcp"),"args":[]}}});
+        write(&fx.root.join("home/.claude.json"), &registered.to_string());
+
+        let d = dest.to_str().unwrap();
+        let run = |commit: bool| {
+            let mut args: Vec<&str> = match verb {
+                "repair" => vec!["manage", "repair", "--dest", d],
+                _ => vec!["manage", "target", "disable", d],
+            };
+            if commit {
+                args.push("--commit");
+            }
+            let out = fx.ways_without_claude(&args);
+            assert!(out.status.success(), "{verb} {commit}: {}", text(&out));
+            text(&out)
+        };
+        let what_if = run(false);
+        let rows = gen1_rows(&what_if);
+        let want: Vec<(String, bool)> = [
+            ("bin/ways", false),
+            ("bin/ways-mcp", true),
+            ("hooks/check-config-updates.sh", false),
+            ("hooks/ways", false),
+        ]
+        .iter()
+        .map(|(r, k)| (r.to_string(), *k))
+        .collect();
+        assert_eq!(rows, want, "{verb}: {what_if}");
+        if verb == "repair" {
+            let plan = text(&fx.ways_without_claude(&["manage", "target", "plan", d]));
+            let mut planned: Vec<(String, bool)> = Vec::new();
+            for line in plan.lines() {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                if let Some(i) = words.iter().position(|w| want.iter().any(|(r, _)| r == w)) {
+                    if let Some(state @ ("unlink" | "kept")) = words.get(i + 1).copied() {
+                        planned.push((words[i].to_string(), state == "kept"));
+                    }
+                }
+            }
+            planned.sort();
+            assert_eq!(planned, want, "the plan names what the what-if does: {plan}");
+        }
+        let commit = run(true);
+        let done: Vec<(String, bool)> =
+            rows.iter().map(|(rel, _)| (rel.clone(), std::fs::symlink_metadata(dest.join(rel)).is_ok())).collect();
+        assert_eq!(done, rows, "{verb}: the commit does what the what-if named: {commit}");
+    }
 }
