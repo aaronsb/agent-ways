@@ -152,8 +152,8 @@ os.makedirs(os.path.join(HOME, ".claude/projects/-home-dev-scratch"), exist_ok=T
 os.makedirs(os.path.join(HOME, "shop/.agents"), exist_ok=True)
 
 # The shipped ways, so the why view shows a way's text.
-os.makedirs(os.path.join(HOME, ".claude/hooks"), exist_ok=True)
-os.symlink(os.path.join(REPO, "hooks/ways"), os.path.join(HOME, ".claude/hooks/ways"))
+os.makedirs(os.path.join(HOME, ".local/share/agent-ways/hooks"), exist_ok=True)
+os.symlink(os.path.join(REPO, "hooks/ways"), os.path.join(HOME, ".local/share/agent-ways/hooks/ways"))
 
 # A cached model list, so the gate's model key offers a picker.
 models = [{"id": i, "name": n, "input_per_mtok": p, "output_per_mtok": q} for i, n, p, q in [

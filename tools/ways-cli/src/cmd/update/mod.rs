@@ -781,10 +781,9 @@ pub(super) fn build_from_source(app: &Path) -> Result<()> {
     ) {
         Ok(()) => {
             // The engine's paths::way_embed() resolves the cache copy
-            // ($XDG_CACHE/agent-ways/user/way-embed) BEFORE the projected
-            // ~/.claude/bin symlink. A prior release install leaves a cache copy
-            // that would shadow this fresh source build — which lands in bin/ and
-            // is relinked into ~/.claude/bin, not the cache — so the ref's
+            // ($XDG_CACHE/agent-ways/user/way-embed) BEFORE the app's bin/
+            // copy. A prior release install leaves a cache copy that would
+            // shadow this fresh source build, which lands in bin/, so the ref's
             // way-embed would build but never actually run. Remove the shadowing
             // copy; it is regenerable cache (a later `ways manage update` re-downloads it).
             let cached = crate::paths::corpus_dir().join(exe("way-embed"));

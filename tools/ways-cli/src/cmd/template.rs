@@ -26,8 +26,12 @@ pub fn run(
     global: bool,
 ) -> Result<()> {
     // Resolve the ways root: the project's `.agents/ways/`, or the operator's
-    // own root (ADR-143). Never the shipped ways under `~/.claude/hooks/ways`:
-    // that is a projection of the app, and `ways manage update` replaces it.
+    // own root. Never the shipped ways in the app: `ways manage update`
+    // replaces them.
+    //
+    // References:
+    // - ADR-143: the operator's own ways root, beside the project's and the
+    //   shipped ones.
     let ways_root = if global {
         crate::paths::user_ways_root()
     } else {

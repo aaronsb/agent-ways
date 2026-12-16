@@ -50,7 +50,7 @@ echo "<strategy-id>" > /tmp/.claude-think-session
 **3. Work the stages.** Read the strategy definition and follow its numbered stages in order — present your work for each stage before moving to the next:
 
 ```bash
-cat ~/.claude/hooks/ways/meta/think/strategies/<definition-file>
+cat "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/meta/think/strategies/<definition-file>"
 ```
 
 **4. Complete or abandon.** After the final stage — or if the user says "never mind" / "skip it" / changes topic — clean up so the think way can fire again for new problems:

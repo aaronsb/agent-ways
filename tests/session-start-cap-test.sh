@@ -7,7 +7,8 @@
 # 10,000-character hook additionalContext cap (#634). Over the cap, Claude
 # Code saves the text to a file and shows the model a 2,000-character
 # preview, so core.md never reaches the session. The scan runs against a
-# temp HOME whose ~/.claude/hooks/ways is this checkout's corpus.
+# temp HOME whose app folder, $XDG_DATA_HOME/agent-ways, holds this
+# checkout's corpus as its hooks/ways.
 # WAYS_TEST_HOOKS points it at another corpus, WAYS_TEST_BIN at another
 # binary: how the check is shown to fail before the fix.
 
@@ -28,9 +29,9 @@ fi
 # scan <ways root> <event> <session>: the state lane's additionalContext.
 scan() {
     local home="$WORK/home-$3"
-    if [[ ! -e "$home/.claude/hooks/ways" ]]; then
-        mkdir -p "$home/.claude/hooks" "$home/run" "$WORK/project"
-        ln -s "$1" "$home/.claude/hooks/ways"
+    if [[ ! -e "$home/.local/share/agent-ways/hooks/ways" ]]; then
+        mkdir -p "$home/.local/share/agent-ways/hooks" "$home/run" "$WORK/project"
+        ln -s "$1" "$home/.local/share/agent-ways/hooks/ways"
     fi
     env -i PATH="$PATH" HOME="$home" \
         XDG_CACHE_HOME="$home/.cache" XDG_STATE_HOME="$home/.local/state" \

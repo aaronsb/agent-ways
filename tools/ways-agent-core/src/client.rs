@@ -26,14 +26,17 @@ pub const START_WAIT: Duration = Duration::from_millis(1500);
 const START_BACKOFF: Duration = Duration::from_secs(300);
 
 /// The `ways-agent` binary: beside the running executable, else in the
-/// projected `~/.claude/bin`, else on `PATH`.
+/// app's [`ways_core::paths::bin_root`], else on `PATH`.
+///
+/// References:
+/// - ADR-519 item 3: the binaries live at one stable path.
 pub fn agent_binary() -> Option<PathBuf> {
     let name = format!("{BIN}{}", std::env::consts::EXE_SUFFIX);
     let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join(&name)));
-    let projected = Some(ways_core::paths::projected_bin_root().join(&name));
+    let installed = Some(ways_core::paths::bin_root().join(&name));
     let on_path = std::env::var_os("PATH")
         .and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(&name)).find(|p| p.is_file()));
-    [beside, projected, on_path].into_iter().flatten().find(|p| p.is_file())
+    [beside, installed, on_path].into_iter().flatten().find(|p| p.is_file())
 }
 
 /// Forgets a recorded start failure, so the next call tries again at once.

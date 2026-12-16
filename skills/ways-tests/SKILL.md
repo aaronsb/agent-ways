@@ -96,7 +96,7 @@ At *scan* time (not here), when an ancestor has fired this session a child's eff
 
 ## Resolving way paths
 
-Given a short name like "security": check `$CLAUDE_PROJECT_DIR/.agents/ways/` first, then `~/.claude/hooks/ways/` recursively for `*/security/security.md`; if multiple match, list them and ask.
+Given a short name like "security": check `$CLAUDE_PROJECT_DIR/.agents/ways/` first, then `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/` recursively for `*/security/security.md`; if multiple match, list them and ask.
 
 ## Suggest — vocabulary gaps
 

@@ -27,7 +27,7 @@ The hooks are declared in the `hooks` block of the repo's [`settings.json`](../s
 | **Stop** | | `check-response.sh`, `attend-drain-stop.sh` |
 | **TaskCreated** | | `issues-task-created.sh` |
 
-`check-config-updates.sh` lives in `~/.claude/hooks/`. Every other script lives in `~/.claude/hooks/ways/`, and `ways` is `~/.claude/bin/ways`.
+The scripts live in the app under `$XDG_DATA_HOME/agent-ways/hooks/`: `check-config-updates.sh` at its top and every other script in `hooks/ways/`. `ways` is `$XDG_DATA_HOME/agent-ways/bin/ways`.
 
 ## What Each Script Does
 
@@ -38,7 +38,7 @@ Before any injecting lane runs, `ways hook` checks the switches described in [Sw
 ### Session lifecycle
 
 - **`clear-markers.sh`** (`ways hook session-start`) - Clears this session's state under `{SESSIONS_ROOT}/{session_id}/`. On a compaction (`source: compact`) it adds one to the session's compaction epoch. It keeps the session's refire back-off counts under `$XDG_STATE_HOME/agent-ways/refire-counts/{session_id}/`, so a way's waits keep growing across compactions. It prunes subagent switches and back-off counts untouched for 30 days, and logs `session_start` with the payload's `source` and the compaction epoch. A resume clears the session directory the same way, keeps the counts and leaves the epoch where it was. An id that is not a plain session id clears nothing. `ways session reset --session <id> --confirm` clears the same session directory and also removes the session's back-off counts and compaction epoch.
-- **`check-setup.sh`** - Prints a setup notice when `~/.claude/bin/ways` is missing, since every other ways hook is inert without it.
+- **`check-setup.sh`** - Prints a setup notice when `$XDG_DATA_HOME/agent-ways/bin/ways` is missing, since every other ways hook is inert without it.
 - **`ways init`** - If the project has a `.agents/` or `.git` directory, writes `$PROJECT/.agents/ways.yaml`, `$PROJECT/.agents/.gitignore` and `$PROJECT/.agents/ways/_template.md` when they are missing, then seeds `MEMORY.md`. It sets up nothing in the home directory. A fresh repo therefore gets these files as untracked files. `.agents/.gitignore` is where developer-local files go, and `_template.md` is a starting point for writing a project way. Its empty frontmatter means it never fires. `ways init` does not overwrite any of these files.
 - **`ways corpus --if-stale --quiet`** - Regenerates the embedding corpus if way files have changed since the last build.
 - **`check-config-updates.sh`** - Checks the app source in `$XDG_DATA_HOME/agent-ways` against `aaronsb/agent-ways`. The `git fetch` is rate-limited to once per hour, and the notice shows every session while the install is behind. See [Updating](../README.md#updating) in the README.
@@ -253,7 +253,7 @@ make test       # lint, smoke, unit, simulation, ADR, statusline and hook tests
 ways status     # engine status
 ```
 
-The model, `ways-corpus.jsonl`, `ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl` and `embed-manifest.json` live in `${XDG_CACHE_HOME:-~/.cache}/agent-ways/user/`. The corpus covers all three way roots: the project's `.agents/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways under `~/.claude/hooks/ways/`. A higher root shadows the same id below it.
+The model, `ways-corpus.jsonl`, `ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl` and `embed-manifest.json` live in `${XDG_CACHE_HOME:-~/.cache}/agent-ways/user/`. The corpus covers all three way roots: the project's `.agents/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways under `$XDG_DATA_HOME/agent-ways/hooks/ways/`. A higher root shadows the same id below it.
 
 ## Relevance Gate and the Ways Agent
 
@@ -417,7 +417,7 @@ Macros generate dynamic content. Examples:
 
 ## Project-Local Ways
 
-Ways resolve through three roots, highest first: the project's `$PROJECT/.agents/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways at `~/.claude/hooks/ways/`. A way at the same id in a higher root shadows the lower ones, for matching and for rendering, and one marker per id and agent covers whichever copy fired. See the [lookup diagram](architecture.md#project-local-override). [Where ways live](hooks-and-ways/extending.md#where-ways-live) says why a project's files sit under `.agents/` and how to move them from `.claude/`.
+Ways resolve through three roots, highest first: the project's `$PROJECT/.agents/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways at `$XDG_DATA_HOME/agent-ways/hooks/ways/`. A way at the same id in a higher root shadows the lower ones, for matching and for rendering, and one marker per id and agent covers whichever copy fired. See the [lookup diagram](architecture.md#project-local-override). [Where ways live](hooks-and-ways/extending.md#where-ways-live) says why a project's files sit under `.agents/` and how to move them from `.claude/`.
 
 ## Switching Ways Off
 

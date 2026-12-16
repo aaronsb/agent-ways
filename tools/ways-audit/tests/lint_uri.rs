@@ -3,9 +3,8 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! `ways-audit lint` resolves a relative policy URI against fixed bases, not
-//! the working directory: the app under `$XDG_DATA_HOME/agent-ways` (where the
-//! shipped `governance/` lives since ADR-142), the `~/.claude` projection, and
-//! the project whose ways are linted.
+//! the working directory: the app under `$XDG_DATA_HOME/agent-ways`, where the
+//! shipped ways and `governance/` live, and the project whose ways are linted.
 
 #![cfg(unix)]
 
@@ -26,7 +25,7 @@ impl Fx {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ways-audit-uri-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let fx = Fx { root };
-        let way = fx.home().join(".claude/hooks/ways/dom/claimed");
+        let way = fx.home().join(".local/share/agent-ways/hooks/ways/dom/claimed");
         std::fs::create_dir_all(&way).unwrap();
         std::fs::write(way.join("claimed.md"), "---\ndescription: a claimed way\nrefire: 0.15\n---\n# claimed\n").unwrap();
         std::fs::write(
@@ -62,7 +61,7 @@ impl Fx {
         let proj = self.home().join("proj");
         let way = proj.join(".agents/ways/dom/claimed");
         std::fs::create_dir_all(&way).unwrap();
-        let shipped = self.home().join(".claude/hooks/ways/dom/claimed");
+        let shipped = self.home().join(".local/share/agent-ways/hooks/ways/dom/claimed");
         for f in ["claimed.md", "provenance.yaml"] {
             std::fs::copy(shipped.join(f), way.join(f)).unwrap();
         }
@@ -115,6 +114,15 @@ fn a_uri_present_only_under_the_working_directory_does_not_resolve() {
     let cwd = fx.home().join("elsewhere");
     fx.place(&cwd);
     let (code, out) = fx.lint(&cwd);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("policy URI not found"), "{out}");
+}
+
+#[test]
+fn a_uri_present_only_under_dot_claude_does_not_resolve() {
+    let fx = Fx::new("dotclaude");
+    fx.place(&fx.home().join(".claude"));
+    let (code, out) = fx.lint(&fx.home().join("elsewhere"));
     assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("policy URI not found"), "{out}");
 }

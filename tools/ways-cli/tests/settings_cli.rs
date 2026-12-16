@@ -1017,7 +1017,7 @@ fn way(f: &Fx, root: &Path, id: &str) {
 /// Shipped `data`, `data/schema-docs` and `workstation/shell/shell-prompt`,
 /// and a project way `local/mine`.
 fn renamed_corpus(f: &Fx) {
-    let shipped = f.root.join("home/.claude/hooks/ways");
+    let shipped = f.root.join("xdg/data/agent-ways/hooks/ways");
     for id in ["data", "data/schema-docs", "workstation/shell/shell-prompt"] {
         way(f, &shipped, id);
     }
@@ -1106,7 +1106,7 @@ fn a_mixed_segment_before_a_trailing_star_gets_only_the_error() {
 fn a_trailing_star_key_beside_its_directory_key_keeps_that_key() {
     let f = Fx::new();
     renamed_corpus(&f);
-    let shipped = f.root.join("home/.claude/hooks/ways");
+    let shipped = f.root.join("xdg/data/agent-ways/hooks/ways");
     for id in ["softwaredev/code", "softwaredev/code/quality"] {
         way(&f, &shipped, id);
     }
@@ -1174,7 +1174,7 @@ fn off_by_old_rule(toggles: &[(String, bool)], id: &str) -> bool {
 fn star_advice_settles(before: &str, star: &str, shipped: &[&str]) -> String {
     let f = Fx::new();
     renamed_corpus(&f);
-    let root = f.root.join("home/.claude/hooks/ways");
+    let root = f.root.join("xdg/data/agent-ways/hooks/ways");
     for id in shipped {
         way(&f, &root, id);
     }
@@ -1199,7 +1199,7 @@ fn star_lint_names_no_replacement(before: &str, shipped: &[&str]) -> String {
     let f = Fx::new();
     renamed_corpus(&f);
     for id in shipped {
-        way(&f, &f.root.join("home/.claude/hooks/ways"), id);
+        way(&f, &f.root.join("xdg/data/agent-ways/hooks/ways"), id);
     }
     f.write(&f.overlay(), before);
     let (out, err, code) = f.run(&["settings", "lint"]);
@@ -1357,7 +1357,7 @@ fn without_the_shipped_ways_no_toggle_is_judged() {
     // A project way and a user way, and no shipped root.
     way(&f, &f.root.join("proj/.agents/ways"), "local/mine");
     way(&f, &f.root.join("xdg/config/agent-ways/ways"), "mine/own");
-    assert!(!f.root.join("home/.claude/hooks/ways").exists() && !f.root.join("xdg/data/agent-ways/hooks/ways").exists());
+    assert!(!f.root.join("xdg/data/agent-ways/hooks/ways").exists());
     f.write(&f.overlay(), "ways:\n  data/schema-docs: false\n  local/mine: false\n  gone/way: false\n");
     let (out, err, code) = f.run(&["settings", "lint"]);
     assert_eq!((out.as_str(), code), ("", 0), "{err}");

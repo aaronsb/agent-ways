@@ -147,7 +147,7 @@ docs/scripts/doc coverage 2>/dev/null
 
 ### 2. GitHub Repo Health
 
-Reuse the logic from the repo health macro (`~/.claude/hooks/ways/softwaredev/delivery/github/macro.sh`). Check all 12 items:
+Reuse the logic from the repo health macro (`${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/delivery/github/macro.sh`). Check all 12 items:
 
 | Check | How |
 |-------|-----|

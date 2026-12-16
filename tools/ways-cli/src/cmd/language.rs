@@ -17,7 +17,7 @@ use crate::frontmatter;
 use agent_fmt::Table;
 
 pub fn run(filter_lang: Option<&str>, audit: bool, json_output: bool) -> Result<()> {
-    let ways_dir = crate::paths::projected_ways_root();
+    let ways_dir = crate::paths::shipped_ways_root();
     let xdg_way = crate::paths::corpus_dir();
     let excluded = crate::util::load_excluded_segments();
 

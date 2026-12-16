@@ -10,17 +10,20 @@
 #
 # Checks: ways binary → corpus → embedding engine (functional probe)
 
-WAYS_BIN="${HOME}/.claude/bin/ways"
-# The app source (with the Makefile) lives in $XDG_DATA, not in the ~/.claude
-# projection — repairs run there, not in ~/.claude (ADR-142).
+# The app (the source, the Makefile, the shipped ways and the binaries)
+# lives in $XDG_DATA; repairs run there.
+#
+# References:
+# - ADR-519 item 3: the binaries live at one stable path in the app.
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways"
+WAYS_BIN="$APP_DIR/bin/ways"
 # Must match paths::cache_root() in the binary so the probe checks where the
 # binary actually reads.
 _CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
 XDG_WAY="${_CACHE}/agent-ways/user"
 
 # Nothing to check if this isn't a ways-enabled install
-[[ ! -d "${HOME}/.claude/hooks/ways" ]] && exit 0
+[[ -d "$APP_DIR/hooks/ways" ]] || exit 0
 
 if [[ ! -x "$WAYS_BIN" ]]; then
   cat <<MSG
@@ -28,8 +31,7 @@ if [[ ! -x "$WAYS_BIN" ]]; then
 ⚠️  Ways setup incomplete — the \`ways\` binary is not installed.
 
 Hooks will be inactive until setup completes. Build the app source and
-reproject (the Makefile lives in the app dir, not in ~/.claude; call the
-binary by full path since it isn't on PATH yet):
+reproject (call the binary by full path, since it isn't on PATH yet):
 
     cd "$APP_DIR" && make setup && "$APP_DIR/bin/ways" reconcile
 
@@ -58,15 +60,9 @@ MSG
 fi
 
 # Embedding engine — a hard dependency (ADR-125). Probe it *functionally* rather
-# than checking file paths. Two reasons:
-#   1. Path checks go stale. The old check looked for way-embed at $XDG_WAY/way-embed,
-#      but it actually lives at ~/.claude/bin/way-embed — so on a healthy install it
-#      false-positived "not installed" (masked by a once-a-day marker).
-#   2. The ADR-142 projection makes ~/.claude/{bin,hooks,...} symlinks into the app
-#      dir in $XDG_DATA. Asking the binary to actually embed a query resolves
-#      identically whether the projection is fresh, repaired, or a legacy in-place
-#      clone, and also catches a corrupt model or a binary that loads-but-errors —
-#      which existence checks miss entirely.
+# than checking file paths. The binary resolves way-embed and the model itself,
+# so the probe checks the paths it actually reads, and it also catches a
+# corrupt model or a binary that loads but errors, which existence checks miss.
 # Loud EVERY session while broken (no per-day suppression): a degraded engine means
 # only coarse pattern:/commands:/files: triggers fire, and that must not be skimmable.
 # Silent when it works.

@@ -23,7 +23,7 @@ PROJECT_DIR="$CLAUDE_PROJECT_DIR"
 # The decline sentinel sits in the project root's .agents/.
 source "${BASH_SOURCE[0]%/*}/../../project-root.sh"
 ROOT=$(project_root "$PROJECT_DIR")
-UNIVERSAL="${ADR_UNIVERSAL_TOOL:-${HOME}/.claude/hooks/ways/documentation/adr/adr-tool}"
+UNIVERSAL="${ADR_UNIVERSAL_TOOL:-${BASH_SOURCE[0]%/*}/adr-tool}"
 
 # Capture is shape-restricted: a stamp that isn't a plain version string is
 # treated as unversioned rather than echoed into disclosed context (ADR-177).

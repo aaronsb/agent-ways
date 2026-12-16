@@ -10,19 +10,18 @@ A session reads ways from three roots, in this order:
 |------|------|---------------|
 | Project | `<project>/.agents/ways/` | The project, checked into its repo |
 | Personal | `$XDG_CONFIG_HOME/agent-ways/ways/` (usually `~/.config/agent-ways/ways/`) | You, for every project (ADR-143) |
-| Shipped | `~/.claude/hooks/ways/` | agent-ways. Read-only. |
+| Shipped | `$XDG_DATA_HOME/agent-ways/hooks/ways/` (usually `~/.local/share/agent-ways/hooks/ways/`) | agent-ways. Read-only. |
 
 ```mermaid
 flowchart LR
-    P["Project<br/>.agents/ways/"] --> U["Personal<br/>$XDG_CONFIG_HOME/agent-ways/ways/"] --> S["Shipped<br/>~/.claude/hooks/ways/"]
-    S -. "symlink into the app;<br/>ways manage update replaces it" .-> A["$XDG_DATA_HOME/agent-ways/hooks/ways"]
+    P["Project<br/>.agents/ways/"] --> U["Personal<br/>$XDG_CONFIG_HOME/agent-ways/ways/"] --> S["Shipped<br/>$XDG_DATA_HOME/agent-ways/hooks/ways/"]
 ```
 
 A way's id is its path under the root, such as `softwaredev/code/testing`. When two roots hold the same id, the earlier root wins: a project way overrides your personal way, and your personal way overrides the shipped one. Only the winning copy fires.
 
 A project's agent-ways files sit under `.agents/`, not `.claude/`, because no one harness owns that folder: Claude Code and Codex sessions in the project read the same ways and settings. Two rules find the project. Commands run from a shell, such as `ways settings`, take the nearest directory at or above the working directory that holds `.agents/`, else the nearest git checkout, and never the home directory. The hooks' way scan reads `$CLAUDE_PROJECT_DIR/.agents/ways` and nothing in a directory above it, so a session started in a subdirectory of the project gets no project ways. A project that still keeps its files in `.claude/` gets none of them until its owner runs `"${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/scripts/migrate-to-agents"` from the project's root, not from the app directory. The script previews the move by default and moves the files with `--apply`. Where `.agents/` already holds a file, the script replaces it only when it is the untouched stub `ways init` wrote; it reports any other file as `skip` and leaves the source in `.claude/` to merge by hand, and `--force` replaces it, keeping the old file beside it as `<name>.replaced-<timestamp>`.
 
-Do not author in `~/.claude/hooks/ways/`. It is a symlink into the app's own copy under `$XDG_DATA_HOME/agent-ways`, and `ways manage update` replaces it.
+Do not author in the shipped ways. They are the app's own copy under `$XDG_DATA_HOME/agent-ways`, and `ways manage update` replaces it.
 
 ## Creating a way
 

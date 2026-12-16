@@ -1208,7 +1208,7 @@ fn version_footer() -> String {
 }
 
 pub fn core(session_id: &str) -> Result<String> {
-    let ways_dir = crate::paths::projected_ways_root();
+    let ways_dir = crate::paths::shipped_ways_root();
     let mut output = String::new();
 
     // Run the macro for the dynamic ways table

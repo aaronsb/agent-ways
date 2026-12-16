@@ -43,7 +43,7 @@ A way can be shown more than once in a session. Each agent keeps its own record 
 
 Ways live in three roots (ADR-143). You can read ways in all three, and you write durable ways only in the last two:
 
-- **Framework ways (read-only projection):** `~/.claude/hooks/ways/{domain}/{wayname}/{wayname}.md` — a symlink into the app source at `$XDG_DATA_HOME/agent-ways`. Readable here, but **don't author durably in it**: `ways manage update --commit` pulls the app dir with an autostash, so edits there conflict with upstream. Change these in a dev checkout and reproject (see `docs/development.md`).
+- **Framework ways (read-only):** `$XDG_DATA_HOME/agent-ways/hooks/ways/{domain}/{wayname}/{wayname}.md`, in the app source. Readable here, but **don't author durably in it**: `ways manage update --commit` pulls the app dir with an autostash, so edits there conflict with upstream. Change these in a dev checkout (see `docs/development.md`).
 - **Your own ways (user scope, survives updates):** `$XDG_CONFIG_HOME/agent-ways/ways/{domain}/{wayname}/{wayname}.md`
 - **Project ways:** `$PROJECT/.agents/ways/{domain}/{wayname}/{wayname}.md` — override global ways at the same path
 - Disable domains: `$XDG_CONFIG_HOME/agent-ways/config.yaml` → `disabled_domains: [domain]`

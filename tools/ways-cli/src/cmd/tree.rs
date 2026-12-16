@@ -19,7 +19,7 @@ pub fn run(path: String, jaccard: bool, ways_dir: Option<String>) -> Result<()> 
             }
             dir
         }
-        None => crate::paths::projected_ways_root(),
+        None => crate::paths::shipped_ways_root(),
     };
     let ways_root = canonical(&ways_root);
     let tree_path = canonical(&resolve_path(&path, &ways_root)?);
