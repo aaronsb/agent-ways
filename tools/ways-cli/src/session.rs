@@ -5,19 +5,21 @@
 
 //! Session state management — markers, epochs, token positions, scope detection.
 //!
-//! All session state lives under `sessions_root()/{session_id}/` as a directory
+//! All session state lives under `sessions_root()/{member_id}/` as a directory
 //! tree: `$XDG_RUNTIME_DIR/agent-ways/sessions/` where that variable is set,
 //! else `/tmp/agent-ways-sessions-{uid}/` on Unix and
 //! `%LOCALAPPDATA%/agent-ways/sessions/` on Windows ([`sessions_root`]). Way
 //! IDs map directly to paths (no dash-encoding). This module owns all reads
 //! and writes to session state.
 //!
-//! Each session's folder is named by the harness's native session id. Naming
-//! it by attend's member id instead is separate work.
+//! Each session's folder is named by attend's member id ([`session_dir`]):
+//! a Claude Code session's own id, and an id derived from another
+//! harness's native id. Every caller passes the id it holds, native or
+//! member, and the folder is resolved from it.
 //!
 //! References:
-//! - ADR-519 item 4: the root's location; the item also keys each session's
-//!   folder by member id, which this module does not do yet.
+//! - ADR-519 item 4: the root's location, and each session's folder keyed
+//!   by member id.
 
 use std::path::{Path, PathBuf};
 
@@ -36,7 +38,7 @@ pub use engagement::{
     record_discarded_fire, record_way_fire, way_fire_outcome, way_refire_threshold, EngagementLock, FireDecision, FireOutcome,
     REFIRE_FLOOR,
 };
-pub use log::{hook_harness, log_decision, log_event, log_event_with, recorded_harness, set_hook_harness};
+pub use log::{hook_harness, log_decision, log_event, log_event_with, record_hook_markers, recorded_harness, set_hook_harness};
 use log::append_jsonl_line;
 
 // ── Session directory ──────────────────────────────────────────
@@ -65,9 +67,8 @@ fn runtime_sessions_root(xdg: Option<String>) -> Option<String> {
 ///
 /// References:
 /// - ADR-519 item 4: the runtime folder's location, and its fallback
-///   without the harness name. The item keys each session's folder by
-///   member id; the folders under this root are still keyed by the native
-///   session id.
+///   without the harness name. Each session's folder under this root is
+///   keyed by member id ([`session_dir`]).
 /// - ADR-519 item 5: gen2 reads no gen1 location.
 pub fn sessions_root() -> String {
     // 1. XDG_RUNTIME_DIR (already per-user, no UID needed) — wins on any platform.
@@ -139,9 +140,17 @@ fn win_user_base() -> String {
         .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned())
 }
 
-/// Root directory for a session's state.
+/// Root directory for a session's state, named by the session's member id.
+/// `session_id` is either id the session has, its native id or its member
+/// id; the session log's resolver maps it, so the folder and the log rows
+/// about the session name the same member id.
+///
+/// References:
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id.
 pub fn session_dir(session_id: &str) -> PathBuf {
-    PathBuf::from(format!("{}/{session_id}", sessions_root()))
+    let root = sessions_root();
+    let (_, member) = log::resolve_session_in(&root, session_id);
+    PathBuf::from(format!("{root}/{member}"))
 }
 
 /// Whether `session_id` names one directory directly under the sessions root:

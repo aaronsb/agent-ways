@@ -39,7 +39,7 @@ case "$tool" in Write | Edit | MultiEdit) ;; *) exit 1 ;; esac
 # it counts.
 [[ "$path" == */documentation/markdown/* ]] && exit 1
 
-STATE_DIR="${WAYS_SESSIONS_ROOT:?}/${session}/markdown-density"
+STATE_DIR="${WAYS_SESSION_DIR:-${WAYS_SESSIONS_ROOT:?}/${session}}/markdown-density"
 SEEN="${STATE_DIR}/seen"
 PENDING="${STATE_DIR}/pending"
 

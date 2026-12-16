@@ -4,8 +4,8 @@ Diagrams of the ways trigger system: what runs on each hook event, how a way is 
 
 Two names recur below:
 
-- `{SESSIONS_ROOT}` is `$XDG_RUNTIME_DIR/agent-ways/sessions`, or `/tmp/agent-ways-sessions-{uid}` where that variable is unset (`%LOCALAPPDATA%/agent-ways/sessions` on Windows). `ways` creates the `/tmp` folder mode 0700, and refuses to run on one that is a symlink, belongs to another user, or lets other users in. `{SESSIONS_ROOT}/{session_id}/` holds one session's state. gen1's `claude-sessions` folder is neither read nor removed.
-- Firing state is kept **per agent**. The main agent's engagement, way tokens, way epochs, epoch counter and check fires sit at the session root. A subagent's sit under `{SESSIONS_ROOT}/{session_id}/agents/{agent_id}/`, and its token position, context window and model are read from its own transcript. Way markers are per agent too: `ways/{way_id}/.marker.{agent_id}`, with `main` for the main agent. A way shown to a subagent therefore does not silence it for the main agent, or the reverse.
+- `{SESSIONS_ROOT}` is `$XDG_RUNTIME_DIR/agent-ways/sessions`, or `/tmp/agent-ways-sessions-{uid}` where that variable is unset (`%LOCALAPPDATA%/agent-ways/sessions` on Windows). `ways` creates the `/tmp` folder mode 0700, and refuses to run on one that is a symlink, belongs to another user, or lets other users in. `{SESSIONS_ROOT}/{member_id}/` holds one session's state, named by attend's member id: a Claude Code session's own id, and an id derived from another harness's native id, which the folder's `native` file records. gen1's `claude-sessions` folder is neither read nor removed.
+- Firing state is kept **per agent**. The main agent's engagement, way tokens, way epochs, epoch counter and check fires sit at the session root. A subagent's sit under `{SESSIONS_ROOT}/{member_id}/agents/{agent_id}/`, and its token position, context window and model are read from its own transcript. Way markers are per agent too: `ways/{way_id}/.marker.{agent_id}`, with `main` for the main agent. A way shown to a subagent therefore does not silence it for the main agent, or the reverse.
 
 ## Where the runtime lives
 
@@ -16,7 +16,7 @@ Two names recur below:
 | User config | `$XDG_CONFIG_HOME/agent-ways` | `config.yaml`, your own ways under `ways/`, the judge settings in `agent.yaml`, and per-target `targets/<key>/config.yaml`. Survives updates. |
 | State | `$XDG_STATE_HOME/agent-ways` | `events.jsonl`, and the per-session subagent switches under `subagent-switch/`. |
 | Cache | `$XDG_CACHE_HOME/agent-ways/user` | The embedding corpora (`ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl`), `embed-manifest.json` with the calibration, and the GGUF models. Regenerable. |
-| Session | `{SESSIONS_ROOT}/{session_id}` | Markers, per-agent firing state, the subagent stash, the last response. Cleared on SessionStart startup, compact and clear. |
+| Session | `{SESSIONS_ROOT}/{member_id}` | Markers, per-agent firing state, the subagent stash, the last response. Cleared on SessionStart startup, compact and clear. |
 
 ## How a Session Flows
 
@@ -78,7 +78,7 @@ sequenceDiagram
     rect rgba(198, 40, 40, 0.15)
         Note over U,S: Auto-compact
         C->>W: SessionStart:compact → ways hook session-start
-        W->>W: clear {SESSIONS_ROOT}/{session_id}/
+        W->>W: clear {SESSIONS_ROOT}/{member_id}/
         W-->>C: core.md again from the state scan
         Note right of C: every way can fire again on its next match
     end
@@ -303,7 +303,7 @@ stateDiagram-v2
     class Eligible eligible
 ```
 
-The marker is `{SESSIONS_ROOT}/{session_id}/ways/{way_id}/.marker.{agent_id}`. The judge runs on the prompt and queued lanes only, so the judge-block edges apply there. A `session-start` state way shows once per marker reset rather than on a refire window.
+The marker is `{SESSIONS_ROOT}/{member_id}/ways/{way_id}/.marker.{agent_id}`. The judge runs on the prompt and queued lanes only, so the judge-block edges apply there. A `session-start` state way shows once per marker reset rather than on a refire window.
 
 ## Trigger Matching
 
