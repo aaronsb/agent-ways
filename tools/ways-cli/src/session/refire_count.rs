@@ -42,9 +42,15 @@ struct Store {
     root: PathBuf,
 }
 
+/// The root of every session's refire counts, one directory per session,
+/// named by its member id: `$XDG_STATE_HOME/agent-ways/refire-counts`.
+pub fn root() -> PathBuf {
+    crate::paths::state_root().join("refire-counts")
+}
+
 impl Store {
     fn live() -> Store {
-        Store { root: crate::paths::state_root().join("refire-counts") }
+        Store { root: root() }
     }
 
     /// The session's directory, `None` for an id that is not one plain path
@@ -99,12 +105,18 @@ impl Store {
         next
     }
 
+    /// The number of files the session's counts and epoch take, `None`
+    /// when the session has none.
+    fn files(&self, session_id: &str) -> Option<usize> {
+        let dir = self.session(session_id).filter(|d| d.is_dir())?;
+        Some(std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|f| f.path().is_file()).count())
+    }
+
     /// Remove the session's counts and its epoch. Returns the number of
     /// files removed, `None` when the session has none.
     fn clear(&self, session_id: &str) -> Option<usize> {
-        let dir = self.session(session_id).filter(|d| d.is_dir())?;
-        let files = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|f| f.path().is_file()).count();
-        let _ = std::fs::remove_dir_all(&dir);
+        let files = self.files(session_id)?;
+        let _ = std::fs::remove_dir_all(self.root.join(session_id));
         Some(files)
     }
 
@@ -160,6 +172,12 @@ pub fn bump_compaction_epoch(session_id: &str) -> u64 {
 /// removed, `None` when the session has none.
 pub fn clear(session_id: &str) -> Option<usize> {
     Store::live().clear(&member_key(session_id))
+}
+
+/// The number of files [`clear`] would remove, `None` when the session has
+/// none.
+pub fn files(session_id: &str) -> Option<usize> {
+    Store::live().files(&member_key(session_id))
 }
 
 /// Remove the counts of sessions untouched for longer than `max_age`. A

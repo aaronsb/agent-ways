@@ -726,7 +726,13 @@ pub fn detect_team(session_id: &str) -> Option<String> {
 /// durable state root, outside the session directory that compaction and
 /// `ways session reset` clear, so a long workflow keeps it.
 fn subagents_off_marker(session_id: &str) -> PathBuf {
-    crate::paths::state_root().join("subagent-switch").join(member_key(session_id))
+    subagent_switch_root().join(member_key(session_id))
+}
+
+/// The root of every session's subagent switch, one file per session,
+/// named by its member id: `$XDG_STATE_HOME/agent-ways/subagent-switch`.
+pub fn subagent_switch_root() -> PathBuf {
+    crate::paths::state_root().join("subagent-switch")
 }
 
 /// Whether this session switched ways off for its subagents and teammates.
@@ -754,7 +760,7 @@ pub fn set_subagents(session_id: &str, on: bool) -> std::io::Result<()> {
 /// switched off, a mistyped `--session`, and the old id a `/clear` leaves
 /// behind would each keep a file forever. Run at SessionStart.
 pub fn prune_subagent_switches(max_age: std::time::Duration) {
-    let Ok(entries) = std::fs::read_dir(crate::paths::state_root().join("subagent-switch")) else { return };
+    let Ok(entries) = std::fs::read_dir(subagent_switch_root()) else { return };
     for entry in entries.flatten() {
         let stale = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > max_age);
         if stale {

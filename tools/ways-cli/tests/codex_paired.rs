@@ -527,6 +527,46 @@ fn a_codex_sessions_stores_are_named_by_its_member_id() {
     assert_eq!(f.state_entries("judge"), vec![derived.clone()], "the member id registers in the same place");
 }
 
+/// With the runtime directory cleared, as a reboot or a logout clears it,
+/// a verb run by hand outside any Codex shell and handed the thread id
+/// still reaches the stores the session's member id names: the dry run of
+/// a reset reports the counts, the judge state and the subagent switch
+/// land beside them, and a confirmed reset removes the counts.
+///
+/// References:
+/// - ADR-519 item 4: each session's state is keyed by member id.
+#[test]
+fn a_thread_id_reaches_the_member_stores_without_the_runtime_folder() {
+    let f = Fixture::new();
+    let x = session("gone-codex");
+    let derived = member(&x);
+    let ways = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(args).env_remove("CODEX_THREAD_ID").current_dir(&f.project).output().unwrap();
+        assert!(out.status.success(), "ways {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    codex_context(&codex_payload(&f, "prompt-submit", &x));
+    assert_eq!(f.state_entries("refire-counts"), vec![derived.clone()]);
+    std::fs::remove_dir_all(f.base.join("run/agent-ways/sessions")).unwrap();
+
+    let counts = std::fs::read_dir(f.state("refire-counts").join(&derived)).unwrap().flatten().filter(|e| e.path().is_file()).count();
+    let dry = ways(&["session", "reset", "--session", &x]);
+    let short = &derived[..12];
+    assert!(dry.contains(&format!("Session {short}... ({counts} state files)")), "the dry run reports the counts: {dry}");
+    assert!(dry.contains(&format!("refire counts: {counts} files")), "{dry}");
+    assert_eq!(f.state_entries("refire-counts"), vec![derived.clone()], "the dry run removes nothing");
+
+    ways(&["judge", "host", "--session", &x]);
+    assert_eq!(f.state_entries("judge"), vec![derived.clone()], "the judge state is named by the member id");
+    ways(&["session", "subagents", "off", "--session", &x]);
+    assert_eq!(f.state_entries("subagent-switch"), vec![derived.clone()], "the switch is named by the member id");
+
+    let confirmed = ways(&["session", "reset", "--session", &x, "--confirm"]);
+    assert!(!confirmed.contains("Nothing to clear"), "{confirmed}");
+    assert!(f.state_entries("refire-counts").is_empty(), "reset --session {x} left counts: {:?}", f.state_entries("refire-counts"));
+}
+
 #[test]
 fn the_command_lane_fires_the_same_way() {
     let f = Fixture::new();
