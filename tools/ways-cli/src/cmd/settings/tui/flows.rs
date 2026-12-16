@@ -435,7 +435,7 @@ pub mod testkit {
   {esc}[2m={esc}[0m skills                        linked  already ours
   {esc}[32m+{esc}[0m agents                        link    absent
   {esc}[32m↑{esc}[0m commands                      relink  points elsewhere
-  {esc}[33m⚠{esc}[0m agents/x                      refused real directory
+  {esc}[33m⚠{esc}[0m agents                        refused real directory
   {esc}[31m-{esc}[0m bin/ways                      unlink  gen1 link into the app
 
 ── settings.json ─────────────────────────
@@ -450,7 +450,7 @@ pub mod testkit {
 ── Blocked ───────────────────────────────
   ⚠ blocked: a real path sits at a projection root, or an entry of yours would be removed.
     --force renames each real path to <name>.ways-backup-<seconds> and proceeds;
-    move a hook out of .claude/hooks/ first if it is listed under REMOVE or replace.
+    move a hook of yours listed under REMOVE or replace out of .claude/hooks/, .claude/bin/ and the app's hooks/ first.
 "
         )
     }
@@ -521,7 +521,7 @@ mod tests {
                 (Verb::Kept, "skills"),
                 (Verb::Added, "agents"),
                 (Verb::Replaced, "commands"),
-                (Verb::Refused, "agents/x"),
+                (Verb::Refused, "agents"),
                 (Verb::Removed, "bin/ways"),
                 (Verb::Heading, "settings.json:"),
                 (Verb::Kept, "kept"),

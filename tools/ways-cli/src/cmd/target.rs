@@ -155,7 +155,7 @@ pub fn plan_sections(r: &mut Report, plan: &Plan) {
         r.section("Blocked");
         r.item(Mark::Warn, "blocked: a real path sits at a projection root, or an entry of yours would be removed.");
         r.muted(4, "--force renames each real path to <name>.ways-backup-<seconds> and proceeds;");
-        r.muted(4, "move a hook out of .claude/hooks/ first if it is listed under REMOVE or replace.");
+        r.muted(4, "move a hook of yours listed under REMOVE or replace out of .claude/hooks/, .claude/bin/ and the app's hooks/ first.");
     }
 }
 
