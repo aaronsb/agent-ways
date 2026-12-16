@@ -5,7 +5,7 @@
 //! Tool-lane rules (ADR-704): `tool_name:` and `tool_event:`.
 //!
 //! The lane reaches only what the shipped settings.json wires on
-//! check-tool.sh, and a user or project way cannot widen that. A way whose
+//! `ways hook tool`, and a user or project way cannot widen that. A way whose
 //! regex names no wired tool, or whose events are all unwired, lints clean on
 //! the schema alone and never fires, so these rules name the wired set.
 
@@ -45,7 +45,7 @@ pub(super) fn check(lane: &ToolLane, fm: &str) -> (Vec<String>, Vec<String>) {
                         errors.push(format!("invalid tool_event '{e}' (valid: {})", lane.valid_events.join(", ")));
                     } else if !lane.wired_events.is_empty() && !lane.wired_events.iter().any(|v| v == e) {
                         warnings.push(format!(
-                            "tool_event '{e}' is not wired: the shipped settings.json runs check-tool.sh on {} only",
+                            "tool_event '{e}' is not wired: the shipped settings.json runs `ways hook tool` on {} only",
                             lane.wired_events.join(", ")
                         ));
                     }

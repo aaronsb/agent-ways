@@ -130,12 +130,13 @@ fn find_target(list: &[Target], dir: &str) -> Option<usize> {
 }
 
 /// One target's plan in the lifecycle report shape (ADR-511): a section of
-/// projection roots, each marked by what activation does to it, then the
+/// projection roots, each marked by what activation does to it, gen1's
+/// links into the app it removes among them, then the
 /// settings.json merge, then what blocks it. `parse_plan` in the settings
 /// screens reads this text back, so a change here changes it there too.
 pub fn plan_sections(r: &mut Report, plan: &Plan) {
     r.section("Roots");
-    let width = plan.roots.iter().map(|x| x.rel.chars().count()).max().unwrap_or(0).max(28);
+    let width = plan.roots.iter().chain(&plan.retired).map(|x| x.rel.chars().count()).max().unwrap_or(0).max(28);
     for root in &plan.roots {
         let mark = match root.state.as_str() {
             "linked" => Mark::Same,
@@ -145,6 +146,9 @@ pub fn plan_sections(r: &mut Report, plan: &Plan) {
             _ => Mark::Info,
         };
         r.item(mark, format!("{:<width$}  {:<8}{}", root.rel, root.state, root.detail));
+    }
+    for root in &plan.retired {
+        r.item(Mark::Remove, format!("{:<width$}  {:<8}{}", root.rel, root.state, root.detail));
     }
     settings_section(r, "settings.json", &plan.settings);
     if plan.blocked {

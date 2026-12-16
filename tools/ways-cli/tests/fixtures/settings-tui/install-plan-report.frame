@@ -14,7 +14,7 @@ agent-tui frame 100x30
 |│               │ ways manage target plan: ~/work-claude                           │               │|
 |│               │                                                                  │               │|
 |│               │ ── Roots ─────────────────────────────────────────────────────── │               │|
-|│               │   + hooks/ways                    link    absent                 │               │|
+|│               │   + skills                        link    absent                 │               │|
 |│               │                                                                  │               │|
 |│               │ ── settings.json ─────────────────────────────────────────────── │ig directories,│|
 |│               │   · the source ships none; nothing merged                        │               │|

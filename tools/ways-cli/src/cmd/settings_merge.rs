@@ -32,6 +32,7 @@
 //! from the backup — turning a botched merge into a loud failure, not silent
 //! corruption.
 
+use crate::cmd::hook_command::HookPaths;
 use anyhow::{bail, Context, Result};
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -559,40 +560,49 @@ fn seed_ours_from_live(live: &Value) -> Map<String, Value> {
     out
 }
 
-/// True if a hook *command*'s executable is an agent-ways projection artifact —
-/// a `.claude/hooks/…` script or a `.claude/bin/…` CLI (`ways`, `way-embed`,
-/// `attend`). Only the **first (exe) token** is examined (quote-aware), so a
-/// user hook that merely passes a projection path as an *argument* — e.g.
+/// True if a hook *command*'s executable is agent-ways': a binary or a script
+/// under the installed app ([`crate::paths::data_root`], whose `bin/` is
+/// [`crate::paths::bin_root`]), which is what the shipped commands name once
+/// rendered, or gen1's projection, a `.claude/hooks/…` script or a
+/// `.claude/bin/…` CLI. Recognising gen1's lets the first merge on a gen1
+/// host replace its hooks rather than run them beside the new ones. Only the
+/// **first (exe) token** is examined (quote-aware), so a user hook that
+/// merely passes such a path as an *argument* — e.g.
 /// `tail -f ${HOME}/.claude/hooks/ways/x.log` — is NOT mistaken for ours. That
 /// distinction is load-bearing: misclassifying a user hook would silently drop
 /// it (the self-audit strips it symmetrically, so no revert catches it).
 ///
-/// Path separators are normalized so a Windows `\`-form path matches. Matches
-/// the literal `${HOME}`-prefixed form we ship and the expanded/quoted forms a
-/// prior merge wrote.
-///
-/// Assumes the ADR-142 projection root (`~/.claude`) — the hooks we ship are
-/// written with a literal `${HOME}/.claude/...` prefix, so a relocated config
-/// dir (`CLAUDE_CONFIG_DIR`) is out of scope; if that ever changes, the
-/// shipped-hooks guard test (`shipped_hooks_are_all_recognized_as_ours`) fails
-/// loudly rather than the reconciler silently regressing.
+/// Path separators are normalized so a Windows `\`-form path matches. The
+/// shipped-hooks guard test (`shipped_hooks_are_all_recognized_as_ours`)
+/// fails loudly if a shipped command ever falls outside this predicate.
 fn command_is_ours(cmd: &str) -> bool {
     let exe = exe_token(cmd).replace('\\', "/");
-    exe.contains(".claude/hooks/") || exe.contains(".claude/bin/")
+    let app = crate::paths::data_root().to_string_lossy().replace('\\', "/");
+    exe.starts_with(&format!("{}/", app.trim_end_matches('/'))) || exe.contains(".claude/hooks/") || exe.contains(".claude/bin/")
 }
 
 /// The executable token of a hook command: the leading `"`-quoted span when the
-/// command is quoted (the form our installer writes, e.g.
-/// `"${HOME}/.claude/bin/ways" corpus`), else the run up to the first
-/// whitespace. Mirrors the tokenization `quote_first_token` assumes.
-fn exe_token(cmd: &str) -> &str {
+/// command is quoted (the form the merge writes, e.g.
+/// `"/home/u/.local/share/agent-ways/bin/ways" hook prompt`), read as a shell
+/// reads double quotes, else the run up to the first whitespace. Mirrors the
+/// tokenization `quote_first_token` and
+/// [`HookPaths::render`](crate::cmd::hook_command::HookPaths::render) produce.
+fn exe_token(cmd: &str) -> String {
     if let Some(rest) = cmd.strip_prefix('"') {
-        match rest.find('"') {
-            Some(i) => &rest[..i],
-            None => rest,
+        let mut out = String::new();
+        let mut chars = rest.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => break,
+                // A backslash escapes only these inside double quotes; before
+                // anything else, a Windows separator among them, it is literal.
+                '\\' if matches!(chars.peek(), Some('"' | '\\' | '$' | '`')) => out.extend(chars.next()),
+                c => out.push(c),
+            }
         }
+        out
     } else {
-        cmd.split_whitespace().next().unwrap_or(cmd)
+        cmd.split_whitespace().next().unwrap_or(cmd).to_string()
     }
 }
 
@@ -642,18 +652,18 @@ pub fn base_for(live: &Value, base_path: &Path) -> Result<Owned> {
 /// Apply the merge to the live files: back up, merge, atomic-write, persist the
 /// base, and verify the user's portion is unchanged (reverting if not).
 ///
-/// `source_settings` is the app's settings.json (for the desired hooks).
-/// `dest_settings` is the live `~/.claude/settings.json`. `base_path` is the
-/// persisted last-applied record. `want_theme` says the ways-theme mod is
-/// wanted in this target. Returns a one-line summary.
+/// `source_settings` is the app's settings.json (for the desired hooks), whose
+/// commands `paths` renders. `dest_settings` is the live `~/.claude/settings.json`.
+/// `base_path` is the persisted last-applied record. `want_theme` says the
+/// ways-theme mod is wanted in this target. Returns a one-line summary.
 pub fn apply_to_files(
     source_settings: &Path,
+    paths: &HookPaths,
     dest_settings: &Path,
     base_path: &Path,
     want_theme: bool,
 ) -> Result<String> {
-    let desired: Value = read_json_or_empty(source_settings)?;
-    let desired_hooks = desired.get("hooks").cloned().unwrap_or(Value::Object(Map::new()));
+    let desired_hooks = desired_hooks(source_settings, paths)?;
 
     let live: Value = read_json_or_empty(dest_settings)?;
     let base = base_for(&live, base_path)?;
@@ -715,9 +725,8 @@ pub fn apply_to_files(
 /// of `apply_to_files`, with the same backup, atomic write, and self-audit.
 /// With no base on disk the ownership predicate decides what is ours, as on a
 /// first apply. Leaves an empty base behind so a later enable starts clean.
-pub fn withdraw_from_files(source_settings: &Path, dest_settings: &Path, base_path: &Path) -> Result<String> {
-    let shipped: Value = read_json_or_empty(source_settings)?;
-    let shipped_hooks = shipped.get("hooks").cloned().unwrap_or(Value::Object(Map::new()));
+pub fn withdraw_from_files(source_settings: &Path, paths: &HookPaths, dest_settings: &Path, base_path: &Path) -> Result<String> {
+    let shipped_hooks = desired_hooks(source_settings, paths)?;
     let live: Value = read_json_or_empty(dest_settings)?;
     let base = base_for(&live, base_path)?;
     let merged = withdraw(&live, &shipped_hooks, &base)?;
@@ -807,6 +816,13 @@ pub fn surviving_ours_not_shipped(after: &Value, shipped_hooks: &Value) -> Vec<S
     out
 }
 
+/// The hooks block the app's settings.json ships, its commands rendered for
+/// `paths`: what the merge writes and what withdrawal removes.
+pub fn desired_hooks(source_settings: &Path, paths: &HookPaths) -> Result<Value> {
+    let shipped = read_json_or_empty(source_settings)?;
+    Ok(paths.render_hooks(&shipped.get("hooks").cloned().unwrap_or(Value::Object(Map::new()))))
+}
+
 pub(crate) fn read_json_or_empty(p: &Path) -> Result<Value> {
     match std::fs::read_to_string(p) {
         Ok(s) if s.trim().is_empty() => Ok(Value::Object(Map::new())),
@@ -828,6 +844,11 @@ pub(crate) fn save_json(p: &Path, v: &Value) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The installed app's hook paths, as production renders with.
+    fn hp() -> HookPaths {
+        HookPaths::installed()
+    }
 
     /// The old writer renamed its temp file over the path itself, so a
     /// settings.json that was a link into a dotfiles checkout became a plain
@@ -1121,7 +1142,7 @@ mod tests {
         })).unwrap()).unwrap();
         std::fs::write(&source, serde_json::to_string(&ours_hooks_doc()).unwrap()).unwrap();
 
-        apply_to_files(&source, &dest, &base, false).expect("first apply must not abort");
+        apply_to_files(&source, &hp(), &dest, &base, false).expect("first apply must not abort");
 
         let after: Value = serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
         // Every user hook survives, by identity, in its own event.
@@ -1196,7 +1217,7 @@ mod tests {
         })).unwrap()).unwrap();
 
         // Must NOT abort — the self-audit must pass.
-        apply_to_files(&source, &dest, &base, false).expect("migration settings merge must not abort");
+        apply_to_files(&source, &hp(), &dest, &base, false).expect("migration settings merge must not abort");
 
         let after: Value = serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
         // User content preserved.
@@ -1259,7 +1280,7 @@ mod tests {
             "perms": WAYS_PERMS
         })).unwrap()).unwrap();
 
-        apply_to_files(&source, &dest, &base, false)
+        apply_to_files(&source, &hp(), &dest, &base, false)
             .expect("re-apply with lost base hooks must not abort");
 
         let after: Value = serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
@@ -1321,7 +1342,7 @@ mod tests {
             "perms": WAYS_PERMS
         })).unwrap()).unwrap();
 
-        apply_to_files(&source, &dest, &base, false)
+        apply_to_files(&source, &hp(), &dest, &base, false)
             .expect("update that changes our hooks must not abort on a stale base");
 
         let after: Value = serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
@@ -1369,7 +1390,7 @@ mod tests {
         })).unwrap()).unwrap();
         std::fs::write(&base, serde_json::to_string(&json!({ "hooks": {}, "perms": WAYS_PERMS })).unwrap()).unwrap();
 
-        apply_to_files(&source, &dest, &base, false).expect("the timeout change must apply");
+        apply_to_files(&source, &hp(), &dest, &base, false).expect("the timeout change must apply");
 
         let after: Value = serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
         for event in ["PreToolUse", "PostToolUse"] {
@@ -1388,6 +1409,22 @@ mod tests {
     }
 
     #[test]
+    fn the_merge_writes_the_app_s_absolute_bin_path() {
+        let dir = std::env::temp_dir().join(format!("ways-setmerge-bin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (dest, source, base) = (dir.join("settings.json"), dir.join("source.json"), dir.join("base.json"));
+        std::fs::write(&source, r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"{bin}/ways hook stop","timeout":10}]}]}}"#).unwrap();
+        let app = HookPaths::of_app(&dir.join("A B/agent-ways"));
+        apply_to_files(&source, &app, &dest, &base, false).unwrap();
+        let after = read_json_or_empty(&dest).unwrap();
+        let want = format!("\"{}\" hook stop", dir.join("A B/agent-ways/bin/ways").display());
+        assert_eq!(after["hooks"]["Stop"][0]["hooks"][0]["command"], want.as_str());
+        // A second apply finds it current.
+        assert_eq!(apply_to_files(&source, &app, &dest, &base, false).unwrap(), "settings.json already up to date");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn command_is_ours_examines_the_exe_token_only() {
         // Ours: script + CLI, unquoted and quoted-with-args.
         assert!(command_is_ours("${HOME}/.claude/hooks/ways/check-setup.sh"));
@@ -1398,6 +1435,12 @@ mod tests {
         assert!(command_is_ours("${HOME}/.claude/bin/attend"));
         // Windows backslash form of our path.
         assert!(command_is_ours("\"C:\\Users\\j\\.claude\\hooks\\ways\\c.sh\""));
+        // gen2: a binary or a script under the installed app, as rendered.
+        assert!(command_is_ours(&hp().render("{bin}/ways hook prompt")));
+        assert!(command_is_ours(&hp().render("{app}/hooks/ways/check-setup.sh")));
+        // NOT ours: the same name elsewhere, or the app's path as an argument.
+        assert!(!command_is_ours("/usr/local/bin/ways hook prompt"));
+        assert!(!command_is_ours(&format!("cat {}", crate::paths::bin_root().join("ways").display())));
         // NOT ours: a user command that merely references a projection path as an
         // ARGUMENT — the exe is `tail`, not ours. Must not be swept up (else it is
         // silently deleted with no revert).
@@ -1438,10 +1481,10 @@ mod tests {
         assert_eq!(before, after, "user view preserved");
     }
 
-    /// The `hooks` block of the repo's settings.json, or `None` outside a
-    /// source checkout. Read at run time: a test binary reused from another
-    /// checkout keeps the path it was built at.
-    fn shipped_hooks() -> Option<serde_json::Map<String, Value>> {
+    /// The `hooks` block of the repo's settings.json as it ships, with its
+    /// placeholders, or `None` outside a source checkout. Read at run time: a
+    /// test binary reused from another checkout keeps the path it was built at.
+    fn shipped_templates() -> Option<serde_json::Map<String, Value>> {
         let repo_settings =
             std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into())).join("../../settings.json");
         let raw = std::fs::read_to_string(&repo_settings).ok()?;
@@ -1449,13 +1492,25 @@ mod tests {
         v.get("hooks").and_then(|h| h.as_object()).cloned()
     }
 
+    /// The shipped hooks rendered for the installed app, as the merge writes them.
+    fn shipped_hooks() -> Option<serde_json::Map<String, Value>> {
+        shipped_templates().and_then(|t| hp().render_hooks(&Value::Object(t)).as_object().cloned())
+    }
+
     #[test]
     fn shipped_hooks_are_all_recognized_as_ours() {
-        // Guard: every hook agent-ways ships in the repo settings.json must be
-        // recognized by `entry_is_ours`. Otherwise structural ownership silently
-        // regresses and a stale-base update false-reverts again. Catches a future
-        // hook that shells something outside `.claude/hooks/` or `.claude/bin/`.
-        let Some(hooks) = shipped_hooks() else { return };
+        // Guard: every hook agent-ways ships names the app through a
+        // placeholder, and once rendered is recognized by `entry_is_ours`.
+        // Otherwise structural ownership silently regresses and a stale-base
+        // update false-reverts again. Catches a future hook that shells
+        // something outside the app.
+        let (Some(templates), Some(hooks)) = (shipped_templates(), shipped_hooks()) else { return };
+        for (event, entries) in &templates {
+            for cmd in entries.as_array().into_iter().flatten().flat_map(|e| e["hooks"].as_array().into_iter().flatten()) {
+                let c = cmd["command"].as_str().unwrap_or("");
+                assert!(c.starts_with("{bin}/") || c.starts_with("{app}/"), "shipped hook in {event} names no app path: {c}");
+            }
+        }
         for (event, entries) in &hooks {
             for e in entries.as_array().into_iter().flatten() {
                 assert!(entry_is_ours(e), "shipped hook in {event} not recognized as ours: {e}");
@@ -1483,7 +1538,7 @@ mod tests {
     fn every_shipped_hook_that_gains_a_timeout_replaces_the_installed_one() {
         // An install whose entries predate their timeouts, with a lost base,
         // converges on what ships: every entry once, each timeout landed, and
-        // the user's hook kept. The check-tool.sh case above, for every event.
+        // the user's hook kept. The `ways hook tool` case above, for every event.
         use std::sync::atomic::{AtomicU32, Ordering};
         static SEQ: AtomicU32 = AtomicU32::new(0);
         let Some(shipped) = shipped_hooks() else { return };
@@ -1515,7 +1570,7 @@ mod tests {
         })).unwrap()).unwrap();
         std::fs::write(&base, serde_json::to_string(&json!({ "hooks": {}, "perms": WAYS_PERMS })).unwrap()).unwrap();
 
-        apply_to_files(&source, &dest, &base, false).expect("the timeout change must apply");
+        apply_to_files(&source, &hp(), &dest, &base, false).expect("the timeout change must apply");
 
         let after: Value = serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
         for (event, want) in &shipped {
@@ -1626,17 +1681,17 @@ mod tests {
         std::fs::write(&src, serde_json::to_string(&json!({ "hooks": ours_hooks() })).unwrap()).unwrap();
         // No earlier value: claimed, then the key goes.
         std::fs::write(&dest, r#"{"model":"opus"}"#).unwrap();
-        apply_to_files(&src, &dest, &base, true).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, true).unwrap();
         assert_eq!(read_json_or_empty(&dest).unwrap()["theme"], WAYS_THEME);
-        apply_to_files(&src, &dest, &base, false).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, false).unwrap();
         let after = read_json_or_empty(&dest).unwrap();
         assert!(after.get("theme").is_none() && after["model"] == "opus", "{after}");
         // An earlier value: claimed over, then given back, the self-audit
         // passing both ways.
         std::fs::write(&dest, r#"{"model":"opus","theme":"light-daltonized"}"#).unwrap();
-        apply_to_files(&src, &dest, &base, true).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, true).unwrap();
         assert_eq!(read_json_or_empty(&dest).unwrap()["theme"], WAYS_THEME);
-        apply_to_files(&src, &dest, &base, false).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, false).unwrap();
         assert_eq!(read_json_or_empty(&dest).unwrap()["theme"], "light-daltonized");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1651,7 +1706,7 @@ mod tests {
         let (src, dest, base) = (dir.join("src.json"), dir.join("settings.json"), dir.join("base.json"));
         std::fs::write(&src, serde_json::to_string(&json!({ "hooks": ours_hooks() })).unwrap()).unwrap();
         std::fs::write(&dest, serde_json::to_string(&extra).unwrap()).unwrap();
-        apply_to_files(&src, &dest, &base, false).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, false).unwrap();
         (dir, src, dest, base)
     }
 
@@ -1664,18 +1719,18 @@ mod tests {
     #[test]
     fn a_give_back_that_leaves_the_file_alone_still_moves_the_base() {
         let (dir, src, dest, base) = settled("stale-base", json!({ "theme": "light" }));
-        apply_to_files(&src, &dest, &base, true).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, true).unwrap();
         assert_eq!(read_json_or_empty(&dest).unwrap()["theme"], WAYS_THEME);
         // The person picks dark after the claim: kept while installed.
         set_theme(&dest, "dark");
-        apply_to_files(&src, &dest, &base, true).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, true).unwrap();
         assert_eq!(read_json_or_empty(&dest).unwrap()["theme"], "dark");
         // Uninstalled: dark stays, and the base no longer holds the key.
-        apply_to_files(&src, &dest, &base, false).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, false).unwrap();
         assert_eq!(read_json_or_empty(&dest).unwrap()["theme"], "dark");
         assert!(!owns_theme(&base), "the base still claims the theme: {}", read_json_or_empty(&base).unwrap());
         // Installed again: claimed over dark, which is the value to give back.
-        apply_to_files(&src, &dest, &base, true).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, true).unwrap();
         assert_eq!(read_json_or_empty(&dest).unwrap()["theme"], WAYS_THEME);
         assert_eq!(Owned::from_value(&read_json_or_empty(&base).unwrap()).prior_theme.as_deref(), Some("dark"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1688,16 +1743,16 @@ mod tests {
         let (dir, src, dest, base) = settled("lost-base", json!({ "model": "opus" }));
         set_theme(&dest, WAYS_THEME);
         std::fs::remove_file(&base).unwrap();
-        apply_to_files(&src, &dest, &base, true).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, true).unwrap();
         let recorded = Owned::from_value(&read_json_or_empty(&base).unwrap());
         assert_eq!((recorded.theme.as_deref(), recorded.prior_theme.as_deref()), (Some(WAYS_THEME), None));
-        apply_to_files(&src, &dest, &base, false).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, false).unwrap();
         let after = read_json_or_empty(&dest).unwrap();
         assert!(after.get("theme").is_none() && after["model"] == "opus", "{after}");
         // Lost again, and the mod uninstalled before any repair saw it.
         set_theme(&dest, WAYS_THEME);
         std::fs::remove_file(&base).unwrap();
-        apply_to_files(&src, &dest, &base, false).unwrap();
+        apply_to_files(&src, &hp(), &dest, &base, false).unwrap();
         assert!(read_json_or_empty(&dest).unwrap().get("theme").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }

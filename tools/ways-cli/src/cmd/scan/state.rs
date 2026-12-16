@@ -52,7 +52,7 @@ pub fn state(
     // lane runs again with a fresh budget.
     let mut budget = ContextBudget::hook();
 
-    // Core re-injection safety net. The marker is cleared by `clear-markers.sh`
+    // Core re-injection safety net. The marker is cleared by `ways hook session-start`
     // on the `startup`, `compact`, and `clear` SessionStart matchers, so a
     // missing marker is the one signal that core needs showing. (An earlier
     // transcript-size heuristic — "marker older than 30 s and under 5 KB of

@@ -17,6 +17,7 @@ use anyhow::{bail, Result};
 
 use super::attend_mod::{self, Degraded, Mod, State, Target, View, IMAGES, JUDGE, MODS};
 use super::lifecycle::{self, Mark, Mode, Report};
+use super::hook_command::HookPaths;
 
 /// The exit code of `check` with any problem, as `ways settings lint`.
 const PROBLEMS: i32 = 3;
@@ -108,9 +109,9 @@ fn theme_lines(src_settings: &Path, dir: &Path, dry_run: bool) -> Vec<String> {
     let label = attend_mod::THEME.label;
     let base = super::reconcile::base_path_for(&crate::paths::state_root(), dir);
     let done = if dry_run {
-        super::reconcile::theme_plan(src_settings, dir, &base, super::reconcile::theme_claim_ahead(dir))
+        super::reconcile::theme_plan(src_settings, &HookPaths::installed(), dir, &base, super::reconcile::theme_claim_ahead(dir))
     } else {
-        super::reconcile::merge_settings(src_settings, dir, &base).map(|line| if line.contains("up to date") { Vec::new() } else { vec![line] })
+        super::reconcile::merge_settings(src_settings, &HookPaths::installed(), dir, &base).map(|line| if line.contains("up to date") { Vec::new() } else { vec![line] })
     };
     match done {
         Ok(lines) => lines.into_iter().map(|l| format!("{label}: {l}")).collect(),
@@ -392,7 +393,7 @@ fn would_theme(m: &Mod, v: &View, want: bool, src_settings: &Path, base: &Path) 
         return Vec::new();
     }
     let claim = want && (v.installed.is_some() || (v.error.is_none() && v.host.is_ok() && v.held.is_none()));
-    super::reconcile::theme_plan(src_settings, &v.dir, base, claim).unwrap_or_else(|e| vec![format!("⚠ settings.json theme: {e:#}")])
+    super::reconcile::theme_plan(src_settings, &HookPaths::installed(), &v.dir, base, claim).unwrap_or_else(|e| vec![format!("⚠ settings.json theme: {e:#}")])
 }
 
 /// A settings write of `install` and the mod's convergence.

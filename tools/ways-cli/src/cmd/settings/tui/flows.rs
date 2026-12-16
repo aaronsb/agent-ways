@@ -218,6 +218,7 @@ pub fn parse_plan(text: &str) -> Vec<PLine> {
                 Some("link") => Some(Verb::Added),
                 Some("relink") => Some(Verb::Replaced),
                 Some("refused") => Some(Verb::Refused),
+                Some("unlink") => Some(Verb::Removed),
                 _ => None,
             };
             if let Some(v) = verb {
@@ -434,12 +435,12 @@ pub mod testkit {
   {esc}[2m={esc}[0m skills                        linked  already ours
   {esc}[32m+{esc}[0m agents                        link    absent
   {esc}[32m↑{esc}[0m commands                      relink  points elsewhere
-  {esc}[33m⚠{esc}[0m hooks/ways                    refused real directory
-  {esc}[32m+{esc}[0m bin/ways                      link    absent
+  {esc}[33m⚠{esc}[0m agents/x                      refused real directory
+  {esc}[31m-{esc}[0m bin/ways                      unlink  gen1 link into the app
 
 ── settings.json ─────────────────────────
   = kept      2 hook entries of yours
-  + add       SessionStart: \"${{HOME}}/.claude/hooks/ways/check-setup.sh\"
+  + add       SessionStart: \"/a/agent-ways/hooks/ways/check-setup.sh\"
   ↑ refresh   Stop: \"${{HOME}}/.claude/hooks/ways/check-response.sh\"  (ours, from a prior version)
   ↑ replace   PreToolUse: \"x\"  (reads as an agent-ways hook)
   - REMOVE    PostToolUse: \"y\"
@@ -520,8 +521,8 @@ mod tests {
                 (Verb::Kept, "skills"),
                 (Verb::Added, "agents"),
                 (Verb::Replaced, "commands"),
-                (Verb::Refused, "hooks/ways"),
-                (Verb::Added, "bin/ways"),
+                (Verb::Refused, "agents/x"),
+                (Verb::Removed, "bin/ways"),
                 (Verb::Heading, "settings.json:"),
                 (Verb::Kept, "kept"),
                 (Verb::Added, "add"),

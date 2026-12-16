@@ -176,7 +176,7 @@ impl std::fmt::Display for Effort {
 }
 
 /// The longest judge deadline a profile may set. The prompt lane's hooks
-/// (check-prompt.sh, check-queued.sh) run under a 30 s bound in settings.json,
+/// (`ways hook prompt`, `ways hook queued`) run under a 30 s bound in settings.json,
 /// and a judged hook waits up to the deadline plus the agent's start and the
 /// hook's read grace, about 3 s. A deadline past what the bound holds would
 /// have Claude Code kill the hook, dropping its output and the fail-open

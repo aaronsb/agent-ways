@@ -56,7 +56,7 @@ fn tool_hits(
 /// Match a tool call against `tool_name:` ways and emit their bodies.
 ///
 /// Wired from PreToolUse and PostToolUse on the tools the settings template
-/// names (check-tool.sh). The envelope carries the real event name, so a
+/// names (`ways hook tool`). The envelope carries the real event name, so a
 /// PostToolUse fire lands after the tool returned. Which events a way fires
 /// on is its `tool_event:` list; the default leaves out a failed call
 /// (`PostToolUseFailure`), whose stamp would hold the way back from the retry

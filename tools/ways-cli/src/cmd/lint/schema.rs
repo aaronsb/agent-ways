@@ -154,7 +154,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     /// The tool-lane `wired` lists lint reads (ADR-704) say what the shipped
-    /// settings.json wires check-tool.sh on. A matcher edit that skips the
+    /// settings.json wires `ways hook tool` on. A matcher edit that skips the
     /// schema would make lint warn on a live way, or pass a dead one.
     #[test]
     fn the_tool_lane_wired_lists_match_the_shipped_settings() {
@@ -171,7 +171,7 @@ mod tests {
         for (event, entries) in settings["hooks"].as_object().unwrap() {
             for entry in entries.as_array().unwrap() {
                 let runs_lane = entry["hooks"].as_array().unwrap().iter().any(|h| {
-                    h["command"].as_str().is_some_and(|c| c.ends_with("/check-tool.sh"))
+                    h["command"].as_str().is_some_and(|c| c == "{bin}/ways hook tool")
                 });
                 if runs_lane {
                     events.insert(event.clone());
@@ -180,7 +180,7 @@ mod tests {
             }
         }
 
-        assert!(!events.is_empty(), "no check-tool.sh entry in settings.json");
+        assert!(!events.is_empty(), "no `ways hook tool` entry in settings.json");
         assert_eq!(schema.wired_tool_events.iter().cloned().collect::<BTreeSet<_>>(), events);
         assert_eq!(schema.wired_tool_names.iter().cloned().collect::<BTreeSet<_>>(), tools);
         for e in &events {

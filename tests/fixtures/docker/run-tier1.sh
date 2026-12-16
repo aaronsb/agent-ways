@@ -179,8 +179,8 @@ assert_eq "skills resolves into the app" "$APP_DIR/skills" "$(readlink -f "$DEST
 BACKUP=$(ls -d "$DEST"/skills.ways-backup-* 2>/dev/null | head -1)
 assert "user skills moved aside, not deleted" test -n "$BACKUP" -a -f "$BACKUP/my-skill/SKILL.md"
 [[ -n "$BACKUP" ]] && assert_eq "user skill intact in the backup" "$SEED_SKILL_HASH" "$(file_hash "$BACKUP/my-skill/SKILL.md")"
-assert "hooks/ways linked" test -L "$DEST/hooks/ways"
-assert "bin/ways linked" test -x "$DEST/bin/ways"
+assert "the shipped ways stay in the app" test ! -e "$DEST/hooks/ways"
+assert "no binary is linked into ~/.claude" test ! -e "$DEST/bin/ways"
 
 # --- 4. settings.json shape ------------------------------------------------
 
@@ -200,9 +200,9 @@ done
 assert "our SessionStart hooks present" \
   jq -e '[.hooks.SessionStart[].hooks[].command] | any(contains("/hooks/ways/check-setup.sh"))' "$DEST/settings.json"
 assert "our UserPromptSubmit hook present" \
-  jq -e '[.hooks.UserPromptSubmit[].hooks[].command] | any(contains("/hooks/ways/check-prompt.sh"))' "$DEST/settings.json"
+  jq -e --arg c "\"$APP_DIR/bin/ways\" hook prompt" '[.hooks.UserPromptSubmit[].hooks[].command] | index($c) != null' "$DEST/settings.json"
 assert "our PreToolUse Bash hook present" \
-  jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] | any(contains("/hooks/ways/check-bash-pre.sh"))' "$DEST/settings.json"
+  jq -e --arg c "\"$APP_DIR/bin/ways\" hook command" '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] | index($c) != null' "$DEST/settings.json"
 assert "permissions merged" jq -e '.permissions.allow | index("Bash(ways:*)") != null' "$DEST/settings.json"
 
 # --- 5. target recorded ----------------------------------------------------

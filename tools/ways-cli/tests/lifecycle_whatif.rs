@@ -34,7 +34,7 @@ impl Fx {
         write(&src.join("hooks/check-config-updates.sh"), "#!/bin/sh\n");
         write(
             &src.join("settings.json"),
-            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"${HOME}/.claude/hooks/ways/check-setup.sh"}]}]}}"#,
+            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"{app}/hooks/ways/check-setup.sh"}]}]}}"#,
         );
         Fx { root }
     }
@@ -247,7 +247,7 @@ fn no_color_and_a_dumb_terminal_draw_no_escapes_on_a_terminal() {
 }
 
 #[test]
-fn a_repair_from_a_checkout_does_not_call_the_installed_app_a_dev_build() {
+fn a_repair_from_a_checkout_names_the_gen1_link_into_the_installed_app_it_removes() {
     let fx = Fx::new("source-links");
     // The installed app, and a dev checkout projected with --source.
     let app = fx.root.join("home/.local/share/agent-ways");
@@ -263,5 +263,7 @@ fn a_repair_from_a_checkout_does_not_call_the_installed_app_a_dev_build() {
     let out = fx.ways(&["manage", "repair", "--source", src.to_str().unwrap(), "--dest", dest.to_str().unwrap()]);
     let t = text(&out);
     assert!(out.status.success(), "{t}");
-    assert!(!t.contains("Development setup"), "a link into the installed app is the install's own: {t}");
+    assert!(t.contains("would unlink bin/ways"), "a gen1 link into the installed app goes: {t}");
+    assert!(!t.contains("Development setup"), "a link into the installed app is not a dev build: {t}");
+    assert!(std::fs::read_link(dest.join("bin/ways")).is_ok(), "a what-if removes nothing");
 }

@@ -4,13 +4,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # From agent-ways: https://github.com/aaronsb/agent-ways
 
-# Hook scripts under hooks/ways, run against a temp HOME, XDG dirs and
-# sessions root. Each script is an adapter over `ways hook <event>`: the
-# SessionStart clear and `ways session reset` clear only a plain session id, the Stop
-# hook records the last response, the post-tool scan runs postchecks,
-# inject-subagent.sh injects stashed ways from every ways root, and a macro
-# gets its session, scope and sessions root. The hooks call the ways binary
-# at $XDG_DATA_HOME/agent-ways/bin/ways; the test links the build named by
+# The hooks settings.json wires, run against a temp HOME, XDG dirs and
+# sessions root: `ways hook <event>` and the scripts under hooks/ways. The
+# session-start clear and `ways session reset` clear only a plain session
+# id, the stop hook records the last response, the post-tool scan runs
+# postchecks with git's optional locks off, subagent-start injects stashed
+# ways from every ways root, and a macro gets its session, scope and
+# sessions root. settings.json names the ways binary at
+# $XDG_DATA_HOME/agent-ways/bin/ways; the test links the build named by
 # $WAYS_TEST_BIN (default tools/target/debug/ways) there. The shipped ways
 # the binary reads sit at $XDG_DATA_HOME/agent-ways/hooks/ways.
 
@@ -50,31 +51,34 @@ mkdir -p "$XDG_DATA_HOME/agent-ways/bin"
 ln -s "$WAYS_TEST_BIN" "$XDG_DATA_HOME/agent-ways/bin/ways"
 SESSIONS="$XDG_RUNTIME_DIR/agent-ways/sessions"
 
+# One hook event, as settings.json runs it.
+ways_hook() { "$XDG_DATA_HOME/agent-ways/bin/ways" hook "$1"; }
+
 seed_sessions() {
     rm -rf "$SESSIONS"
     mkdir -p "$SESSIONS/sess-a/way-epochs" "$SESSIONS/sess-b/way-epochs"
 }
 
-# clear-markers.sh with a session id clears that session alone.
+# session-start with a session id clears that session alone.
 seed_sessions
-echo '{"session_id":"sess-a","cwd":"/srv/p"}' | bash "$HOOKS/clear-markers.sh"
-check "clear-markers removes its own session's state" "absent" "$([[ -e $SESSIONS/sess-a/way-epochs ]] && echo present || echo absent)"
+echo '{"session_id":"sess-a","cwd":"/srv/p"}' | ways_hook session-start
+check "session-start removes its own session's state" "absent" "$([[ -e $SESSIONS/sess-a/way-epochs ]] && echo present || echo absent)"
 # The clear writes the hook's harness and native-id records again (#1513),
 # and nothing else.
-check "clear-markers leaves only the session's records" "harness native" "$(cd "$SESSIONS/sess-a" 2>/dev/null && ls | sort | xargs)"
-check "clear-markers keeps another session" "present" "$([[ -e $SESSIONS/sess-b ]] && echo present || echo absent)"
+check "session-start leaves only the session's records" "harness native" "$(cd "$SESSIONS/sess-a" 2>/dev/null && ls | sort | xargs)"
+check "session-start keeps another session" "present" "$([[ -e $SESSIONS/sess-b ]] && echo present || echo absent)"
 
 # Without a session id it has nothing to clear, so every session survives.
 seed_sessions
-echo '{"cwd":"/srv/p"}' | bash "$HOOKS/clear-markers.sh"
-check "clear-markers without a session id keeps every session" "2" "$(find "$SESSIONS" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+echo '{"cwd":"/srv/p"}' | ways_hook session-start
+check "session-start without a session id keeps every session" "2" "$(find "$SESSIONS" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
 
 # A session id that climbs out of the sessions root never reaches rm: the
 # directory beside the root survives.
 seed_sessions
 mkdir -p "$XDG_RUNTIME_DIR/victim"
-echo '{"session_id":"../victim"}' | bash "$HOOKS/clear-markers.sh"
-check "clear-markers ignores a session id that escapes the root" "present" "$([[ -d $XDG_RUNTIME_DIR/victim ]] && echo present || echo absent)"
+echo '{"session_id":"../victim"}' | ways_hook session-start
+check "session-start ignores a session id that escapes the root" "present" "$([[ -d $XDG_RUNTIME_DIR/victim ]] && echo present || echo absent)"
 
 # The memory macro reads MEMORY.md from the dir Claude Code names the project
 # by: every non-alphanumeric character becomes '-'.
@@ -88,7 +92,7 @@ check "ways project-slug maps a path" "-srv-mcp--prod-x-y" "$("$WAYS_TEST_BIN" p
 check "ways project-slug counts UTF-16 units" "-x---" "$("$WAYS_TEST_BIN" project-slug /x/🦀)"
 check "ways project-slug defaults to CLAUDE_PROJECT_DIR" "-srv-p" "$(CLAUDE_PROJECT_DIR=/srv/p "$WAYS_TEST_BIN" project-slug)"
 
-# inject-subagent.sh emits each stashed way, from the user root
+# subagent-start emits each stashed way, from the user root
 # ($XDG_CONFIG_HOME/agent-ways/ways, ADR-143) as from the core root, with
 # its frontmatter stripped and its macro output in place.
 way() {  # root id scope body
@@ -111,15 +115,15 @@ inject() {  # session -> additionalContext
     echo '{"ways":["userdom/mine","coredom/shipped","coredom/withmacro","coredom/checked"],"channels":["prompt","prompt","prompt","prompt"]}' \
         > "$SESSIONS/$1/subagent-stash/001.json"
     echo "{\"session_id\":\"$1\",\"agent_id\":\"agent-1\",\"cwd\":\"$WORK/project\"}" \
-        | bash "$HOOKS/inject-subagent.sh" | jq -r '.hookSpecificOutput.additionalContext // empty'
+        | ways_hook subagent-start | jq -r '.hookSpecificOutput.additionalContext // empty'
 }
 rm -rf "$SESSIONS"
 ctx=$(inject sess-sub)
 expected=$'# User way body\n\n# Core way body\n\n# Macro way body\nmacro-output\n\n# Checked way body'
-check "inject-subagent injects user, core and macro ways" "$expected" "$ctx"
+check "subagent-start injects user, core and macro ways" "$expected" "$ctx"
 # A second subagent in the same session gets the same ways again.
-check "inject-subagent ignores the parent's refire state" "$expected" "$(inject sess-sub)"
-check "inject-subagent logs each injection" "8" \
+check "subagent-start ignores the parent's refire state" "$expected" "$(inject sess-sub)"
+check "subagent-start logs each injection" "8" \
     "$(jq -r 'select(.event=="way_fired" and .scope=="subagent" and .discarded == null) | .way' "$XDG_STATE_HOME/agent-ways/events.jsonl" 2>/dev/null | wc -l | tr -d ' ')"
 
 # Hooks that test their assembled context must stay linear in its size
@@ -140,21 +144,21 @@ if [[ -n "$utf8" ]]; then
     mkdir -p "$SESSIONS/sess-big/subagent-stash"
     echo '{"ways":["coredom/big"],"channels":["prompt"]}' > "$SESSIONS/sess-big/subagent-stash/001.json"
     payload="{\"session_id\":\"sess-big\",\"cwd\":\"$WORK/project\"}"
-    secs=$( { time ( echo "$payload" | LC_ALL="$utf8" bash "$HOOKS/inject-subagent.sh" > "$WORK/big.json" 2>/dev/null ); } 2>&1 )
-    check "inject-subagent injects a 100 KB way" "2000" \
+    secs=$( { time ( echo "$payload" | LC_ALL="$utf8" ways_hook subagent-start > "$WORK/big.json" 2>/dev/null ); } 2>&1 )
+    check "subagent-start injects a 100 KB way" "2000" \
         "$(jq -r '.hookSpecificOutput.additionalContext' "$WORK/big.json" | wc -l | tr -d ' ')"
-    check "inject-subagent handles a 100 KB way in under 2 s (took ${secs} s)" "yes" "$(under "$secs" 2)"
+    check "subagent-start handles a 100 KB way in under 2 s (took ${secs} s)" "yes" "$(under "$secs" 2)"
 
-    # check-post.sh (PostToolUse) fires a way whose postcheck exits 0; the
+    # post-tool (PostToolUse) fires a way whose postcheck exits 0; the
     # 10,000-character cap still admits an oversized first body.
     big_way "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/bigpost" agent
     printf '#!/bin/sh\nexit 0\n' > "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/bigpost/postcheck.sh"
     chmod +x "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/bigpost/postcheck.sh"
     payload="{\"session_id\":\"sess-post\",\"cwd\":\"$WORK/project\",\"tool_name\":\"Edit\"}"
-    secs=$( { time ( echo "$payload" | LC_ALL="$utf8" bash "$HOOKS/check-post.sh" > "$WORK/post.json" 2>/dev/null ); } 2>&1 )
-    check "check-post injects a 100 KB way" "2000" \
+    secs=$( { time ( echo "$payload" | LC_ALL="$utf8" ways_hook post-tool > "$WORK/post.json" 2>/dev/null ); } 2>&1 )
+    check "post-tool injects a 100 KB way" "2000" \
         "$(jq -r '.hookSpecificOutput.additionalContext' "$WORK/post.json" | wc -l | tr -d ' ')"
-    check "check-post handles a 100 KB way in under 2 s (took ${secs} s)" "yes" "$(under "$secs" 2)"
+    check "post-tool handles a 100 KB way in under 2 s (took ${secs} s)" "yes" "$(under "$secs" 2)"
     rm -rf "$XDG_DATA_HOME/agent-ways/hooks/ways/coredom/bigpost"
 else
     echo "  SKIP: no UTF-8 locale for the context size checks"
@@ -268,7 +272,7 @@ TRANSCRIPT="$WORK/transcript.jsonl"
 { assistant "older reply"; echo '{"type":"user","message":{"content":"q"}}'; assistant "The Reply"; } > "$TRANSCRIPT"
 rm -rf "$SESSIONS"
 stop() { jq -cn --arg s "$1" --arg t "$TRANSCRIPT" --argjson a "${2:-false}" \
-    '{session_id:$s,transcript_path:$t,stop_hook_active:$a}' | bash "$HOOKS/check-response.sh"; }
+    '{session_id:$s,transcript_path:$t,stop_hook_active:$a}' | ways_hook stop; }
 stop sess-stop true
 check "stop hook skips a stop it continued" "absent" "$([[ -e $SESSIONS/sess-stop/response-context.json ]] && echo present || echo absent)"
 stop sess-stop
@@ -288,14 +292,14 @@ postcheck() {  # dir body
     chmod +x "$1/postcheck.sh"
 }
 way "$CORE" postdom/fires agent "# Fires body"
-postcheck "$CORE/postdom/fires" "echo \"\$WAYS_SESSIONS_ROOT\" > \"$WORK/postcheck-root\"; echo \"\$WAYS_SESSION_DIR\" > \"$WORK/postcheck-dir\"; exit 0"
+postcheck "$CORE/postdom/fires" "echo \"\$WAYS_SESSIONS_ROOT\" > \"$WORK/postcheck-root\"; echo \"\$WAYS_SESSION_DIR\" > \"$WORK/postcheck-dir\"; echo \"\${GIT_OPTIONAL_LOCKS-unset}\" > \"$WORK/postcheck-locks\"; exit 0"
 way "$CORE" postdom/shadowed agent "# Core shadowed body"
 postcheck "$CORE/postdom/shadowed" "exit 0"
 way "$PROJ/.agents/ways" postdom/shadowed agent "# Project shadowed body"
 postcheck "$PROJ/.agents/ways/postdom/shadowed" "exit 1"
 post() {  # session event
     jq -cn --arg s "$1" --arg e "$2" --arg c "$PROJ" '{session_id:$s,hook_event_name:$e,cwd:$c,tool_name:"Bash"}' \
-        | bash "$HOOKS/check-post.sh"
+        | ways_hook post-tool
 }
 out=$(post sess-post-1 PostToolUseFailure)
 check "post-tool envelope names PostToolUseFailure" "PostToolUseFailure" "$(jq -r .hookSpecificOutput.hookEventName <<< "$out")"
@@ -303,7 +307,8 @@ check "post-tool fires the way whose postcheck exits 0" "yes" "$(grep -q 'Fires 
 check "a project postcheck shadows the core one" "no" "$(grep -q 'shadowed body' <<< "$out" && echo yes || echo no)"
 check "a postcheck sees WAYS_SESSIONS_ROOT" "$SESSIONS" "$(cat "$WORK/postcheck-root" 2>/dev/null)"
 check "a postcheck sees WAYS_SESSION_DIR" "$SESSIONS/sess-post-1" "$(cat "$WORK/postcheck-dir" 2>/dev/null)"
-# `ways manage repair` projects the core root as a symlink into the app; the
+check "a hook runs git with optional locks off" "0" "$(cat "$WORK/postcheck-locks" 2>/dev/null)"
+# The core root can be a symlink, as in an app linked to a checkout; the
 # scan walks through it (find(1) does not descend a symlinked start point).
 mv "$CORE" "$WORK/core-real" && ln -s "$WORK/core-real" "$CORE"
 out=$(post sess-post-2 PostToolUse)
@@ -347,21 +352,24 @@ check "a trusted project's postcheck runs" "present" "$([[ -e $WORK/project-post
 check "a trusted project's postcheck fires its way" "yes" "$(grep -q 'Project local body' <<< "$out" && echo yes || echo no)"
 rm -rf "$PROJ/.agents/ways/projdom" "$HOME/.claude/trusted-project-macros" "$WORK/project-postcheck-ran"
 
-# The tool lane (ADR-704): check-tool.sh fires a `tool_name:` way on its tool
-# and on the events its `tool_event:` lists, in the envelope of the real event.
+# The tool lane: `ways hook tool` fires a `tool_name:` way on its tool and on
+# the events its `tool_event:` lists, in the envelope of the real event.
+#
+# References:
+# - ADR-704: the tool-name trigger lane.
 mkdir -p "$CORE/tooldom/approved"
 printf -- '---\ntool_name: ^ExitPlanMode$\ntool_event: [PostToolUse]\nscope: agent\nrefire: 0.15\n---\n# Approved body\n' \
     > "$CORE/tooldom/approved/approved.md"
 tool() {  # session event tool
     jq -cn --arg s "$1" --arg e "$2" --arg t "$3" --arg c "$PROJ" '{session_id:$s,hook_event_name:$e,cwd:$c,tool_name:$t,tool_input:{}}' \
-        | bash "$HOOKS/check-tool.sh"
+        | ways_hook tool
 }
-check "check-tool.sh is silent before the tool runs on a post-only way" "" "$(tool sess-tool-1 PreToolUse ExitPlanMode)"
-check "check-tool.sh skips a failed call the way does not list" "" "$(tool sess-tool-1 PostToolUseFailure ExitPlanMode)"
-check "check-tool.sh is silent for another tool" "" "$(tool sess-tool-1 PostToolUse Workflow)"
+check "the tool hook is silent before the tool runs on a post-only way" "" "$(tool sess-tool-1 PreToolUse ExitPlanMode)"
+check "the tool hook skips a failed call the way does not list" "" "$(tool sess-tool-1 PostToolUseFailure ExitPlanMode)"
+check "the tool hook is silent for another tool" "" "$(tool sess-tool-1 PostToolUse Workflow)"
 out=$(tool sess-tool-1 PostToolUse ExitPlanMode)
-check "check-tool.sh envelope names PostToolUse" "PostToolUse" "$(jq -r .hookSpecificOutput.hookEventName <<< "$out")"
-check "check-tool.sh fires the way on its tool" "yes" "$(grep -q 'Approved body' <<< "$out" && echo yes || echo no)"
+check "the tool hook envelope names PostToolUse" "PostToolUse" "$(jq -r .hookSpecificOutput.hookEventName <<< "$out")"
+check "the tool hook fires the way on its tool" "yes" "$(grep -q 'Approved body' <<< "$out" && echo yes || echo no)"
 rm -rf "$CORE/tooldom"
 
 # #689: a macro run for a subagent gets the parent's session id, its own
@@ -378,7 +386,7 @@ mkdir -p "$SESSIONS/sess-env/subagent-stash" "$SESSIONS/sess-env/markdown-densit
 printf '%s\tdocs/x.md\t500\t3\t6\t20\n' "$(date +%s)" > "$SESSIONS/sess-env/markdown-density/pending"
 echo '{"ways":["envdom/env","documentation/markdown/density"],"channels":["prompt","prompt"]}' > "$SESSIONS/sess-env/subagent-stash/001.json"
 ctx=$(jq -cn --arg c "$PROJ" '{session_id:"sess-env",agent_id:"agent-9",cwd:$c}' \
-    | bash "$HOOKS/inject-subagent.sh" | jq -r '.hookSpecificOutput.additionalContext // empty')
+    | ways_hook subagent-start | jq -r '.hookSpecificOutput.additionalContext // empty')
 check "a subagent macro gets session, scope, agent, root and project" \
     "env=sess-env|subagent|agent-9|$SESSIONS|$PROJ" "$(grep '^env=' <<< "$ctx")"
 check "a macro gets the session's runtime folder as WAYS_SESSION_DIR" \
@@ -566,18 +574,21 @@ rm -rf "$SESSIONS"
 mkdir -p "$SESSIONS/sess-slow/subagent-stash"
 echo '{"ways":["slowdom/slow"],"channels":["prompt"]}' > "$SESSIONS/sess-slow/subagent-stash/001.json"
 secs=$( { time ( jq -cn --arg c "$PROJ" '{session_id:"sess-slow",agent_id:"agent-s",cwd:$c}' \
-    | bash "$HOOKS/inject-subagent.sh" | jq -r '.hookSpecificOutput.additionalContext // empty' > "$WORK/slow.ctx" ); } 2>&1 )
+    | ways_hook subagent-start | jq -r '.hookSpecificOutput.additionalContext // empty' > "$WORK/slow.ctx" ); } 2>&1 )
 check "a macro past the deadline is cut off near 3 s (took ${secs} s)" "yes" "$(under "$secs" 5)"
 check "a macro past the deadline adds nothing to its way" "# Slow way body" "$(cat "$WORK/slow.ctx")"
 check "a macro past the deadline is logged by its way" "slowdom/slow" \
     "$(jq -r 'select(.event=="macro_timeout") | .way' "$XDG_STATE_HOME/agent-ways/events.jsonl" 2>/dev/null)"
 rm -rf "$CORE/slowdom"
 
-# ADR-708 §5: with gate.engine claude-code, check-prompt.sh hands the judge
-# request to the session's Claude Code host as a job. A shell stand-in for
-# the ways mod registers as host, runs `ways judge take --wait` beside the
-# hook as the mod's prompt.submit handler does, and pipes a canned verdict
-# to `ways judge answer`.
+# With gate.engine claude-code, the prompt hook hands the judge request to
+# the session's Claude Code host as a job. A shell stand-in for the ways mod
+# registers as host, runs `ways judge take --wait` beside the hook as the
+# mod's prompt.submit handler does, and pipes a canned verdict to `ways
+# judge answer`.
+#
+# References:
+# - ADR-708 §5: the Claude Code engine for the relevance gate.
 W="$XDG_DATA_HOME/agent-ways/bin/ways"
 mkdir -p "$CORE/judgedom/frob"
 printf -- '---\ndescription: frobnication guidance\npattern: \\bfrobnicate\\b\nrefire: 0.15\n---\n# Frob way body\n' \
@@ -590,7 +601,7 @@ judged_prompt() {  # session relevant -> the hook's additionalContext
       printf '{"text":"```json\\n{\\"judgements\\":[{\\"id\\":\\"g1\\",\\"relevant\\":%s,\\"confidence\\":0.95}]}\\n```","usage":{"input_tokens":900,"output_tokens":40,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}' "$2" \
         | "$W" judge answer --session "$1" --job "$(jq -r .id "$WORK/$1.job")" ) &
     jq -cn --arg s "$1" --arg c "$WORK/project" '{session_id:$s,cwd:$c,hook_event_name:"UserPromptSubmit",prompt:"please frobnicate the widget"}' \
-        | bash "$HOOKS/check-prompt.sh" | jq -r '.hookSpecificOutput.additionalContext // empty'
+        | ways_hook prompt | jq -r '.hookSpecificOutput.additionalContext // empty'
     wait
 }
 check "a host's pass verdict admits the way" "# Frob way body" "$(judged_prompt sess-host-pass true)"
@@ -604,7 +615,7 @@ printf 'engine: anthropic\nmode: enforce\n' > "$XDG_CONFIG_HOME/agent-ways/agent
 "$W" judge host --session sess-host-key
 check "with no engine the way is shown unjudged" "# Frob way body" \
     "$(jq -cn --arg c "$WORK/project" '{session_id:"sess-host-key",cwd:$c,hook_event_name:"UserPromptSubmit",prompt:"please frobnicate the widget"}' \
-        | bash "$HOOKS/check-prompt.sh" | jq -r '.hookSpecificOutput.additionalContext // empty')"
+        | ways_hook prompt | jq -r '.hookSpecificOutput.additionalContext // empty')"
 check "take says standby for a session on another engine" "standby" "$("$W" judge take --session sess-host-key --wait --timeout-ms 5000)"
 # The mod stops a take it no longer needs with SIGTERM: a clean exit, no
 # output. Under claude-code with no resolution yet, take waits for a job.

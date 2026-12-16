@@ -12,12 +12,17 @@
 //!
 //! The file sits beside the default target, `~/.claude.json` for `~/.claude`,
 //! and inside any other target: Claude Code resolves it as
-//! `$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set. Each target
-//! registers the `ways-mcp` it projects under `<target>/bin/`, so an update
-//! reaches the registration through the symlink and withdrawal removes both.
+//! `$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set. Every target
+//! registers the app's `ways-mcp` by its absolute path
+//! ([`crate::paths::bin_root`]), so an update reaches the registration in
+//! place, and a registration of a gen1 `<target>/bin/ways-mcp` link is
+//! replaced.
 //!
 //! Registration never fails a reconcile: a missing `claude` binary, a missing
 //! `ways-mcp` build, or a failed CLI call is reported and the rest proceeds.
+//!
+//! References:
+//! - ADR-519 item 3: the binaries live at one stable path in the app.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,8 +31,6 @@ use std::time::Duration;
 /// The name Claude Code knows the server by; tools appear as
 /// `mcp__agent-ways__<tool>`.
 pub const SERVER: &str = "agent-ways";
-/// The projected binary, relative to a target.
-const BIN: &str = "bin/ways-mcp";
 
 /// What to do about one target's registration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,14 +155,13 @@ pub(crate) fn claude_stdout(claude: &Path, config_dir: Option<&Path>, args: &[&s
     super::proc::output_within(cmd, CLAUDE_TIMEOUT).map_err(|e| e.to_string())
 }
 
-/// Register the server for an enabled target. Returns a line to report, or
-/// `None` when nothing changed.
-pub fn converge(source_root: &Path, dest_root: &Path, default_root: &Path, dry_run: bool) -> Option<String> {
-    // Built means present in the source; a dry run has not linked it yet.
-    if !source_root.join(BIN).exists() {
-        return Some(format!("mcp: {SERVER} not registered: {} is not built", source_root.join(BIN).display()));
+/// Register `server`, the app's `ways-mcp`, for an enabled target. Returns a
+/// line to report, or `None` when nothing changed.
+pub fn converge(server: &Path, dest_root: &Path, default_root: &Path, dry_run: bool) -> Option<String> {
+    if !server.exists() {
+        return Some(format!("mcp: {SERVER} not registered: {} is not built", server.display()));
     }
-    let desired = dest_root.join(BIN).to_string_lossy().to_string();
+    let desired = server.to_string_lossy().to_string();
     let (config_dir, dir) = config_dir(dest_root, default_root);
     let file = config_file(&dir);
     let step = plan_converge(registered_command(&file).as_deref(), &desired);

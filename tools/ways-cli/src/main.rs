@@ -195,8 +195,8 @@ enum Commands {
     #[command(hide = true)]
     RetiredSettings,
     /// Serve one Claude Code hook: read its JSON payload on stdin and print
-    /// what the hook returns (ADR-504 §11). The scripts under hooks/ways call
-    /// this and nothing else.
+    /// what the hook returns. settings.json names this command for each
+    /// event; it always exits 0 for a Claude Code event.
     #[command(hide = true)]
     Hook {
         #[arg(value_enum)]
@@ -909,10 +909,9 @@ enum ScanCommand {
         /// Hook event that invoked this scan (recorded as the envelope's
         /// `hookEventName`; the `hookSpecificOutput` shape itself is
         /// canonical for every event). When omitted, falls back to
-        /// `SessionStart` and emits a stderr trace — `check-state.sh` already
-        /// applies the same fallback via jq, so a missing value here means
-        /// neither layer received `hook_event_name` and the recorded event
-        /// name may be wrong for the actual invoking event.
+        /// `SessionStart` and emits a stderr trace, so a missing value here
+        /// means the caller received no `hook_event_name` and the recorded
+        /// event name may be wrong for the actual invoking event.
         #[arg(long)]
         hook_event: Option<String>,
     },

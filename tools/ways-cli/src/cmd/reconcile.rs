@@ -5,11 +5,14 @@
 
 //! The reconciler (ADR-144 §2): converge `~/.claude` toward the manifest.
 //!
-//! One idempotent engine drives the live projection tree toward the desired
-//! state. This module implements the **symlink materialization** (the ADR-142
-//! default): each projection root (`skills`, `hooks/ways`, a binary, …) becomes
-//! a symlink into the source checkout, so a `git pull` in `$XDG_DATA` is live
-//! with no further step and no drift.
+//! One idempotent engine drives a Claude Code config directory toward the
+//! desired state [`ClaudeCode`] gathers. This module implements the **symlink
+//! materialization**, the default: each projection root (`skills`, `agents`,
+//! `commands`) becomes a symlink into the source checkout, so a `git pull` in
+//! `$XDG_DATA` is live with no further step and no drift. The shipped ways,
+//! the hook scripts and the binaries stay in the app: the hook commands the
+//! settings.json merge writes name them there, and a gen1 link of ours left
+//! at one of their old places is removed.
 //!
 //! Reporting follows the framework's escalation convention: **silent when
 //! nothing changed**, a short list of what was (re)linked otherwise.
@@ -22,11 +25,60 @@
 //! replace a real directory or file it finds at a projection root: only a
 //! symlink is ever removed, and `--force` moves a real path aside rather than
 //! deleting it.
+//!
+//! References:
+//! - ADR-142: symlink materialization is the default.
+//! - ADR-519 item 1: `~/.claude` holds only what Claude Code itself manages.
 
-use crate::cmd::manifest::{projection_roots, ProjectionRoot, RootKind};
+use crate::cmd::hook_command::HookPaths;
+use crate::cmd::manifest::{projection_roots, ProjectionRoot, RETIRED_ROOTS};
 use crate::paths;
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
+
+/// What activation puts in a Claude Code config directory: the links, the
+/// settings.json merge, the MCP registration and the mods, from one app.
+///
+/// References:
+/// - ADR-519 item 1: `~/.claude` holds only what Claude Code itself manages.
+#[derive(Debug, Clone)]
+pub struct ClaudeCode {
+    /// The app the links point into, whose settings.json and mods ship.
+    pub source: PathBuf,
+    /// The skills, agents and commands links.
+    pub roots: Vec<ProjectionRoot>,
+    /// What the hook commands and the MCP registration name: `source`'s
+    /// `bin/` and scripts.
+    pub hooks: HookPaths,
+}
+
+impl ClaudeCode {
+    /// The app's settings.json, whose hooks block the merge renders.
+    fn settings(&self) -> PathBuf {
+        self.source.join("settings.json")
+    }
+
+    /// The MCP server the registration runs.
+    fn mcp_server(&self) -> PathBuf {
+        self.hooks.bin.join("ways-mcp")
+    }
+
+    /// Whether `dst`, a gen1 projection path, is a link into the app: into
+    /// `source` or into the installed app.
+    fn links_into_app(&self, dst: &Path, rel: &str) -> bool {
+        let Ok(target) = std::fs::read_link(dst) else { return false };
+        let resolved = if target.is_absolute() { target } else { dst.parent().unwrap_or(dst).join(target) };
+        [self.source.clone(), paths::data_root()].iter().any(|app| same_path(&resolved, &app.join(rel)))
+    }
+}
+
+/// The Claude Code plan for the app at `source`. For the installed app, the
+/// production case, the hook commands name [`paths::bin_root`] and the
+/// app's scripts; `ways manage repair --source <checkout>` points them at
+/// the checkout's instead.
+pub fn claude_code(source: &Path) -> ClaudeCode {
+    ClaudeCode { source: source.to_path_buf(), roots: projection_roots(source), hooks: HookPaths::of_app(source) }
+}
 
 /// Materialization strategy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,10 +115,13 @@ struct Outcome {
 
 /// `ways manage repair`, and the hidden `reconcile` (ADR-509 §4): with
 /// `Commit`, [`run`]; with `WhatIf`, the same run as a dry run between a
-/// title and a closing section that names the dev links the repair would
-/// move and how to apply (ADR-511). The previous release's updater and the
-/// installer call `reconcile` with no flag, so main.rs hands it `Commit`
-/// unless `--what-if` is given.
+/// title and a closing section that names each target's settings.json merge
+/// and how to apply. The previous release's updater and the installer call
+/// `reconcile` with no flag, so main.rs hands it `Commit` unless `--what-if`
+/// is given.
+///
+/// References:
+/// - ADR-511: a what-if by default, and `--commit` to apply.
 pub fn repair(source: Option<String>, dest: Option<String>, mode: Option<String>, apply: crate::cmd::lifecycle::Mode, quiet: bool, force: bool) -> Result<()> {
     use crate::cmd::lifecycle::{self, Mark, Report};
     if apply == lifecycle::Mode::Commit {
@@ -78,7 +133,6 @@ pub fn repair(source: Option<String>, dest: Option<String>, mode: Option<String>
         Some(d) => vec![PathBuf::from(d)],
         None => crate::config::global().targets().into_iter().filter(|t| t.enabled).map(|t| t.dir()).collect(),
     };
-    let dirs: Vec<PathBuf> = converging.iter().map(|d| d.join("bin")).collect();
     let p = lifecycle::stdout_painter();
     let mut head = Report::new("ways manage repair: what-if");
     head.subtitle(format!("source {}", app.display()));
@@ -90,9 +144,9 @@ pub fn repair(source: Option<String>, dest: Option<String>, mode: Option<String>
     // The settings.json merge each converging target would take, computed as
     // `ways manage target plan` computes it; the dry run above does not run
     // the merge.
-    let roots = projection_roots(&app);
+    let cc = claude_code(&app);
     for d in converging.iter().filter(|d| d.is_dir()) {
-        match plan_for(&paths::state_root(), &app, d, &roots) {
+        match plan_for(&paths::state_root(), &cc, d) {
             Ok(plan) => crate::cmd::target::settings_section(&mut tail, &format!("settings.json — {}", d.display()), &plan.settings),
             Err(e) => {
                 tail.section(format!("settings.json — {}", d.display()));
@@ -100,11 +154,6 @@ pub fn repair(source: Option<String>, dest: Option<String>, mode: Option<String>
             }
         }
     }
-    // A link into the projected source, or into the installed app, is the
-    // install's own; the repair moves the rest to the source.
-    let data = paths::data_root();
-    let links = lifecycle::dev_links(&[app.as_path(), data.as_path()], &lifecycle::linked_bins(&app), &dirs);
-    lifecycle::dev_links_section(&mut tail, &links, "The repair", &app);
     tail.footer(Mark::Info, lifecycle::commit_hint("ways manage repair"));
     print!("{}", tail.render(&p));
     Ok(())
@@ -143,8 +192,8 @@ pub fn run(
         bail!("copy mode not yet implemented; symlink mode is the default");
     }
 
-    let roots = projection_roots(&source_root);
-    if roots.is_empty() {
+    let cc = claude_code(&source_root);
+    if cc.roots.is_empty() {
         bail!("no projection roots found under {}", source_root.display());
     }
 
@@ -154,12 +203,12 @@ pub fn run(
     if let Some(d) = dest {
         let dest_root = PathBuf::from(d);
         let base = base_path_for(&paths::state_root(), &dest_root);
-        return converge_one(&source_root, &dest_root, &roots, &base, dry_run, quiet, force);
+        return converge_one(&cc, &dest_root, &base, dry_run, quiet, force);
     }
 
     let cfg = crate::config::global();
     let targets = cfg.targets();
-    run_targets_in(&paths::state_root(), &source_root, &roots, &targets, dry_run, quiet, force)?;
+    run_targets_in(&paths::state_root(), &cc, &targets, dry_run, quiet, force)?;
 
     // Migration (ADR-184 item 2): an install from before the targets key has
     // just converged its implicit default. Record it, so the install is
@@ -184,23 +233,15 @@ pub fn run(
 /// Converge every enabled target and withdraw from every disabled one
 /// (ADR-184). Each target is attempted; the first error is returned after the
 /// rest have run, so one refused directory never blocks the others.
-pub(crate) fn run_targets(
-    source_root: &Path,
-    roots: &[ProjectionRoot],
-    targets: &[crate::config::Target],
-    dry_run: bool,
-    quiet: bool,
-    force: bool,
-) -> Result<()> {
-    run_targets_in(&paths::state_root(), source_root, roots, targets, dry_run, quiet, force)
+pub(crate) fn run_targets(cc: &ClaudeCode, targets: &[crate::config::Target], dry_run: bool, quiet: bool, force: bool) -> Result<()> {
+    run_targets_in(&paths::state_root(), cc, targets, dry_run, quiet, force)
 }
 
 /// `run_targets` with the state root explicit, so tests keep their merge
 /// bases in a sandbox without touching the process environment.
 pub(crate) fn run_targets_in(
     state_root: &Path,
-    source_root: &Path,
-    roots: &[ProjectionRoot],
+    cc: &ClaudeCode,
     targets: &[crate::config::Target],
     dry_run: bool,
     quiet: bool,
@@ -221,9 +262,9 @@ pub(crate) fn run_targets_in(
         let dest_root = t.dir();
         let base = base_path_for(state_root, &dest_root);
         let result = if t.enabled {
-            converge_one(source_root, &dest_root, roots, &base, dry_run, quiet, force)
+            converge_one(cc, &dest_root, &base, dry_run, quiet, force)
         } else {
-            withdraw_one(source_root, &dest_root, roots, &base, dry_run, quiet)
+            withdraw_one(cc, &dest_root, &base, dry_run, quiet)
         };
         if let Err(e) = result {
             eprintln!("target {}: {e:#}", dest_root.display());
@@ -245,18 +286,16 @@ pub fn run_for_targets(targets: &[crate::config::Target], dry_run: bool, quiet: 
     if !source_root.is_dir() {
         bail!("source checkout not found: {}", source_root.display());
     }
-    let roots = projection_roots(&source_root);
-    if roots.is_empty() {
+    let cc = claude_code(&source_root);
+    if cc.roots.is_empty() {
         bail!("no projection roots found under {}", source_root.display());
     }
-    run_targets(&source_root, &roots, targets, dry_run, quiet, force)
+    run_targets(&cc, targets, dry_run, quiet, force)
 }
 
 /// The plan for one target against the installed source.
 pub fn plan_target(dest_root: &Path) -> Result<Plan> {
-    let source_root = paths::data_root();
-    let roots = projection_roots(&source_root);
-    plan_for(&paths::state_root(), &source_root, dest_root, &roots)
+    plan_for(&paths::state_root(), &claude_code(&paths::data_root()), dest_root)
 }
 
 /// The settings merge base for one target. The default projection root keeps
@@ -278,6 +317,8 @@ pub(crate) fn base_path_for(state_root: &Path, dest_root: &Path) -> PathBuf {
 pub struct Plan {
     pub dest: String,
     pub roots: Vec<RootPlan>,
+    /// gen1 links into the app that activation removes, each `unlink`.
+    pub retired: Vec<RootPlan>,
     /// `None` when the source ships no settings.json.
     pub settings: Option<SettingsPlan>,
     /// True when something the operator owns would be refused or removed.
@@ -318,16 +359,16 @@ pub struct HookRef {
 }
 
 /// Classify every root and dry-run the settings merge in memory.
-pub fn plan_for(state_root: &Path, source_root: &Path, dest_root: &Path, roots: &[ProjectionRoot]) -> Result<Plan> {
-    plan_with(state_root, source_root, dest_root, roots, theme_wanted(dest_root))
+pub fn plan_for(state_root: &Path, cc: &ClaudeCode, dest_root: &Path) -> Result<Plan> {
+    plan_with(state_root, cc, dest_root, theme_wanted(dest_root))
 }
 
 /// The plan, with whether the ways-theme mod is wanted given, so a test does
 /// not read the host's own config. A plan writes nothing and runs no command.
-fn plan_with(state_root: &Path, source_root: &Path, dest_root: &Path, roots: &[ProjectionRoot], want_theme: bool) -> Result<Plan> {
+fn plan_with(state_root: &Path, cc: &ClaudeCode, dest_root: &Path, want_theme: bool) -> Result<Plan> {
     let mut root_plans = Vec::new();
-    for root in roots {
-        let src = source_root.join(&root.rel);
+    for root in &cc.roots {
+        let src = cc.source.join(&root.rel);
         let dst = dest_root.join(&root.rel);
         let (state, detail) = match std::fs::read_link(&dst) {
             Ok(target) => {
@@ -345,11 +386,16 @@ fn plan_with(state_root: &Path, source_root: &Path, dest_root: &Path, roots: &[P
         root_plans.push(RootPlan { rel: root.rel.clone(), state: state.to_string(), detail });
     }
 
-    let src_settings = source_root.join("settings.json");
+    let retired = RETIRED_ROOTS
+        .iter()
+        .filter(|rel| cc.links_into_app(&dest_root.join(rel), rel))
+        .map(|rel| RootPlan { rel: rel.to_string(), state: "unlink".into(), detail: "gen1 link into the app".into() })
+        .collect();
+
+    let src_settings = cc.settings();
     let settings = if src_settings.exists() {
         use crate::cmd::settings_merge as sm;
-        let desired: serde_json::Value = sm::read_json_or_empty(&src_settings)?;
-        let desired_hooks = desired.get("hooks").cloned().unwrap_or(serde_json::Value::Object(Default::default()));
+        let desired_hooks = sm::desired_hooks(&src_settings, &cc.hooks)?;
         let dest_settings = dest_root.join("settings.json");
         let live: serde_json::Value = sm::read_json_or_empty(&dest_settings)?;
         let base_path = base_path_for(state_root, dest_root);
@@ -369,7 +415,7 @@ fn plan_with(state_root: &Path, source_root: &Path, dest_root: &Path, roots: &[P
     // because it is not shipped, so the operator should see it now.
     let blocked = root_plans.iter().any(|r| r.state == "refused")
         || settings.as_ref().map(|s| !s.hooks_removed.is_empty() || !s.hooks_replaced.is_empty()).unwrap_or(false);
-    Ok(Plan { dest: dest_root.to_string_lossy().to_string(), roots: root_plans, settings, blocked })
+    Ok(Plan { dest: dest_root.to_string_lossy().to_string(), roots: root_plans, retired, settings, blocked })
 }
 
 fn describe_real_path(p: &Path) -> String {
@@ -457,12 +503,15 @@ fn diff_settings(
     }
 }
 
-/// Project every root into `dest_root` and merge the hooks block into its
-/// `settings.json`. The pre-ADR-184 body of `run`, on one target.
+/// Project every root into `dest_root`, merge the hooks block into its
+/// `settings.json`, then remove gen1's links into the app: what `run` did on
+/// its one target before targets.
+///
+/// References:
+/// - ADR-184: targets as the unit of activation.
 fn converge_one(
-    source_root: &Path,
+    cc: &ClaudeCode,
     dest_root: &Path,
-    roots: &[ProjectionRoot],
     base_path: &Path,
     dry_run: bool,
     quiet: bool,
@@ -472,7 +521,7 @@ fn converge_one(
     // so a refusal leaves the destination exactly as it was: no partial
     // projection, no settings merge.
     let foreign: Vec<PathBuf> =
-        roots.iter().map(|r| dest_root.join(&r.rel)).filter(|dst| is_foreign(dst)).collect();
+        cc.roots.iter().map(|r| dest_root.join(&r.rel)).filter(|dst| is_foreign(dst)).collect();
     if !foreign.is_empty() && !force && !dry_run {
         let list = foreign.iter().map(|p| format!("  {}", p.display())).collect::<Vec<_>>().join("\n");
         bail!(
@@ -489,32 +538,38 @@ fn converge_one(
     }
 
     let mut outcomes = Vec::new();
-    for root in roots {
-        outcomes.push(reconcile_symlink(source_root, dest_root, root, dry_run, force)?);
+    for root in &cc.roots {
+        outcomes.push(reconcile_symlink(&cc.source, dest_root, root, dry_run, force)?);
     }
 
-    report(&outcomes, source_root, dest_root, dry_run, quiet, false);
+    report(&outcomes, &cc.source, dest_root, dry_run, quiet, false);
 
     // The settings.json three-way merge — the one shared-write seam (ADR-142).
     // A dry run names only the theme change it would make; the write is
     // backed up + self-audited inside apply_to_files.
-    let src_settings = source_root.join("settings.json");
+    let src_settings = cc.settings();
     let default_root = paths::projection_root();
     if dry_run && !quiet && src_settings.exists() {
-        for line in theme_plan(&src_settings, dest_root, base_path, theme_claim_ahead(dest_root))? {
+        for line in theme_plan(&src_settings, &cc.hooks, dest_root, base_path, theme_claim_ahead(dest_root))? {
             eprintln!("{line}");
         }
     }
     let claimed = theme_claimed(dest_root);
     if !dry_run && src_settings.exists() {
-        let summary = merge_settings(&src_settings, dest_root, base_path)?;
+        let summary = merge_settings(&src_settings, &cc.hooks, dest_root, base_path)?;
         if !quiet {
             eprintln!("{summary}");
         }
     }
 
-    // The MCP server registration (ADR-501), after the links it points at.
-    if let (Some(line), false) = (crate::cmd::mcp_register::converge(source_root, dest_root, &default_root, dry_run), quiet) {
+    // gen1's links into the app go once no hook of ours names them.
+    report_retired(&retire(cc, dest_root, dry_run)?, quiet);
+
+    // The MCP server registration.
+    //
+    // References:
+    // - ADR-501: the agent-ways MCP server and its registration.
+    if let (Some(line), false) = (crate::cmd::mcp_register::converge(&cc.mcp_server(), dest_root, &default_root, dry_run), quiet) {
         eprintln!("{line}");
     }
 
@@ -524,7 +579,7 @@ fn converge_one(
     let config = target_config_path(dest_root);
     let target = crate::cmd::attend_mod::Target { dest_root, default_root: &default_root, config: &config };
     let mut lines = crate::cmd::attend_mod::align_judge(dry_run);
-    lines.extend(crate::cmd::attend_mod::converge_target(source_root, &target, None, dry_run));
+    lines.extend(crate::cmd::attend_mod::converge_target(&cc.source, &target, None, dry_run));
     for line in lines {
         if !quiet {
             eprintln!("{line}");
@@ -534,7 +589,7 @@ fn converge_one(
     // The theme claim follows the mod's install, which the mods stage has
     // just moved: the merge runs again for the `theme` key alone.
     if !dry_run && src_settings.exists() && theme_claimed(dest_root) != claimed {
-        let summary = merge_settings(&src_settings, dest_root, base_path)?;
+        let summary = merge_settings(&src_settings, &cc.hooks, dest_root, base_path)?;
         if !quiet {
             eprintln!("{summary}");
         }
@@ -583,11 +638,11 @@ fn claim_ahead(wanted: bool, dest_root: &Path) -> bool {
 /// first, a default one when none is there yet, so Claude Code's watch on
 /// its themes folder holds from the first session and the mod's later writes
 /// apply live.
-pub(crate) fn merge_settings(src_settings: &Path, dest_root: &Path, base_path: &Path) -> Result<String> {
-    merge_settings_for(src_settings, dest_root, base_path, theme_wanted(dest_root))
+pub(crate) fn merge_settings(src_settings: &Path, hooks: &HookPaths, dest_root: &Path, base_path: &Path) -> Result<String> {
+    merge_settings_for(src_settings, hooks, dest_root, base_path, theme_wanted(dest_root))
 }
 
-fn merge_settings_for(src_settings: &Path, dest_root: &Path, base_path: &Path, want_theme: bool) -> Result<String> {
+fn merge_settings_for(src_settings: &Path, hooks: &HookPaths, dest_root: &Path, base_path: &Path, want_theme: bool) -> Result<String> {
     let claim = claims_theme(want_theme, dest_root);
     let file = theme_file(dest_root);
     if claim && !file.exists() {
@@ -595,7 +650,7 @@ fn merge_settings_for(src_settings: &Path, dest_root: &Path, base_path: &Path, w
         std::fs::write(&file, crate::cmd::settings_merge::DEFAULT_THEME_FILE).with_context(|| format!("writing {}", file.display()))?;
     }
     let owned = holds_theme(base_path, &dest_root.join("settings.json"));
-    let summary = crate::cmd::settings_merge::apply_to_files(src_settings, &dest_root.join("settings.json"), base_path, claim)?;
+    let summary = crate::cmd::settings_merge::apply_to_files(src_settings, hooks, &dest_root.join("settings.json"), base_path, claim)?;
     if owned && !claim {
         remove_theme_file(dest_root)?;
     }
@@ -627,10 +682,9 @@ fn remove_theme_file(dest_root: &Path) -> Result<()> {
 /// What the merge would do with the theme once its claim is `claim`, a line
 /// each: the `theme` key's change, with its value before and after, and the
 /// theme file written or removed.
-pub(crate) fn theme_plan(src_settings: &Path, dest_root: &Path, base_path: &Path, claim: bool) -> Result<Vec<String>> {
+pub(crate) fn theme_plan(src_settings: &Path, paths: &HookPaths, dest_root: &Path, base_path: &Path, claim: bool) -> Result<Vec<String>> {
     use crate::cmd::settings_merge as sm;
-    let desired = sm::read_json_or_empty(src_settings)?;
-    let hooks = desired.get("hooks").cloned().unwrap_or(serde_json::Value::Object(Default::default()));
+    let hooks = sm::desired_hooks(src_settings, paths)?;
     let dest_settings = dest_root.join("settings.json");
     let live = sm::read_json_or_empty(&dest_settings)?;
     let base = sm::base_for(&live, base_path)?;
@@ -657,13 +711,12 @@ pub(crate) fn target_config_path(dest_root: &Path) -> PathBuf {
 }
 
 /// Withdraw from a disabled target (ADR-184 item 4): remove every symlink of
-/// ours, remove our hooks block through the merge base, touch nothing else.
-/// A real path at a root is left where it is, and so is a symlink that points
-/// anywhere but our source.
+/// ours, gen1's into the app among them, remove our hooks block through the
+/// merge base, touch nothing else. A real path at a root is left where it
+/// is, and so is a symlink that points anywhere but our source.
 fn withdraw_one(
-    source_root: &Path,
+    cc: &ClaudeCode,
     dest_root: &Path,
-    roots: &[ProjectionRoot],
     base_path: &Path,
     dry_run: bool,
     quiet: bool,
@@ -673,10 +726,9 @@ fn withdraw_one(
     let mut settings_summary = None;
     if !dry_run {
         let dest_settings = dest_root.join("settings.json");
-        let src_settings = source_root.join("settings.json");
         if dest_settings.exists() {
             let owned = holds_theme(base_path, &dest_settings);
-            settings_summary = Some(crate::cmd::settings_merge::withdraw_from_files(&src_settings, &dest_settings, base_path)?);
+            settings_summary = Some(crate::cmd::settings_merge::withdraw_from_files(&cc.settings(), &cc.hooks, &dest_settings, base_path)?);
             if owned {
                 remove_theme_file(dest_root)?;
             }
@@ -685,10 +737,10 @@ fn withdraw_one(
     // The MCP registration and the mods go before the links, so none names a
     // removed path. Every mod goes, whatever its setting (ADR-512 item 3).
     let mcp_line = crate::cmd::mcp_register::withdraw(dest_root, &paths::projection_root(), dry_run);
-    let mod_lines = crate::cmd::attend_mod::withdraw_target(source_root, dest_root, &paths::projection_root(), dry_run);
+    let mod_lines = crate::cmd::attend_mod::withdraw_target(&cc.source, dest_root, &paths::projection_root(), dry_run);
     let mut outcomes = Vec::new();
-    for root in roots {
-        let src = source_root.join(&root.rel);
+    for root in &cc.roots {
+        let src = cc.source.join(&root.rel);
         let dst = dest_root.join(&root.rel);
         let outcome = match std::fs::read_link(&dst) {
             Ok(target) => {
@@ -712,8 +764,9 @@ fn withdraw_one(
         };
         outcomes.push(outcome);
     }
+    outcomes.extend(retire(cc, dest_root, dry_run)?);
 
-    report(&outcomes, source_root, dest_root, dry_run, quiet, true);
+    report(&outcomes, &cc.source, dest_root, dry_run, quiet, true);
     if let (Some(summary), false) = (settings_summary, quiet) {
         eprintln!("{summary}");
     }
@@ -724,6 +777,43 @@ fn withdraw_one(
         eprintln!("{line}");
     }
     Ok(())
+}
+
+/// Remove each gen1 link of ours at a [`RETIRED_ROOTS`] path: one that points
+/// into the app. A real path there, or a link anywhere else, is the
+/// operator's and stays. A `hooks/` or `bin/` directory the removal empties
+/// goes too.
+fn retire(cc: &ClaudeCode, dest_root: &Path, dry_run: bool) -> Result<Vec<Outcome>> {
+    let mut outcomes = Vec::new();
+    for rel in RETIRED_ROOTS {
+        let dst = dest_root.join(rel);
+        if !cc.links_into_app(&dst, rel) {
+            continue;
+        }
+        let action = if dry_run {
+            Action::Would
+        } else {
+            remove_symlink(&dst)?;
+            if let Some(parent) = dst.parent().filter(|p| *p != dest_root) {
+                let _ = std::fs::remove_dir(parent);
+            }
+            Action::Unlinked
+        };
+        outcomes.push(Outcome { rel: rel.to_string(), action, detail: "gen1 link into the app".into() });
+    }
+    Ok(outcomes)
+}
+
+/// The gen1 links [`retire`] removed, or would, one line each.
+fn report_retired(outcomes: &[Outcome], quiet: bool) {
+    for o in outcomes {
+        let verb = if o.action == Action::Would { "would unlink" } else { "unlinked" };
+        if quiet {
+            eprintln!("{verb} {} ({})", o.rel, o.detail);
+        } else {
+            println!("{verb} {} ({})", o.rel, o.detail);
+        }
+    }
 }
 
 /// Symlink one projection root: `dest/rel -> source/rel`, idempotently.
@@ -789,8 +879,7 @@ fn reconcile_symlink(
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let is_dir = root.kind == RootKind::Tree;
-    make_symlink(&src, &dst, is_dir)?;
+    make_symlink(&src, &dst, true)?;
 
     Ok(Outcome {
         rel: root.rel.clone(),
@@ -959,7 +1048,7 @@ mod tests {
     fn fake_settings(root: &Path) {
         std::fs::write(
             root.join("settings.json"),
-            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"${HOME}/.claude/hooks/ways/check-setup.sh"}]}]}}"#,
+            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"{app}/hooks/ways/check-setup.sh"}]}]}}"#,
         )
         .unwrap();
     }
@@ -993,12 +1082,12 @@ mod tests {
         fake_source(&src);
         fake_settings(&src);
         std::fs::write(dst.join("settings.json"), user_settings()).unwrap();
-        let roots = projection_roots(&src);
+        let cc = claude_code(&src);
         // The base for a non-default dest lives under the state root; point it
         // into the sandbox so the test never touches real state.
         let state = base.join("state");
 
-        run_targets_in(&state, &src, &roots, &[target(&dst, true)], false, true, false).unwrap();
+        run_targets_in(&state, &cc, &[target(&dst, true)], false, true, false).unwrap();
         assert!(std::fs::symlink_metadata(dst.join("skills")).unwrap().file_type().is_symlink());
         let live: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dst.join("settings.json")).unwrap()).unwrap();
@@ -1007,7 +1096,7 @@ mod tests {
         assert!(start.iter().any(|c| c == "echo user-start"), "user kept: {start:?}");
         assert_eq!(live["model"], "opus");
 
-        run_targets_in(&state, &src, &roots, &[target(&dst, false)], false, true, false).unwrap();
+        run_targets_in(&state, &cc, &[target(&dst, false)], false, true, false).unwrap();
         assert!(std::fs::symlink_metadata(dst.join("skills")).is_err(), "our link removed");
         assert!(std::fs::symlink_metadata(dst.join("hooks/check-config-updates.sh")).is_err());
         let live: serde_json::Value =
@@ -1020,12 +1109,12 @@ mod tests {
         assert!(live["permissions"].get("deny").is_none(), "our deny baseline gone");
 
         // Withdrawing again changes nothing.
-        run_targets_in(&state, &src, &roots, &[target(&dst, false)], false, true, false).unwrap();
+        run_targets_in(&state, &cc, &[target(&dst, false)], false, true, false).unwrap();
         let again = std::fs::read_to_string(dst.join("settings.json")).unwrap();
         assert_eq!(serde_json::from_str::<serde_json::Value>(&again).unwrap(), live);
 
         // Re-enabling after withdrawal starts from the empty base and converges.
-        run_targets_in(&state, &src, &roots, &[target(&dst, true)], false, true, false).unwrap();
+        run_targets_in(&state, &cc, &[target(&dst, true)], false, true, false).unwrap();
         let live: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dst.join("settings.json")).unwrap()).unwrap();
         assert_eq!(hook_commands(&live, "SessionStart").len(), 2);
@@ -1046,9 +1135,9 @@ mod tests {
         fake_source(&src);
         fake_settings(&src);
         std::fs::write(dst.join("settings.json"), user_settings()).unwrap();
-        let roots = projection_roots(&src);
+        let cc = claude_code(&src);
         let state = base.join("state");
-        run_targets_in(&state, &src, &roots, &[target(&dst, true)], false, true, false).unwrap();
+        run_targets_in(&state, &cc, &[target(&dst, true)], false, true, false).unwrap();
 
         // After activation the user adds a hook under .claude/hooks/, and an
         // old base is rewritten to claim the user's Stop hook as ours.
@@ -1062,7 +1151,7 @@ mod tests {
         recorded["hooks"]["Stop"] = serde_json::json!([{"hooks":[{"type":"command","command":"echo user-stop"}]}]);
         std::fs::write(&base_path, serde_json::to_string_pretty(&recorded).unwrap()).unwrap();
 
-        run_targets_in(&state, &src, &roots, &[target(&dst, false)], false, true, false).unwrap();
+        run_targets_in(&state, &cc, &[target(&dst, false)], false, true, false).unwrap();
         let live: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dst.join("settings.json")).unwrap()).unwrap();
         assert!(hook_commands(&live, "PreToolUse").iter().any(|c| c.contains("my-own.sh")), "claimed user hook kept: {live}");
@@ -1082,16 +1171,16 @@ mod tests {
         fake_source(&src);
         fake_settings(&src);
         std::fs::write(dst.join("settings.json"), user_settings()).unwrap();
-        let roots = projection_roots(&src);
+        let cc = claude_code(&src);
         let state = base.join("state");
-        run_targets_in(&state, &src, &roots, &[target(&dst, true)], false, true, false).unwrap();
+        run_targets_in(&state, &cc, &[target(&dst, true)], false, true, false).unwrap();
         // The next version ships a changed command.
         std::fs::write(
             src.join("settings.json"),
-            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"${HOME}/.claude/hooks/ways/check-setup.sh --v2"}]}]}}"#,
+            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"{app}/hooks/ways/check-setup.sh --v2"}]}]}}"#,
         )
         .unwrap();
-        let plan = plan_with(&state, &src, &dst, &roots, false).unwrap();
+        let plan = plan_with(&state, &cc, &dst, false).unwrap();
         let s = plan.settings.as_ref().unwrap();
         assert_eq!(s.hooks_refreshed.len(), 1, "{s:?}");
         assert!(s.hooks_replaced.is_empty(), "{s:?}");
@@ -1113,10 +1202,10 @@ mod tests {
             r#"{"permissions":{"allow":["Bash(ways:*)","Bash(make:*)"],"deny":["Read(~/.ssh/**)"]}}"#,
         )
         .unwrap();
-        let roots = projection_roots(&src);
+        let cc = claude_code(&src);
         let state = base.join("state");
-        run_targets_in(&state, &src, &roots, &[target(&dst, true)], false, true, false).unwrap();
-        run_targets_in(&state, &src, &roots, &[target(&dst, false)], false, true, false).unwrap();
+        run_targets_in(&state, &cc, &[target(&dst, true)], false, true, false).unwrap();
+        run_targets_in(&state, &cc, &[target(&dst, false)], false, true, false).unwrap();
         let live: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dst.join("settings.json")).unwrap()).unwrap();
         let allow: Vec<&str> = live["permissions"]["allow"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
@@ -1128,17 +1217,18 @@ mod tests {
 
     #[test]
     fn withdrawal_names_a_shipped_hook_the_user_edited_by_hand() {
+        // The installed app's paths, so the edited entry reads as ours by
+        // shape; the merge only writes them as strings.
         let base = sandbox("survivor");
         let src = base.join("data");
         let dst = base.join("proj");
         std::fs::create_dir_all(&src).unwrap();
         std::fs::create_dir_all(&dst).unwrap();
-        fake_source(&src);
         fake_settings(&src);
         std::fs::write(dst.join("settings.json"), user_settings()).unwrap();
-        let roots = projection_roots(&src);
-        let state = base.join("state");
-        run_targets_in(&state, &src, &roots, &[target(&dst, true)], false, true, false).unwrap();
+        let hooks = HookPaths::installed();
+        let base_path = base_path_for(&base.join("state"), &dst);
+        crate::cmd::settings_merge::apply_to_files(&src.join("settings.json"), &hooks, &dst.join("settings.json"), &base_path, false).unwrap();
         // The operator adds a timeout to our entry; it is no longer byte-equal to what ships.
         let mut live: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dst.join("settings.json")).unwrap()).unwrap();
@@ -1148,12 +1238,9 @@ mod tests {
             }
         }
         std::fs::write(dst.join("settings.json"), serde_json::to_string_pretty(&live).unwrap()).unwrap();
-        let summary = crate::cmd::settings_merge::withdraw_from_files(
-            &src.join("settings.json"),
-            &dst.join("settings.json"),
-            &base_path_for(&state, &dst),
-        )
-        .unwrap();
+        let summary =
+            crate::cmd::settings_merge::withdraw_from_files(&src.join("settings.json"), &hooks, &dst.join("settings.json"), &base_path)
+                .unwrap();
         assert!(summary.contains("left in place"), "{summary}");
         assert!(summary.contains("check-setup.sh"), "{summary}");
         let after: serde_json::Value =
@@ -1175,9 +1262,9 @@ mod tests {
         std::fs::create_dir_all(dst.join("hooks")).unwrap();
         make_symlink(&elsewhere, &dst.join("hooks/ways"), true).unwrap();
         fake_source(&src);
-        let roots = projection_roots(&src);
+        let cc = claude_code(&src);
         let state = base.join("state");
-        run_targets_in(&state, &src, &roots, &[target(&dst, false)], false, true, false).unwrap();
+        run_targets_in(&state, &cc, &[target(&dst, false)], false, true, false).unwrap();
         assert_eq!(std::fs::read_to_string(dst.join("skills/mine.md")).unwrap(), "mine");
         assert!(std::fs::read_link(dst.join("hooks/ways")).is_ok(), "foreign symlink kept");
         let _ = std::fs::remove_dir_all(&base);
@@ -1189,8 +1276,8 @@ mod tests {
         let src = base.join("data");
         std::fs::create_dir_all(&src).unwrap();
         fake_source(&src);
-        let roots = projection_roots(&src);
-        run_targets_in(&base.join("state"), &src, &roots, &[], false, true, false).unwrap();
+        let cc = claude_code(&src);
+        run_targets_in(&base.join("state"), &cc, &[], false, true, false).unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1204,8 +1291,8 @@ mod tests {
         fake_source(&src);
         fake_settings(&src);
         std::fs::write(dst.join("settings.json"), user_settings()).unwrap();
-        let roots = projection_roots(&src);
-        let plan = plan_with(&base.join("state"), &src, &dst, &roots, true).unwrap();
+        let cc = claude_code(&src);
+        let plan = plan_with(&base.join("state"), &cc, &dst, true).unwrap();
         // Claude Code's CLI rewrites the settings it starts under, so this
         // holds only while the plan runs no `claude`.
         assert_eq!(std::fs::read_to_string(dst.join("settings.json")).unwrap(), user_settings());
@@ -1227,14 +1314,14 @@ mod tests {
         fake_source(&src);
         fake_settings(&src);
         std::fs::write(dst.join("settings.json"), user_settings()).unwrap();
-        let roots = projection_roots(&src);
+        let cc = claude_code(&src);
         let state = base.join("state");
-        let plan = plan_with(&state, &src, &dst, &roots, false).unwrap();
+        let plan = plan_with(&state, &cc, &dst, false).unwrap();
         let skills = plan.roots.iter().find(|r| r.rel == "skills").unwrap();
         assert_eq!(skills.state, "refused");
         assert!(skills.detail.starts_with("real directory, 1 entries"));
-        let hooks_ways = plan.roots.iter().find(|r| r.rel == "hooks/ways").unwrap();
-        assert_eq!(hooks_ways.state, "link");
+        assert!(plan.roots.iter().all(|r| r.rel != "hooks/ways"), "the shipped ways stay in the app");
+        assert!(plan.retired.is_empty(), "no gen1 link to remove");
         let s = plan.settings.as_ref().unwrap();
         assert_eq!(s.user_hooks_kept, 2);
         assert_eq!(s.hooks_added.len(), 1);
@@ -1264,9 +1351,9 @@ mod tests {
             r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"${HOME}/.claude/hooks/my-own.sh"}]}]}}"#,
         )
         .unwrap();
-        let roots = projection_roots(&src);
+        let cc = claude_code(&src);
         let state = base.join("state");
-        let plan = plan_with(&state, &src, &dst, &roots, false).unwrap();
+        let plan = plan_with(&state, &cc, &dst, false).unwrap();
         let s = plan.settings.as_ref().unwrap();
         assert_eq!(s.hooks_replaced.len(), 1, "claimed as ours: {s:?}");
         assert!(s.hooks_replaced[0].command.contains("my-own.sh"));
@@ -1290,17 +1377,17 @@ mod tests {
         std::fs::write(&settings, r#"{"theme":"light"}"#).unwrap();
         // Wanted, and pending: Claude Code below the floor, or no `claude`,
         // installed nothing.
-        merge_settings_for(&src, &dir, &base, true).unwrap();
+        merge_settings_for(&src, &HookPaths::of_app(&dir), &dir, &base, true).unwrap();
         assert_eq!(theme(), Some(serde_json::json!("light")));
         assert!(!theme_file(&dir).exists(), "a pending mod writes no theme file");
         // Installed: claimed, and the default file laid down.
         with_plugin(true);
-        merge_settings_for(&src, &dir, &base, true).unwrap();
+        merge_settings_for(&src, &HookPaths::of_app(&dir), &dir, &base, true).unwrap();
         assert_eq!(theme(), Some(serde_json::json!(crate::cmd::settings_merge::WAYS_THEME)));
         assert!(theme_file(&dir).exists());
         // Gone from Claude Code while still wanted: given back.
         with_plugin(false);
-        merge_settings_for(&src, &dir, &base, true).unwrap();
+        merge_settings_for(&src, &HookPaths::of_app(&dir), &dir, &base, true).unwrap();
         assert_eq!(theme(), Some(serde_json::json!("light")));
         assert!(!theme_file(&dir).exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1362,8 +1449,8 @@ mod tests {
         run(s(&src), s(&dst), None, false, true, false).unwrap();
 
         // Re-run in dry-run: zero roots should want changing.
-        let roots = projection_roots(&src);
-        for r in &roots {
+        let cc = claude_code(&src);
+        for r in &cc.roots {
             let o = reconcile_symlink(&src, &dst, r, true, false).unwrap();
             assert_eq!(o.action, Action::Ok, "root {} drifted on second run", r.rel);
         }
@@ -1444,33 +1531,163 @@ mod tests {
     }
 
     #[test]
-    fn refuses_real_file_and_binary_roots_without_force() {
-        let base = sandbox("refuse-file");
+    fn a_real_file_at_a_retired_root_is_the_operator_s_and_stays() {
+        let base = sandbox("retired-real");
         let src = base.join("data");
         let dst = base.join("proj");
         std::fs::create_dir_all(&src).unwrap();
         fake_source(&src);
         std::fs::create_dir_all(src.join("bin")).unwrap();
         std::fs::write(src.join("bin/ways"), "#!/bin/sh\n").unwrap();
-        // Real files where the projected file roots go.
+        // Real files where gen1 linked the update check and a binary.
         std::fs::create_dir_all(dst.join("hooks")).unwrap();
         std::fs::create_dir_all(dst.join("bin")).unwrap();
         std::fs::write(dst.join("hooks/check-config-updates.sh"), "mine-hook\n").unwrap();
         std::fs::write(dst.join("bin/ways"), "mine-bin\n").unwrap();
 
         let s = |p: &Path| Some(p.to_string_lossy().into_owned());
-        let err = run(s(&src), s(&dst), None, false, true, false).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains(&dst.join("hooks/check-config-updates.sh").display().to_string()), "{msg}");
-        assert!(msg.contains(&dst.join("bin/ways").display().to_string()), "{msg}");
-
+        run(s(&src), s(&dst), None, false, true, false).unwrap();
         for (rel, body) in [("hooks/check-config-updates.sh", "mine-hook\n"), ("bin/ways", "mine-bin\n")] {
             let p = dst.join(rel);
             assert!(!std::fs::symlink_metadata(&p).unwrap().file_type().is_symlink(), "{rel} replaced");
             assert_eq!(std::fs::read_to_string(&p).unwrap(), body, "{rel} content changed");
         }
-        assert!(!dst.join("skills").exists());
-        assert!(backups_of(&dst.join("hooks"), "check-config-updates.sh").is_empty());
+        assert!(std::fs::symlink_metadata(dst.join("skills")).unwrap().file_type().is_symlink());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// gen1's hooks as its merge wrote them: quoted, through the `${HOME}`
+    /// projection, with a user hook among them.
+    const GEN1_SETTINGS: &str = r#"{"model":"opus","hooks":{
+        "SessionStart":[
+            {"matcher":"startup","hooks":[
+                {"type":"command","command":"\"${HOME}/.claude/hooks/ways/check-setup.sh\"","timeout":30},
+                {"type":"command","command":"\"${HOME}/.claude/bin/ways\" init","timeout":10}]},
+            {"hooks":[{"type":"command","command":"echo user-start"}]}],
+        "Stop":[{"hooks":[{"type":"command","command":"\"${HOME}/.claude/hooks/ways/check-response.sh\"","timeout":10}]}]}}"#;
+
+    /// gen2's settings.json for the same events.
+    const GEN2_SOURCE: &str = r#"{"hooks":{
+        "SessionStart":[{"matcher":"startup","hooks":[
+            {"type":"command","command":"{app}/hooks/ways/check-setup.sh","timeout":30},
+            {"type":"command","command":"{bin}/ways init","timeout":10}]}],
+        "Stop":[{"hooks":[{"type":"command","command":"{bin}/ways hook stop","timeout":10}]}]}}"#;
+
+    /// A gen1 host: its settings, its projection links into the app, a link
+    /// of the operator's own in `bin/`, and, when `with_base`, gen1's merge
+    /// base. Returns (sandbox, app, target, state).
+    fn gen1_host(tag: &str, with_base: bool) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+        let base = sandbox(tag);
+        let src = base.join("data");
+        let dst = base.join("proj");
+        let state = base.join("state");
+        fake_source(&src);
+        std::fs::create_dir_all(src.join("bin")).unwrap();
+        std::fs::write(src.join("bin/ways"), "#!/bin/sh\n").unwrap();
+        std::fs::write(src.join("settings.json"), GEN2_SOURCE).unwrap();
+        std::fs::create_dir_all(dst.join("hooks")).unwrap();
+        std::fs::create_dir_all(dst.join("bin")).unwrap();
+        std::fs::write(dst.join("settings.json"), GEN1_SETTINGS).unwrap();
+        make_symlink(&src.join("hooks/ways"), &dst.join("hooks/ways"), true).unwrap();
+        make_symlink(&src.join("hooks/check-config-updates.sh"), &dst.join("hooks/check-config-updates.sh"), false).unwrap();
+        make_symlink(&src.join("bin/ways"), &dst.join("bin/ways"), false).unwrap();
+        // The operator's own `attend`, built elsewhere.
+        std::fs::write(base.join("my-attend"), "#!/bin/sh\n").unwrap();
+        make_symlink(&base.join("my-attend"), &dst.join("bin/attend"), false).unwrap();
+        if with_base {
+            let live: serde_json::Value = serde_json::from_str(GEN1_SETTINGS).unwrap();
+            let mut hooks = live["hooks"].clone();
+            hooks["SessionStart"].as_array_mut().unwrap().truncate(1);
+            let recorded = serde_json::json!({ "hooks": hooks, "perms": ["Bash(ways:*)"], "deny": [] });
+            let path = base_path_for(&state, &dst);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, recorded.to_string()).unwrap();
+        }
+        (base, src, dst, state)
+    }
+
+    fn every_command(settings: &serde_json::Value) -> Vec<String> {
+        settings["hooks"]
+            .as_object()
+            .unwrap()
+            .values()
+            .flat_map(|v| v.as_array().unwrap().iter())
+            .flat_map(|e| e["hooks"].as_array().unwrap().iter())
+            .filter_map(|h| h["command"].as_str().map(String::from))
+            .collect()
+    }
+
+    #[test]
+    fn a_gen1_host_has_its_hooks_replaced_not_duplicated_and_its_links_into_the_app_removed() {
+        for with_base in [true, false] {
+            let (base, src, dst, state) = gen1_host(&format!("gen1-{with_base}"), with_base);
+            let cc = claude_code(&src);
+            run_targets_in(&state, &cc, &[target(&dst, true)], false, true, false).unwrap();
+
+            let live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
+            let commands = every_command(&live);
+            assert!(commands.iter().all(|c| !c.contains(".claude/")), "a gen1 hook survived (base {with_base}): {commands:?}");
+            let ways = src.join("bin/ways").display().to_string();
+            let setup = src.join("hooks/ways/check-setup.sh").display().to_string();
+            let mut want = vec![
+                "echo user-start".to_string(),
+                format!("\"{setup}\""),
+                format!("\"{ways}\" init"),
+                format!("\"{ways}\" hook stop"),
+            ];
+            let mut got = commands.clone();
+            want.sort();
+            got.sort();
+            assert_eq!(got, want, "each hook once, by its absolute path (base {with_base})");
+            assert_eq!(live["model"], "opus");
+
+            for rel in ["hooks/ways", "hooks/check-config-updates.sh", "bin/ways"] {
+                assert!(std::fs::symlink_metadata(dst.join(rel)).is_err(), "{rel}: our gen1 link stays (base {with_base})");
+            }
+            assert!(std::fs::read_link(dst.join("bin/attend")).is_ok(), "the operator's own link is kept");
+            assert!(src.join("bin/ways").exists() && src.join("hooks/ways").is_dir(), "the app is untouched");
+            assert!(!dst.join("hooks").exists(), "the emptied hooks/ goes");
+            assert!(dst.join("bin").is_dir(), "a bin/ holding the operator's link stays");
+
+            // A second run changes nothing: not the file, not the base, and
+            // the plan has nothing left to do.
+            let before = std::fs::read(dst.join("settings.json")).unwrap();
+            let base_before = std::fs::read(base_path_for(&state, &dst)).unwrap();
+            run_targets_in(&state, &cc, &[target(&dst, true)], false, true, false).unwrap();
+            assert_eq!(std::fs::read(dst.join("settings.json")).unwrap(), before, "second run rewrote settings.json");
+            assert_eq!(std::fs::read(base_path_for(&state, &dst)).unwrap(), base_before, "second run moved the base");
+            let plan = plan_with(&state, &cc, &dst, false).unwrap();
+            assert!(plan.settings.as_ref().unwrap().unchanged, "{plan:?}");
+            assert!(plan.retired.is_empty(), "{plan:?}");
+            let _ = std::fs::remove_dir_all(&base);
+        }
+    }
+
+    #[test]
+    fn a_plan_on_a_gen1_host_names_the_links_it_removes_and_refreshes_gen1_s_hooks() {
+        let (base, src, dst, state) = gen1_host("gen1-plan", true);
+        let plan = plan_with(&state, &claude_code(&src), &dst, false).unwrap();
+        let retired: Vec<&str> = plan.retired.iter().map(|r| r.rel.as_str()).collect();
+        assert_eq!(retired, ["hooks/ways", "hooks/check-config-updates.sh", "bin/ways"]);
+        assert!(plan.retired.iter().all(|r| r.state == "unlink"));
+        let s = plan.settings.as_ref().unwrap();
+        assert_eq!(s.hooks_refreshed.len(), 2, "gen1's recorded entries refresh: {s:?}");
+        assert!(s.hooks_replaced.is_empty() && s.hooks_removed.is_empty(), "{s:?}");
+        assert!(!plan.blocked, "a gen1 host's own hooks do not block");
+        // Planning touched nothing.
+        assert!(std::fs::read_link(dst.join("hooks/ways")).is_ok());
+        assert_eq!(std::fs::read_to_string(dst.join("settings.json")).unwrap(), GEN1_SETTINGS);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn withdrawal_removes_gen1_s_links_into_the_app_and_keeps_the_operator_s() {
+        let (base, src, dst, state) = gen1_host("gen1-withdraw", true);
+        run_targets_in(&state, &claude_code(&src), &[target(&dst, false)], false, true, false).unwrap();
+        for rel in ["hooks/ways", "hooks/check-config-updates.sh", "bin/ways"] {
+            assert!(std::fs::symlink_metadata(dst.join(rel)).is_err(), "{rel} stays");
+        }
+        assert!(std::fs::read_link(dst.join("bin/attend")).is_ok());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1558,8 +1775,8 @@ mod tests {
         // Dry run is a preview, so it succeeds and reports rather than bails.
         run(s(&src), s(&dst), None, true, true, false).unwrap();
 
-        let roots = projection_roots(&src);
-        let skills = roots.iter().find(|r| r.rel == "skills").unwrap();
+        let cc = claude_code(&src);
+        let skills = cc.roots.iter().find(|r| r.rel == "skills").unwrap();
         let o = reconcile_symlink(&src, &dst, skills, true, false).unwrap();
         assert_eq!(o.action, Action::Refused);
         assert!(o.detail.contains("--force"), "detail should point at the way forward: {}", o.detail);
