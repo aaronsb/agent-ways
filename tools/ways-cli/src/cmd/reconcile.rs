@@ -885,9 +885,10 @@ fn gen1_links(cc: &ClaudeCode, dest_root: &Path, left: &Left) -> Vec<(&'static s
         .filter(|rel| cc.links_into_app(&dest_root.join(rel), rel))
         .map(|rel| {
             let dst = dest_root.join(rel);
-            let kept = if run.iter().any(|exe| exe.starts_with(&dst)) {
+            let at = |p: &Path| p.file_name() == dst.file_name() && link_key(p) == link_key(&dst);
+            let kept = if run.iter().any(|exe| exe.ancestors().any(at)) {
                 Some("a hook in settings.json still runs it")
-            } else if left.mcp.as_deref().is_some_and(|cmd| Path::new(cmd) == dst) {
+            } else if left.mcp.as_deref().is_some_and(|cmd| at(Path::new(cmd))) {
                 Some("the MCP registration still names it")
             } else {
                 None
@@ -895,6 +896,18 @@ fn gen1_links(cc: &ClaudeCode, dest_root: &Path, left: &Left) -> Vec<(&'static s
             (*rel, kept)
         })
         .collect()
+}
+
+/// `p` itself rather than what it links to: its folder resolved, links and
+/// all, and its name as written. Two spellings of one link compare equal
+/// this way, as a target given through a symlinked folder (macOS's
+/// `/var`, `/private/var`) and a registration or a hook naming it the
+/// other way.
+fn link_key(p: &Path) -> PathBuf {
+    match (p.parent().and_then(|d| std::fs::canonicalize(d).ok()), p.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => p.to_path_buf(),
+    }
 }
 
 /// Remove each gen1 link of ours at a [`RETIRED_ROOTS`] path: one that points
@@ -1173,6 +1186,7 @@ fn report(outcomes: &[Outcome], source: &Path, dest: &Path, dry_run: bool, quiet
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::hook_command::portable;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static SEQ: AtomicU32 = AtomicU32::new(0);
@@ -1795,8 +1809,8 @@ mod tests {
             let live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
             let commands = every_command(&live);
             assert!(commands.iter().all(|c| !c.contains(".claude/")), "a gen1 hook survived (base {with_base}): {commands:?}");
-            let ways = src.join("bin/ways").display().to_string();
-            let setup = src.join("hooks/ways/check-setup.sh").display().to_string();
+            let ways = portable(&src.join("bin/ways"));
+            let setup = portable(&src.join("hooks/ways/check-setup.sh"));
             let mut want = vec![
                 "echo user-start".to_string(),
                 format!("\"{setup}\""),
@@ -1899,6 +1913,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[test]
+    fn a_gen1_link_named_through_a_symlinked_folder_is_kept() {
+        // macOS's /var is a link to /private/var: the registration and a
+        // hook name the target one way, the plan reads it the other.
+        let (base, src, dst, state) = gen1_host("gen1-via", true);
+        let via = base.with_file_name(format!("{}-via", base.file_name().unwrap().to_string_lossy()));
+        make_symlink(&base, &via, true).unwrap();
+        let named = via.join("proj");
+        make_symlink(&src.join("bin/ways-mcp"), &dst.join("bin/ways-mcp"), false).unwrap();
+        let registered = serde_json::json!({"mcpServers":{"agent-ways":{"type":"stdio","command": named.join("bin/ways-mcp"),"args":[]}}});
+        std::fs::write(dst.join(".claude.json"), registered.to_string()).unwrap();
+        let mut live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
+        let edited = format!("\"{}\"", portable(&named.join("hooks/ways/check-response.sh")));
+        live["hooks"]["Stop"] = serde_json::json!([{"hooks":[{"type":"command","command": edited}]}]);
+        std::fs::write(dst.join("settings.json"), live.to_string()).unwrap();
+        let plan = plan_with(&state, &claude_code(&src), &dst, false).unwrap();
+        let states: Vec<(&str, &str)> = plan.retired.iter().map(|r| (r.rel.as_str(), r.state.as_str())).collect();
+        assert_eq!(
+            states,
+            [("hooks/ways", "kept"), ("hooks/check-config-updates.sh", "unlink"), ("bin/ways", "unlink"), ("bin/ways-mcp", "kept")],
+            "{plan:?}"
+        );
+        let _ = std::fs::remove_file(&via);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// An app at `<sandbox>/app` and a checkout at `<sandbox>/checkout`,
     /// both shipping [`GEN2_SOURCE`], and a target holding a user hook.
     /// Returns (sandbox, app, checkout, target, state).
@@ -1921,7 +1961,7 @@ mod tests {
         let (base, app, checkout, dst, state) = app_and_checkout("source-disable");
         run_targets_in(&state, &claude_code(&checkout), &[target(&dst, true)], false, true, false).unwrap();
         let live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
-        assert!(every_command(&live).iter().any(|c| c.contains(&checkout.display().to_string())), "{live}");
+        assert!(every_command(&live).iter().any(|c| c.contains(&portable(&checkout))), "{live}");
         let roots = claude_code(&checkout).roots;
         assert!(!roots.is_empty() && roots.iter().all(|r| same_path(&dst.join(&r.rel), &checkout.join(&r.rel))), "the checkout is projected");
         run_targets_in(&state, &claude_code(&app), &[target(&dst, false)], false, true, false).unwrap();
@@ -1966,7 +2006,7 @@ mod tests {
         std::fs::remove_file(base_path_for(&state, &dst)).unwrap();
         run_targets_in(&state, &claude_code(&app), &[target(&dst, true)], false, true, false).unwrap();
         let live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
-        let (ways, setup) = (app.join("bin/ways").display().to_string(), app.join("hooks/ways/check-setup.sh").display().to_string());
+        let (ways, setup) = (portable(&app.join("bin/ways")), portable(&app.join("hooks/ways/check-setup.sh")));
         let mut want = vec![
             "echo user-start".to_string(),
             "echo user-stop".to_string(),
@@ -1989,7 +2029,7 @@ mod tests {
         let (base, app, checkout, dst, state) = app_and_checkout("guessed-root");
         run_targets_in(&state, &claude_code(&checkout), &[target(&dst, true)], false, true, false).unwrap();
         std::fs::remove_file(base_path_for(&state, &dst)).unwrap();
-        let mine = format!("\"{}\" corpus --my-own-flag", checkout.join("bin/ways").display());
+        let mine = format!("\"{}\" corpus --my-own-flag", portable(&checkout.join("bin/ways")));
         let mut live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
         live["hooks"]["Notification"] = serde_json::json!([{"hooks":[{"type":"command","command": mine}]}]);
         std::fs::write(dst.join("settings.json"), live.to_string()).unwrap();
@@ -2001,7 +2041,7 @@ mod tests {
         let live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
         assert_eq!(hook_commands(&live, "Notification"), std::slice::from_ref(&mine), "{live}");
         assert!(
-            every_command(&live).iter().all(|c| c == &mine || !c.contains(&checkout.display().to_string())),
+            every_command(&live).iter().all(|c| c == &mine || !c.contains(&portable(&checkout))),
             "the checkout's shipped hooks are replaced: {live}"
         );
         let _ = std::fs::remove_dir_all(&base);
@@ -2012,7 +2052,7 @@ mod tests {
         let (base, app, checkout, dst, state) = app_and_checkout("guessed-withdraw");
         run_targets_in(&state, &claude_code(&checkout), &[target(&dst, true)], false, true, false).unwrap();
         std::fs::remove_file(base_path_for(&state, &dst)).unwrap();
-        let mine = format!("\"{}\" corpus --my-own-flag", checkout.join("bin/ways").display());
+        let mine = format!("\"{}\" corpus --my-own-flag", portable(&checkout.join("bin/ways")));
         let mut live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
         live["hooks"]["Notification"] = serde_json::json!([{"hooks":[{"type":"command","command": mine}]}]);
         std::fs::write(dst.join("settings.json"), live.to_string()).unwrap();
@@ -2029,7 +2069,7 @@ mod tests {
     #[test]
     fn a_user_hook_running_another_binary_of_the_app_survives_repair() {
         let (base, app, _, dst, state) = app_and_checkout("user-app-hook");
-        let mine = format!("\"{}\" notify --quiet", app.join("bin/attend").display());
+        let mine = format!("\"{}\" notify --quiet", portable(&app.join("bin/attend")));
         let mut live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
         live["hooks"]["Notification"] = serde_json::json!([{"hooks":[{"type":"command","command": mine}]}]);
         std::fs::write(dst.join("settings.json"), live.to_string()).unwrap();

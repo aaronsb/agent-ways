@@ -32,7 +32,7 @@
 //! from the backup — turning a botched merge into a loud failure, not silent
 //! corruption.
 
-use crate::cmd::hook_command::HookPaths;
+use crate::cmd::hook_command::{path_key, HookPaths};
 use anyhow::{bail, Context, Result};
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -633,7 +633,7 @@ fn root_for(template: &str, exe: &str) -> Option<String> {
     };
     let tail = tail.split(char::is_whitespace).next().unwrap_or(tail);
     let suffix = if under_bin { format!("/bin{tail}") } else { tail.to_string() };
-    exe.replace('\\', "/").strip_suffix(&suffix).filter(|r| !r.is_empty()).map(String::from)
+    path_key(exe).strip_suffix(&suffix).filter(|r| !r.is_empty()).map(String::from)
 }
 
 /// True if a hook *command*'s executable is one agent-ways ships: the app's
@@ -650,14 +650,15 @@ fn root_for(template: &str, exe: &str) -> Option<String> {
 /// distinction is load-bearing: misclassifying a user hook would silently drop
 /// it (the self-audit strips it symmetrically, so no revert catches it).
 ///
-/// Path separators are normalized so a Windows `\`-form path matches. The
+/// Both sides compare in [`path_key`]'s form, so a Windows path matches
+/// whatever its separators and the case of its drive letter. The
 /// shipped-hooks guard test (`shipped_hooks_are_all_recognized_as_ours`)
 /// fails loudly if a shipped command ever falls outside this predicate.
 fn command_is_ours(cmd: &str, roots: &[String]) -> bool {
-    let exe = exe_token(cmd).replace('\\', "/");
+    let exe = path_key(&exe_token(cmd));
     let installed = crate::paths::data_root().to_string_lossy().into_owned();
     let runs = |app: &str| {
-        let app = app.replace('\\', "/");
+        let app = path_key(app);
         let app = app.trim_end_matches('/');
         exe == format!("{app}/bin/ways") || exe.starts_with(&format!("{app}/hooks/"))
     };
@@ -1604,7 +1605,7 @@ mod tests {
         let app = HookPaths::of_app(&dir.join("A B/agent-ways"));
         apply_to_files(&source, &app, &dest, &base, false).unwrap();
         let after = read_json_or_empty(&dest).unwrap();
-        let want = format!("\"{}\" hook stop", dir.join("A B/agent-ways/bin/ways").display());
+        let want = format!("\"{}\" hook stop", crate::cmd::hook_command::portable(&dir.join("A B/agent-ways/bin/ways")));
         assert_eq!(after["hooks"]["Stop"][0]["hooks"][0]["command"], want.as_str());
         // A second apply finds it current.
         assert_eq!(apply_to_files(&source, &app, &dest, &base, false).unwrap(), "settings.json already up to date");
@@ -1634,6 +1635,11 @@ mod tests {
         assert!(command_is_ours("\"/work/checkout/hooks/ways/check-setup.sh\"", &roots));
         assert!(!command_is_ours("\"/work/checkout/bin/ways\" hook prompt", &[]));
         assert!(!command_is_ours("\"/work/checkout/bin/attend\" notify", &roots));
+        // A Windows root matches whatever its separators and drive case.
+        let win = ["c:\\work\\checkout".to_string()];
+        assert!(command_is_ours("\"C:/work/checkout/bin/ways\" hook prompt", &win));
+        assert!(command_is_ours("\"c:/work/checkout/hooks/ways/check-setup.sh\"", &["C:/work/checkout/".to_string()]));
+        assert!(!command_is_ours("\"C:/work/checkout/bin/attend\" notify", &win));
         // NOT ours: the same name elsewhere, or the app's path as an argument.
         assert!(!command_is_ours("/usr/local/bin/ways hook prompt", &[]));
         assert!(!command_is_ours(&format!("cat {}", crate::paths::bin_root().join("ways").display()), &[]));

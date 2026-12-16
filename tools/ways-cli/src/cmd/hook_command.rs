@@ -74,15 +74,28 @@ impl HookPaths {
     }
 }
 
-/// `root` as a shell reads it: `/`-separated on Windows too, where Claude
-/// Code runs hooks under Git Bash.
-fn portable(root: &Path) -> String {
-    let s = root.to_string_lossy();
+/// `path` as a rendered hook command names it, a shell reading it: on
+/// Windows, where Claude Code runs hooks under Git Bash, in the form
+/// [`path_key`] gives. A test that expects a rendered path builds it here.
+pub(crate) fn portable(path: &Path) -> String {
+    let s = path.to_string_lossy();
     if cfg!(windows) {
-        s.replace('\\', "/")
+        path_key(&s)
     } else {
         s.into_owned()
     }
+}
+
+/// `path` in the one form two spellings of a Windows path share:
+/// `/`-separated, and a leading drive letter upper case. Hook ownership
+/// compares a command's executable with an app root in this form, so
+/// `C:\Users\a` and `c:/Users/a` name the same root.
+pub(crate) fn path_key(path: &str) -> String {
+    let mut s = path.replace('\\', "/");
+    if s.as_bytes().get(1) == Some(&b':') && s.as_bytes()[0].is_ascii_alphabetic() {
+        s[..1].make_ascii_uppercase();
+    }
+    s
 }
 
 /// `s` escaped for the inside of a shell's double quotes.
@@ -116,6 +129,14 @@ mod tests {
     fn a_path_with_a_space_or_a_dollar_stays_one_literal_word() {
         let p = paths("/Users/A B/$x/agent-ways");
         assert_eq!(p.render("{bin}/ways init"), "\"/Users/A B/\\$x/agent-ways/bin/ways\" init");
+    }
+
+    #[test]
+    fn a_path_key_is_slash_separated_with_an_upper_case_drive() {
+        assert_eq!(path_key("c:\\Users\\a b\\agent-ways"), "C:/Users/a b/agent-ways");
+        assert_eq!(path_key("C:/Users/a"), "C:/Users/a");
+        assert_eq!(path_key("/home/u/.local/share/agent-ways"), "/home/u/.local/share/agent-ways");
+        assert_eq!(path_key(""), "");
     }
 
     #[test]
