@@ -433,7 +433,7 @@ agents:
 
 ### Project-Local Ways
 
-Reference: `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/init-project-ways.sh`, `/ways` command
+Reference: `ways author template <domain>/<way> -d "<description>"` (writes under `.agents/ways/`), `/ways` command
 
 For each elected way:
 
