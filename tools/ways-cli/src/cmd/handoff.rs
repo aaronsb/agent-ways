@@ -137,9 +137,14 @@ fn shell_vars() -> Vec<&'static str> {
     harness_api::DESCRIPTORS.iter().map(|d| d.session_var).chain(std::iter::once(handoff::CLAUDE_SESSION_VAR)).collect()
 }
 
+/// `p` made absolute against `cwd` and canonical, without the verbatim
+/// prefix `canonicalize` adds on Windows: a harness reports a session's
+/// directory as `C:\...`, never `\\?\C:\...`, and the project key hashes
+/// the path as written, so `--project` keys the folder the session's own
+/// directory does.
 fn absolute(p: &Path, cwd: &Path) -> PathBuf {
     let p = if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) };
-    std::fs::canonicalize(&p).unwrap_or(p)
+    std::fs::canonicalize(&p).map_or(p, |c| ways_core::util::strip_verbatim(&c))
 }
 
 /// One listed handoff, as `--json` prints it.
@@ -244,7 +249,9 @@ mod tests {
     /// A repository with a subdirectory, under a fresh temp dir.
     fn repo(tag: &str) -> (TestDir, PathBuf) {
         let t = TestDir::at(std::env::temp_dir().join(format!("ways-handoff-{tag}-{}", std::process::id()))).resolved();
-        let root = t.join("repo");
+        // The verb keys a project by its path as a harness reports it, without
+        // the `\\?\` prefix canonicalizing adds on Windows; expect the same.
+        let root = ways_core::util::strip_verbatim(&t.join("repo"));
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("sub")).unwrap();
         (t, root)
@@ -383,7 +390,7 @@ mod tests {
         assert!(lines[1].contains(&format!("1m ago  {codex}  codex  wrap=20261215T1200Z-019b1f7e  {}", theirs.display())), "{text}");
         assert!(lines[2].contains("harness unknown") && lines[2].ends_with("(this session)"), "{text}");
         // A project with none says so.
-        let empty = t.join("empty");
+        let empty = ways_core::util::strip_verbatim(&t.join("empty"));
         std::fs::create_dir_all(empty.join(".git")).unwrap();
         let l = listing(&ListArgs { project: Some(empty.clone()), json: false }, &world(&t, &shell, Path::new("/"), &no_transcript), &harness).unwrap();
         assert!(l.handoffs.is_empty());

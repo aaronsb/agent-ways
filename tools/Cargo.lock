@@ -2310,7 +2310,6 @@ dependencies = [
  "agent-settings",
  "agent-theme",
  "anyhow",
- "attend-presence",
  "flate2",
  "harness-api",
  "libc",
