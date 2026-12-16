@@ -115,6 +115,8 @@ Each TUI has a scenario script that reaches its screen states with real keys at 
    ways manage repair --commit --source ~/src/agent-ways --dest ~/.claude
    ```
 
+   On gen2, until #1515 card 2 lands, neither this command nor `make dev-install` reaches what the hooks run or read. The hook scripts run `$XDG_DATA_HOME/agent-ways/bin/ways`, the engine reads the shipped ways from `$XDG_DATA_HOME/agent-ways/hooks/ways`, and neither command writes there. To evaluate a gen2 checkout, start the session with `XDG_DATA_HOME` set to a directory whose `agent-ways` entry is a link to the checkout, with the checkout's `bin/` built by `make dev-install` or `make update-binaries`, or wait for card 2. That variable moves the XDG data of every program the session starts, not only agent-ways, so another tool there that keeps its data under `~/.local/share` does not find it.
+
    This projects hooks, ways, skills and agents from the dev tree. Binaries are projected from `<source>/bin/`. After `make ways-rebuild` (or `make update-binaries`), `bin/<name>` is a symlink into `tools/target/release/`, so later `cargo build --release` runs reach the projection too. A `bin/<name>` that `make setup` downloaded stays the prebuilt until you run a `-rebuild` target. Revert by reconciling from the app: `ways manage repair --commit --source $XDG_DATA_HOME/agent-ways --dest ~/.claude`. Without `--commit` either command reports what it would link and changes nothing.
 
 3. **Worktree (parallel branches).** `git worktree add` from your standalone clone, never from `$XDG_DATA/agent-ways`. A worktree hung off the app dir ties your branches to the install, and a reinstall that replaces the app dir orphans it.
