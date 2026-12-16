@@ -159,4 +159,25 @@ out=$(make -s -f "$MAKEFILE" -C "$APP" _dev_swap APP_DIR="$APP" 2>&1)
 check "the swap refuses the app as its own checkout" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"
 check "the app's binaries stay" "file app ways-mcp" "$([[ -L $APP/bin/ways-mcp ]] && echo link || echo file) $(cat "$APP/bin/ways-mcp")"
 
+# An app reached through a symlinked share dir, built from source: its
+# bin/ways link records the physical path ($(CURDIR)), not APP_DIR. That
+# link is the installed binary, not a dev link, so dev-restore keeps it.
+SHARE_REAL="$WORK/share-real"
+mkdir -p "$SHARE_REAL/agent-ways/bin" "$SHARE_REAL/agent-ways/tools/target/release"
+ln -s "$SHARE_REAL" "$WORK/share"
+LAPP="$WORK/share/agent-ways"
+for b in $bins; do printf 'app %s\n' "$b" > "$SHARE_REAL/agent-ways/bin/$b"; done
+printf 'app-built ways\n' > "$SHARE_REAL/agent-ways/tools/target/release/ways"
+rm "$SHARE_REAL/agent-ways/bin/ways"
+ln -s "$SHARE_REAL/agent-ways/tools/target/release/ways" "$SHARE_REAL/agent-ways/bin/ways"
+lkept="$LAPP/bin/.dev-installed"
+make -s -f "$MAKEFILE" -C "$DEV" _dev_swap APP_DIR="$LAPP" >/dev/null 2>&1
+check "a swap through a symlinked share dir keeps the source-built link aside" \
+    "$SHARE_REAL/agent-ways/tools/target/release/ways" "$(readlink "$lkept/ways")"
+check "and records no absence for it" "no" "$([[ -e $lkept/ways.absent ]] && echo yes || echo no)"
+make -s -f "$MAKEFILE" -C "$DEV" dev-restore APP_DIR="$LAPP" >/dev/null 2>&1
+check "dev-restore through a symlinked share dir leaves bin/ways in place" \
+    "$SHARE_REAL/agent-ways/tools/target/release/ways" "$(readlink "$LAPP/bin/ways")"
+check "and the app's ways runs" "app-built ways" "$(cat "$LAPP/bin/ways" 2>/dev/null)"
+
 exit $fail

@@ -206,9 +206,15 @@ update-binaries: $(SUITE_BINS:%=%-rebuild) way-embed-rebuild
 APP_DIR = $(or $(filter /%,$(XDG_DATA_HOME)),$(HOME)/.local/share)/agent-ways
 DEV_KEPT = .dev-installed
 
-# A dev link: $(1) is a symlink to an absolute path outside the app.
+# The app's physical path. A source-built app links bin/<name> through
+# $(CURDIR), which is physical, so a share dir reached through a symlink
+# records a path APP_DIR does not spell.
+APP_REAL = $(or $(realpath $(APP_DIR)),$(APP_DIR))
+
+# A dev link: $(1) is a symlink to an absolute path outside the app, by
+# either of its spellings.
 define is_dev_link
-{ [ -L "$(1)" ] && case "$$(readlink "$(1)")" in "$(APP_DIR)"/*) false ;; /*) true ;; *) false ;; esac; }
+{ [ -L "$(1)" ] && case "$$(readlink "$(1)")" in "$(APP_DIR)"/*|"$(APP_REAL)"/*) false ;; /*) true ;; *) false ;; esac; }
 endef
 
 # $(2) made a link to $(1) by a rename over it.
