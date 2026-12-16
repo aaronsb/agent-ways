@@ -1865,7 +1865,7 @@ mod tests {
         for run in 0..2 {
             run_targets_in(&state, &claude_code(&app), &[target(&dst, true)], false, true, false).unwrap();
             let live = crate::cmd::settings_merge::read_json_or_empty(&dst.join("settings.json")).unwrap();
-            assert_eq!(hook_commands(&live, "Notification"), [mine.clone()], "run {run}: {live}");
+            assert_eq!(hook_commands(&live, "Notification"), std::slice::from_ref(&mine), "run {run}: {live}");
         }
         let plan = plan_with(&state, &claude_code(&app), &dst, false).unwrap();
         assert!(plan.settings.as_ref().unwrap().unchanged, "{plan:?}");
