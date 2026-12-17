@@ -249,10 +249,6 @@ impl Uninstall {
                 eprintln!("withdrawing from {} failed: {e:#}; nothing was deleted", target.dir().display());
                 return Err(e);
             }
-            // Directories withdrawal emptied and nothing else uses.
-            for sub in ["hooks", "bin"] {
-                let _ = std::fs::remove_dir(target.dir().join(sub));
-            }
         }
         // Stopping the agent keeps a running process from outliving its binary.
         let _ = ways_agent_core::client::call(ways_agent_core::protocol::Request::Shutdown, Duration::from_secs(2), false);

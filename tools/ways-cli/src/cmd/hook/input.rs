@@ -9,45 +9,47 @@
 
 use serde_json::Value;
 
-/// The events `ways hook` serves. Each is one adapter script under
-/// `hooks/ways/`, named by what it does rather than by Claude Code's event,
-/// since some Claude Code events run more than one of them.
+/// The events `ways hook` serves. settings.json names each as
+/// `ways hook <event>`, named by what it does rather than by Claude Code's
+/// event, since some Claude Code events run more than one of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum HookEvent {
-    /// UserPromptSubmit: match the prompt (check-prompt.sh).
+    /// UserPromptSubmit: match the prompt.
     Prompt,
-    /// SessionStart and UserPromptSubmit: state triggers (check-state.sh).
+    /// SessionStart and UserPromptSubmit: state triggers.
     State,
-    /// PreToolUse Bash: match the command (check-bash-pre.sh).
+    /// PreToolUse Bash: match the command.
     Command,
-    /// PreToolUse Edit|Write: match the file (check-file-pre.sh).
+    /// PreToolUse Edit|Write: match the file.
     File,
-    /// PreToolUse Task: match the delegation, stash for SubagentStart (check-task-pre.sh).
+    /// PreToolUse Task: match the delegation, stash for SubagentStart.
     Task,
-    /// PostToolUse and PostToolUseFailure: run the postchecks (check-post.sh).
+    /// PostToolUse and PostToolUseFailure: run the postchecks.
     PostTool,
-    /// PostToolUse on `ways_read`: stamp the pull for the calling agent (check-pull.sh).
+    /// PostToolUse on `ways_read`: stamp the pull for the calling agent.
     Pull,
-    /// PostToolUse: match queued operator messages (check-queued.sh).
+    /// PostToolUse: match queued operator messages.
     Queued,
-    /// Stop: record the last response for the next prompt (check-response.sh).
+    /// Stop: record the last response for the next prompt.
     Stop,
-    /// SubagentStart: inject the stashed ways (inject-subagent.sh).
+    /// SubagentStart: inject the stashed ways.
     SubagentStart,
-    /// SessionStart: clear this session's state (clear-markers.sh).
+    /// SessionStart: clear this session's state.
     SessionStart,
-    /// PreToolUse TaskCreate: write the tasks-active marker (mark-tasks-active.sh). Nothing reads it today.
+    /// PreToolUse TaskCreate: write the tasks-active marker. Nothing reads it today.
     TasksActive,
     /// PreToolUse and PostToolUse on the tools the template wires: match the
-    /// tool name against `tool_name:` (check-tool.sh, ADR-704).
+    /// tool name against `tool_name:`.
+    ///
+    /// References:
+    /// - ADR-704: the tool-name trigger lane.
     Tool,
-    /// PreCompact: steer a compaction with the wrap's handoff. Wired as a
-    /// command, with no adapter script; it reads its own payload and never
-    /// reaches [`HookInput::request`].
+    /// PreCompact: steer a compaction with the wrap's handoff. It reads its
+    /// own payload and never reaches [`HookInput::request`].
     PreCompact,
     /// Another harness's thin host runs the lanes of one neutral hook event
     /// (ways-hooks' `Call`) and takes back their text and the disclosure to
-    /// record; no adapter script.
+    /// record.
     Inject,
     /// That host records the disclosure once it has written the output.
     Commit,

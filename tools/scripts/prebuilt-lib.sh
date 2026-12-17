@@ -153,8 +153,10 @@ prebuilt_install() (
   bin_name="${comp}-${platform}"
   out_file="${out_dir}/${comp}"
 
+  # WAYS_REFRESH=1 (the updater's refresh) treats the binary in place as
+  # absent, so the newest release replaces it by the rename below.
   installed=""
-  if [[ -x "$out_file" ]] && "$out_file" --version >/dev/null 2>&1; then
+  if [[ -z "${WAYS_REFRESH:-}" && -x "$out_file" ]] && "$out_file" --version >/dev/null 2>&1; then
     installed=$(binary_version "$out_file")
     [[ -n "$installed" ]] || installed="unknown"
   fi

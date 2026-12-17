@@ -978,7 +978,7 @@ mod tests {
         for entries in v["hooks"].as_object().unwrap().values() {
             for cmd in entries.as_array().unwrap().iter().flat_map(|e| e["hooks"].as_array().unwrap()) {
                 let command = cmd["command"].as_str().unwrap_or("");
-                let Some(script) = ["check-prompt.sh", "check-queued.sh"].into_iter().find(|s| command.ends_with(s)) else { continue };
+                let Some(script) = ["{bin}/ways hook prompt", "{bin}/ways hook queued"].into_iter().find(|s| command == *s) else { continue };
                 seen.insert(script);
                 let bound = Duration::from_secs(cmd["timeout"].as_u64().unwrap_or(600));
                 assert!(bound > wait, "{script}: a {bound:?} bound cannot hold a {wait:?} judge wait");

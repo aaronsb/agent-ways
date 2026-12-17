@@ -31,8 +31,8 @@ each chunk's top 8 at tau 0.08, admission on share >= 0.15 or peak >= 0.50, up t
 --verify WRAPPER runs `WRAPPER author match --project DIR SURFACE` on a sample
 of surfaces and compares peak, share and (a) with the reimplementation. WRAPPER
 must run this checkout's bin/ways with HOME/XDG pointed at a cache holding
-$OUT/alias.jsonl as ways-corpus-en.jsonl and a ~/.claude/hooks/ways link to this
-checkout's hooks/ways (see results-confirm.md).
+$OUT/alias.jsonl as ways-corpus-en.jsonl and an $XDG_DATA_HOME/agent-ways/hooks/ways
+link to this checkout's hooks/ways (see results-confirm.md).
 """
 
 import json
@@ -52,7 +52,7 @@ import run  # noqa: E402
 
 O = run.OUT
 # The engine-dir copy is the binary the scan path resolves first
-# (paths::way_embed); run.py's ~/.claude/bin copy can differ by build.
+# (paths::way_embed); run.py's copy in the app's bin/ can differ by build.
 EMBED = run.CACHE / "way-embed"
 if not EMBED.is_file():
     EMBED = run.EMBED

@@ -195,8 +195,8 @@ enum Commands {
     #[command(hide = true)]
     RetiredSettings,
     /// Serve one Claude Code hook: read its JSON payload on stdin and print
-    /// what the hook returns (ADR-504 §11). The scripts under hooks/ways call
-    /// this and nothing else.
+    /// what the hook returns. settings.json names this command for each
+    /// event; it always exits 0 for a Claude Code event.
     #[command(hide = true)]
     Hook {
         #[arg(value_enum)]
@@ -909,10 +909,9 @@ enum ScanCommand {
         /// Hook event that invoked this scan (recorded as the envelope's
         /// `hookEventName`; the `hookSpecificOutput` shape itself is
         /// canonical for every event). When omitted, falls back to
-        /// `SessionStart` and emits a stderr trace — `check-state.sh` already
-        /// applies the same fallback via jq, so a missing value here means
-        /// neither layer received `hook_event_name` and the recorded event
-        /// name may be wrong for the actual invoking event.
+        /// `SessionStart` and emits a stderr trace, so a missing value here
+        /// means the caller received no `hook_event_name` and the recorded
+        /// event name may be wrong for the actual invoking event.
         #[arg(long)]
         hook_event: Option<String>,
     },
@@ -1407,6 +1406,46 @@ fn main() -> Result<()> {
     }
 }
 
+/// `ways hook <event>`, which settings.json names directly. Claude Code reads
+/// exit 2 from a prompt or Stop hook as "block", and these hooks guide and
+/// never block, so a Claude Code event ends 0 whatever fails: an unknown
+/// event, a parse error, an error the event returns, or a panic. The error
+/// goes to stderr. `inject` and `commit` answer another harness's host,
+/// which reads their status, so their own errors exit 1. Git skips its
+/// optional locks in every child, so a hook never races a foreground commit
+/// for `.git/index.lock`.
+fn hook(args: Vec<std::ffi::OsString>) -> ! {
+    std::env::set_var("GIT_OPTIONAL_LOCKS", "0");
+    let event = match Cli::try_parse_from(args) {
+        Ok(Cli { command: Some(Commands::Hook { event }) }) => event,
+        Ok(_) => std::process::exit(0),
+        Err(e) => {
+            let _ = e.print();
+            std::process::exit(0);
+        }
+    };
+    let neutral = matches!(event, cmd::hook::HookEvent::Inject | cmd::hook::HookEvent::Commit);
+    if !neutral {
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            report(info);
+            std::process::exit(0);
+        }));
+    }
+    // A debug build panics here on request, so a test can see a panic end 0.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("WAYS_HOOK_TEST_PANIC").is_some() {
+        panic!("WAYS_HOOK_TEST_PANIC is set");
+    }
+    match cmd::hook::run(event) {
+        Ok(()) => std::process::exit(0),
+        Err(e) => {
+            eprintln!("ways hook: {e:#}");
+            std::process::exit(if neutral { 1 } else { 0 });
+        }
+    }
+}
+
 /// Whether stdin and stdout are both a terminal: a screen needs one to draw
 /// on and one to read keys from.
 fn on_terminal() -> bool {
@@ -1505,6 +1544,9 @@ fn run() -> Result<()> {
         }
     };
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).and_then(|a| a.to_str()) == Some("hook") {
+        hook(args);
+    }
     if args.len() == 2 && matches!(args[1].to_str(), Some("--help" | "-h" | "help")) {
         help().get_matches_from(args);
         unreachable!("clap prints the help and exits");

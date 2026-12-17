@@ -130,12 +130,13 @@ fn find_target(list: &[Target], dir: &str) -> Option<usize> {
 }
 
 /// One target's plan in the lifecycle report shape (ADR-511): a section of
-/// projection roots, each marked by what activation does to it, then the
+/// projection roots, each marked by what activation does to it, gen1's
+/// links into the app it removes or keeps among them, then the
 /// settings.json merge, then what blocks it. `parse_plan` in the settings
 /// screens reads this text back, so a change here changes it there too.
 pub fn plan_sections(r: &mut Report, plan: &Plan) {
     r.section("Roots");
-    let width = plan.roots.iter().map(|x| x.rel.chars().count()).max().unwrap_or(0).max(28);
+    let width = plan.roots.iter().chain(&plan.retired).map(|x| x.rel.chars().count()).max().unwrap_or(0).max(28);
     for root in &plan.roots {
         let mark = match root.state.as_str() {
             "linked" => Mark::Same,
@@ -146,12 +147,16 @@ pub fn plan_sections(r: &mut Report, plan: &Plan) {
         };
         r.item(mark, format!("{:<width$}  {:<8}{}", root.rel, root.state, root.detail));
     }
+    for root in &plan.retired {
+        let mark = if root.state == "kept" { Mark::Same } else { Mark::Remove };
+        r.item(mark, format!("{:<width$}  {:<8}{}", root.rel, root.state, root.detail));
+    }
     settings_section(r, "settings.json", &plan.settings);
     if plan.blocked {
         r.section("Blocked");
         r.item(Mark::Warn, "blocked: a real path sits at a projection root, or an entry of yours would be removed.");
         r.muted(4, "--force renames each real path to <name>.ways-backup-<seconds> and proceeds;");
-        r.muted(4, "move a hook out of .claude/hooks/ first if it is listed under REMOVE or replace.");
+        r.muted(4, "move a hook of yours listed under REMOVE or replace out of .claude/hooks/, .claude/bin/ and the app's hooks/ first.");
     }
 }
 

@@ -168,7 +168,7 @@ pub(super) fn lint_file(
         }
     }
 
-    // Functional activeness (ground truth: scan/candidates.rs + check-post.sh).
+    // Functional activeness (ground truth: scan/candidates.rs + `ways hook post-tool`).
     // A way must have at least one live firing path, or it can never fire and is
     // dead weight in the corpus (the localize case that motivated this rule).
     // `fires_on_something` covers the frontmatter channels — semantic, pattern,

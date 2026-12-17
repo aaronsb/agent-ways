@@ -40,7 +40,7 @@ sequenceDiagram
     participant L as events.jsonl
 
     U->>CC: prompt
-    CC->>H: UserPromptSubmit via check-prompt.sh
+    CC->>H: UserPromptSubmit via ways hook prompt
     H->>M: prompt, plus Claude's last reply for the embed lane
     M-->>H: hits in matcher order
     H->>G: hits the refire curve lets through
@@ -76,7 +76,7 @@ sequenceDiagram
 
 Step by step:
 
-1. On each prompt, Claude Code runs `check-prompt.sh`, which calls `ways hook prompt`. The hook reads the reply that the Stop hook recorded for the previous turn and passes it to the matcher with the prompt.
+1. On each prompt, Claude Code runs `ways hook prompt`. The hook reads the reply that the Stop hook recorded for the previous turn and passes it to the matcher with the prompt.
 2. The matcher's keyword and embedding lanes produce hits, and they are ordered: explicit triggers first, parents before children, siblings by score.
 3. Hits that the refire curve would hold back are set aside before the gate, because they would not be shown either way. A share of them, `gate.held_sample` (0.1 by default), goes to a detached judge for the record. That judge runs in a process of its own that nothing waits on, and it logs each sampled way as `held_refire` with its verdict. Nothing from the sample is shown. The sample needs a key engine: under the Claude Code internal engine no detached judge starts, since its host claims jobs only while a hook runs, and the session logs `judge_detach_skipped` once.
 4. The gate reads `agent.yaml`. With no engine named and no key file for any provider, or with `gate.mode: off`, it stops here and logs nothing.
@@ -129,7 +129,7 @@ A judge call takes about 0.5 s plus 0.1 s per candidate. A tool lane sends one r
 
 On the prompt lane a way that fired only on its parent's boost is withheld when the parent is not shown. When the judge blocked that parent, the block is logged for the child as `way_judged` with `reason: ancestor` and the parent's id.
 
-The request's deadline is what is left of the lane's budget when it is sent: `timeout_ms` (2,800 ms shipped) on the prompt and state lanes, `tool_timeout_ms` (3,000 ms) on a tool lane. The hook tells the agent or the Claude Code host that figure, and the agent's wait for a provider slot counts against it. The hook reads the reply for that deadline plus 1.5 s, so the agent's own fallback arrives first. Starting an agent comes before that read and can take up to 1.5 s more, so a prompt that has to start the agent can wait about `timeout_ms` plus 3 s. The prompt-lane hooks (`check-prompt.sh`, `check-queued.sh`) run under a 30 s bound, so a profile's `timeout_ms` is capped at 25,000 ms: past the bound Claude Code kills the hook and drops its output, the fail-open record included. A tool lane runs under a 10 s bound and gives the judge at most 6 s, the agent's start included, so a profile's `tool_timeout_ms` is cut to 3,000 ms there.
+The request's deadline is what is left of the lane's budget when it is sent: `timeout_ms` (2,800 ms shipped) on the prompt and state lanes, `tool_timeout_ms` (3,000 ms) on a tool lane. The hook tells the agent or the Claude Code host that figure, and the agent's wait for a provider slot counts against it. The hook reads the reply for that deadline plus 1.5 s, so the agent's own fallback arrives first. Starting an agent comes before that read and can take up to 1.5 s more, so a prompt that has to start the agent can wait about `timeout_ms` plus 3 s. The prompt-lane hooks (`ways hook prompt`, `ways hook queued`) run under a 30 s bound, so a profile's `timeout_ms` is capped at 25,000 ms: past the bound Claude Code kills the hook and drops its output, the fail-open record included. A tool lane runs under a 10 s bound and gives the judge at most 6 s, the agent's start included, so a profile's `tool_timeout_ms` is cut to 3,000 ms there.
 
 ## How it fails
 

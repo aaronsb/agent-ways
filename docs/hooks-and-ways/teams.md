@@ -21,10 +21,10 @@ Scopes matter because they control which ways fire. A teammate should get coordi
 The detection chain is a two-phase handoff between the lead agent and the spawned session:
 
 **Phase 1 — Lead agent's hooks (PreToolUse:Task):**
-`check-task-pre.sh` reads the Task tool's parameters. If `team_name` is present, it writes a stash file with `is_teammate: true` and the team name. It also scans ways with `scope: teammate` or `scope: subagent` for content to inject.
+`ways hook task` reads the Task tool's parameters. If `team_name` is present, it writes a stash file with `is_teammate: true` and the team name. It also scans ways with `scope: teammate` or `scope: subagent` for content to inject.
 
 **Phase 2 — Teammate's hooks (SubagentStart):**
-`inject-subagent.sh` reads the stash, sees `is_teammate: true`, and creates a persistent marker at `{SESSIONS_ROOT}/{session_id}/agents/{agent_id}/teammate` containing the team name. From this point forward, the `ways` binary detects the marker and filters ways by scope accordingly.
+`ways hook subagent-start` reads the stash, sees `is_teammate: true`, and creates a persistent marker at `{SESSIONS_ROOT}/{session_id}/agents/{agent_id}/teammate` containing the team name. From this point forward, the `ways` binary detects the marker and filters ways by scope accordingly.
 
 ### Scope Filtering
 
@@ -45,7 +45,7 @@ Scope filtering is handled by the `ways` binary: it checks the way's `scope:` fi
 
 ## The Teams Way
 
-`collaboration/teams/teams.md` fires on `session-start` with `scope: teammate`. When a teammate's first `UserPromptSubmit` hook runs, `check-state.sh` evaluates this trigger, confirms the scope matches, and injects the coordination norms:
+`collaboration/teams/teams.md` fires on `session-start` with `scope: teammate`. When a teammate's first `UserPromptSubmit` hook runs, `ways hook state` evaluates this trigger, confirms the scope matches, and injects the coordination norms:
 
 - Check TaskList after completing each task
 - Use SendMessage to report progress and blockers

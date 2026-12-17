@@ -3,7 +3,7 @@
 # From agent-ways: https://github.com/aaronsb/agent-ways
 
 import os,re,json
-root=os.path.expanduser('~/.claude/hooks/ways')
+root=os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'),'agent-ways','hooks','ways')
 cat={}
 for dp,dn,fn in os.walk(root,followlinks=True):
     base=os.path.basename(dp)

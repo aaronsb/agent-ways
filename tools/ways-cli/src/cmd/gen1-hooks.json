@@ -1,0 +1,303 @@
+{
+  "SessionStart": [
+    {
+      "matcher": "startup",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-setup.sh",
+          "timeout": 30
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/clear-markers.sh",
+          "timeout": 10
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/check-config-updates.sh",
+          "timeout": 30
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-state.sh",
+          "timeout": 30
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/bin/ways init",
+          "timeout": 10
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/bin/ways corpus --if-stale --quiet",
+          "timeout": 300
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/issues-pull.sh session-start",
+          "timeout": 30
+        }
+      ]
+    },
+    {
+      "matcher": "compact",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/clear-markers.sh",
+          "timeout": 10
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-state.sh",
+          "timeout": 30
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/issues-pull.sh session-start",
+          "timeout": 30
+        }
+      ]
+    },
+    {
+      "matcher": "resume",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-state.sh",
+          "timeout": 30
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/issues-pull.sh session-start",
+          "timeout": 30
+        }
+      ]
+    },
+    {
+      "matcher": "clear",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/clear-markers.sh",
+          "timeout": 10
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-state.sh",
+          "timeout": 30
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/bin/ways init",
+          "timeout": 10
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/issues-pull.sh session-start",
+          "timeout": 30
+        }
+      ]
+    }
+  ],
+  "PreToolUse": [
+    {
+      "matcher": "Edit|Write",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-file-pre.sh",
+          "timeout": 10
+        }
+      ]
+    },
+    {
+      "matcher": "Bash",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-bash-pre.sh",
+          "timeout": 10
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/strip-session-link-pre.sh",
+          "timeout": 10
+        }
+      ]
+    },
+    {
+      "matcher": "TaskCreate",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/mark-tasks-active.sh",
+          "timeout": 10
+        }
+      ]
+    },
+    {
+      "matcher": "Task",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-task-pre.sh",
+          "timeout": 10
+        }
+      ]
+    },
+    {
+      "matcher": "EnterPlanMode|ExitPlanMode|Workflow|WebFetch",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-tool.sh",
+          "timeout": 10
+        }
+      ]
+    }
+  ],
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-prompt.sh",
+          "timeout": 30
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-state.sh",
+          "timeout": 30
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/issues-pull.sh prompt",
+          "timeout": 30
+        }
+      ]
+    }
+  ],
+  "SubagentStart": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/inject-subagent.sh",
+          "timeout": 30
+        }
+      ]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "matcher": "Edit|Write|Bash|Task",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-post.sh",
+          "timeout": 10
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-queued.sh",
+          "timeout": 30
+        }
+      ]
+    },
+    {
+      "matcher": "Bash",
+      "hooks": [
+        {
+          "type": "command",
+          "if": "Bash(gh issue *)",
+          "command": "${HOME}/.claude/hooks/ways/issues-pull.sh post-gh",
+          "timeout": 30
+        }
+      ]
+    },
+    {
+      "matcher": "Bash",
+      "hooks": [
+        {
+          "type": "command",
+          "if": "Bash(gh pr merge *)",
+          "command": "${HOME}/.claude/hooks/ways/pr-merge-checks.sh",
+          "timeout": 15
+        }
+      ]
+    },
+    {
+      "matcher": "mcp__agent-ways__ways_read",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-pull.sh",
+          "timeout": 10
+        }
+      ]
+    },
+    {
+      "matcher": "EnterPlanMode|ExitPlanMode|Workflow|WebFetch",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-tool.sh",
+          "timeout": 10
+        }
+      ]
+    }
+  ],
+  "PostToolUseFailure": [
+    {
+      "matcher": "Edit|Write|Bash|Task",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-post.sh",
+          "timeout": 10
+        }
+      ]
+    }
+  ],
+  "Stop": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/check-response.sh",
+          "timeout": 10
+        },
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/attend-drain-stop.sh",
+          "timeout": 10
+        }
+      ]
+    }
+  ],
+  "TaskCreated": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/hooks/ways/issues-task-created.sh",
+          "timeout": 10
+        }
+      ]
+    }
+  ],
+  "PreCompact": [
+    {
+      "matcher": "manual|auto",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "${HOME}/.claude/bin/ways hook pre-compact",
+          "timeout": 10
+        }
+      ]
+    }
+  ]
+}

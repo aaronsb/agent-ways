@@ -935,6 +935,7 @@ fn golden_frames() {
     // config directory under the fixture home. One that is not there is an
     // error: the exit code and what the command printed on stderr.
     let planned = Fx::new();
+    planned.file(".local/share/agent-ways/skills/wrap/SKILL.md", "---\nx\n");
     planned.file("work-claude/settings.json", "{}\n");
     g.check_text("install-plan-report", &planned.snap("install", "p text:~/work-claude enter", "100x30", "16"));
     g.check_text("install-plan-error", &fx.snap("install", "p text:~/elsewhere enter", "100x30", "16"));

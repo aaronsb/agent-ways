@@ -5,11 +5,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # From agent-ways: https://github.com/aaronsb/agent-ways
 
-# Install agent-ways as an XDG application projected into ~/.claude (1.0, ADR-142/144).
+# Install agent-ways as an XDG application activated in ~/.claude.
 #
-# The application lives in $XDG_DATA_HOME/agent-ways; ~/.claude becomes a thin
-# projection (symlinks + Claude-Code-owned files). This is a gateway, not a butler:
-# it stages the app, builds it, and reconciles the projection.
+# The application lives in $XDG_DATA_HOME/agent-ways and holds the ways, the hook
+# scripts and the binaries. ~/.claude keeps what Claude Code manages: links to the
+# app's skills, agents and commands, the hooks and permissions merged into
+# settings.json, the MCP registration and the mods. This is a gateway, not a
+# butler: it stages the app, builds it, and reconciles the projection.
 #
 # Usage:
 #   scripts/install.sh                           # install from repo root
@@ -25,6 +27,10 @@
 # Exit codes: 0 done; 1 failed; 2 usage; 3 the app is built and on PATH, and the
 # repair after the build failed, most often at a real path in a projected root
 # (fix the cause it names, then finish with `ways manage repair --commit`).
+#
+# References:
+# - ADR-142, ADR-144: the XDG application and its manifest reconciler.
+# - ADR-519 item 1: ~/.claude holds only what Claude Code itself manages.
 
 set -euo pipefail
 
@@ -130,8 +136,8 @@ ${CYAN}What it does (1.0 XDG layout):${RESET}
   3. Builds binaries + embedding model ('make setup')
   4. Reconciles the projection into ~/.claude ('ways manage repair')
      Your Claude Code files (projects/, credentials, settings) are preserved.
-     A real skills/, agents/, commands/ or hooks/ways/ directory of your own at
-     a projected root stops this step; nothing is deleted.
+     A real skills/, agents/ or commands/ directory of your own at a projected
+     root stops this step; nothing is deleted.
 
 ${CYAN}Already have a pre-1.0 in-place clone at ~/.claude?${RESET}
   Migrate it to the 1.0 layout — see

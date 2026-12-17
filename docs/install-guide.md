@@ -10,18 +10,20 @@ This guide covers the paths that aren't straight: an existing `~/.claude` you ca
 
 ## What an install touches
 
-`~/.claude` is a thin **projection** of an XDG application whose source lives in `$XDG_DATA_HOME/agent-ways` ([ADR-142](architecture/platform/ADR-142-agent-ways-1-0-xdg-application-distribution.md)). The installer:
+agent-ways is an XDG application whose source lives in `$XDG_DATA_HOME/agent-ways`. The shipped ways, the hook scripts and the binaries stay there, and `~/.claude` holds only what Claude Code reads. The installer:
 
 - stages the app source in `$XDG_DATA_HOME/agent-ways` and builds or downloads the binaries;
 - links the suite binaries listed in `tools/suite-bins` into `~/.local/bin`;
-- symlinks the projected roots (`skills/`, `agents/`, `commands/`, `hooks/ways/`, built binaries) into `~/.claude`;
+- symlinks the projected roots (`skills/`, `agents/`, `commands/`) into `~/.claude`;
 - three-way-merges its owned slices into your `settings.json`: the hooks block, its `permissions.allow` entries (its own binaries), and a `permissions.deny` secret-path baseline (`~/.ssh`, `~/.aws`, `.env`, … — [ADR-152](architecture/platform/ADR-152-framework-default-secret-path-deny-baseline.md); opt out with `ways settings set install.secret_path_deny false`);
 - registers the `agent-ways` MCP server in `~/.claude.json` through `claude mcp add-json`;
 - checks for a relevance-judge key and, on a terminal, offers to add one (see [The relevance judge](#the-relevance-judge)).
 
 Everything else in `~/.claude` (`settings.json` values you set, `.credentials.json`, `projects/`, `memory/`, `CLAUDE.md`) is preserved, because the install never replaces your directory. `settings.json` is backed up before the merge. `scripts/`, `tools/` and the rest of the app stay in `$XDG_DATA` and are not projected.
 
-The one case that needs your attention: if a projected root path (`~/.claude/skills`, `agents`, `commands`, `hooks/ways`, or a file under `~/.claude/bin`) is already a real directory or file of your own, `ways manage repair` stops before touching anything and names it. Nothing is deleted. Move it aside yourself (copy anything you want to keep into a project's `.claude/skills/`), or run `ways manage repair --commit --force` to rename each such path to a timestamped sibling (`skills.ways-backup-<seconds>`) and then link.
+The hook commands the merge writes name the app's `bin/ways` and scripts by their absolute paths. On a host where an earlier install projected `~/.claude/hooks/ways` and links under `~/.claude/bin`, the repair replaces that install's hooks in `settings.json` and removes each of those links that points into the app; a link of yours that points elsewhere stays.
+
+The one case that needs your attention: if a projected root path (`~/.claude/skills`, `agents` or `commands`) is already a real directory of your own, `ways manage repair` stops before touching anything and names it. Nothing is deleted. Move it aside yourself (copy anything you want to keep into a project's `.claude/skills/`), or run `ways manage repair --commit --force` to rename each such path to a timestamped sibling (`skills.ways-backup-<seconds>`) and then link.
 
 `ways manage uninstall` reverses all of this, including the MCP registration. It lists what it would do; `ways manage uninstall --commit` does it. Your own ways, API keys and event log stay unless you add `--purge`. `ways manage reinstall --commit` puts the installed version back the same way, keeping what is yours, and fetches the copy before it removes anything; without `--commit` it prints the plan.
 
@@ -144,3 +146,8 @@ If you're actively *developing* agent-ways, use a standalone dev checkout instea
 | `mmaid` diagram renderer | XDG cache (`agent-ways/user/`) | `aaronsb/mmaid-go` releases, through `gh` | No |
 
 If the embedding engine or model is missing, [Finishing an install](finish-install.md) walks through building it.
+
+## References
+
+- [ADR-142](architecture/platform/ADR-142-agent-ways-1-0-xdg-application-distribution.md): the app is an XDG application, and `~/.claude` links into it.
+- [ADR-519](architecture/platform/ADR-519-gen2-keeps-project-files-in-agents-attend-s-message-history-in-xdg-state-and-its-binaries-at-one-stable-path.md): `~/.claude` holds only what Claude Code reads, so the shipped ways, the hook scripts and the binaries stay in the app.

@@ -73,7 +73,7 @@ OUT=/tmp/confirm-out python3 experiments/content-corpus/run.py <(ways author gol
 OUT=/tmp/confirm-out python3 experiments/content-corpus/confirm.py <(ways author golden --tsv) tests/routing-golden.tsv
 ```
 
-For `--verify WRAPPER`, build a scratch HOME (`.claude/hooks/ways` → this checkout's `hooks/ways`, `.claude/bin/way-embed` → the real one) and a scratch `XDG_CACHE_HOME` (`agent-ways/user/` holding links to `minilm-l6-v2.gguf` and `way-embed`, and a copy of `$OUT/alias.jsonl` as `ways-corpus-en.jsonl`). Create an empty `/tmp/confirm-empty`. The wrapper is then:
+For `--verify WRAPPER`, build a scratch `XDG_DATA_HOME` (`agent-ways/hooks/ways` → this checkout's `hooks/ways`, `agent-ways/bin/way-embed` → the real one) and a scratch `XDG_CACHE_HOME` (`agent-ways/user/` holding links to `minilm-l6-v2.gguf` and `way-embed`, and a copy of `$OUT/alias.jsonl` as `ways-corpus-en.jsonl`). Create an empty `/tmp/confirm-empty`. The wrapper is then:
 
 ```sh
 #!/bin/sh

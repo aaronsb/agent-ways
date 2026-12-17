@@ -9,7 +9,6 @@
     "allow": [
       "Edit(~/.claude/**)",
       "Read",
-      "Bash(~/.claude/hooks/ways/list-triggered.sh:*)",
       "Bash(cat:*)",
       "Bash(head:*)",
       "Bash(tail:*)",
@@ -135,37 +134,37 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-setup.sh",
+            "command": "{app}/hooks/ways/check-setup.sh",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/clear-markers.sh",
+            "command": "{bin}/ways hook session-start",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/check-config-updates.sh",
+            "command": "{app}/hooks/check-config-updates.sh",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-state.sh",
+            "command": "{bin}/ways hook state",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/bin/ways init",
+            "command": "{bin}/ways init",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/bin/ways corpus --if-stale --quiet",
+            "command": "{bin}/ways corpus --if-stale --quiet",
             "timeout": 300
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/issues-pull.sh session-start",
+            "command": "{app}/hooks/ways/issues-pull.sh session-start",
             "timeout": 30
           }
         ]
@@ -175,17 +174,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/clear-markers.sh",
+            "command": "{bin}/ways hook session-start",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-state.sh",
+            "command": "{bin}/ways hook state",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/issues-pull.sh session-start",
+            "command": "{app}/hooks/ways/issues-pull.sh session-start",
             "timeout": 30
           }
         ]
@@ -195,12 +194,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-state.sh",
+            "command": "{bin}/ways hook state",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/issues-pull.sh session-start",
+            "command": "{app}/hooks/ways/issues-pull.sh session-start",
             "timeout": 30
           }
         ]
@@ -210,22 +209,22 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/clear-markers.sh",
+            "command": "{bin}/ways hook session-start",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-state.sh",
+            "command": "{bin}/ways hook state",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/bin/ways init",
+            "command": "{bin}/ways init",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/issues-pull.sh session-start",
+            "command": "{app}/hooks/ways/issues-pull.sh session-start",
             "timeout": 30
           }
         ]
@@ -237,7 +236,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-file-pre.sh",
+            "command": "{bin}/ways hook file",
             "timeout": 10
           }
         ]
@@ -247,12 +246,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-bash-pre.sh",
+            "command": "{bin}/ways hook command",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/strip-session-link-pre.sh",
+            "command": "{app}/hooks/ways/strip-session-link-pre.sh",
             "timeout": 10
           }
         ]
@@ -262,7 +261,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/mark-tasks-active.sh",
+            "command": "{bin}/ways hook tasks-active",
             "timeout": 10
           }
         ]
@@ -272,7 +271,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-task-pre.sh",
+            "command": "{bin}/ways hook task",
             "timeout": 10
           }
         ]
@@ -282,7 +281,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-tool.sh",
+            "command": "{bin}/ways hook tool",
             "timeout": 10
           }
         ]
@@ -293,17 +292,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-prompt.sh",
+            "command": "{bin}/ways hook prompt",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-state.sh",
+            "command": "{bin}/ways hook state",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/issues-pull.sh prompt",
+            "command": "{app}/hooks/ways/issues-pull.sh prompt",
             "timeout": 30
           }
         ]
@@ -314,7 +313,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/inject-subagent.sh",
+            "command": "{bin}/ways hook subagent-start",
             "timeout": 30
           }
         ]
@@ -326,12 +325,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-post.sh",
+            "command": "{bin}/ways hook post-tool",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-queued.sh",
+            "command": "{bin}/ways hook queued",
             "timeout": 30
           }
         ]
@@ -342,7 +341,7 @@
           {
             "type": "command",
             "if": "Bash(gh issue *)",
-            "command": "${HOME}/.claude/hooks/ways/issues-pull.sh post-gh",
+            "command": "{app}/hooks/ways/issues-pull.sh post-gh",
             "timeout": 30
           }
         ]
@@ -353,7 +352,7 @@
           {
             "type": "command",
             "if": "Bash(gh pr merge *)",
-            "command": "${HOME}/.claude/hooks/ways/pr-merge-checks.sh",
+            "command": "{app}/hooks/ways/pr-merge-checks.sh",
             "timeout": 15
           }
         ]
@@ -363,7 +362,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-pull.sh",
+            "command": "{bin}/ways hook pull",
             "timeout": 10
           }
         ]
@@ -373,7 +372,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-tool.sh",
+            "command": "{bin}/ways hook tool",
             "timeout": 10
           }
         ]
@@ -385,7 +384,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-post.sh",
+            "command": "{bin}/ways hook post-tool",
             "timeout": 10
           }
         ]
@@ -396,12 +395,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/check-response.sh",
+            "command": "{bin}/ways hook stop",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/attend-drain-stop.sh",
+            "command": "{app}/hooks/ways/attend-drain-stop.sh",
             "timeout": 10
           }
         ]
@@ -412,7 +411,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/hooks/ways/issues-task-created.sh",
+            "command": "{app}/hooks/ways/issues-task-created.sh",
             "timeout": 10
           }
         ]
@@ -424,7 +423,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.claude/bin/ways hook pre-compact",
+            "command": "{bin}/ways hook pre-compact",
             "timeout": 10
           }
         ]
