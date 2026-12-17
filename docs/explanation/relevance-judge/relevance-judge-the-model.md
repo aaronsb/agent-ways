@@ -190,7 +190,7 @@ The `config` reason is the one case where a broken setting turns the gate off ra
 | Gate settings, cap, verdicts, events | `tools/ways-cli/src/cmd/scan/gate.rs` |
 | Socket client, agent start, back-off | `tools/ways-agent-core/src/client.rs` |
 | Profiles and mode | `tools/ways-agent-core/profiles.yaml`, `src/profile.rs` |
-| Prompt text, P(yes) | `tools/ways-agent-core/src/judge.rs` |
+| Prompt text, P(yes) | `tools/judge-core/src/judge.rs` |
 | Agent: key check, slots, deadline | `tools/ways-agent/src/server.rs` |
 | Provider calls | `tools/ways-agent/src/net.rs` |
 

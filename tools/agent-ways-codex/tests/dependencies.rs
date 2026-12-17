@@ -19,7 +19,8 @@
 //! reach neither, so the Codex host can link it for ways guidance (#1477)
 //! without linking Claude Code's transcripts (#1482). The ways engine's
 //! hook operation, ways-hooks, is linked by both hosts and must reach
-//! neither harness's adapter (#1477).
+//! neither harness's adapter (#1477). The judge's question and its
+//! verdicts, judge-core, must reach no harness adapter at all.
 //!
 //! References:
 //! - ADR-420 item 1: dependency tests hold the separation in both
@@ -123,4 +124,24 @@ fn the_shared_ways_operation_links_no_adapter_and_both_hosts_link_it() {
     for host in ["agent-ways-codex", "ways"] {
         assert!(reach(&graph, host).contains("ways-hooks"), "{host} does not link ways-hooks");
     }
+}
+
+/// The judge's question and its verdicts serve every harness, so the
+/// crate that holds them links no harness adapter.
+///
+/// References:
+/// - ADR-714 §1: one judge abstraction in agent-ways for every harness.
+#[test]
+fn the_judge_core_links_no_harness_adapter() {
+    let graph = path_graph();
+    let adapters = ["claude-sessions", "harness-claude", "harness-codex"];
+    assert_links_none(&graph, "judge-core", &adapters);
+    // Each adapter is a workspace package, so an edge planted from
+    // judge-core to one would be seen; ways-agent-core links judge-core
+    // beside claude-sessions, so the edge it must not have is one step away.
+    for adapter in adapters {
+        assert!(graph.contains_key(adapter), "no workspace package {adapter}");
+    }
+    let core = reach(&graph, "ways-agent-core");
+    assert!(core.contains("judge-core") && core.contains("claude-sessions"));
 }

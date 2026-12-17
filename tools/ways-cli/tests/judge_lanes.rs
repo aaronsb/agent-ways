@@ -71,7 +71,7 @@ struct Sim {
     shipped_timing: bool,
 }
 
-/// The hook's test seam for judge timing (`WAYS_TEST_JUDGE_*` in gate.rs).
+/// The hook's test seam for judge timing (`WAYS_TEST_JUDGE_*`: the claim window in judge_engine.rs, the budget in gate.rs).
 /// The product waits 500 ms for a host to claim a job and about 2 s for its
 /// answer, and a runner under load can pause the host's `take` past either,
 /// so the scenario fails on the runner and not on the code. These scenarios

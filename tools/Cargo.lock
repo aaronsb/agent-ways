@@ -1106,6 +1106,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "judge-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kasuari"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2282,6 +2291,7 @@ dependencies = [
  "anyhow",
  "clap",
  "claude-sessions",
+ "judge-core",
  "libc",
  "serde",
  "serde_json",

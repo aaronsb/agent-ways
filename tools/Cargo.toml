@@ -34,6 +34,7 @@ members = [
     "tui-harness",
     "command-describer",
     "judge-bench",
+    "judge-core",
 ]
 resolver = "2"
 

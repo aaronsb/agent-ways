@@ -153,7 +153,7 @@ pub fn way_text(way_id: &str, description: &str) -> String {
 }
 
 /// How many turns a request is rendered with: the profile's `turns`, or
-/// more when the request needs more read ([`crate::protocol::JudgeRequest::min_turns`]).
+/// more when the request needs more read (the socket request's `min_turns`).
 pub fn window(profile_turns: usize, min_turns: Option<usize>) -> usize {
     profile_turns.max(min_turns.unwrap_or(0))
 }

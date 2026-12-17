@@ -30,7 +30,7 @@ mod measured {
     use ways_agent_core::continuance::{Conditions, Measured, Relays};
 
     /// The key set of #1393's fixture, which the output must match exactly.
-    const FIXTURE: &str = include_str!("../../ways-agent-core/tests/fixtures/conditions.json");
+    const FIXTURE: &str = include_str!("../../judge-core/tests/fixtures/conditions.json");
 
     const WRAP_ID: &str = "20261127T000000Z-abcdef12";
 
