@@ -2,27 +2,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! How a hand-run command in a harness's tool shell names its session.
+//! The harness registry: what agent-ways knows about each harness as data.
 
+use crate::capability::{self, Facility, Support, Unsupported};
 use crate::HarnessKind;
 
-/// What a harness's tool shell carries that names the session it belongs
-/// to. A command an agent runs by hand, such as `attend message send`,
-/// reads it to find the caller, and looks the session up in attend's
-/// mapping. It is data: reading the variable and the mapping is the
-/// generic resolver's work, so the command line needs no adapter linked to
-/// resolve such a shell.
-///
-/// Claude Code has no descriptor. Its adapter binds a shell by walking the
-/// process tree to a Claude Code session record.
+/// One harness's row in the registry: how to recognise its program, where
+/// its home is, how its tool shell names its session, which host serves
+/// it, and which facilities it offers. It is data: detection, the generic
+/// session resolver and the activation driver read it, so none of them
+/// needs the harness's adapter linked.
 ///
 /// References:
 /// - ADR-420 item 2, Discover: each installed harness carries a descriptor
 ///   that declares its binding, read through one generic resolver.
 /// - ADR-420 item 3: a Codex tool shell is bound through `CODEX_THREAD_ID`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// - ADR-520 items 2 and 7: the home, version and host fields, a
+///   descriptor for every harness, and the facility table.
+#[derive(Clone, Copy, Debug)]
 pub struct Descriptor {
     pub harness: HarnessKind,
+    /// The harness's name as a person reads it: `Claude Code`, `Codex`.
+    pub name: &'static str,
     /// The environment variable the harness sets in a tool shell, naming
     /// the session's native id.
     pub session_var: &'static str,
@@ -32,23 +33,123 @@ pub struct Descriptor {
     /// The npm package that ships the harness, for a process that runs it
     /// as a script under node, bun or deno.
     pub package: &'static str,
+    /// Where the harness keeps its configuration.
+    pub home: Home,
+    /// The arguments that make the program print its version.
+    pub version_args: &'static [&'static str],
+    /// The hook host the suite ships for this harness, which the
+    /// activation driver asks for its spec; `None` while the suite ships
+    /// none, and then the harness joins no default target list.
+    pub host: Option<&'static str>,
+    /// The facility table: each facility's support in this harness. A
+    /// function with one exhaustive match, so a new facility forces an
+    /// answer from every harness at compile time.
+    pub facilities: fn(Facility) -> Support,
 }
 
-/// Every harness with a descriptor, in the order a resolver asks them.
-pub const DESCRIPTORS: &[Descriptor] =
-    &[Descriptor { harness: HarnessKind::Codex, session_var: "CODEX_THREAD_ID", program: "codex", package: "@openai/codex" }];
+/// Where a harness keeps its configuration: the variable that names it,
+/// the folder under that variable's value where a harness puts its home
+/// below the folder the variable names, and the default under the user's
+/// home directory. A field the harness's adapter has not declared yet is
+/// `None`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Home {
+    pub var: Option<&'static str>,
+    pub var_subdir: Option<&'static str>,
+    pub default: Option<&'static str>,
+}
+
+impl Descriptor {
+    /// This harness's support for `f`.
+    pub fn support(&self, f: Facility) -> Support {
+        (self.facilities)(f)
+    }
+
+    /// `Ok` unless this harness declares `f` unsupported. An operation that
+    /// needs `f` calls this first; a partial or unknown facility proceeds.
+    pub fn require(&self, f: Facility) -> Result<(), Unsupported> {
+        match self.support(f) {
+            Support::Unsupported(reason) => Err(Unsupported { harness: self.harness, facility: f, reason: reason.to_string() }),
+            Support::Supported | Support::Partial(_) | Support::Unknown => Ok(()),
+        }
+    }
+
+    /// The harness's home: the variable's value (with the subfolder where
+    /// the harness has one) when `var` reads it set, else the default
+    /// under `user_home`; `None` when the descriptor declares neither.
+    pub fn home_dir(&self, user_home: &std::path::Path, var: impl Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
+        if let Some(value) = self.home.var.and_then(&var).filter(|v| !v.trim().is_empty()) {
+            let base = std::path::PathBuf::from(value);
+            return Some(match self.home.var_subdir {
+                Some(sub) => base.join(sub),
+                None => base,
+            });
+        }
+        self.home.default.map(|d| user_home.join(d))
+    }
+}
+
+/// Two descriptors are equal when they describe the same harness: the
+/// registry holds one row per harness.
+impl PartialEq for Descriptor {
+    fn eq(&self, other: &Self) -> bool {
+        self.harness == other.harness
+    }
+}
+
+impl Eq for Descriptor {}
+
+const CLAUDE_CODE: Descriptor = Descriptor {
+    harness: HarnessKind::ClaudeCode,
+    name: "Claude Code",
+    session_var: "CLAUDE_CODE_SESSION_ID",
+    program: "claude",
+    package: "@anthropic-ai/claude-code",
+    home: Home { var: Some("CLAUDE_CONFIG_DIR"), var_subdir: None, default: Some(".claude") },
+    version_args: &["--version"],
+    host: Some("ways"),
+    facilities: capability::claude_code,
+};
+
+/// Codex's home fields and host come with its activation (ADR-520 card C).
+const CODEX: Descriptor = Descriptor {
+    harness: HarnessKind::Codex,
+    name: "Codex",
+    session_var: "CODEX_THREAD_ID",
+    program: "codex",
+    package: "@openai/codex",
+    home: Home { var: None, var_subdir: None, default: None },
+    version_args: &["--version"],
+    host: None,
+    facilities: capability::codex,
+};
+
+/// Every harness agent-ways knows, one row each, in [`HarnessKind::ALL`]'s
+/// order. A new harness adds its row here.
+pub const REGISTRY: &[Descriptor] = &[CLAUDE_CODE, CODEX];
+
+/// The descriptors the generic resolver binds a tool shell through, in the
+/// order it asks them. Claude Code is not among them: its adapter binds a
+/// shell by walking the process tree to a Claude Code session record.
+pub const DESCRIPTORS: &[Descriptor] = &[CODEX];
 
 impl HarnessKind {
-    /// This harness's descriptor; `None` for Claude Code, which binds
-    /// through its adapter.
+    /// The descriptor the generic resolver binds this harness's tool shell
+    /// through; `None` for Claude Code, which binds through its adapter.
     pub fn descriptor(self) -> Option<&'static Descriptor> {
         DESCRIPTORS.iter().find(|d| d.harness == self)
+    }
+
+    /// This harness's row in the registry.
+    pub fn registered(self) -> &'static Descriptor {
+        REGISTRY.iter().find(|d| d.harness == self).expect("every harness has a registry row")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn codex_names_its_thread_and_claude_code_has_no_descriptor() {
@@ -57,5 +158,43 @@ mod tests {
         for d in DESCRIPTORS {
             assert_eq!(d.harness.descriptor(), Some(d), "one descriptor per harness");
         }
+    }
+
+    #[test]
+    fn the_registry_has_one_row_per_harness_in_order() {
+        let kinds: Vec<HarnessKind> = REGISTRY.iter().map(|d| d.harness).collect();
+        assert_eq!(kinds, HarnessKind::ALL.to_vec());
+        for h in HarnessKind::ALL {
+            assert_eq!(h.registered().harness, h);
+        }
+        for d in DESCRIPTORS {
+            let row = d.harness.registered();
+            assert_eq!((row.session_var, row.program, row.package), (d.session_var, d.program, d.package));
+        }
+    }
+
+    #[test]
+    fn a_home_comes_from_its_variable_then_its_default() {
+        let user = Path::new("/home/u");
+        let claude = HarnessKind::ClaudeCode.registered();
+        assert_eq!(claude.home_dir(user, |_| None), Some(user.join(".claude")));
+        assert_eq!(claude.home_dir(user, |v| (v == "CLAUDE_CONFIG_DIR").then(|| "/cfg/c".into())), Some("/cfg/c".into()));
+        assert_eq!(claude.home_dir(user, |_| Some("  ".into())), Some(user.join(".claude")), "a blank variable is unset");
+        let nested = Descriptor { home: Home { var: Some("X_HOME"), var_subdir: Some(".x"), default: Some(".x") }, ..CODEX };
+        assert_eq!(nested.home_dir(user, |_| Some("/srv".into())), Some("/srv/.x".into()));
+        assert_eq!(HarnessKind::Codex.registered().home_dir(user, |_| Some("/x".into())), None, "not declared yet");
+    }
+
+    #[test]
+    fn a_facility_declared_unsupported_answers_unsupported() {
+        let declared = |f: Facility| match f {
+            Facility::Statusline => Support::Unsupported("no status line command"),
+            _ => Support::Unknown,
+        };
+        let d = Descriptor { facilities: declared, ..CODEX };
+        let err = d.require(Facility::Statusline).unwrap_err();
+        assert_eq!((err.harness, err.facility, err.reason.as_str()), (HarnessKind::Codex, Facility::Statusline, "no status line command"));
+        assert!(d.require(Facility::Mcp).is_ok(), "unknown proceeds");
+        assert!(HarnessKind::Codex.registered().require(Facility::HookPreCompact).is_ok(), "partial proceeds");
     }
 }

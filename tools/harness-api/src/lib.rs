@@ -22,7 +22,12 @@
 //!   output, in a shape no harness owns.
 //! - [`Discover`]: one harness's answer to "which session is this
 //!   process", and [`resolve_first`] over several.
-//! - [`Descriptor`]: how a harness's tool shell names its session, as data.
+//! - [`Descriptor`] and [`REGISTRY`]: each harness's row of facts as data:
+//!   its program, its home, how its tool shell names its session, its host,
+//!   and its facility table of [`Facility`] by [`Support`], with
+//!   [`Unsupported`] for an operation that needs a facility it lacks.
+//! - [`activation`]: the [`ActivationSpec`] an adapter gives the activation
+//!   driver for one target, protocol version [`PROTOCOL_VERSION`].
 //! - [`Lifecycle`]: one harness's evidence of which of its sessions run and
 //!   which exited, with the [`Presence`] the core gives a session from it.
 //! - [`Usage`]: the optional capability that gives a session's
@@ -43,7 +48,11 @@
 //! - ADR-420 item 2: the capabilities the traits will carry.
 //! - ADR-420 item 3: member ids and their derivation.
 //! - ADR-420 item 4: attend's project key, in harness-neutral code.
+//! - ADR-520 items 1, 3 and 7: the descriptor's home, version and host
+//!   fields, the activation spec, and the capability declaration.
 
+pub mod activation;
+mod capability;
 mod delivery;
 mod descriptor;
 mod discover;
@@ -55,8 +64,10 @@ pub mod project;
 mod session;
 mod usage;
 
+pub use activation::{ActivationSpec, PROTOCOL_VERSION};
+pub use capability::{capabilities_json, Facility, Support, Unsupported};
 pub use delivery::DeliveryState;
-pub use descriptor::{Descriptor, DESCRIPTORS};
+pub use descriptor::{Descriptor, Home, DESCRIPTORS, REGISTRY};
 pub use discover::{resolve_first, Discover};
 pub use harness::{HarnessKind, UnknownHarness};
 pub use hook::{HookEvent, HookEventKind, HookOutput, StartSource};
