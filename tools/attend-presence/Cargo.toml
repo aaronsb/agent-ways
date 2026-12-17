@@ -18,3 +18,5 @@ agent-settings = { path = "../agent-settings" }
 claude-sessions = { path = "../claude-sessions" }
 # Member ids, resolutions, descriptors and the Discover trait.
 harness-api = { path = "../harness-api" }
+# The process readers, which know no harness.
+host-process = { path = "../host-process" }

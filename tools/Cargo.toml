@@ -3,6 +3,7 @@ members = [
     "agent-fmt",
     "agent-identity",
     "harness-api",
+    "host-process",
     "hook-host",
     "harness-codex",
     "agent-ways-codex",

@@ -287,6 +287,7 @@ dependencies = [
  "agent-settings",
  "claude-sessions",
  "harness-api",
+ "host-process",
  "libc",
 ]
 
@@ -837,6 +838,13 @@ version = "0.1.0"
 dependencies = [
  "harness-api",
  "serde_json",
+]
+
+[[package]]
+name = "host-process"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
