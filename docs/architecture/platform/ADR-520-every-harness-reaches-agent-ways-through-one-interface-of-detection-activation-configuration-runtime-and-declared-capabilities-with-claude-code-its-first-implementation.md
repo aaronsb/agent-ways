@@ -69,7 +69,13 @@ considered:
   - operator: aaronsb
     said: "Plugin first [register agent-ways' Codex hooks through a Codex plugin from the start, so no user hook in hooks.json shifts]"
     via: this session (Claude Code, 2026-12-17), answered through the question tool
-status: proposed
+  - operator: aaronsb
+    said: "Before C [card B2 lands before card C, as item 10 orders it]"
+    via: this session (Claude Code, 2026-12-17), answered through the question tool
+  - operator: aaronsb
+    said: "Accept and merge [ADR-520, PR #1527 into gen2, once CI is green]"
+    via: this session (Claude Code, 2026-12-17), answered through the question tool
+status: accepted
 date: 2026-12-17
 deciders:
   - aaronsb
@@ -310,7 +316,7 @@ Antigravity CLI's documentation differs in ways that also fit. Its hooks live in
 4. When the `Rendered` item kind is needed, and whether agent files and commands render per harness or become skills (#1499).
 5. Answered 2026-12-17: the clobber mode withdraws from every target in the list and removes the app, and moves no harness home aside (card A2).
 6. Answered 2026-12-17: a step that writes a harness's configuration is blocked while that harness runs, and `--force` overrides it. The rule is one contract in the core, and each adapter supplies only its harness's facts: how to recognise its process, which documents it writes while it runs, and which of its processes to leave out (item 3, the running-harness bullet).
-7. Whether card B2 lands before card C, as the order in item 10 has it, or after card D. With the Codex plugin the minimum does not depend on B2: Claude Code runs a hook wherever it sits, and agent-ways writes no hook into Codex's `hooks.json`. B2 still changes where a user's hook sits in Claude Code's settings.json and needs its goldens re-blessed. Lean: after card D, so the minimum lands first and B2 lands before the first harness that shares a hook file keyed by position.
+7. Answered 2026-12-17: card B2 lands before card C, in the order item 10 gives, so every change to the merge lands before the second harness builds on it.
 
 ## References
 

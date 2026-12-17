@@ -151,17 +151,17 @@ attend deletes no message by age: a project's tray lives as long as its project,
 - The links in `~/.local/bin` point into that directory.
 - gen2 adds no links to `~/.claude/bin`. This is the author's choice; the operator did not decide it. Code that gen2 inherits from gen1 names those links in two places. `way_embed_in` in `ways-core` looks for `way-embed` in the engine directory and then falls back to `~/.claude/bin/way-embed`. gen1's hook commands and scripts name `${HOME}/.claude/bin/ways`: the hooks in the projected `settings.json`, `hooks/ways/require-ways.sh` and `hooks/ways/check-setup.sh`. gen2 therefore relies on neither path: its code looks for its binaries in the stable directory, and its hook commands name that directory.
 - Every hook command that an adapter registers with its harness names the binary by its path in that directory. An update therefore leaves the text of every hook command as it was.
-- Codex trusts a hook by a hash of its command text, and the hash does not cover a binary outside a plugin package. A Codex hook that the user trusted once therefore runs whatever an update installs, with no new review in Codex's `/hooks`. Claude Code hooks already behave this way: a changed binary under an unchanged command runs without a review. An update that adds a hook or changes a command's text still produces a new or modified hook, and the adapter's plan tells the user to review it in `/hooks`.
+- Codex trusts a hook by a hash of its command text, and the hash does not cover a binary outside a plugin package. A Codex hook that the user trusted once therefore runs whatever an update installs, with no new review in Codex's `/hooks`. Claude Code hooks already behave this way: a changed binary under an unchanged command runs without a review. An update that adds a hook or changes a command's text still produces a new or modified hook, and the adapter's plan tells the user to review it in `/hooks`. Amended 2026-12-17 by ADR-520: Codex 0.178.0 keys each approval by the hook's source, event, group index and handler index, and stores as the trusted value a hash over the event, the matcher and the group holding that handler; for a plugin hook it also hashes every file in the installed plugin.
 - A rollback reinstalls the previous version over the current one.
 
 ### 4. Decided with these
 
 Each of these is reversible.
 
-- Every store gen2 owns is keyed by attend's member id, and no store path carries a harness name. A harness's own directories, such as `~/.claude/` and `~/.codex/`, are activation targets and not stores.
+- Every store gen2 owns is keyed by attend's member id, and no store path carries a harness name. A harness's own directories, such as `~/.claude/` and `~/.codex/`, are activation targets and not stores. Amended 2026-12-17 by ADR-520: no path segment is chosen by harness kind; an activation base lives under `targets/<key>/`, where the key encodes the target's home path, so a Codex target's key contains `.codex`.
 - The ways engine keeps per-session runtime state in `$XDG_RUNTIME_DIR/agent-ways/sessions/<member-id>/`. Where `XDG_RUNTIME_DIR` is unset, the fallback directory drops the harness name the same way.
 - Each row of the ways event log and decision log carries `harness` and `member_id`. gen2's readers skip a row without them, so gen1 rows in a shared log are not read.
-- An install target is a pair of a harness kind and a directory, and each adapter supplies the plan for its own targets (ADR-420 item 7 states the plan's rules).
+- An install target is a pair of a harness kind and a directory, and each adapter supplies the plan for its own targets (ADR-420 item 7 states the plan's rules). Amended 2026-12-17 by ADR-520: each adapter supplies a declared activation spec, and one driver in the core plans, applies and withdraws it for every harness.
 
 ### 5. gen1 is left in place, and a host runs one generation at a time
 
@@ -222,3 +222,4 @@ Each of these is reversible.
 - ADR-184 — installation apart from activation, and targets as the unit of activation.
 - ADR-136 — no message is deleted by age; a project's tray is reaped when its project is gone, and, as amended, an event-lane signal is dropped unread once it expires.
 - ADR-418 — the wrap and its handoff, which the boundary judge reads.
+- ADR-520 — amends this record's statements on Codex hook trust, on store paths that encode a harness home, and on who supplies a target's activation plan.
