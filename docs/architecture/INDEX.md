@@ -187,6 +187,7 @@ _Install, update, configuration, permissions, the CLI contract, testing_
 | [ADR-517](./platform/ADR-517-the-images-mod-ships-from-agent-ways-as-a-fourth-mod-installed-by-default-its-history-moved-from-the-operator-s-dotfiles.md) | The images mod ships from agent-ways as a fourth mod, installed by default, its history moved from the operator's dotfiles | accepted |
 | [ADR-518](./platform/ADR-518-each-settings-tab-shows-its-items-by-scope-user-this-project-and-other-projects-with-a-trust-row-per-project-and-a-project-opt-out-from-user-scope-ways.md) | Each settings tab shows its items by scope: user, this project and other projects, with a trust row per project and a project opt-out from user-scope ways | accepted |
 | [ADR-519](./platform/ADR-519-gen2-keeps-project-files-in-agents-attend-s-message-history-in-xdg-state-and-its-binaries-at-one-stable-path.md) | gen2 keeps project files in .agents, attend's message history in XDG state, and its binaries at one stable path | accepted |
+| [ADR-520](./platform/ADR-520-every-harness-reaches-agent-ways-through-one-interface-of-detection-activation-configuration-runtime-and-declared-capabilities-with-claude-code-its-first-implementation.md) | Every harness reaches agent-ways through one interface of detection, activation, configuration, runtime and declared capabilities, with Claude Code its first implementation | accepted |
 
 ## Practice
 _The ways method, way authoring, the development loop_
