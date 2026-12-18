@@ -496,7 +496,16 @@ fn actions(app: &Path, channel: &Channel, relation: Relation, head: Option<&str>
     out.push((Mark::Act, format!("relink the suite onto PATH in {}", lifecycle::xdg_bin().display())));
     out.push((Mark::Act, "regenerate the corpus".to_string()));
     let claude_code_chosen = crate::cmd::settings::engine::claude_code_chosen();
-    for t in crate::config::global().targets() {
+    // The list the repair will run over, read as it reads it: a `targets`
+    // key that does not parse stops the repair, and the preview says so.
+    let targets = match crate::cmd::reconcile::repair_list(&crate::cmd::reconcile::Env::from_process()) {
+        Ok((list, _)) => list,
+        Err(e) => {
+            out.push((Mark::Warn, format!("{e}: the targets key does not parse, so the repair would stop before any target; fix the key by hand")));
+            Vec::new()
+        }
+    };
+    for t in targets {
         let dir = t.dir();
         if !t.is_claude_code() {
             out.push((Mark::Info, crate::cmd::reconcile::unsupported_line(&t)));

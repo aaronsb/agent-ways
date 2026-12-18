@@ -438,7 +438,7 @@ fn install_json() -> serde_json::Value {
             "observe": t.observes(),
             "state": crate::cmd::target::state(t),
             "mcp_command": crate::cmd::mcp_register::status(&t.dir(), &crate::paths::projection_root()),
-            "mods": if t.enabled && t.is_claude_code() { crate::cmd::mods::status_json(&t.dir(), &t.config_path()) } else { serde_json::Value::Null },
+            "mods": if t.is_active_claude_code() { crate::cmd::mods::status_json(&t.dir(), &t.config_path()) } else { serde_json::Value::Null },
         })).collect::<Vec<_>>(),
     })
 }

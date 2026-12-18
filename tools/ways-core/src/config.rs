@@ -92,6 +92,12 @@ impl Target {
         self.harness_kind() == Some(harness_api::HarnessKind::ClaudeCode)
     }
 
+    /// Whether this is an enabled Claude Code target, where agent-ways'
+    /// Claude Code activation, its mods among it, is meant to be.
+    pub fn is_active_claude_code(&self) -> bool {
+        self.enabled && self.is_claude_code()
+    }
+
     /// Where this target's own config.yaml lives, explicit or default.
     pub fn config_path(&self) -> PathBuf {
         match &self.config {
@@ -514,6 +520,34 @@ impl Config {
     ///   repair before any target and is not written.
     pub fn user_targets() -> Result<Option<Vec<Target>>, TargetsUnreadable> {
         Self::targets_at(&crate::paths::user_config())
+    }
+
+    /// The targets the user file lists, read as the repair reads them: the
+    /// list as written, or with no `targets` key the one implicit target
+    /// the hooks read, and [`TargetsUnreadable`] when the file or the key
+    /// does not parse. A command that acts on the targets stops on the
+    /// error, as the repair does, rather than fall back to the default
+    /// directory, which may not be in the user's list.
+    ///
+    /// References:
+    /// - ADR-520 item 2: a `targets` key that does not parse counts as
+    ///   present.
+    pub fn listed_targets() -> Result<Vec<Target>, TargetsUnreadable> {
+        Self::listed_targets_at(&crate::paths::user_config())
+    }
+
+    /// [`Config::listed_targets`] for the file at `path`.
+    pub fn listed_targets_at(path: &Path) -> Result<Vec<Target>, TargetsUnreadable> {
+        Ok(Self::targets_at(path)?.unwrap_or_else(|| Config::default().targets()))
+    }
+
+    /// The enabled Claude Code targets of [`Config::listed_targets`]: where
+    /// the mods, the judge's mod and the theme live.
+    ///
+    /// References:
+    /// - ADR-520 item 4: `mods.<name>` is Claude Code's extension `<name>`.
+    pub fn claude_targets() -> Result<Vec<Target>, TargetsUnreadable> {
+        Ok(Self::listed_targets()?.into_iter().filter(Target::is_active_claude_code).collect())
     }
 
     /// [`Config::user_targets`] for the file at `path`.

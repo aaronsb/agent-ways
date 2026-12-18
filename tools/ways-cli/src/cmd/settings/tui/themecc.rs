@@ -31,11 +31,11 @@ fn state(dir: &std::path::Path) -> (bool, &'static str) {
 
 /// What the section shows, as the files hold it now.
 pub fn section(ways: &Ways) -> ClaudeCode {
-    let config = crate::config::Config::load(&crate::util::project_dir());
-    let targets = config
-        .targets()
+    // The section only reports: a `targets` key that does not parse shows
+    // no target, never the default directory.
+    let targets = crate::config::Config::claude_targets()
+        .unwrap_or_default()
         .into_iter()
-        .filter(|t| t.enabled && t.is_claude_code())
         .map(|t| {
             let dir = t.dir();
             let (on, word) = state(&dir);

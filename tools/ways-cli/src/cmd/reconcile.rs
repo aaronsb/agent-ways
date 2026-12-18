@@ -154,7 +154,7 @@ pub fn repair(source: Option<String>, dest: Option<String>, mode: Option<String>
     let converging: Vec<PathBuf> = match &dest {
         Some(d) => vec![PathBuf::from(d)],
         None => match repair_list(&Env::from_process()) {
-            Ok((list, _)) => list.into_iter().filter(|t| t.enabled && t.is_claude_code()).map(|t| t.dir()).collect(),
+            Ok((list, _)) => list.into_iter().filter(crate::config::Target::is_active_claude_code).map(|t| t.dir()).collect(),
             Err(e) => bail!(stopped(&e)),
         },
     };
@@ -354,6 +354,17 @@ fn stopped(e: &crate::config::TargetsUnreadable) -> String {
     )
 }
 
+/// The error a command other than the repair stops with when the
+/// `targets` key does not parse: it acts on no target, as the repair acts
+/// on none, rather than fall back to the default directory.
+///
+/// References:
+/// - ADR-520 item 2: a `targets` key that does not parse counts as
+///   present.
+pub(crate) fn unreadable(e: &crate::config::TargetsUnreadable) -> anyhow::Error {
+    anyhow::anyhow!("{e}\nthe targets key does not parse, so no target was read or changed. Fix the key by hand, then run this again.")
+}
+
 /// The command that adds a home of `harness` as a target.
 fn add_command(harness: harness_api::HarnessKind, home: &Path) -> String {
     let flag = if harness == crate::config::DEFAULT_HARNESS { String::new() } else { format!(" --harness {harness}") };
@@ -454,9 +465,8 @@ pub fn withdraw_all(quiet: bool) -> Result<()> {
 /// the hooks read, the implicit default directory: no default list was
 /// ever written, so nothing else can hold agent-ways.
 pub(crate) fn withdraw_all_in(env: &Env, cc: &ClaudeCode, quiet: bool) -> Result<Vec<PathBuf>> {
-    let list = match crate::config::Config::targets_at(&env.user_config) {
-        Ok(Some(list)) => list,
-        Ok(None) => crate::config::Config::default().targets(),
+    let list = match crate::config::Config::listed_targets_at(&env.user_config) {
+        Ok(list) => list,
         Err(e) => bail!("{e}\nnothing was withdrawn. Fix the targets key by hand, then run this again."),
     };
     let withdrawn: Vec<crate::config::Target> = list.into_iter().map(|t| crate::config::Target { enabled: false, ..t }).collect();

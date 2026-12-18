@@ -45,9 +45,10 @@ pub fn session_dirs() -> Vec<std::path::PathBuf> {
 }
 
 /// The directories of the enabled Claude Code targets, where the ways-judge
-/// mod is installed.
+/// mod is installed. These readers only report, so a `targets` key that
+/// does not parse reads as no target, never as the default directory.
 fn enabled_targets() -> Vec<std::path::PathBuf> {
-    crate::config::global().targets().into_iter().filter(|t| t.enabled && t.is_claude_code()).map(|t| t.dir()).collect()
+    crate::config::Config::claude_targets().unwrap_or_default().into_iter().map(|t| t.dir()).collect()
 }
 
 /// Why the judge cannot gate, and the fix. None when it gates or the operator
