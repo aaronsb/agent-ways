@@ -419,17 +419,12 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
             ));
         }
         touched(scope, path, false);
-        for (m, c) in &carried {
+        for (_, c) in &carried {
             for d in &c.dropped {
                 eprintln!("{}", d.line(path));
             }
-            if c.comments_dropped {
-                eprintln!(
-                    "dropped the comments inside {} in {}: the file already has a {} section, so the values moved one by one",
-                    m.old_name(),
-                    path.display(),
-                    m.merge_target()
-                );
+            for (old, into) in &c.comments_dropped {
+                eprintln!("dropped the comments inside {old} in {}: the file already has a {into} section, so the values moved one by one", path.display());
             }
         }
         // Check again: what fix could not repair is reported, with its command.
