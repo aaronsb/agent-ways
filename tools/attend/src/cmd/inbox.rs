@@ -8,6 +8,9 @@
 //! The drain, `attend message inbox --drain`, is CLI machinery the Stop hook runs
 //! and stays here whole (ADR-172).
 
+mod hook;
+pub(crate) use hook::hook;
+
 use agent_fmt::say;
 use attend_groups::Room;
 use attend_instances::view::render_sender;

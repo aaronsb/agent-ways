@@ -41,6 +41,7 @@ pub const CORE: &[&str] = &[
     "hook-host",
     "ways-core",
     "ways-hooks",
+    "attend-hooks",
     "judge-core",
     "agent-settings",
     "attend-presence",

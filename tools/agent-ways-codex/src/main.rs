@@ -16,7 +16,7 @@
 //! - ADR-420 item 1: one thin Codex host serves both the ways and the
 //!   attend hook events, and only a binary's entry point chooses adapters.
 
-use harness_api::{HookEvent, HookOutput};
+use harness_api::HookEvent;
 use hook_host::{Deadline, HostError, Operation, Part};
 
 /// The shared operations, in the order they run on every event. Each one
@@ -25,13 +25,13 @@ use hook_host::{Deadline, HostError, Operation, Part};
 /// Codex's budget, giving each operation only the bytes still free.
 ///
 /// The shared operations are the ones every harness's host calls: the ways
-/// engine's injection (#1477), then attend's turn-boundary drain (#1474,
-/// #1481). Until the drain arrives, a placeholder holds its place.
+/// engine's injection (#1477), and attend’s turn-boundary drain (#1474,
+/// #1481).
 ///
 /// References:
 /// - ADR-420 item 1: several hooks on one event run in a fixed order and
 ///   return one bounded response.
-static OPERATIONS: [Operation; 2] = [ways_guidance, attend_not_yet];
+static OPERATIONS: [Operation; 2] = [attend, ways_guidance];
 
 /// The ways engine's injection, on the event as Codex's tool mapping turns
 /// it into the tools the engine reads.
@@ -39,10 +39,8 @@ fn ways_guidance(event: &HookEvent, deadline: &Deadline, budget: usize) -> Part 
     ways_hooks::inject(harness_api::HarnessKind::Codex, &harness_codex::map_tools(event), deadline, budget)
 }
 
-/// Stands in for attend's drain: it returns an empty output, so a Stop
-/// writes `{}`.
-fn attend_not_yet(_: &HookEvent, _: &Deadline, budget: usize) -> Part {
-    Part::new(HookOutput::new(budget))
+fn attend(event: &HookEvent, deadline: &Deadline, budget: usize) -> Part {
+    attend_hooks::operation(harness_api::HarnessKind::Codex, event, deadline, budget)
 }
 
 fn print_spec() -> Result<(), String> {

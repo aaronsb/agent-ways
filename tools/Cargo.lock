@@ -95,6 +95,7 @@ dependencies = [
 name = "agent-ways-codex"
 version = "0.1.0"
 dependencies = [
+ "attend-hooks",
  "harness-api",
  "harness-codex",
  "hook-host",
@@ -198,6 +199,7 @@ dependencies = [
  "agent-theme",
  "attend-config",
  "attend-groups",
+ "attend-hooks",
  "attend-instances",
  "attend-membership",
  "attend-presence",
@@ -265,6 +267,16 @@ dependencies = [
  "attend-presence",
  "claude-sessions",
  "harness-api",
+]
+
+[[package]]
+name = "attend-hooks"
+version = "0.1.0"
+dependencies = [
+ "harness-api",
+ "hook-host",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2378,6 +2390,8 @@ dependencies = [
 name = "ways-mcp"
 version = "1.0.0"
 dependencies = [
+ "attend-presence",
+ "harness-api",
  "harness-claude",
  "serde_json",
 ]

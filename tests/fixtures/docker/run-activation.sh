@@ -56,6 +56,8 @@ ways manage target list --json | jq -e '[.targets[].harness] == ["claude-code","
 check_codex active
 grep -F '/hooks' install.log
 test -x "$app/bin/agent-ways-codex"
+touch "$HOME/.ways-test-home"
+bash "$app/tests/fixtures/docker/exercise-codex.sh"
 test -L .claude/skills
 jq -e '.mcpServers.personal.command == "my-server" and (.mcpServers."agent-ways".command | endswith("/bin/ways-mcp"))' .claude.json
 jq -e '.hooks.UserPromptSubmit | length > 1' .claude/settings.json

@@ -10,6 +10,7 @@ name = "agent-ways-codex"
 path = "src/main.rs"
 
 [dependencies]
+attend-hooks = { path = "../attend-hooks" }
 harness-api = { path = "../harness-api" }
 harness-codex = { path = "../harness-codex" }
 hook-host = { path = "../hook-host" }

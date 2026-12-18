@@ -16,6 +16,7 @@ sensor-processes = ["dep:sensor-processes"]
 sensor-keepwarm = []
 
 [dependencies]
+attend-hooks = { path = "../attend-hooks" }
 agent-fmt = { path = "../agent-fmt" }
 agent-identity = { path = "../agent-identity" }
 agent-theme = { path = "../agent-theme" }

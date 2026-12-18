@@ -230,7 +230,8 @@ MK
     has "the bootstrap writes the default list" "bootstrap: no targets list yet" "$out"
     config=$(cat "$home/.config/agent-ways/config.yaml" 2>/dev/null)
     has "the list names Claude Code's home and its harness" "harness: claude-code" "$config"
-    lacks "Codex, whose host this build does not ship, is not in it" ".codex" "$config"
+    has "the list names Codex even when the fixture lacks its host binary" "harness: codex" "$config"
+    has "a missing host is reported without activating its target" "unsupported" "$out"
     check "the Codex home is untouched" "$codex_before" "$(codex_state)"
 
     # The user's own hook and file in ~/.claude, which the clobber keeps.

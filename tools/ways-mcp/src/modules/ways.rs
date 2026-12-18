@@ -27,7 +27,7 @@ impl Module for Ways {
     fn tools(&self) -> Vec<Tool> {
         let mut tools = vec![Tool {
             name: "ways_status",
-            description: "Report the agent-ways server: its version, the Claude Code session it serves, \
+            description: "Report the agent-ways server: its version, the session it serves, \
                           whether that session was launched naming this server under \
                           --dangerously-load-development-channels (channel_flag; null when the launch \
                           command cannot be read), and the live modules. Read-only.",

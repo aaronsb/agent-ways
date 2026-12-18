@@ -24,13 +24,17 @@ On a Linux host, run the following from the repository root with the standalone 
 
 ```bash
 docker build --build-arg CLAUDE_VERSION=2.1.306 -t agent-ways-fixture:tier1-native-2.1.306 tests/fixtures/docker
-cargo build --locked --manifest-path tools/Cargo.toml -p ways -p ways-audit -p ways-mcp -p ways-agent -p attend -p attend-chat
+cargo build --locked --manifest-path tools/Cargo.toml -p ways -p ways-audit -p ways-mcp -p ways-agent -p attend -p attend-chat -p agent-ways-codex
 WAYS_BINARIES=tools/target/debug tests/fixtures/docker/test-activation.sh
 ```
 
 The runner takes the committed source from `git archive HEAD`. Rebuild the suite after a Rust change. Set `ACTIVATION_IMAGE` for a different local image or `CODEX_BIN` to select the Codex executable. The mounts are read-only, networking is disabled, and the container receives no credentials. Downloads of optional tools can fail here. The test covers installation, repair and withdrawal without calling a model or changing hook trust.
 
-For ADR-520 cards A2 and B the installer activates Claude Code. Adding Codex explicitly should report it as unsupported. The test checks the user's Codex files after each operation and checks that removing Codex leaves Claude Code alone. Card C will change the expected Codex state when it ships the host and plugin.
+The installer activates both targets. The test checks that Codex discovers the plugin's MCP server, that a repeat repair leaves its config unchanged, and that removing Codex leaves Claude Code alone. It checks the user's hooks and personal MCP server throughout.
+
+The runtime check feeds captured payloads directly to the installed host. It exercises guidance, registration, a direct message, a lost acknowledgement, a bounded retry, resume, fork and an MCP lookup. It sets the thread ID for the MCP fixture. It leaves hook trust to the operator. Real logged-in use, including Codex launching the reviewed hooks and passing session evidence to the server, needs separate verification.
+
+Run `bash tests/codex-mvp-test.sh` after the same build for the CI version. It uses a disposable home and a stub Codex program, with no Docker requirement.
 
 ## Files
 

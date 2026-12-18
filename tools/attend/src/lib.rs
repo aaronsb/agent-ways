@@ -102,6 +102,13 @@ pub fn cli_main() {
             refuse_an_unbound_harness(argv.iter().skip(1).any(|a| a == "--json"));
         }
     }
+    if matches!(command, Commands::Session { sub: SessionCmd::Hook }) {
+        if let Err(e) = cmd::inbox::hook() {
+            eprintln!("attend session hook: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     util::register_own();
 
     match command {
@@ -136,6 +143,7 @@ pub fn cli_main() {
             Some(PeerCmd::Status(a)) => cmd::status::cmd_status(a.json),
             Some(PeerCmd::Resolve(a)) => cmd::peers::cmd_resolve(&a.target, a.json),
         },
+        Commands::Session { sub: SessionCmd::Hook } => unreachable!(),
         Commands::Session { sub: SessionCmd::Register(a) } => cmd::session::cmd_register(a),
         Commands::Session { sub: SessionCmd::End(a) } => cmd::session::cmd_end(a),
         #[cfg(feature = "sensor-keepwarm")]
