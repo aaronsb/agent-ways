@@ -34,12 +34,18 @@ jq -cn --arg id "$thread" --arg cwd "$PWD" '{harness:"codex",budget:7500,event:{
 stop one | jq -e '.decision=="block" and (.reason | contains("MVP test message ‹/attend-peer-messages>"))'
 "$host" < "$fixtures/stop-reentry.json" | jq -e '. == {}'
 stop one | jq -e '. == {}'
-stop two | jq -e '.decision=="block" and (.reason | contains("MVP test message"))'
-stop three | jq -e '. == {}'
+# An older retry must not steal the implicit reply from a fresh sender.
+start fork fixture-fork >/dev/null
+fork=$(CODEX_THREAD_ID=fixture-fork attend listen status --json | jq -er .session_id)
+fresh=$(CODEX_THREAD_ID=fixture-fork attend message send --json --to "$member" -- fresh-message | jq -er .id)
+stop two | jq -e '.decision=="block" and (.reason | contains("MVP test message") and contains("fresh-message"))'
+CODEX_THREAD_ID="$thread" attend message reply --json -- answer |
+    jq -e --arg to "$fork" --arg parent "$fresh" '.to==$to and .re==$parent'
+stop three | jq -e '.decision=="block" and (.reason | contains("fresh-message") and (contains("MVP test message") | not))'
+stop four | jq -e '. == {}'
 CODEX_THREAD_ID="$thread" attend listen off >/dev/null
 start resume "$thread" >/dev/null
 CODEX_THREAD_ID="$thread" attend listen status --json | jq -e '.listening==false'
-start fork fixture-fork >/dev/null
 attend peer list --json | jq -e --arg cwd "$PWD" '[.peers[] | select(.cwd==$cwd and .harness=="codex") | .session_id] | unique | length==2'
 # One connection, two callers. The request metadata wins over an inherited
 # shell id. Bad metadata and model-supplied arguments cannot select a member.

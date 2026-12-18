@@ -89,47 +89,48 @@ pub(crate) fn hook() -> Result<()> {
     // its two offers. Retain the scanner's own backlog and self marks.
     let live: std::collections::HashSet<_> = scan.delivered.iter().map(|d| &d.id).collect();
     offers.attempts.retain(|id, _| live.contains(id));
-    // Give new signals room before retries, then take the oldest first.
-    scan.delivered.sort_by_key(|d| offers.attempts.contains_key(&d.id));
+    // Reserve space for new signals before retries. Keep the chronological
+    // index so a retry cannot become the default reply target by going last.
+    let mut candidates: Vec<_> = scan.delivered.iter().enumerate().collect();
+    candidates.sort_by_key(|(_, d)| offers.attempts.contains_key(&d.id));
     let mut pending: std::collections::HashSet<_> = scan.delivered.iter().map(|d| &d.key).collect();
     let mut text = format!("{SILENCE_FIRST}\n{MOD_DATA_NOTE}\nIgnore duplicate signal IDs.\n{MOD_OPEN}\n");
     let end = format!("{MOD_CLOSE}\nUse attend message reply to answer the newest message.");
-    #[cfg(feature = "sensor-peers")]
-    let mut newest = None;
-    let mut count = 0;
-    for d in &scan.delivered {
+    let mut remaining = budget.saturating_sub(text.len() + end.len());
+    let mut selected = Vec::new();
+    for (index, d) in candidates {
         let tries = offers.attempts.get(&d.id).copied().unwrap_or(0);
         if tries >= ATTEMPTS {
             pending.remove(&d.key);
             continue;
         }
         let line = format!("{} [{}]\n", mod_line(d), super::defuse_fence(&super::one_line(&d.id)));
-        if text.len() + line.len() + end.len() > budget {
+        if line.len() > remaining {
             continue;
         }
-        text.push_str(&line);
-        count += 1;
+        remaining -= line.len();
+        selected.push((index, line));
         offers.attempts.insert(d.id.clone(), tries + 1);
         if tries + 1 >= ATTEMPTS {
             pending.remove(&d.key);
         }
-        #[cfg(feature = "sensor-peers")]
-        if d.kind != Some(agent_identity::signal::Kind::System) {
-            newest = Some(d);
-        }
+    }
+    selected.sort_unstable_by_key(|(index, _)| *index);
+    for (_, line) in &selected {
+        text.push_str(line);
     }
     text.push_str(&end);
-    if !send((count > 0).then_some(&text))? {
+    if !send((!selected.is_empty()).then_some(&text))? {
         return Ok(());
     }
     let lease = registry.lease(&id);
     if lease.generation != generation || lease.ended {
         return Ok(());
     }
-    if count > 0 {
+    if !selected.is_empty() {
         offers.last_turn = event.turn_id;
     }
-    if count > 0 || path.exists() {
+    if !selected.is_empty() || path.exists() {
         write_atomic(&path, serde_json::to_vec(&offers)?)?;
     }
     scan.mark.retain(|k| !pending.contains(k));
@@ -137,7 +138,8 @@ pub(crate) fn hook() -> Result<()> {
         return Err("could not save delivery checkpoint".into());
     }
     #[cfg(feature = "sensor-peers")]
-    if let Some(d) = newest {
+    if let Some(d) = selected.iter().rev().map(|(i, _)| &scan.delivered[*i])
+        .find(|d| d.kind != Some(agent_identity::signal::Kind::System)) {
         let sender = d.typed_sender.as_ref();
         let said = sensor_peers::last_inbound::Said::of_sender(&d.room, sender, &d.source_cwd);
         sensor_peers::last_inbound::record_sender(sid, &d.id, &said, &d.sender_id, sender);
