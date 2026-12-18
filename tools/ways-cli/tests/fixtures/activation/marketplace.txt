@@ -1,0 +1,2 @@
+$HOME/.local/share/agent-ways/plugins
+installed attend@agent-ways

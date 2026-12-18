@@ -1,0 +1,28 @@
+{
+  "theme": "light",
+  "permissions": {
+    "allow": [
+      "Bash(personal:*)"
+    ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "personal-before"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "personal-after"
+          }
+        ]
+      }
+    ]
+  }
+}

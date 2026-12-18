@@ -102,6 +102,36 @@ mod identity_tests {
     }
 
     #[test]
+    fn lookup_walks_records_in_the_active_home_before_the_default() {
+        // Exercise identity() itself, including its on-disk record walk.
+        // The parent test process owns both records.
+        if std::env::var_os("WAYS_TEST_MCP_WALK").is_some() {
+            assert_eq!(identity(), Some(Identity { id: "inner".into(), project: Some("/repo/worktree".into()) }));
+            return;
+        }
+        let pid = std::process::id();
+        let root = std::env::temp_dir().join(format!("ways-mcp-lookup-{pid}"));
+        std::fs::create_dir(&root).unwrap();
+        for (dir, id, cwd) in [(".claude", "outer", "/repo"), ("active", "inner", "/repo/worktree")] {
+            let sessions = root.join(dir).join("sessions");
+            std::fs::create_dir_all(&sessions).unwrap();
+            std::fs::write(sessions.join("broken.json"), "{").unwrap();
+            let record = json!({"pid":pid, "sessionId":id, "cwd":cwd});
+            std::fs::write(sessions.join(format!("{pid}.json")), record.to_string()).unwrap();
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env("HOME", &root)
+            .env("USERPROFILE", &root)
+            .env("CLAUDE_CONFIG_DIR", root.join("active"))
+            .env_remove("CLAUDE_PROJECT_DIR")
+            .env("WAYS_TEST_MCP_WALK", "1")
+            .output().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
     fn the_session_is_the_nearest_ancestor_with_a_record_and_keeps_its_raw_cwd() {
         let records = [record(10, "outer", Some("/a")), record(20, "inner", Some("/work/.claude/worktrees/w1"))];
         let parents: HashMap<u32, u32> = [(100, 90), (90, 20), (20, 10)].into();
