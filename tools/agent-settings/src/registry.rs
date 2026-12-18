@@ -60,18 +60,27 @@ impl Registry {
     /// name may hold dots, so `gate.profiles.a.judgements.continuance.model`
     /// matches `gate.profiles.*.model` too, with `*` bound to
     /// `a.judgements.continuance`; the longer pattern names the key meant.
+    ///
+    /// A name no key has, under a file's alias, is looked up as the name it
+    /// is read as, so both names find the one key.
     pub fn lookup(&self, name: &str) -> Option<Bound> {
         if let Some((schema, spec)) = self.keys().find(|(_, k)| !k.is_pattern() && k.name == name) {
             return Some(Bound { schema, spec, bound: vec![] });
         }
         let segments = |b: &Bound| b.bound.iter().map(|s| s.split('.').count()).sum::<usize>();
-        self.keys()
+        let found = self
+            .keys()
             .filter(|(_, k)| k.is_pattern())
             .filter_map(|(schema, spec)| spec.match_name(name).map(|bound| Bound { schema, spec, bound }))
             .fold(None, |best: Option<Bound>, b| match best {
                 Some(x) if segments(&x) <= segments(&b) => Some(x),
                 _ => Some(b),
-            })
+            });
+        found.or_else(|| {
+            let parts: Vec<String> = name.split('.').map(str::to_string).collect();
+            let old = self.schemas.iter().flat_map(|s| s.files.iter()).flat_map(|f| f.aliases.iter()).find_map(|a| a.old_form(&parts))?;
+            self.lookup(&old.join("."))
+        })
     }
 
     /// A key by the file kind and key path it is stored at.
@@ -171,7 +180,7 @@ mod tests {
     };
     static SCHEMA: Schema = Schema {
         component: "t",
-        files: &[FileSpec { id: "cfg", retired: &[], explain: None }, FileSpec { id: "agent", retired: &[], explain: None }],
+        files: &[FileSpec { id: "cfg", retired: &[], explain: None, aliases: &[] }, FileSpec { id: "agent", retired: &[], explain: None, aliases: &[] }],
         sections: &[
             SectionSpec { per_entry: false, units: &[], entry: None, repair: None, name: "matching", file: "cfg", top: &["prob", "presets"], columns: None, doc: "" },
             SectionSpec { per_entry: false, units: &[], entry: None, repair: None, name: "gate", file: "agent", top: &["mode"], columns: None, doc: "" },
