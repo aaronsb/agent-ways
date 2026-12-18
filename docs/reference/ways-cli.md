@@ -731,7 +731,7 @@ ways manage update --ref ways-v1.32.0 --commit
 
 **Tells you:** Without `--commit`, what it would link, relink, withdraw and register, under a `what-if` title, then the `settings.json` merge each converging target would take (as `ways manage target plan` shows it) and any binary link that points into a dev checkout; nothing changes ([ADR-511](../architecture/platform/ADR-511-every-mutating-lifecycle-verb-reports-what-it-would-change-until-commit.md)). With `--commit`, which projection roots it linked or relinked, one line each, and a summary unless `--quiet`. It stops with a non-zero exit, before touching anything, when a projected root (`skills/`, `agents/`, `commands/`, `hooks/ways/`, `hooks/check-config-updates.sh`, `bin/*`) is a real directory or file rather than a symlink, and lists the paths. It never deletes a real path.
 
-With no `--dest`, it runs over every target in the user config ([ADR-184](../architecture/platform/ADR-184-installation-and-activation-are-separate-states-targets-as-the-unit-of-activation.md)). Each enabled target is converged. Each disabled one is withdrawn: our symlinks are unlinked, and our hooks block and permissions are removed from its `settings.json` through the same merge base that wrote them. An explicit `--dest` is a single-target run and leaves the list alone.
+With no `--dest`, it runs over every target in the user config. Each enabled Claude Code target is converged. Each disabled one is withdrawn: our symlinks are unlinked, and our hooks block and permissions are removed from its `settings.json` through the same merge base that wrote them. A target whose `harness` this release cannot activate is reported as unsupported, and nothing in it is converged or withdrawn. With no `targets` key, the repair builds the default list, `~/.claude` and the home of each other harness `ways manage detect` finds whose host this release ships, converges it, and writes it, so this happens once. It names each home a harness's variable points at with the command that adds it, and adds none of them itself. A `targets` key that does not parse stops the repair with the file's name and the parse error before any target, and the file is not written. An explicit `--dest` is a single-target run and leaves the list alone.
 
 Last in each enabled target it converges each shipped mod to its wanted state, `mods.<name>.install`, through Claude Code's plugin CLI ([ADR-512](../architecture/platform/ADR-512-each-shipped-claude-code-mod-has-one-wanted-state-in-settings-under-mods-name-and-ways-manage-converges-every-target-to-it.md)). The setting resolves per target, the target's config over the user config. `mods.attend.install` defaults to true, and `mods.ways-judge.install` follows `gate.engine`.
 
@@ -812,6 +812,7 @@ ways manage target list
 ways manage target plan ~/.claude-work
 ways manage target add ~/.claude-work                # the plan only
 ways manage target add ~/.claude-work --commit       # record, then reconcile into it
+ways manage target add ~/.codex --harness codex --commit   # record another harness's home; unsupported until its host ships
 ways manage target disable ~/.claude-work --commit   # withdraw our links and hooks
 ways manage target enable ~/.claude-work --commit
 ways manage target remove ~/.claude-work --commit
@@ -923,4 +924,5 @@ ways-audit assemble --json > findings.json
 
 - ADR-510: every settings write names the file it changes on stderr.
 - ADR-519: a project's settings file is `.agents/ways.yaml`, and `.agents/` or `.git` marks the project root.
-- ADR-520: `ways manage detect` reports each harness from its registry row, and `ways harness capabilities` prints the facility tables `features check` reads.
+- ADR-184: the repair runs over every target in the user config.
+- ADR-520: `ways manage detect` reports each harness from its registry row, and `ways harness capabilities` prints the facility tables `features check` reads. A target names its harness, the first repair writes the default target list, and a `targets` key that does not parse stops the repair (item 2).
