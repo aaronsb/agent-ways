@@ -2510,7 +2510,7 @@ mod tests {
         // as the single default directory did; Codex's does not join.
         let bare = sandbox("defaults-bare");
         let d = default_list(&env_in(&bare, TEST_REGISTRY));
-        assert_eq!(d.list, vec![crate::config::Target::of(bare.join("home/.claude").to_string_lossy().to_string(), harness_api::HarnessKind::ClaudeCode)]);
+        assert_eq!(d.list, vec![crate::config::Target::of(bare.join("home").join(".claude").to_string_lossy().to_string(), harness_api::HarnessKind::ClaudeCode)]);
 
         // A home a variable names is a guess, never added unasked.
         let mut env = env_in(&base, TEST_REGISTRY);
