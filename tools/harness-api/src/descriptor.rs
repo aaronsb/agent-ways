@@ -111,7 +111,10 @@ const CLAUDE_CODE: Descriptor = Descriptor {
     facilities: capability::claude_code,
 };
 
-/// Codex's home fields and host come with its activation (ADR-520 card C).
+/// Codex's home fields and host come with its activation.
+///
+/// References:
+/// - ADR-520 card C: Codex's home fields, its host and its activation.
 const CODEX: Descriptor = Descriptor {
     harness: HarnessKind::Codex,
     name: "Codex",

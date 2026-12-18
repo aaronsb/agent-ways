@@ -24,8 +24,11 @@ use std::path::{Path, PathBuf};
 const LITERALS: &[&str] = &[".claude", ".codex", ".gemini", "CLAUDE_", "CODEX_", "GEMINI_", "settings.json", "config.toml"];
 const PROGRAMS: &[&str] = &["claude", "codex", "gemini"];
 
-/// The crates every harness shares (ADR-520 item 8), and ways-cli, whose
-/// composition root is left out.
+/// The crates every harness shares, and ways-cli, whose composition root is
+/// left out.
+///
+/// References:
+/// - ADR-520 item 8: which crates count as core.
 const SCANNED: &[&str] = &[
     "harness-api",
     "activation-core",

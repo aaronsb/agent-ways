@@ -5,14 +5,17 @@
 //! The base: what the driver last applied in one target, the record a
 //! three-way merge and a withdrawal read.
 //!
-//! A target's base lives in a folder its caller names, by ADR-520 item 3
+//! A target's base lives in a folder its caller names, which is
 //! `$XDG_STATE_HOME/agent-ways/targets/<key>/`. The folder holds the
 //! target's record (`target.json`: the app roots its templates were
 //! rendered for, the links its last apply wanted, the extensions it
 //! installed), one file per document a spec touches (the slices of that
 //! document agent-ways wrote), and each rendered extension bundle. A caller
-//! may keep one document's base at a file of its own choosing, as the
-//! default Claude Code target keeps `settings-applied.json`.
+//! may keep one document's base at a file of its own choosing, as a target
+//! set up before this store keeps its base at an older path.
+//!
+//! References:
+//! - ADR-520 item 3: where a target's base lives, and a file per document.
 
 use crate::Error;
 use serde::{Deserialize, Serialize};
@@ -168,9 +171,9 @@ mod tests {
     #[test]
     fn a_document_base_has_a_file_of_its_own_unless_the_caller_names_one() {
         let store = BaseStore::new("/state/t");
-        assert_eq!(store.document_file("/h/.x/config.toml"), PathBuf::from("/state/t/documents/-h-.x-config.toml.json"));
-        let store = store.with_document_file("/h/s.json", "/state/applied.json");
-        assert_eq!(store.document_file("/h/s.json"), PathBuf::from("/state/applied.json"));
+        assert_eq!(store.document_file("/h/.x/conf.toml"), PathBuf::from("/state/t/documents/-h-.x-conf.toml.json"));
+        let store = store.with_document_file("/h/p.json", "/state/applied.json");
+        assert_eq!(store.document_file("/h/p.json"), PathBuf::from("/state/applied.json"));
         assert!(DocBase::default().is_empty());
     }
 }

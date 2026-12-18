@@ -254,7 +254,7 @@ enum Commands {
     /// every telemetry writer and reader resolves.
     #[command(hide = true)]
     EventsLogPath,
-    /// What each harness offers, as agent-ways declares it (ADR-520 item 7).
+    /// What each harness offers, as agent-ways declares it.
     /// `docs/scripts/features check` reads the JSON form.
     #[command(hide = true)]
     Harness {
@@ -1185,7 +1185,7 @@ enum ManageCommand {
         #[arg(long, hide = true)]
         purge: bool,
     },
-    /// Which harnesses this host has: program, version, home, target (ADR-520)
+    /// Which harnesses this host has: program, version, home and target
     ///
     /// For each harness agent-ways knows: whether its program is on PATH and
     /// at which version, whether its home exists, and whether a target

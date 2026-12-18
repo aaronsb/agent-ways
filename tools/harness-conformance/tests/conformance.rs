@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! The conformance suite of ADR-520 item 9, run against every subject in a
-//! scratch home with the stub harness program.
+//! The conformance suite, run against every subject in a scratch home with
+//! the stub harness program.
 //!
 //! The position checks (each user entry keeps its seeded index less the
 //! entries of ours removed before it) wait for card B2, which replaces

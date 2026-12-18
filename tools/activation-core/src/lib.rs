@@ -16,8 +16,8 @@
 //! - [`codec`]: JSON with key order kept, and TOML with the user's comments
 //!   kept, read and written through JSON pointers.
 //! - [`base`]: the base store, what the last apply wrote.
-//! - The merge-with-base of each item kind, generalised from the
-//!   `settings.json` merge; every write keeps a backup and checks that the
+//! - The merge-with-base of each item kind, generalised from the three-way
+//!   merge `ways-cli` runs for the first harness's settings file; every write keeps a backup and checks that the
 //!   user's view of the document is unchanged.
 //! - [`detect`]: which harnesses the host has, from the registry rows.
 //! - The running-harness rule: a step that writes a document the harness

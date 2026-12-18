@@ -6,8 +6,8 @@
 //! computed from the document as read and the base, with the claims the
 //! self-audit strips.
 //!
-//! The rules generalise the `settings.json` merge Claude Code's activation
-//! uses today (`ways-cli` `settings_merge`), slice by slice:
+//! The rules generalise the three-way merge `ways-cli` runs today for the
+//! first harness's settings file, slice by slice:
 //!
 //! - Hook entries: in each event, the entries the base records, the
 //!   entries the spec wants (raw or with the command quoted as the merge

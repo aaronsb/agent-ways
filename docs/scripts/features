@@ -211,7 +211,11 @@ def check_data(data):
 
 def check_capabilities(data, caps):
     """Defects in the YAML against the facility tables each harness
-    declares (ADR-520 item 7), as (where, message) pairs."""
+    declares, as (where, message) pairs.
+
+    References:
+    - ADR-520 item 7: features.yaml is a checked copy of the declaration.
+    """
     errors = []
     declared = caps.get("facilities") or []
     listed = [f for f in data["facilities"] if f != "none"]

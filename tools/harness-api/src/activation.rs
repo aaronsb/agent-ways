@@ -289,11 +289,15 @@ pub enum Read {
 }
 
 /// A plugin or extension installed through the harness's command line, with
-/// the ownership record, version floor and manual-removal rules ADR-512 set
-/// for Claude Code's mods. In the command arguments, `{id}` is the
+/// an ownership record, a version floor and the rule that one removed by
+/// hand is not installed again. In the command arguments, `{id}` is the
 /// extension's id, `{marketplace}` the marketplace's name, `{dir}` the
 /// marketplace folder, and `{listed}` the name the harness lists the
 /// extension under.
+///
+/// References:
+/// - ADR-512: the ownership record, version floor and manual-removal rules
+///   Claude Code's mods follow, which every extension follows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Extension {

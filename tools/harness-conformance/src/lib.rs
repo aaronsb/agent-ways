@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! The conformance suite every harness's activation runs (ADR-520 item 9),
-//! built and never shipped.
+//! The conformance suite every harness's activation runs, built and never
+//! shipped.
 //!
 //! A [`Subject`] is one adapter under test: it builds its spec for a
 //! scratch home and seeds that home with the user's own entries in every
@@ -16,6 +16,9 @@
 //! command line, and one TOML configuration with a protected pointer and an
 //! extension whose hooks come in a rendered bundle. Cards B and C add the
 //! Claude Code and Codex adapters as subjects.
+//!
+//! References:
+//! - ADR-520 item 9: the conformance suite and what it checks.
 
 use activation_core::{BaseStore, Context, HostProcesses, Mode, Plan, State, SystemRunner};
 use harness_api::activation::*;

@@ -782,7 +782,7 @@ ways manage reinstall --commit
 
 ### `ways manage detect`
 
-**When:** Finding out which agent harnesses this machine has, such as Claude Code and Codex, before activating agent-ways for one ([ADR-520](../architecture/platform/ADR-520-every-harness-reaches-agent-ways-through-one-interface-of-detection-activation-configuration-runtime-and-declared-capabilities-with-claude-code-its-first-implementation.md)).
+**When:** Finding out which agent harnesses this machine has, such as Claude Code and Codex, before activating agent-ways for one.
 
 **Run from:** Anywhere. It reads and changes nothing.
 
@@ -877,7 +877,7 @@ The hooks call these. They are hidden from `ways --help`, and their names stay f
 | `ways events-log-path` | Scripts outside the binary that read the event log. |
 | `ways manifest` | Debugging `ways manage repair`: the projection manifest it converges toward. |
 | `reconcile` | The previous release's updater, which spawns it on the newly installed binary, and the installer. It runs the same code as `ways manage repair`, with the same flags and exit codes, and prints no notice. It applies with no flag, where `ways manage repair` reports until `--commit`, because its callers cannot pass a flag the binary they call may lack ([ADR-511](../architecture/platform/ADR-511-every-mutating-lifecycle-verb-reports-what-it-would-change-until-commit.md), [ADR-509](../architecture/platform/ADR-509-lifecycle-commands-sit-under-one-ways-manage-group-the-updater-s-reconcile-stays-a-hidden-fixed-name.md)). |
-| `ways harness capabilities [--json]` | `docs/scripts/features check`, through `docs/reference/harness-capabilities.json`: what each harness offers that a feature relies on, as agent-ways declares it, each facility supported, partial, unsupported or unknown, with its reason ([ADR-520](../architecture/platform/ADR-520-every-harness-reaches-agent-ways-through-one-interface-of-detection-activation-configuration-runtime-and-declared-capabilities-with-claude-code-its-first-implementation.md)). |
+| `ways harness capabilities [--json]` | `docs/scripts/features check`, through `docs/reference/harness-capabilities.json`: what each harness offers that a feature relies on, as agent-ways declares it, each facility supported, partial, unsupported or unknown, with its reason. |
 | `ways judge-setup` | The installer and the end of `ways manage update`: checks the judge's keys and, on a terminal, offers the engines. Choosing one writes `gate.engine` and `mods.ways-judge.install` together, then converges the ways-judge mod. |
 
 **Testing a way by hand.** `ways scan prompt` runs the same code as the UserPromptSubmit hook and prints the markdown that would be injected; no output means nothing crossed a threshold. `ways show way` prints a way as Claude receives it. Both need `--session`; any string, such as `dummy`, makes a dry run that touches no real session. Both are session-aware, so a second call with the same session prints nothing for a way already shown. `--project <dir>` adds that project's ways.
@@ -923,3 +923,4 @@ ways-audit assemble --json > findings.json
 
 - ADR-510: every settings write names the file it changes on stderr.
 - ADR-519: a project's settings file is `.agents/ways.yaml`, and `.agents/` or `.git` marks the project root.
+- ADR-520: `ways manage detect` reports each harness from its registry row, and `ways harness capabilities` prints the facility tables `features check` reads.

@@ -168,7 +168,7 @@ fn listing(l: &Listing, program: &str, env: &[(String, String)], runner: &dyn Ru
 }
 
 /// The leading dotted version in `out`, such as `2.1.309` in
-/// `2.1.309 (Claude Code)`.
+/// `2.1.309 (Tool)`.
 fn version_in(out: &str) -> Option<String> {
     out.split_whitespace()
         .map(|w| w.trim_start_matches('v'))
@@ -340,8 +340,8 @@ mod tests {
 
     #[test]
     fn a_version_is_read_and_compared_by_number() {
-        assert_eq!(version_in("2.1.309 (Claude Code)").as_deref(), Some("2.1.309"));
-        assert_eq!(version_in("codex-cli 0.178.0").as_deref(), Some("0.178.0"));
+        assert_eq!(version_in("2.1.309 (Tool)").as_deref(), Some("2.1.309"));
+        assert_eq!(version_in("tool-cli 0.178.0").as_deref(), Some("0.178.0"));
         assert_eq!(version_in("no version"), None);
         assert!(older("2.1.9", "2.1.10") && !older("2.1.10", "2.1.9") && !older("1.0", "1.0"));
     }

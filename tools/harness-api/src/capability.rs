@@ -262,8 +262,11 @@ pub(crate) fn claude_code(f: Facility) -> Support {
     }
 }
 
-/// Codex's facilities, as far as codex-cli 0.178.0 was read and observed
-/// (ADR-520's basis). A facility nobody has checked is unknown.
+/// Codex's facilities, as far as codex-cli 0.178.0 was read and observed.
+/// A facility nobody has checked is unknown.
+///
+/// References:
+/// - ADR-520's basis: what was read and observed of codex-cli 0.178.0.
 pub(crate) fn codex(f: Facility) -> Support {
     match f {
         Facility::HookSessionStart

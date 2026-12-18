@@ -14,8 +14,8 @@
 //! are skipped: a binary does not link them.
 //!
 //! The attend core crates reach `claude-sessions` today through
-//! `attend-presence`, whose Claude Code readers move into the Claude Code
-//! adapter under ADR-420 item 1. Each such edge is listed in [`EXCEPTIONS`]
+//! `attend-presence`, whose Claude Code readers are to move into the Claude
+//! Code adapter. Each such edge is listed in [`EXCEPTIONS`]
 //! with its reason and issue; the list may only shrink, and an exception
 //! that no longer holds fails until it is removed.
 //!
@@ -28,7 +28,8 @@
 //!
 //! References:
 //! - ADR-420 item 1: dependency tests hold the separation in both
-//!   directions, on each binary's resolved tree.
+//!   directions, on each binary's resolved tree, and the Claude Code parts
+//!   of attend-presence move into the Claude Code adapter.
 //! - ADR-420 item 8, increment 7: transcripts and usage live only in
 //!   harness-claude.
 //! - ADR-520 item 8: one crate lists the core crates once, and adding an
