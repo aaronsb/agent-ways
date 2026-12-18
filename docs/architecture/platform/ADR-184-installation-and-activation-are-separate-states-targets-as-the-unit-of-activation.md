@@ -56,7 +56,7 @@ Two further needs came with the same report: wiring ways into one profile or one
 
    **Each target carries its own configuration set.** A target's `config.yaml`, at `targets/<key>/config.yaml` under the agent-ways config root or at the path its entry names, holds the same keys as the user config and is layered over it for every session running under that target's config directory. The session names its target through `CLAUDE_CONFIG_DIR`, with the default directory as the fallback. The `targets` key itself is read from the user layer only, so a target cannot redirect the list. Two profiles on one machine can run different languages, disabled domains, or thresholds without sharing them.
 
-3. **Verbs on `ways config`.** `targets` lists entries with their converged state. `target add`, `enable`, `disable`, and `remove` edit the list and reconcile. When the list is empty, `targets` runs the bootstrap: discovery, candidates, the plan per target, confirmation. The installer's last act is to invoke it or, unattended, to print it. Amended 2026-12-18 by ADR-520 item 2: the first repair runs the bootstrap, only while no `targets` key exists; it adds the detected default homes without a confirmation, prints the command that adds each guessed directory, and writes the list once. A key that does not parse stops the repair and is never written over.
+3. **Verbs on `ways config`.** `targets` lists entries with their converged state. `target add`, `enable`, `disable`, and `remove` edit the list and reconcile. When the list is empty, `targets` runs the bootstrap: discovery, candidates, the plan per target, confirmation. The installer's last act is to invoke it or, unattended, to print it.
 
 4. **Reconcile converges per target.** An enabled target receives the projection roots and the hooks merge into its `settings.json`, with a merge base kept per target under the state root. A disabled target is withdrawn: our symlinks are unlinked, our hooks block is removed through the same three-way merge base that wrote it, and nothing else in the directory is touched. Reconcile is idempotent in every state, so `ways update` is safe wherever the operator stopped.
 
@@ -103,3 +103,7 @@ This decision amends ADR-142's single projection destination and ADR-144's manif
 - **A separate `ways target` noun.** Rejected in favor of `ways config`: the list is user-scope configuration that survives updates, and it belongs in the file that already holds the other user-scope switches.
 - **Uninstall as a script.** Rejected: withdrawal through the merge base is the only method that knows what we wrote, and it already exists for the forward direction.
 - **Honor `CLAUDE_CONFIG_DIR` only, no list.** Rejected: it gives one destination per invocation and no record of which directories are active, so update, status, and withdrawal have nothing to iterate.
+
+## Amendments
+
+- 2026-12-18, by ADR-520 item 2, to item 3: the first repair runs the bootstrap, only while no `targets` key exists. It adds the detected default homes without a confirmation, prints the command that adds each guessed directory, and writes the list once. A key that does not parse stops the repair and is never written over.
