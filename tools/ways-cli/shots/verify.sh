@@ -52,6 +52,7 @@ judge-readiness | ways settings gate --project $PS          | End Up Up Up Up
 mod        | ways settings mod --project $PS                |
 mod-states | ways settings mod --project $PS                |
 mod-actions | ways settings mod --project $PS               | a
+mod-harnesses | ways settings mod --project $PS             | End
 degraded   | ways settings --project $PS                    |
 degraded-mod | ways settings mod --project $PS              | Left Down Down
 healthy    | ways settings --project $PS                    |

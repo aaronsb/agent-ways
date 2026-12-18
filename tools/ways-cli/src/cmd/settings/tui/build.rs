@@ -354,6 +354,20 @@ pub(super) fn insert(root: &mut Node, path: &[String], leaf: Node, docs: &dyn Fn
     }
 }
 
+/// Head `g`, a group named `name`, and every group below it, by its whole
+/// dotted name, and open them: a handful of rows that say what each
+/// harness has. A row that is a setting keeps its own heading.
+fn head_groups(g: &mut Node, name: &str) {
+    if g.setting.is_none() && g.heading.is_none() {
+        g.heading = Some(name.to_string());
+        g.open = true;
+    }
+    for c in g.children.iter_mut() {
+        let child = format!("{name}.{}", c.name);
+        head_groups(c, &child);
+    }
+}
+
 impl Ways {
     /// The keys of a tab: every concrete key under it, each sensor's on the
     /// sensors tab, and a toggle for each way of the corpus on the ways tab.
@@ -556,6 +570,12 @@ impl Ways {
             self.other_projects(&mut root);
         }
         self.headers(&mut root, tab.prefix);
+        // A group under one of the tab's other prefixes is headed by its
+        // whole name, not by the tab's: `harnesses`, not `mod.harnesses`.
+        for g in root.children.iter_mut().filter(|g| tab.also.contains(&g.name.as_str())) {
+            let name = g.name.clone();
+            head_groups(g, &name);
+        }
         if tab.name == "sensors" {
             super::sensors::cards(&mut root, layers, &self.ctx.project, &self.ctx.home, self.described());
         }

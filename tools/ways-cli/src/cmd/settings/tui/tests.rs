@@ -1219,6 +1219,9 @@ fn the_mod_tab_has_a_node_per_mod_with_its_state_targets_settings_and_actions() 
     // drawn from the schema with no code per harness.
     let harnesses = tab.children.last().unwrap();
     assert_eq!(harnesses.children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["claude-code", "codex"]);
+    // Headed by their own names, not the tab's, and open.
+    assert_eq!((harnesses.heading.as_deref(), harnesses.open), (Some("harnesses"), true));
+    assert_eq!(harnesses.children[1].heading.as_deref(), Some("harnesses.codex"));
     let shipped = |h: &Node| h.children.iter().find(|n| n.name == "extensions").and_then(|n| n.setting.as_ref()).map(|s| s.value.clone());
     assert_eq!(shipped(&harnesses.children[0]).as_deref(), Some("attend, ways-judge, ways-theme, images"));
     assert_eq!(shipped(&harnesses.children[1]).as_deref(), Some("none in this build"));
