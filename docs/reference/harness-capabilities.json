@@ -1,0 +1,215 @@
+{
+  "facilities": [
+    "hook:session-start",
+    "hook:prompt",
+    "hook:pre-tool",
+    "hook:post-tool",
+    "hook:stop",
+    "hook:pre-compact",
+    "hook:subagent-start",
+    "hook:task-created",
+    "hook-if",
+    "mod",
+    "plugin-install",
+    "mcp",
+    "mcp-register",
+    "mcp-channel",
+    "transcript",
+    "session-registry",
+    "prompt-cache",
+    "compaction-control",
+    "model-call",
+    "settings-merge",
+    "skills-dir",
+    "agents-dir",
+    "commands-dir",
+    "themes-dir",
+    "statusline",
+    "task-list",
+    "memory-dir",
+    "harness-tools"
+  ],
+  "harnesses": [
+    {
+      "harness": "claude-code",
+      "name": "Claude Code",
+      "facilities": {
+        "hook:session-start": {
+          "support": "supported"
+        },
+        "hook:prompt": {
+          "support": "supported"
+        },
+        "hook:pre-tool": {
+          "support": "supported"
+        },
+        "hook:post-tool": {
+          "support": "supported"
+        },
+        "hook:stop": {
+          "support": "supported"
+        },
+        "hook:pre-compact": {
+          "support": "supported"
+        },
+        "hook:subagent-start": {
+          "support": "supported"
+        },
+        "hook:task-created": {
+          "support": "supported"
+        },
+        "hook-if": {
+          "support": "supported"
+        },
+        "mod": {
+          "support": "supported"
+        },
+        "plugin-install": {
+          "support": "supported"
+        },
+        "mcp": {
+          "support": "supported"
+        },
+        "mcp-register": {
+          "support": "supported"
+        },
+        "mcp-channel": {
+          "support": "supported"
+        },
+        "transcript": {
+          "support": "supported"
+        },
+        "session-registry": {
+          "support": "supported"
+        },
+        "prompt-cache": {
+          "support": "supported"
+        },
+        "compaction-control": {
+          "support": "supported"
+        },
+        "model-call": {
+          "support": "supported"
+        },
+        "settings-merge": {
+          "support": "supported"
+        },
+        "skills-dir": {
+          "support": "supported"
+        },
+        "agents-dir": {
+          "support": "supported"
+        },
+        "commands-dir": {
+          "support": "supported"
+        },
+        "themes-dir": {
+          "support": "supported"
+        },
+        "statusline": {
+          "support": "supported"
+        },
+        "task-list": {
+          "support": "supported"
+        },
+        "memory-dir": {
+          "support": "supported"
+        },
+        "harness-tools": {
+          "support": "supported"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "name": "Codex",
+      "facilities": {
+        "hook:session-start": {
+          "support": "supported"
+        },
+        "hook:prompt": {
+          "support": "supported"
+        },
+        "hook:pre-tool": {
+          "support": "supported"
+        },
+        "hook:post-tool": {
+          "support": "supported"
+        },
+        "hook:stop": {
+          "support": "supported"
+        },
+        "hook:pre-compact": {
+          "support": "partial",
+          "reason": "PreCompact honours systemMessage and can stop the compaction, but cannot supply the compaction instructions"
+        },
+        "hook:subagent-start": {
+          "support": "unknown"
+        },
+        "hook:task-created": {
+          "support": "unknown"
+        },
+        "hook-if": {
+          "support": "unknown"
+        },
+        "mod": {
+          "support": "unknown"
+        },
+        "plugin-install": {
+          "support": "supported"
+        },
+        "mcp": {
+          "support": "supported"
+        },
+        "mcp-register": {
+          "support": "supported"
+        },
+        "mcp-channel": {
+          "support": "unknown"
+        },
+        "transcript": {
+          "support": "unknown"
+        },
+        "session-registry": {
+          "support": "unknown"
+        },
+        "prompt-cache": {
+          "support": "unknown"
+        },
+        "compaction-control": {
+          "support": "unknown"
+        },
+        "model-call": {
+          "support": "unknown"
+        },
+        "settings-merge": {
+          "support": "unknown"
+        },
+        "skills-dir": {
+          "support": "supported"
+        },
+        "agents-dir": {
+          "support": "unknown"
+        },
+        "commands-dir": {
+          "support": "unknown"
+        },
+        "themes-dir": {
+          "support": "unknown"
+        },
+        "statusline": {
+          "support": "unknown"
+        },
+        "task-list": {
+          "support": "unknown"
+        },
+        "memory-dir": {
+          "support": "unknown"
+        },
+        "harness-tools": {
+          "support": "unknown"
+        }
+      }
+    }
+  ]
+}

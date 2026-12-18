@@ -780,6 +780,19 @@ ways manage reinstall          # the plan only
 ways manage reinstall --commit
 ```
 
+### `ways manage detect`
+
+**When:** Finding out which agent harnesses this machine has, such as Claude Code and Codex, before activating agent-ways for one ([ADR-520](../architecture/platform/ADR-520-every-harness-reaches-agent-ways-through-one-interface-of-detection-activation-configuration-runtime-and-declared-capabilities-with-claude-code-its-first-implementation.md)).
+
+**Run from:** Anywhere. It reads and changes nothing.
+
+**Tells you:** One line per harness agent-ways knows: whether its program is on `PATH` and the version it prints, its home folder and whether that folder exists, and whether a target records that home. A harness whose home agent-ways does not know yet says `home not declared yet`. `--json` prints the same as one array.
+
+```
+ways manage detect
+ways manage detect --json
+```
+
 ### `ways manage target`
 
 **When:** Finding out where agent-ways is active on this machine, or activating and deactivating it for a Claude Code config directory ([ADR-184](../architecture/platform/ADR-184-installation-and-activation-are-separate-states-targets-as-the-unit-of-activation.md)).
@@ -864,6 +877,7 @@ The hooks call these. They are hidden from `ways --help`, and their names stay f
 | `ways events-log-path` | Scripts outside the binary that read the event log. |
 | `ways manifest` | Debugging `ways manage repair`: the projection manifest it converges toward. |
 | `reconcile` | The previous release's updater, which spawns it on the newly installed binary, and the installer. It runs the same code as `ways manage repair`, with the same flags and exit codes, and prints no notice. It applies with no flag, where `ways manage repair` reports until `--commit`, because its callers cannot pass a flag the binary they call may lack ([ADR-511](../architecture/platform/ADR-511-every-mutating-lifecycle-verb-reports-what-it-would-change-until-commit.md), [ADR-509](../architecture/platform/ADR-509-lifecycle-commands-sit-under-one-ways-manage-group-the-updater-s-reconcile-stays-a-hidden-fixed-name.md)). |
+| `ways harness capabilities [--json]` | `docs/scripts/features check`, through `docs/reference/harness-capabilities.json`: what each harness offers that a feature relies on, as agent-ways declares it, each facility supported, partial, unsupported or unknown, with its reason ([ADR-520](../architecture/platform/ADR-520-every-harness-reaches-agent-ways-through-one-interface-of-detection-activation-configuration-runtime-and-declared-capabilities-with-claude-code-its-first-implementation.md)). |
 | `ways judge-setup` | The installer and the end of `ways manage update`: checks the judge's keys and, on a terminal, offers the engines. Choosing one writes `gate.engine` and `mods.ways-judge.install` together, then converges the ways-judge mod. |
 
 **Testing a way by hand.** `ways scan prompt` runs the same code as the UserPromptSubmit hook and prints the markdown that would be injected; no output means nothing crossed a threshold. `ways show way` prints a way as Claude receives it. Both need `--session`; any string, such as `dummy`, makes a dry run that touches no real session. Both are session-aware, so a second call with the same session prints nothing for a way already shown. `--project <dir>` adds that project's ways.

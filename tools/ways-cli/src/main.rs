@@ -254,6 +254,13 @@ enum Commands {
     /// every telemetry writer and reader resolves.
     #[command(hide = true)]
     EventsLogPath,
+    /// What each harness offers, as agent-ways declares it (ADR-520 item 7).
+    /// `docs/scripts/features check` reads the JSON form.
+    #[command(hide = true)]
+    Harness {
+        #[command(subcommand)]
+        what: HarnessCommand,
+    },
     /// Check the relevance judge's keys and, on a terminal, offer to add one.
     /// `ways manage update` runs this; the installer calls it.
     #[command(hide = true)]
@@ -1178,6 +1185,16 @@ enum ManageCommand {
         #[arg(long, hide = true)]
         purge: bool,
     },
+    /// Which harnesses this host has: program, version, home, target (ADR-520)
+    ///
+    /// For each harness agent-ways knows: whether its program is on PATH and
+    /// at which version, whether its home exists, and whether a target
+    /// records that home. Reads only; changes nothing.
+    Detect {
+        /// One JSON array, an object per harness
+        #[arg(long)]
+        json: bool,
+    },
     /// Claude Code config directories agent-ways is active in (ADR-184)
     ///
     /// Run bare on a terminal, it opens the settings screens on their install
@@ -1213,6 +1230,16 @@ enum ManageCommand {
         /// End of the range
         #[arg(long, value_name = "REV", default_value = "HEAD")]
         to: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum HarnessCommand {
+    /// Every harness's facility table: each facility's support and reason
+    Capabilities {
+        /// The tables as JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1718,12 +1745,14 @@ fn run() -> Result<()> {
                 },
             })
         }
+        Commands::Harness { what: HarnessCommand::Capabilities { json } } => cmd::harness::capabilities(json),
         Commands::Manage { action: None } => bare_group(&["manage"], || settings_screen("install")),
         Commands::Manage { action: Some(action) } => match action {
             ManageCommand::Update(args) => update(args),
             ManageCommand::Repair(args) => repair(args, false),
             ManageCommand::Uninstall(args) => uninstall(args),
             ManageCommand::Reinstall { apply, purge } => cmd::reinstall::run(apply.mode(false), purge),
+            ManageCommand::Detect { json } => cmd::detect::run(json),
             ManageCommand::Target { action } => target(action),
             ManageCommand::Mod { action } => mods(action),
             ManageCommand::ReleaseNotes { component, from, to } => cmd::update::release_notes::run(&component, from.as_deref(), &to),

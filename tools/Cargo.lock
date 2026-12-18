@@ -2260,6 +2260,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 name = "ways"
 version = "1.64.1"
 dependencies = [
+ "activation-core",
  "agent-fmt",
  "agent-identity",
  "agent-settings",

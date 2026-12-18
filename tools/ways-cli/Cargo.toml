@@ -26,6 +26,8 @@ agent-identity = { path = "../agent-identity" }
 agent-theme = { path = "../agent-theme" }
 sensor-trait = { path = "../sensor-trait" }
 ways-core = { path = "../ways-core" }
+# Detection of each harness from its registry row (ADR-520 item 2).
+activation-core = { path = "../activation-core" }
 claude-sessions = { path = "../claude-sessions" }
 # Claude Code's adapter: its config directory, transcripts and Usage
 # (ADR-420 increment 7).
