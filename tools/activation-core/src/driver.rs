@@ -149,7 +149,7 @@ fn running_rule(spec: &ActivationSpec, writes: Option<&str>, ctx: &Context) -> R
     let procs = match ctx.processes.list() {
         Ok(p) => p,
         Err(e) => {
-            let why = format!("the processes on this host cannot be listed ({e}), so a running {} cannot be ruled out", spec.harness);
+            let why = format!("the processes on this host cannot be listed ({e}), so a running {} cannot be ruled out", spec.harness.registered().name);
             if ctx.force {
                 rule.notes.push(format!("applied under --force: {why}"));
             } else {
@@ -161,11 +161,11 @@ fn running_rule(spec: &ActivationSpec, writes: Option<&str>, ctx: &Context) -> R
     let ancestors = ctx.processes.ancestors();
     let running: Vec<_> = procs.iter().filter(|p| runs_harness(p, &spec.running.programs, &spec.running.exclude)).collect();
     for p in running.iter().filter(|p| ancestors.contains(&p.pid)) {
-        rule.notes.push(format!("the {} session that started this run (pid {}) is open and can still write {writes} during the step", spec.harness, p.pid));
+        rule.notes.push(format!("the {} session that started this run (pid {}) is open and can still write {writes} during the step", spec.harness.registered().name, p.pid));
     }
     if let Some(p) = running.iter().find(|p| !ancestors.contains(&p.pid)) {
         if ctx.force {
-            rule.notes.push(format!("applied under --force while {} runs as pid {}", spec.harness, p.pid));
+            rule.notes.push(format!("applied under --force while {} runs as pid {}", spec.harness.registered().name, p.pid));
         } else {
             rule.blocker = Some(Blocker::Process { pid: p.pid, argv: p.argv.clone() });
         }
@@ -177,11 +177,12 @@ fn block(step: &mut Step, rule: &Rule, spec: &ActivationSpec) {
     step.notes.extend(rule.notes.iter().cloned());
     if let (Some(b), true) = (&rule.blocker, step.state.changes()) {
         step.state = State::Blocked;
+        let name = spec.harness.registered().name;
         let who = match b {
-            Blocker::Process { pid, .. } => format!("{} runs as pid {pid}", spec.harness),
+            Blocker::Process { pid, .. } => format!("{name} runs as pid {pid}"),
             Blocker::Reason(r) => r.clone(),
         };
-        step.detail = format!("{}; blocked: {who}. Close {} and run the repair again, or add --force", step.detail, spec.harness);
+        step.detail = format!("{}; blocked: {who}. Close {name} and run the repair again, or add --force", step.detail);
         step.blocked_by = Some(b.clone());
     }
 }
@@ -324,7 +325,7 @@ impl<'a> Prepared<'a> {
         if fresh.changed() {
             let rule = running_rule(self.spec, Some(&unit.document.path), ctx);
             if rule.blocker.is_some() {
-                return Err(format!("{} changed since the plan and a running {} now blocks it; run the repair again", path.display(), self.spec.harness));
+                return Err(format!("{} changed since the plan and a running {} now blocks it; run the repair again", path.display(), self.spec.harness.registered().name));
             }
         }
         let new_base = if self.mode == Mode::Withdraw { DocBase::default() } else { fresh.new_base.clone() };
