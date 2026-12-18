@@ -41,8 +41,12 @@ fn targets() -> Vec<crate::config::Target> {
     crate::config::Config::load(&crate::util::project_dir()).targets()
 }
 
+/// The enabled Claude Code targets: the mods are Claude Code's extensions.
+///
+/// References:
+/// - ADR-520 item 4: `mods.<name>` is Claude Code's extension `<name>`.
 fn enabled() -> Vec<Enabled> {
-    targets().into_iter().filter(|t| t.enabled).map(|t| Enabled { dir: t.dir(), config: t.config_path() }).collect()
+    targets().into_iter().filter(|t| t.enabled && t.is_claude_code()).map(|t| Enabled { dir: t.dir(), config: t.config_path() }).collect()
 }
 
 /// The enabled targets, or with `--target` the one it names.

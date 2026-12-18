@@ -35,7 +35,7 @@ pub fn section(ways: &Ways) -> ClaudeCode {
     let targets = config
         .targets()
         .into_iter()
-        .filter(|t| t.enabled)
+        .filter(|t| t.enabled && t.is_claude_code())
         .map(|t| {
             let dir = t.dir();
             let (on, word) = state(&dir);

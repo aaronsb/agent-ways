@@ -189,6 +189,17 @@ enum Commands {
     /// (ADR-509 §4): the same code as `ways manage repair`, with no notice.
     #[command(hide = true)]
     Reconcile(RepairArgs),
+    /// The fixed name the installer's clobber mode runs on the installed
+    /// app's binary before it removes the app: withdraw from every target
+    /// in the list, leaving none active and the list as it is. A target
+    /// whose harness this build cannot activate is reported and left as it
+    /// is.
+    #[command(hide = true)]
+    Withdraw {
+        /// Suppress the summary line (still prints any changes)
+        #[arg(long)]
+        quiet: bool,
+    },
     /// The fixed name an updater runs on the newly installed binary after it
     /// reprojects: one line per settings section a rename moved
     /// that a file still holds, with the command that moves it. Prints
@@ -1330,7 +1341,8 @@ struct RepairArgs {
     /// Source checkout (default: $XDG_DATA/agent-ways)
     #[arg(long)]
     source: Option<String>,
-    /// Projection target (default: ~/.claude)
+    /// One directory to converge alone, outside the target list (default:
+    /// every target in the list)
     #[arg(long)]
     dest: Option<String>,
     /// Materialization: symlink (default) or copy
@@ -1378,6 +1390,10 @@ enum TargetCommand {
     /// Stops on a blocked plan unless --force.
     Add {
         dir: String,
+        /// The harness whose home this is: claude-code or codex. Default:
+        /// the harness whose default home the directory is, else claude-code
+        #[arg(long)]
+        harness: Option<String>,
         /// Move real paths at projection roots aside and proceed past a blocked plan
         #[arg(long)]
         force: bool,
@@ -1535,7 +1551,7 @@ fn target(action: Option<TargetCommand>) -> Result<()> {
     match action {
         TargetCommand::List { json } => cmd::target::list(json),
         TargetCommand::Plan { dir, json } => cmd::target::plan(&dir, json),
-        TargetCommand::Add { dir, force, apply, json } => cmd::target::add(&dir, force, apply.mode(true), json),
+        TargetCommand::Add { dir, harness, force, apply, json } => cmd::target::add(&dir, harness.as_deref(), force, apply.mode(true), json),
         TargetCommand::Enable { dir, apply } => cmd::target::enable(&dir, apply.mode(true)),
         TargetCommand::Disable { dir, apply } => cmd::target::disable(&dir, apply.mode(true)),
         TargetCommand::Remove { dir, apply } => cmd::target::remove(&dir, apply.mode(true)),
@@ -1599,6 +1615,7 @@ fn run() -> Result<()> {
         Commands::Init { project } => cmd::init::run(project.as_deref()),
         Commands::Manifest { source, json } => cmd::manifest::run(json, source),
         Commands::Reconcile(args) => repair(args, true),
+        Commands::Withdraw { quiet } => cmd::reconcile::withdraw_all(quiet),
         Commands::RetiredSettings => {
             for h in cmd::settings::retired::files_holding(None) {
                 println!("{}", h.moved_line());

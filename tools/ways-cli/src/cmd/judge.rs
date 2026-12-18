@@ -44,9 +44,10 @@ pub fn session_dirs() -> Vec<std::path::PathBuf> {
     dirs
 }
 
-/// The directories of the enabled targets.
+/// The directories of the enabled Claude Code targets, where the ways-judge
+/// mod is installed.
 fn enabled_targets() -> Vec<std::path::PathBuf> {
-    crate::config::global().targets().into_iter().filter(|t| t.enabled).map(|t| t.dir()).collect()
+    crate::config::global().targets().into_iter().filter(|t| t.enabled && t.is_claude_code()).map(|t| t.dir()).collect()
 }
 
 /// Why the judge cannot gate, and the fix. None when it gates or the operator

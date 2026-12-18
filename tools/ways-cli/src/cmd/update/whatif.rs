@@ -498,6 +498,10 @@ fn actions(app: &Path, channel: &Channel, relation: Relation, head: Option<&str>
     let claude_code_chosen = crate::cmd::settings::engine::claude_code_chosen();
     for t in crate::config::global().targets() {
         let dir = t.dir();
+        if !t.is_claude_code() {
+            out.push((Mark::Info, crate::cmd::reconcile::unsupported_line(&t)));
+            continue;
+        }
         if !t.enabled {
             out.push((Mark::Info, format!("{}: disabled, so repair keeps it withdrawn", dir.display())));
             continue;

@@ -438,7 +438,7 @@ fn install_json() -> serde_json::Value {
             "observe": t.observes(),
             "state": crate::cmd::target::state(t),
             "mcp_command": crate::cmd::mcp_register::status(&t.dir(), &crate::paths::projection_root()),
-            "mods": if t.enabled { crate::cmd::mods::status_json(&t.dir(), &t.config_path()) } else { serde_json::Value::Null },
+            "mods": if t.enabled && t.is_claude_code() { crate::cmd::mods::status_json(&t.dir(), &t.config_path()) } else { serde_json::Value::Null },
         })).collect::<Vec<_>>(),
     })
 }
@@ -714,7 +714,7 @@ mod tests {
 
     #[test]
     fn the_install_line_points_to_the_target_list() {
-        let t = crate::config::Target { path: "/nonexistent/.claude".into(), enabled: true, observe: None, config: None };
+        let t = crate::config::Target { path: "/nonexistent/.claude".into(), enabled: true, harness: None, observe: None, config: None };
         assert!(install_summary(&[t], true).ends_with("; `ways manage target list` shows each"));
         assert!(install_summary(&[], true).contains("`ways manage target add <dir> --commit`"));
     }
