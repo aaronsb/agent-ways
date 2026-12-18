@@ -7,7 +7,7 @@
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 pub const SERVER_NAME: &str = "agent-ways";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -39,6 +39,7 @@ pub struct ToolResult {
 /// What a tool call may consult beyond its arguments.
 pub struct Context<'a> {
     pub modules: &'a [&'static str],
+    pub session: harness_api::Resolution,
 }
 
 /// The queue to the stdout writer. A module receives one at start and pushes
@@ -85,6 +86,7 @@ pub struct Server {
     routes: HashMap<&'static str, usize>,
     outbox: Outbox,
     started: Once,
+    client: OnceLock<Option<crate::session::Client>>,
 }
 
 impl Server {
@@ -100,7 +102,7 @@ impl Server {
             }
         }
         let names = modules.iter().map(|m| m.name()).collect();
-        Self { modules, names, routes, outbox, started: Once::new() }
+        Self { modules, names, routes, outbox, started: Once::new(), client: OnceLock::new() }
     }
 
     /// One line in, at most one line out. Notifications and responses get no reply.
@@ -142,6 +144,7 @@ impl Server {
     }
 
     fn initialize(&self, params: &Value) -> Value {
+        self.client.get_or_init(|| crate::session::client(params));
         let requested = params.get("protocolVersion").and_then(Value::as_str);
         let protocol = requested.filter(|v| SUPPORTED_PROTOCOLS.contains(v)).unwrap_or(SUPPORTED_PROTOCOLS[0]);
         let instructions: Vec<&str> = self.modules.iter().map(|m| m.instructions()).collect();
@@ -172,7 +175,8 @@ impl Server {
             return error(id, -32602, &format!("unknown tool: {name}"));
         };
         let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-        let result = self.modules[i].call(name, &args, &Context { modules: &self.names });
+        let session = crate::session::resolve(self.client.get().copied().flatten(), &params["_meta"]);
+        let result = self.modules[i].call(name, &args, &Context { modules: &self.names, session });
         let content = Value::Object(result.content);
         ok(
             id,

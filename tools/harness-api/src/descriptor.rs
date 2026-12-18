@@ -27,6 +27,8 @@ pub struct Descriptor {
     /// The environment variable the harness sets in a tool shell, naming
     /// the session's native id.
     pub session_var: &'static str,
+    /// How a shared MCP connection identifies the session for each call.
+    pub mcp: Option<McpBinding>,
     /// The name of the harness's executable: a process whose program has
     /// this file name runs the harness.
     pub program: &'static str,
@@ -45,6 +47,14 @@ pub struct Descriptor {
     /// function with one exhaustive match, so a new facility forces an
     /// answer from every harness at compile time.
     pub facilities: fn(Facility) -> Support,
+}
+
+/// The MCP client's name at initialize and the key in tools/call's
+/// params._meta holding a native session id. Tool arguments are model input.
+#[derive(Clone, Copy, Debug)]
+pub struct McpBinding {
+    pub client: &'static str,
+    pub meta_key: &'static str,
 }
 
 /// Where a harness keeps its configuration: the variable that names it,
@@ -103,6 +113,7 @@ const CLAUDE_CODE: Descriptor = Descriptor {
     harness: HarnessKind::ClaudeCode,
     name: "Claude Code",
     session_var: "CLAUDE_CODE_SESSION_ID",
+    mcp: None,
     program: "claude",
     package: "@anthropic-ai/claude-code",
     home: Home { var: Some("CLAUDE_CONFIG_DIR"), var_subdir: None, default: Some(".claude") },
@@ -115,6 +126,7 @@ const CODEX: Descriptor = Descriptor {
     harness: HarnessKind::Codex,
     name: "Codex",
     session_var: "CODEX_THREAD_ID",
+    mcp: Some(McpBinding { client: "codex-mcp-client", meta_key: "threadId" }),
     program: "codex",
     package: "@openai/codex",
     home: Home { var: Some("CODEX_HOME"), var_subdir: None, default: Some(".codex") },

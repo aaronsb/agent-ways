@@ -32,7 +32,9 @@ The runner takes the committed source from `git archive HEAD`. Rebuild the suite
 
 The installer activates both targets. The test checks that Codex discovers the plugin's MCP server, that a repeat repair leaves its config unchanged, and that removing Codex leaves Claude Code alone. It checks the user's hooks and personal MCP server throughout.
 
-The runtime check feeds captured payloads directly to the installed host. It exercises guidance, registration, a direct message, a lost acknowledgement, a bounded retry, resume, fork and an MCP lookup. It sets the thread ID for the MCP fixture. It leaves hook trust to the operator. Real logged-in use, including Codex launching the reviewed hooks and passing session evidence to the server, needs separate verification.
+The runtime check feeds captured payloads directly to the installed host. It exercises guidance, registration, a direct message, a lost acknowledgement, a bounded retry, resume, fork and an MCP lookup.
+
+The Docker run also starts the real Codex app server. It checks that all five plugin hooks await review, starts two threads in the same project and checks that each starts unbound. It replays SessionStart for each thread, then calls `ways_status` and `ways_read` through Codex. Codex supplies the thread ID in each call's `params._meta.threadId`. The test leaves hook trust to the operator. Actual hook execution after review still needs a separate check.
 
 Run `bash tests/codex-mvp-test.sh` after the same build for the CI version. It uses a disposable home and a stub Codex program, with no Docker requirement.
 

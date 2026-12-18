@@ -58,6 +58,7 @@ grep -F '/hooks' install.log
 test -x "$app/bin/agent-ways-codex"
 touch "$HOME/.ways-test-home"
 bash "$app/tests/fixtures/docker/exercise-codex.sh"
+timeout 60 python3 "$app/tests/fixtures/docker/codex-mcp.py"
 test -L .claude/skills
 jq -e '.mcpServers.personal.command == "my-server" and (.mcpServers."agent-ways".command | endswith("/bin/ways-mcp"))' .claude.json
 jq -e '.hooks.UserPromptSubmit | length > 1' .claude/settings.json

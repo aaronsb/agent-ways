@@ -25,12 +25,6 @@ member=$(attend peer list --json | jq -er --arg cwd "$PWD" '.peers[] | select(.h
 [[ -n $member && $member != "$thread" ]]
 start resume "$thread" >/dev/null
 CODEX_THREAD_ID="$thread" attend listen status --json | jq -e --arg m "$member" '.session_id==$m and .listening'
-printf '%s\n' \
-    '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ways_status","arguments":{}}}' \
-    '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ways_read","arguments":{"id":"fixture/probe"}}}' |
-    CODEX_THREAD_ID="$thread" ways-mcp | jq -se --arg m "$member" '
-    (.[0].result.structuredContent.session.session_id == $m) and
-    (.[1].result.structuredContent.body | contains("MVP lookup marker"))'
 
 # A delivery dropped before acknowledgement spends no offer. A re-entry
 # and a second fresh Stop for that turn must both stay quiet.
@@ -47,4 +41,22 @@ start resume "$thread" >/dev/null
 CODEX_THREAD_ID="$thread" attend listen status --json | jq -e '.listening==false'
 start fork fixture-fork >/dev/null
 attend peer list --json | jq -e --arg cwd "$PWD" '[.peers[] | select(.cwd==$cwd and .harness=="codex") | .session_id] | unique | length==2'
+# One connection, two callers. The request metadata wins over an inherited
+# shell id. Bad metadata and model-supplied arguments cannot select a member.
+jq -cn --arg t "$thread" '
+    def call($id; $meta; $tool; $args):
+        {jsonrpc:"2.0",id:$id,method:"tools/call",params:{_meta:$meta,name:$tool,arguments:$args}};
+    {jsonrpc:"2.0",id:0,method:"initialize",params:{clientInfo:{name:"codex-mcp-client",version:"0.179.0"}}},
+    call(1; {threadId:$t}; "ways_status"; {}),
+    call(2; {threadId:"fixture-fork"}; "ways_status"; {}),
+    call(3; {}; "ways_status"; {_meta:{threadId:$t}}),
+    call(4; {threadId:42}; "ways_status"; {}),
+    call(5; {threadId:"unknown"}; "ways_status"; {}),
+    call(6; {threadId:$t}; "ways_read"; {id:"fixture/probe"})' |
+    CODEX_THREAD_ID=fixture-fork ways-mcp | jq -se --arg m "$member" '
+    map(.result.structuredContent) |
+    .[1].session.session_id == $m and
+    .[2].session.native_id == "fixture-fork" and .[2].session.session_id != $m and
+    all(.[3:6][]; .session.session_id == null) and
+    .[6].session == $m and (.[6].body | contains("MVP lookup marker"))'
 echo 'Codex hook and MCP fixture passed'

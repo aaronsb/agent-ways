@@ -10,17 +10,28 @@ use harness_api::{HarnessKind, Resolution};
 pub use harness_claude::session::Identity;
 use serde_json::{json, Value};
 
-fn resolve() -> Resolution {
+/// Only the client's metadata convention is stable over the connection.
+pub type Client = (HarnessKind, harness_api::McpBinding);
+
+pub fn client(params: &Value) -> Option<Client> {
+    let name = params["clientInfo"]["name"].as_str()?;
+    harness_api::DESCRIPTORS.iter().find_map(|d| d.mcp.filter(|m| m.client == name).map(|m| (d.harness, m)))
+}
+
+pub fn resolve(client: Option<Client>, meta: &Value) -> Resolution {
+    if let Some((kind, binding)) = client {
+        return attend_presence::registry::Registered::user().resolve_mcp(kind, meta[binding.meta_key].as_str());
+    }
     harness_api::resolve_first(
         &[&harness_claude::ClaudeCode::user(), &attend_presence::registry::Registered::user()],
         std::process::id(),
     )
 }
 
-pub fn identity() -> Option<Identity> {
-    match resolve() {
+pub fn identity(session: &Resolution) -> Option<Identity> {
+    match session {
         Resolution::Bound(s) if s.harness != HarnessKind::ClaudeCode => Some(Identity {
-            id: s.member_id.to_string(), project: Some(s.origin),
+            id: s.member_id.to_string(), project: Some(s.origin.clone()),
         }),
         Resolution::NoHarness => None,
         r if r.harness() == Some(HarnessKind::ClaudeCode) => harness_claude::session::identity(),
@@ -28,8 +39,8 @@ pub fn identity() -> Option<Identity> {
     }
 }
 
-pub fn describe() -> Value {
-    match resolve() {
+pub fn describe(session: &Resolution) -> Value {
+    match session {
         Resolution::Bound(s) if s.harness != HarnessKind::ClaudeCode => json!({
             "session_id": s.member_id, "native_id": s.native_id,
             "harness": s.harness, "origin_path": s.origin,
