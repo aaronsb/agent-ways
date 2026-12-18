@@ -1635,6 +1635,15 @@ fn run() -> Result<()> {
             if let Some(p) = project {
                 std::env::set_var("CLAUDE_PROJECT_DIR", p);
             }
+            // A lookup runs in a fresh process. Use the harness the hook
+            // recorded for this member, without deriving a second member id.
+            let member = match &what {
+                LookupCommand::Search { session, .. } | LookupCommand::Read { session, .. }
+                | LookupCommand::Neighbors { session, .. } => session.as_deref(),
+            };
+            if let Some(harness) = member.and_then(session::recorded_harness) {
+                session::set_hook_harness(harness, None);
+            }
             cmd::lookup::emit(match what {
                 LookupCommand::Search { query, session, top } => {
                     cmd::lookup::ensure_enabled().and_then(|()| cmd::lookup::search_json(&query, session.as_deref(), top))

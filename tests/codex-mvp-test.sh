@@ -23,38 +23,55 @@ sha256sum "$home"/.codex/{config.toml,hooks.json} > "$home/user.hash"
 cat > "$app/bin/codex" <<'STUB'
 #!/usr/bin/env bash
 set -eu
-[[ $CODEX_HOME == "$HOME/.codex" ]]
+[[ $CODEX_HOME == "$HOME/.codex" || $CODEX_HOME == "$HOME/profile" ]]
 case "$*" in
   'plugin marketplace list --json')
-    if [[ -f "$HOME/market" ]]; then
-        jq -cn --arg root "$(cat "$HOME/market")" '{marketplaces:[{name:"agent-ways",root:$root}]}'
+    if [[ -f "$CODEX_HOME/market" ]]; then
+        jq -cn --arg root "$(cat "$CODEX_HOME/market")" '{marketplaces:[{name:"agent-ways",root:$root}]}'
     else echo '{"marketplaces":[]}'; fi ;;
   'plugin list --json')
-    if [[ -f "$HOME/plugin" ]]; then
-        jq -cn --arg v "$(cat "$HOME/plugin")" '{installed:[{pluginId:"agent-ways@agent-ways",version:$v}]}'
+    if [[ -f "$CODEX_HOME/plugin" ]]; then
+        jq -cn --arg v "$(cat "$CODEX_HOME/plugin")" '{installed:[{pluginId:"agent-ways@agent-ways",version:$v}]}'
     else echo '{"installed":[]}'; fi ;;
-  'plugin marketplace add '*) echo "$4" > "$HOME/market"; echo market-add >>"$HOME/writes" ;;
+  'plugin marketplace add '*) echo "$4" > "$CODEX_HOME/market"; echo market-add >>"$HOME/writes" ;;
   'plugin add agent-ways@agent-ways')
-    root=$(cat "$HOME/market")
-    jq -er .version "$root/plugins/agent-ways/.codex-plugin/plugin.json" > "$HOME/plugin"
+    root=$(cat "$CODEX_HOME/market")
+    jq -er .version "$root/plugins/agent-ways/.codex-plugin/plugin.json" > "$CODEX_HOME/plugin"
     echo add >>"$HOME/writes" ;;
-  'plugin remove agent-ways@agent-ways') rm "$HOME/plugin"; echo remove >>"$HOME/writes" ;;
-  'plugin marketplace remove agent-ways') rm "$HOME/market"; echo market-remove >>"$HOME/writes" ;;
+  'plugin remove agent-ways@agent-ways') rm "$CODEX_HOME/plugin"; echo remove >>"$HOME/writes" ;;
+  'plugin marketplace remove agent-ways') rm "$CODEX_HOME/market"; echo market-remove >>"$HOME/writes" ;;
   *) exit 2 ;;
 esac
 STUB
 chmod +x "$app/bin/codex"
 fixture() { env -i HOME="$home" PATH="$app/bin:/usr/bin:/bin" XDG_RUNTIME_DIR="$home/run" "$@"; }
 mkdir "$home/run"
-fixture ways manage target add "$home/.codex" --commit > "$home/plan"
+# A separate Codex process blocks writes to the plugin tables. Force
+# here exercises only the stub in the scratch home.
+(exec -a codex sleep 30) &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true; rm -rf "$home"' EXIT
+fixture ways manage target plan "$home/.codex" --json |
+    jq -e 'any(.steps[]; .kind=="extension" and .state=="blocked")'
+test ! -e "$home/writes"
+fixture ways manage target add "$home/.codex" --commit --force > "$home/plan"
+kill "$pid"
+wait "$pid" || true
+trap 'rm -rf "$home"' EXIT
 for event in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop; do
     grep -q "$event .* /hooks" "$home/plan"
 done
-root=$(cat "$home/market")/plugins/agent-ways
+root=$(cat "$home/.codex/market")/plugins/agent-ways
 jq -e --arg cmd "\"$app/bin/agent-ways-codex\"" '(.hooks|length)==5 and all(.hooks[][]; .hooks[0].command==$cmd)' "$root/hooks/hooks.json"
 jq -e --arg cmd "$app/bin/ways-mcp" '.mcpServers."agent-ways".command==$cmd' "$root/.mcp.json"
 fixture ways manage repair --commit
 fixture bash tests/fixtures/docker/exercise-codex.sh
+# A second target shares the skills link. Removing the first leaves it.
+mkdir "$home/profile"
+fixture ways manage target add "$home/profile" --harness codex --commit
 fixture ways manage target remove "$home/.codex" --commit
-diff -u <(printf 'market-add\nadd\nremove\nmarket-remove\n') "$home/writes"
+test -L "$home/.agents/skills"
+fixture ways manage target remove "$home/profile" --commit
+test ! -L "$home/.agents/skills"
+diff -u <(printf 'market-add\nadd\nmarket-add\nadd\nremove\nmarket-remove\nremove\nmarket-remove\n') "$home/writes"
 sha256sum -c "$home/user.hash"

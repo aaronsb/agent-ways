@@ -3,8 +3,7 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! `ways manage target`: the targets, the harness homes agent-ways is
-//! active in. Each names its harness; this build activates Claude Code's
-//! and records the others.
+//! active in. Each names its harness and the host which supplies its plan.
 //!
 //! Output is tables for people, one JSON document under `--json`, and a
 //! debug rendering never.

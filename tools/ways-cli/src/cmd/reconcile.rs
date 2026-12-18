@@ -505,7 +505,12 @@ pub(crate) fn withdraw_all_in(env: &Env, cc: &ClaudeCode, quiet: bool) -> Result
 /// (ADR-184). Each target is attempted; the first error is returned after the
 /// rest have run, so one refused directory never blocks the others.
 pub(crate) fn run_targets(cc: &ClaudeCode, targets: &[crate::config::Target], dry_run: bool, quiet: bool, force: bool) -> Result<()> {
-    run_targets_in(&paths::state_root(), cc, targets, dry_run, quiet, force).map(|_| ())
+    // A single-target command must still account for links shared by
+    // enabled targets outside this run.
+    let mut active = crate::config::Config::listed_targets()?;
+    active.retain(|t| !targets.iter().any(|changed| changed.matches_dir(&t.dir())));
+    active.extend_from_slice(targets);
+    run_selected(&paths::state_root(), cc, targets, &active, dry_run, quiet, force).map(|_| ())
 }
 
 /// `run_targets` with the state root explicit, so tests keep their merge
@@ -514,13 +519,24 @@ pub(crate) fn run_targets(cc: &ClaudeCode, targets: &[crate::config::Target], dr
 /// their harness.
 ///
 /// References:
-/// - ADR-520 card A2: the repair runs Claude Code's activation only on
-///   Claude Code targets, and reports every other target as unsupported,
-///   converging and withdrawing nothing there.
+/// - ADR-520 item 3: external hosts supply their activation spec through
+///   the versioned protocol. The driver accounts for shared links.
 pub(crate) fn run_targets_in(
     state_root: &Path,
     cc: &ClaudeCode,
     targets: &[crate::config::Target],
+    dry_run: bool,
+    quiet: bool,
+    force: bool,
+) -> Result<Vec<PathBuf>> {
+    run_selected(state_root, cc, targets, targets, dry_run, quiet, force)
+}
+
+fn run_selected(
+    state_root: &Path,
+    cc: &ClaudeCode,
+    targets: &[crate::config::Target],
+    active: &[crate::config::Target],
     dry_run: bool,
     quiet: bool,
     force: bool,
@@ -546,7 +562,7 @@ pub(crate) fn run_targets_in(
         }
         let base = base_path_for(state_root, &dest_root);
         let result = if !t.is_claude_code() {
-            crate::cmd::activation::run(&cc.source, state_root, t, targets, !dry_run, force).map(|plan| {
+            crate::cmd::activation::run(&cc.source, state_root, t, active, !dry_run, force).map(|plan| {
                 if !quiet {
                     eprintln!("{}", crate::cmd::activation::report(&plan).join("\n"));
                 }

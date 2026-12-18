@@ -87,6 +87,10 @@ pub(crate) fn hook() -> Result<()> {
     scan.delivered.sort_by_cached_key(|d| (d.mtime, agent_identity::signal_send_order(&d.id), d.id.clone()));
     // Hold back every pending key, including overflow, until it has used
     // its two offers. Retain the scanner's own backlog and self marks.
+    let live: std::collections::HashSet<_> = scan.delivered.iter().map(|d| &d.id).collect();
+    offers.attempts.retain(|id, _| live.contains(id));
+    // Give new signals room before retries, then take the oldest first.
+    scan.delivered.sort_by_key(|d| offers.attempts.contains_key(&d.id));
     let mut pending: std::collections::HashSet<_> = scan.delivered.iter().map(|d| &d.key).collect();
     let mut text = format!("{SILENCE_FIRST}\n{MOD_DATA_NOTE}\nIgnore duplicate signal IDs.\n{MOD_OPEN}\n");
     let end = format!("{MOD_CLOSE}\nUse attend message reply to answer the newest message.");
@@ -99,7 +103,7 @@ pub(crate) fn hook() -> Result<()> {
             pending.remove(&d.key);
             continue;
         }
-        let line = format!("{}\n", mod_line(d));
+        let line = format!("{} [{}]\n", mod_line(d), super::defuse_fence(&super::one_line(&d.id)));
         if text.len() + line.len() + end.len() > budget {
             continue;
         }
@@ -124,6 +128,8 @@ pub(crate) fn hook() -> Result<()> {
     }
     if count > 0 {
         offers.last_turn = event.turn_id;
+    }
+    if count > 0 || path.exists() {
         write_atomic(&path, serde_json::to_vec(&offers)?)?;
     }
     scan.mark.retain(|k| !pending.contains(k));

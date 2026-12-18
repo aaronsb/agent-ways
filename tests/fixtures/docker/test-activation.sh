@@ -8,7 +8,7 @@
 #
 # References:
 # - ADR-186, the Debian fixture and the branch binaries.
-# - ADR-520 cards A2 and B, protecting a home with no activation spec.
+# - ADR-520 cards C and D, activation and clean-home verification.
 
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
