@@ -283,6 +283,11 @@ fn json_to_item(value: &Value, inline: bool) -> toml_edit::Item {
             for (k, v) in m {
                 t.insert(k, json_to_item(v, false));
             }
+            // A table that holds only tables prints no header of its own,
+            // so none stays behind when what it holds is removed.
+            if !t.is_empty() && t.iter().all(|(_, i)| i.is_table() || i.is_array_of_tables()) {
+                t.set_implicit(true);
+            }
             toml_edit::Item::Table(t)
         }
         Value::Array(a) if !inline && !a.is_empty() && a.iter().all(|v| v.is_object() && datetime_text(v).is_none()) => {
@@ -387,6 +392,25 @@ mod tests {
         assert!(d.render().starts_with("[[h.Stop]]\n# the user's\nc = \"mine\" # here\n"), "{}", d.render());
         d.set("/h", json!({}));
         assert_eq!(d.render(), "", "an implicit table left empty prints nothing");
+    }
+
+    #[test]
+    fn a_created_table_of_tables_prints_no_header_of_its_own() {
+        let mut d = toml("model = \"x\"\n");
+        d.set("/hooks", json!({"Stop": [{"c": "ours"}]}));
+        let text = d.render();
+        assert!(!text.contains("[hooks]"), "{text}");
+        assert!(text.contains("[[hooks.Stop]]\nc = \"ours\"\n"), "{text}");
+        // The user adds an entry; withdrawing ours leaves no header behind.
+        let mut d = toml(&format!("{text}\n[[hooks.Stop]]\nc = \"mine\"\n"));
+        d.set("/hooks", json!({"Stop": [{"c": "mine"}]}));
+        let text = d.render();
+        assert!(!text.contains("[hooks]"), "{text}");
+        assert_eq!(d.view(), json!({"model": "x", "hooks": {"Stop": [{"c": "mine"}]}}));
+        // A table holding a value keeps its header.
+        let mut d = toml("");
+        d.set("/t", json!({"k": 1, "s": {"j": 2}}));
+        assert!(d.render().starts_with("[t]\nk = 1\n"), "{}", d.render());
     }
 
     #[test]
