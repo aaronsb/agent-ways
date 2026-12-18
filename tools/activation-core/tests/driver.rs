@@ -573,3 +573,212 @@ fn a_spec_of_another_protocol_version_fails_to_plan() {
     let (procs, cli) = (no_procs(), Cli::default());
     assert!(plan(&spec, Mode::Converge, &ctx(&f, &procs, &cli)).unwrap_err().0.contains("protocol 2"));
 }
+
+fn read_json(p: impl AsRef<Path>) -> Value {
+    serde_json::from_str(&read(p)).unwrap()
+}
+
+fn strings_item(doc: Document, values: &[&str]) -> Item {
+    ItemKind::StringSet { document: doc, pointer: "/allow".into(), values: values.iter().map(|v| v.to_string()).collect() }.into()
+}
+
+/// A named entry through the command line with no ownership predicate, so
+/// only the record says it is agent-ways'.
+fn mcp_unowned(f: &Fixture) -> Item {
+    let mut item = mcp_command(f);
+    if let ItemKind::NamedEntry(e) = &mut item.kind {
+        e.ours = None;
+    }
+    item
+}
+
+fn running(spec: &mut ActivationSpec, writes: &[String]) {
+    spec.running = Running { programs: vec![Program { program: "tool".into(), package: "@acme/tool".into() }], writes: writes.to_vec(), exclude: vec![] };
+}
+
+#[test]
+fn a_blocked_withdrawal_keeps_the_record_and_a_later_one_removes_the_entry() {
+    let f = Fixture::new("blockedwd");
+    let mut spec = f.spec(vec![mcp_unowned(&f), extension(&f, "{bin}/h")]);
+    running(&mut spec, &[f.toml_doc().path]);
+    let cli = Cli::default();
+    let idle = no_procs();
+    let a = apply(&spec, Mode::Converge, &ctx(&f, &idle, &cli)).unwrap();
+    assert!(a.failed.is_empty(), "{:?}", a.failed);
+    assert!(cli.named.borrow().contains_key("agent-ways") && !cli.exts.borrow().is_empty());
+
+    // The harness runs: the withdrawal is blocked, and the record keeps both.
+    let busy = Procs { list: Ok(vec![tool(4242)]), ancestors: vec![1] };
+    let w = apply(&spec, Mode::Withdraw, &ctx(&f, &busy, &cli)).unwrap();
+    assert_eq!(states(&w.plan), [("named-entry", State::Blocked), ("extension", State::Blocked)]);
+    let record = f.store.read_record().unwrap().unwrap();
+    assert!(record.named.contains_key("agent-ways") && record.extensions.contains_key("agent-ways"), "{record:?}");
+
+    // Closed: the next withdrawal removes both, and the record empties.
+    let w = apply(&spec, Mode::Withdraw, &ctx(&f, &idle, &cli)).unwrap();
+    assert_eq!(states(&w.plan), [("named-entry", State::Remove), ("extension", State::Remove)]);
+    assert!(w.failed.is_empty(), "{:?}", w.failed);
+    assert!(cli.named.borrow().is_empty() && cli.exts.borrow().is_empty() && cli.markets.borrow().is_empty());
+    assert!(f.store.read_record().unwrap().unwrap().is_empty());
+}
+
+#[test]
+fn an_unreadable_record_of_another_target_keeps_a_link() {
+    let f = Fixture::new("unread");
+    let link_path = f.root.join("home/.agents/skills");
+    let spec = f.spec(vec![ItemKind::Link { path: link_path.display().to_string(), folder: "skills".into() }.into()]);
+    let (procs, cli) = (no_procs(), Cli::default());
+    apply(&spec, Mode::Converge, &ctx(&f, &procs, &cli)).unwrap();
+    let other = BaseStore::new(f.root.join("state/other"));
+    std::fs::create_dir_all(other.dir()).unwrap();
+    std::fs::write(other.dir().join("target.json"), "{ not json").unwrap();
+    let c = Context { others: std::slice::from_ref(&other), ..ctx(&f, &procs, &cli) };
+    let w = apply(&spec, Mode::Withdraw, &c).unwrap();
+    assert_eq!(states(&w.plan), [("link", State::Blocked)]);
+    assert!(std::fs::symlink_metadata(&link_path).is_ok(), "the link stays");
+    assert!(f.store.read_record().unwrap().unwrap().links.contains_key(&link_path.display().to_string()), "and the record keeps it");
+    std::fs::write(other.dir().join("target.json"), "{}").unwrap();
+    assert_eq!(states(&apply(&spec, Mode::Withdraw, &c).unwrap().plan), [("link", State::Remove)]);
+    assert!(std::fs::symlink_metadata(&link_path).is_err());
+}
+
+#[test]
+fn a_blocked_converge_after_a_move_keeps_the_old_roots_for_the_withdrawal() {
+    let f = Fixture::new("moved");
+    // The binaries live outside the app, so a root of `app/bin` would not
+    // name them.
+    let mut v1 = f.spec(vec![hooks_item(&f, &[("Stop", &["{bin}/tool stop"])])]);
+    v1.bin = f.root.join("bin-a").display().to_string();
+    running(&mut v1, &[f.json_doc().path]);
+    let cli = Cli::default();
+    let idle = no_procs();
+    apply(&v1, Mode::Converge, &ctx(&f, &idle, &cli)).unwrap();
+    let old = format!("\"{}/tool\" stop", f.root.join("bin-a").display());
+    assert_eq!(read_json(f.home.join("prefs.json"))["hooks"]["Stop"], json!([hook(&old)]));
+
+    // The app and its binaries move, and the converge is blocked.
+    let mut v2 = v1.clone();
+    v2.app = f.root.join("app-b").display().to_string();
+    v2.bin = f.root.join("bin-b").display().to_string();
+    let busy = Procs { list: Ok(vec![tool(4242)]), ancestors: vec![1] };
+    let a = apply(&v2, Mode::Converge, &ctx(&f, &busy, &cli)).unwrap();
+    assert_eq!(states(&a.plan), [("hook-entries", State::Blocked)]);
+    let roots = f.store.read_record().unwrap().unwrap().roots;
+    assert_eq!(roots.len(), 2, "both roots are kept: {roots:?}");
+    assert_eq!(roots[1].bin, f.root.join("bin-a").display().to_string());
+
+    let w = apply(&v2, Mode::Withdraw, &ctx(&f, &idle, &cli)).unwrap();
+    assert_eq!(states(&w.plan), [("hook-entries", State::Remove)]);
+    assert!(read_json(f.home.join("prefs.json")).get("hooks").is_none(), "the old root's hook goes: {}", read(f.home.join("prefs.json")));
+}
+
+fn s_doc(f: &Fixture) -> Document {
+    Document { path: f.home.join("s.json").display().to_string(), format: Format::Json }
+}
+
+#[test]
+fn what_a_later_spec_drops_is_removed_by_converge_and_by_withdrawal() {
+    let f = Fixture::new("dropped");
+    let (procs, cli) = (no_procs(), Cli::default());
+    let c = ctx(&f, &procs, &cli);
+    std::fs::write(f.home.join("s.json"), json!({"allow": ["mine"]}).to_string()).unwrap();
+    let v1 = f.spec(vec![strings_item(s_doc(&f), &["ours"]), mcp_unowned(&f), extension(&f, "{bin}/h")]);
+    let v2 = f.spec(vec![]);
+
+    // Converging with v2 removes the string and the named entry.
+    apply(&v1, Mode::Converge, &c).unwrap();
+    assert_eq!(read_json(f.home.join("s.json")), json!({"allow": ["mine", "ours"]}));
+    let a = apply(&v2, Mode::Converge, &c).unwrap();
+    assert!(a.failed.is_empty(), "{:?}", a.failed);
+    assert_eq!(read_json(f.home.join("s.json")), json!({"allow": ["mine"]}));
+    assert!(cli.named.borrow().is_empty(), "the dropped entry is unregistered");
+    assert!(cli.exts.borrow().is_empty() && cli.markets.borrow().is_empty(), "the dropped extension is removed");
+    assert!(f.store.read_record().unwrap().unwrap().is_empty());
+
+    // Withdrawing with v2 after a v1 converge removes them too.
+    apply(&v1, Mode::Converge, &c).unwrap();
+    let w = apply(&v2, Mode::Withdraw, &c).unwrap();
+    assert!(w.failed.is_empty(), "{:?}", w.failed);
+    assert_eq!(states(&w.plan), [("string-set", State::Remove), ("named-entry", State::Remove), ("extension", State::Remove)]);
+    assert_eq!(read_json(f.home.join("s.json")), json!({"allow": ["mine"]}));
+    assert!(cli.named.borrow().is_empty() && cli.exts.borrow().is_empty() && cli.markets.borrow().is_empty());
+    assert!(!plan(&v2, Mode::Withdraw, &c).unwrap().changes());
+}
+
+#[test]
+fn a_withdrawal_removes_an_item_whose_facility_is_now_unsupported() {
+    let f = Fixture::new("unsupwd");
+    std::fs::write(f.home.join("s.json"), json!({"allow": ["mine"]}).to_string()).unwrap();
+    let mut item = strings_item(s_doc(&f), &["ours"]);
+    item.needs = Some(Facility::HookStop);
+    let spec = f.spec(vec![item]);
+    let (procs, cli) = (no_procs(), Cli::default());
+    apply(&spec, Mode::Converge, &ctx(&f, &procs, &cli)).unwrap();
+    assert_eq!(read_json(f.home.join("s.json")), json!({"allow": ["mine", "ours"]}));
+    let gone = |fac: Facility| if fac == Facility::HookStop { Support::Unsupported("withdrawn") } else { Support::Supported };
+    let c = Context { support: Some(&gone), ..ctx(&f, &procs, &cli) };
+    let w = apply(&spec, Mode::Withdraw, &c).unwrap();
+    assert_eq!(states(&w.plan), [("string-set", State::Remove)]);
+    assert_eq!(read_json(f.home.join("s.json")), json!({"allow": ["mine"]}));
+}
+
+fn toml_hooks(f: &Fixture) -> Item {
+    let mut item = hooks_item(f, &[("Stop", &["{bin}/tool stop"])]);
+    if let ItemKind::HookEntries(h) = &mut item.kind {
+        h.document = f.toml_doc();
+    }
+    item
+}
+
+const USER_TOML_HOOKS: &str = "# the user's config\nmodel = \"o\"\n\n[[hooks.Stop]]\n# my own stop hook\nmatcher = \"\" # any\nwhen = 1979-05-27T07:32:00Z\n\n[[hooks.Stop.hooks]]\ntype = \"command\" # run it\ncommand = \"/usr/bin/mine\"\n";
+
+#[test]
+fn toml_hook_entries_keep_the_user_s_comments_and_datetimes() {
+    let f = Fixture::new("tomlhooks");
+    std::fs::write(f.home.join("conf.toml"), USER_TOML_HOOKS).unwrap();
+    let spec = f.spec(vec![toml_hooks(&f)]);
+    let (procs, cli) = (no_procs(), Cli::default());
+    let c = ctx(&f, &procs, &cli);
+    let a = apply(&spec, Mode::Converge, &c).unwrap();
+    assert!(a.failed.is_empty(), "{:?}", a.failed);
+    let text = read(f.home.join("conf.toml"));
+    assert!(text.starts_with(USER_TOML_HOOKS), "the user's entry, its comments and its datetime stay as written:\n{text}");
+    assert!(text.contains(&format!("\"{}/bin/tool\" stop", f.app.display())), "ours is appended:\n{text}");
+    assert!(!plan(&spec, Mode::Converge, &c).unwrap().changes());
+    let w = apply(&spec, Mode::Withdraw, &c).unwrap();
+    assert!(w.failed.is_empty(), "{:?}", w.failed);
+    assert_eq!(read(f.home.join("conf.toml")), USER_TOML_HOOKS, "byte-identical after withdrawal");
+}
+
+#[test]
+fn a_withdrawal_removes_a_table_agent_ways_created_and_keeps_one_the_user_wrote() {
+    let f = Fixture::new("tomlheader");
+    let spec = f.spec(vec![toml_hooks(&f)]);
+    let (procs, cli) = (no_procs(), Cli::default());
+    let c = ctx(&f, &procs, &cli);
+    for seed in ["model = \"o\"\n", "model = \"o\"\n\n[hooks] # the user's\n"] {
+        std::fs::write(f.home.join("conf.toml"), seed).unwrap();
+        let _ = std::fs::remove_dir_all(f.store.dir());
+        apply(&spec, Mode::Converge, &c).unwrap();
+        assert!(read(f.home.join("conf.toml")).contains("[[hooks.Stop]]"));
+        apply(&spec, Mode::Withdraw, &c).unwrap();
+        assert_eq!(read(f.home.join("conf.toml")), seed, "the seed comes back as it was");
+    }
+}
+
+#[test]
+fn a_bundle_file_deleted_at_the_same_version_is_written_again_without_a_command() {
+    let f = Fixture::new("rewrite");
+    let spec = f.spec(vec![extension(&f, "{bin}/h")]);
+    let (procs, cli) = (no_procs(), Cli::default());
+    let c = ctx(&f, &procs, &cli);
+    apply(&spec, Mode::Converge, &c).unwrap();
+    let hooks = f.store.bundle_dir("agent-ways-local").join("agent-ways/hooks.json");
+    std::fs::remove_file(&hooks).unwrap();
+    cli.calls.borrow_mut().clear();
+    let a = apply(&spec, Mode::Converge, &c).unwrap();
+    assert_eq!(states(&a.plan), [("extension", State::Refresh)]);
+    assert!(hooks.is_file(), "the file is written again");
+    assert!(cli.writes().is_empty(), "no command of the harness runs: {:?}", cli.writes());
+    assert_eq!(states(&plan(&spec, Mode::Converge, &c).unwrap()), [("extension", State::Keep)]);
+}

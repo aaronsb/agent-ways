@@ -5,7 +5,7 @@
 //! The plan, apply and withdraw driver: the only code that writes a
 //! harness's files or runs a harness's registration commands.
 
-use crate::base::{BaseStore, DocBase, TargetRecord};
+use crate::base::{BaseStore, DocBase, NamedRecord, TargetRecord};
 use crate::doc::{self, DocCtx, DocItem, DocOutcome};
 use crate::env::{runs_harness, Processes, Runner};
 use crate::link::{self, LinkWork};
@@ -14,7 +14,7 @@ use crate::pointer;
 use crate::registrar::{self, ExtensionWork, NamedWork};
 use crate::template::Roots;
 use crate::Error;
-use harness_api::activation::{ActivationSpec, CommandLine, Document, Extension, ItemKind, NamedEntry, Registration};
+use harness_api::activation::{ActivationSpec, Document, Extension, ItemKind, NamedEntry, Registration};
 use harness_api::{Facility, Support, PROTOCOL_VERSION};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -40,44 +40,66 @@ pub fn plan(spec: &ActivationSpec, mode: Mode, ctx: &Context) -> Result<Plan, Er
 
 /// Plan, then do every step that changes something and is not blocked.
 /// A document is read again just before it is written, and merged again
-/// from what it holds then.
+/// from what it holds then. The record written after keeps every entry
+/// whose step was blocked, failed or left for the user, so a later run
+/// finds it again.
 pub fn apply(spec: &ActivationSpec, mode: Mode, ctx: &Context) -> Result<Applied, Error> {
     let prepared = Prepared::new(spec, mode, ctx)?;
     let plan = prepared.plan();
     let mut done = Vec::new();
     let mut failed = Vec::new();
     let mut note = |r: Result<Option<String>, String>| match r {
-        Ok(Some(line)) => done.push(line),
-        Ok(None) => {}
-        Err(e) => failed.push(e),
+        Ok(Some(line)) => {
+            done.push(line);
+            true
+        }
+        Ok(None) => true,
+        Err(e) => {
+            failed.push(e);
+            false
+        }
     };
     let roots = prepared.roots.clone();
-    let links = |note: &mut dyn FnMut(Result<Option<String>, String>)| {
-        for w in &prepared.links {
-            note(link::apply(w));
-        }
+    let mut ok = Done {
+        links: vec![true; prepared.links.len()],
+        docs: vec![true; prepared.docs.len()],
+        named: vec![true; prepared.named.len()],
+        extensions: vec![true; prepared.extensions.len()],
     };
     if mode == Mode::Converge {
-        links(&mut note);
-    }
-    for unit in &prepared.docs {
-        note(prepared.apply_doc(unit, ctx));
-    }
-    for (w, entry, cl) in &prepared.named {
-        if w.step.state.changes() {
-            note(registrar::apply_named(w, entry, cl, ctx.runner, &roots));
+        for (i, w) in prepared.links.iter().enumerate() {
+            ok.links[i] = note(link::apply(w));
         }
     }
-    for (w, ext) in &prepared.extensions {
-        if w.step.state.changes() {
-            note(registrar::apply_extension(w, ext, ctx.runner, &roots, mode));
+    for (i, unit) in prepared.docs.iter().enumerate() {
+        ok.docs[i] = note(prepared.apply_doc(unit, ctx));
+    }
+    for (i, u) in prepared.named.iter().enumerate() {
+        if u.work.step.state.changes() {
+            let Registration::Command(cl) = &u.entry.via else { continue };
+            ok.named[i] = note(registrar::apply_named(&u.work, &u.entry, cl, ctx.runner, &roots));
+        }
+    }
+    for (i, u) in prepared.extensions.iter().enumerate() {
+        if u.work.step.state.changes() {
+            ok.extensions[i] = note(registrar::apply_extension(&u.work, &u.ext, ctx.runner, &roots, u.mode));
         }
     }
     if mode == Mode::Withdraw {
-        links(&mut note);
+        for (i, w) in prepared.links.iter().enumerate() {
+            ok.links[i] = note(link::apply(w));
+        }
     }
-    ctx.base.write_record(&prepared.record_after(mode))?;
+    ctx.base.write_record(&prepared.record_after(&ok, ctx.base)?)?;
     Ok(Applied { plan, done, failed })
+}
+
+/// Which units of a run applied without an error, by position.
+struct Done {
+    links: Vec<bool>,
+    docs: Vec<bool>,
+    named: Vec<bool>,
+    extensions: Vec<bool>,
 }
 
 struct DocUnit<'a> {
@@ -88,6 +110,22 @@ struct DocUnit<'a> {
     blocked: bool,
 }
 
+/// A named entry registered through a harness's command line: one the spec
+/// names, or one the record holds that the spec no longer reaches, which
+/// is withdrawn.
+struct NamedUnit {
+    work: NamedWork,
+    entry: NamedEntry,
+}
+
+/// An extension the spec names, or one the record holds that the spec no
+/// longer reaches, which is withdrawn (`mode`).
+struct ExtensionUnit {
+    work: ExtensionWork,
+    ext: Extension,
+    mode: Mode,
+}
+
 struct Prepared<'a> {
     spec: &'a ActivationSpec,
     mode: Mode,
@@ -96,8 +134,8 @@ struct Prepared<'a> {
     unsupported: Vec<Step>,
     links: Vec<LinkWork>,
     docs: Vec<DocUnit<'a>>,
-    named: Vec<(NamedWork, &'a NamedEntry, &'a CommandLine)>,
-    extensions: Vec<(ExtensionWork, &'a Extension)>,
+    named: Vec<NamedUnit>,
+    extensions: Vec<ExtensionUnit>,
 }
 
 /// Every pointer of `kind` that names a document slice.
@@ -196,9 +234,13 @@ impl<'a> Prepared<'a> {
         let support = |f: Facility| ctx.support.map_or_else(|| registered.support(f), |s| s(f));
         let mut prepared = Prepared { spec, mode, roots, record, unsupported: Vec::new(), links: Vec::new(), docs: Vec::new(), named: Vec::new(), extensions: Vec::new() };
 
+        // The items this run converges. A withdrawal reaches every item,
+        // whatever the facility table says; converging leaves out an item
+        // whose facility is unsupported, and what the record holds of it is
+        // withdrawn below as of an item the spec dropped.
         let mut supported = Vec::new();
         for item in &spec.items {
-            if let Some(f) = item.needs {
+            if let (Mode::Converge, Some(f)) = (mode, item.needs) {
                 if let Support::Unsupported(reason) = support(f) {
                     let (kind, subject) = describe(&item.kind);
                     let mut step = Step::new(kind, subject, State::Unsupported, format!("{} does not offer {} ({f}): {reason}", registered.name, f.phrase()));
@@ -211,25 +253,36 @@ impl<'a> Prepared<'a> {
         }
 
         // Links: the spec's, then those the record names that it dropped.
-        let others: BTreeMap<String, String> = ctx.others.iter().filter_map(|o| o.read_record().ok().flatten()).flat_map(|r| r.links).collect();
+        // A record of another target that cannot be read keeps every link a
+        // withdrawal would remove.
+        let mut others: BTreeMap<String, String> = BTreeMap::new();
+        let mut unread: Vec<String> = Vec::new();
+        for o in ctx.others {
+            match o.read_record() {
+                Ok(r) => others.extend(r.into_iter().flat_map(|r| r.links)),
+                Err(e) => unread.push(e.0),
+            }
+        }
         let mut seen: Vec<String> = Vec::new();
         for kind in &supported {
             if let ItemKind::Link { path, folder } = kind {
                 let current = prepared.roots.app.join(folder);
-                let mut ours_under: Vec<PathBuf> = prepared.record.roots.iter().map(|r| Path::new(r).join(folder)).collect();
+                let mut ours_under: Vec<PathBuf> = prepared.record.roots.iter().map(|r| Path::new(&r.app).join(folder)).collect();
                 ours_under.push(current.clone());
                 let want = (mode == Mode::Converge).then_some(current);
-                prepared.links.push(link::plan(Path::new(path), want.as_deref(), &ours_under, &others, mode));
+                prepared.links.push(link::plan(Path::new(path), want.as_deref(), &ours_under, &others, &unread, mode));
                 seen.push(path.clone());
             }
         }
         for (path, folder) in &prepared.record.links {
             if !seen.contains(path) {
-                prepared.links.push(link::plan(Path::new(path), None, &[PathBuf::from(folder)], &others, Mode::Withdraw));
+                prepared.links.push(link::plan(Path::new(path), None, &[PathBuf::from(folder)], &others, &unread, Mode::Withdraw));
             }
         }
 
-        // Documents, in the order the spec first names them.
+        // Documents, in the order the spec first names them, then each
+        // document the record holds a base for that the spec no longer
+        // reaches: the merge withdraws every slice its base records.
         let mut order: Vec<Document> = Vec::new();
         for kind in &supported {
             if let Some((d, _)) = doc_slice(kind).or_else(|| match kind {
@@ -239,6 +292,11 @@ impl<'a> Prepared<'a> {
                 if !order.contains(d) {
                     order.push(d.clone());
                 }
+            }
+        }
+        for (path, format) in &prepared.record.documents {
+            if !order.iter().any(|d| d.path == *path) {
+                order.push(Document { path: path.clone(), format: *format });
             }
         }
         let review = spec.review.as_deref();
@@ -268,25 +326,43 @@ impl<'a> Prepared<'a> {
             prepared.docs.push(DocUnit { document, items, base, outcome, blocked });
         }
 
+        // Named entries and extensions through the command line: the
+        // spec's, then each the record holds that the spec no longer
+        // reaches, withdrawn with the item the record kept.
+        let mut named: Vec<(&NamedEntry, Mode)> = Vec::new();
+        let mut extensions: Vec<(&Extension, Mode)> = Vec::new();
         for kind in &supported {
             match kind {
-                ItemKind::NamedEntry(e) => {
-                    if let Registration::Command(cl) = &e.via {
-                        let mut w = registrar::plan_named(e, cl, mode, prepared.record.named.get(&e.name), ctx.runner, &prepared.roots);
-                        let rule = running_rule(spec, w.step.state.changes().then_some(()).and(cl.writes.as_deref()), ctx);
-                        block(&mut w.step, &rule, spec);
-                        prepared.named.push((w, e, cl));
-                    }
-                }
-                ItemKind::Extension(ext) => {
-                    let mut w = registrar::plan_extension(ext, mode, prepared.record.extensions.get(&ext.id), ctx.base, ctx.runner, &prepared.roots, review);
-                    let rule = running_rule(spec, w.step.state.changes().then_some(()).and(ext.writes.as_deref()), ctx);
-                    block(&mut w.step, &rule, spec);
-                    prepared.extensions.push((w, ext));
-                }
+                ItemKind::NamedEntry(e) if matches!(e.via, Registration::Command(_)) => named.push((e, mode)),
+                ItemKind::Extension(ext) => extensions.push((ext, mode)),
                 _ => {}
             }
         }
+        let record = &prepared.record;
+        let dropped_named: Vec<&NamedEntry> = record.named.values().map(|r| &r.item).filter(|e| !named.iter().any(|(n, _)| n.name == e.name)).collect();
+        let dropped_ext: Vec<&Extension> = record.extensions.values().filter_map(|r| r.item.as_ref()).filter(|x| !extensions.iter().any(|(e, _)| e.id == x.id)).collect();
+        named.extend(dropped_named.into_iter().map(|e| (e, Mode::Withdraw)));
+        extensions.extend(dropped_ext.into_iter().map(|x| (x, Mode::Withdraw)));
+        let mut named_units = Vec::new();
+        for (e, m) in named {
+            let Registration::Command(cl) = &e.via else { continue };
+            let mut w = registrar::plan_named(e, cl, m, record.named.get(&e.name).map(|r| &r.value), ctx.runner, &prepared.roots);
+            let rule = running_rule(spec, w.step.state.changes().then_some(()).and(cl.writes.as_deref()), ctx);
+            block(&mut w.step, &rule, spec);
+            named_units.push(NamedUnit { work: w, entry: e.clone() });
+        }
+        let mut ext_units = Vec::new();
+        for (ext, m) in extensions {
+            let mut w = registrar::plan_extension(ext, m, record.extensions.get(&ext.id), ctx.base, ctx.runner, &prepared.roots, review);
+            // Writing a bundle's files again runs no command, so it writes
+            // no document of the harness.
+            let runs = w.step.state.changes() && !w.calls.is_empty();
+            let rule = running_rule(spec, runs.then_some(()).and(ext.writes.as_deref()), ctx);
+            block(&mut w.step, &rule, spec);
+            ext_units.push(ExtensionUnit { work: w, ext: ext.clone(), mode: m });
+        }
+        prepared.named = named_units;
+        prepared.extensions = ext_units;
         Ok(prepared)
     }
 
@@ -294,8 +370,8 @@ impl<'a> Prepared<'a> {
         let mut steps = self.unsupported.clone();
         let link_steps = self.links.iter().map(|w| w.step.clone());
         let doc_steps = self.docs.iter().flat_map(|u| u.outcome.steps.iter().cloned());
-        let named_steps = self.named.iter().map(|(w, ..)| w.step.clone());
-        let ext_steps = self.extensions.iter().map(|(w, _)| w.step.clone());
+        let named_steps = self.named.iter().map(|u| u.work.step.clone());
+        let ext_steps = self.extensions.iter().map(|u| u.work.step.clone());
         match self.mode {
             Mode::Converge => {
                 steps.extend(link_steps);
@@ -362,34 +438,86 @@ impl<'a> Prepared<'a> {
         Ok(Some(format!("wrote {}; backup at {}", path.display(), backup.display())))
     }
 
-    fn record_after(&self, mode: Mode) -> TargetRecord {
-        if mode == Mode::Withdraw {
-            return TargetRecord::default();
-        }
-        let mut record = TargetRecord { roots: vec![self.spec.app.clone()], ..TargetRecord::default() };
-        for w in &self.links {
-            if let (Some(want), State::Add | State::Keep | State::Replace) = (&w.want, w.step.state) {
-                record.links.insert(w.path.display().to_string(), want.display().to_string());
+    /// The record after an apply. An entry is recorded afresh when its step
+    /// converged it, kept as the old record has it when its step was
+    /// blocked, failed or left for the user, and dropped when its step
+    /// removed it or found it absent. The earlier roots stay while a
+    /// document or link rendered for them may still be on disk.
+    fn record_after(&self, ok: &Done, store: &BaseStore) -> Result<TargetRecord, Error> {
+        let held = |state: State, ok: bool| !ok || matches!(state, State::Blocked | State::KeptForUser);
+        let mut record = TargetRecord::default();
+        let mut stale = false;
+        for (w, &ok) in self.links.iter().zip(&ok.links) {
+            let key = w.path.display().to_string();
+            match &w.want {
+                Some(want) if ok && matches!(w.step.state, State::Add | State::Keep | State::Replace) => {
+                    record.links.insert(key, want.display().to_string());
+                }
+                _ if held(w.step.state, ok) => {
+                    if let Some(prev) = self.record.links.get(&key) {
+                        record.links.insert(key, prev.clone());
+                        stale = true;
+                    }
+                }
+                _ => {}
             }
         }
-        for (w, e, _) in &self.named {
-            let kept = w.step.state == State::Keep && self.record.named.contains_key(&e.name);
-            if let (Some(v), true) = (&w.want, matches!(w.step.state, State::Add | State::Replace) || kept) {
-                record.named.insert(e.name.clone(), v.clone());
-            } else if let (State::Blocked | State::KeptForUser, Some(v)) = (w.step.state, self.record.named.get(&e.name)) {
-                record.named.insert(e.name.clone(), v.clone());
+        for (u, &ok) in self.docs.iter().zip(&ok.docs) {
+            stale |= u.blocked || !ok;
+            if store.read_document(&u.document.path)?.is_some_and(|b| !b.is_empty()) {
+                record.documents.insert(u.document.path.clone(), u.document.format);
             }
         }
-        for (w, ext) in &self.extensions {
-            let rec = match w.step.state {
-                State::Add | State::Refresh | State::Replace | State::Keep => w.record.clone(),
-                _ => self.record.extensions.get(&ext.id).cloned(),
+        for (u, &ok) in self.named.iter().zip(&ok.named) {
+            let (state, name) = (u.work.step.state, &u.entry.name);
+            let prev = self.record.named.get(name);
+            let fresh = self.mode == Mode::Converge && ok && (matches!(state, State::Add | State::Replace) || (state == State::Keep && prev.is_some()));
+            match &u.work.want {
+                Some(v) if fresh => {
+                    record.named.insert(name.clone(), NamedRecord { value: v.clone(), item: u.entry.clone() });
+                }
+                _ if held(state, ok) => {
+                    if let Some(p) = prev {
+                        record.named.insert(name.clone(), p.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (u, &ok) in self.extensions.iter().zip(&ok.extensions) {
+            let state = u.work.step.state;
+            let fresh = u.mode == Mode::Converge && ok && matches!(state, State::Add | State::Refresh | State::Replace | State::Keep);
+            let rec = if fresh {
+                u.work.record.clone()
+            } else if held(state, ok) {
+                self.record.extensions.get(&u.ext.id).cloned()
+            } else {
+                None
             };
             if let Some(r) = rec {
-                record.extensions.insert(ext.id.clone(), r);
+                record.extensions.insert(u.ext.id.clone(), r);
             }
         }
-        record
+        // An extension recorded without its item cannot be reached, so its
+        // record stays as it is.
+        for (id, r) in &self.record.extensions {
+            if r.item.is_none() && !self.extensions.iter().any(|u| u.ext.id == *id) {
+                record.extensions.insert(id.clone(), r.clone());
+            }
+        }
+        let mut roots = Vec::new();
+        if self.mode == Mode::Converge || !record.is_empty() {
+            roots.push(self.roots.record());
+        }
+        if stale || (self.mode == Mode::Withdraw && !record.is_empty()) {
+            for r in &self.record.roots {
+                if !roots.contains(r) {
+                    roots.push(r.clone());
+                }
+            }
+        }
+        record.roots = roots;
+        Ok(record)
     }
 }
 

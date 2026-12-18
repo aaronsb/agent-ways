@@ -26,12 +26,15 @@
 //!   says the present entry is ours; any other entry of that name is the
 //!   user's.
 //! - Protected pointers are never written and never compared.
+//! - A table a withdrawal empties is removed when agent-ways created it,
+//!   and left in place, empty, when it was the user's before agent-ways
+//!   first wrote into it, as the base records.
 
-use crate::base::{DocBase, ScalarBase};
+use crate::base::{DocBase, Root, ScalarBase};
 use crate::codec::Doc;
 use crate::plan::{Mode, State, Step};
 use crate::pointer;
-use crate::template::{exe_token, path_key, quote_first_token, root_for, Roots};
+use crate::template::{exe_token, path_key, quote_first_token, roots_for, Roots};
 use crate::Error;
 use harness_api::activation::{Format, HookEntries, NamedEntry, Owned};
 use serde_json::{Map, Value};
@@ -60,8 +63,8 @@ impl DocItem<'_> {
 pub(crate) struct DocCtx<'a> {
     pub mode: Mode,
     pub current: Roots,
-    /// The app roots the target's record names.
-    pub recorded: &'a [String],
+    /// The roots the target's record names.
+    pub recorded: &'a [Root],
     pub review: Option<&'a str>,
 }
 
@@ -204,15 +207,34 @@ pub(crate) fn compute(path: &Path, format: Format, items: &[DocItem], base: Opti
     let doc = path.display().to_string();
 
     let mut roots = vec![ctx.current.clone()];
-    roots.extend(ctx.recorded.iter().map(|r| Roots::of_app(Path::new(r))).filter(|r| *r != ctx.current));
+    for r in ctx.recorded.iter().map(Roots::of_record) {
+        if !roots.contains(&r) {
+            roots.push(r);
+        }
+    }
+
+    // The tables the user had before agent-ways wrote into them: those the
+    // base records, and, while converging, each table an item writes into
+    // that the document holds and under which the base records no slice of
+    // ours. Withdrawing with no base consults none, as today.
+    let mut existing = old.existing.clone();
+    if ctx.mode == Mode::Converge {
+        let slices: Vec<&String> = old.hooks.keys().chain(old.strings.keys()).chain(old.scalars.keys()).chain(old.named.keys()).collect();
+        for c in items.iter().flat_map(DocItem::tables) {
+            if !existing.contains(&c) && live.get(&c).is_some() && !slices.iter().any(|p| under(p, &c)) {
+                existing.push(c);
+            }
+        }
+    }
+    new_base.existing = existing.clone();
 
     let mut covered: Vec<String> = Vec::new();
     for item in items {
         covered.push(item.pointer());
         match item {
             DocItem::Hooks(h) => {
-                let (step, claim, slice) = hooks(&mut merged, h, old.hooks.get(&h.pointer), base.is_some(), &roots, ctx, &doc);
-                steps.push(step);
+                let (step, claim, slice) = hooks(&mut merged, h, old.hooks.get(&h.pointer), base.is_some(), &roots, &existing, ctx, &doc);
+                steps.extend(step);
                 claims.hooks.push(claim);
                 if !slice.is_empty() {
                     new_base.hooks.insert(h.pointer.clone(), slice);
@@ -220,7 +242,7 @@ pub(crate) fn compute(path: &Path, format: Format, items: &[DocItem], base: Opti
             }
             DocItem::Strings { pointer, values } => {
                 let wanted: &[String] = if ctx.mode == Mode::Converge { values } else { &[] };
-                let (step, kept) = strings(&mut merged, pointer, wanted, old.strings.get(*pointer), ctx.mode, &doc);
+                let (step, kept) = strings(&mut merged, pointer, wanted, old.strings.get(*pointer), ctx.mode, &existing, &doc);
                 steps.push(step);
                 claims.strings.push((pointer.to_string(), union(old.strings.get(*pointer).map_or(&[][..], |v| v), &kept)));
                 if !kept.is_empty() {
@@ -265,7 +287,7 @@ pub(crate) fn compute(path: &Path, format: Format, items: &[DocItem], base: Opti
         }
         let shape = Shape::bare("/hooks", "command");
         let removal: Map<String, Value> = events.iter().map(|(e, v)| (e.clone(), Value::Array(both_forms(v.as_array().map_or(&[][..], |a| a), &shape)))).collect();
-        let changed = strip_hooks(&mut merged, ptr, &removal, &shape, false);
+        let changed = strip_hooks(&mut merged, ptr, &removal, &shape, false, &existing);
         claims.hooks.push(HookClaim { pointer: ptr.clone(), entries: removal, shape });
         steps.push(Step::new("hook-entries", format!("{doc}#{ptr}"), if changed { State::Remove } else { State::Keep }, "entries the spec no longer ships"));
     }
@@ -273,7 +295,7 @@ pub(crate) fn compute(path: &Path, format: Format, items: &[DocItem], base: Opti
         if covered.contains(ptr) {
             continue;
         }
-        let (step, _) = strings(&mut merged, ptr, &[], Some(recorded), Mode::Withdraw, &doc);
+        let (step, _) = strings(&mut merged, ptr, &[], Some(recorded), Mode::Withdraw, &existing, &doc);
         claims.strings.push((ptr.clone(), recorded.clone()));
         steps.push(step);
     }
@@ -302,6 +324,40 @@ pub(crate) fn compute(path: &Path, format: Format, items: &[DocItem], base: Opti
     Ok(DocOutcome { text, live, merged, new_base, steps, claims })
 }
 
+/// Whether pointer `p` is `table` or lies under it.
+fn under(p: &str, table: &str) -> bool {
+    let (p, t) = (pointer::segments(p), pointer::segments(table));
+    p.len() >= t.len() && p[..t.len()] == t[..]
+}
+
+/// Each pointer above `ptr`, outermost first, the document root left out.
+fn ancestors(ptr: &str) -> Vec<String> {
+    let segs = pointer::segments(ptr);
+    (1..segs.len()).map(|n| segs[..n].iter().map(|s| pointer::child("", s)).collect()).collect()
+}
+
+impl DocItem<'_> {
+    /// The tables (and, for strings, the list) the item writes into.
+    fn tables(&self) -> Vec<String> {
+        let ptr = self.pointer();
+        let mut out = ancestors(&ptr);
+        if matches!(self, DocItem::Hooks(_) | DocItem::Strings { .. }) {
+            out.push(ptr);
+        }
+        out
+    }
+}
+
+/// Remove the value at `ptr` that a withdrawal emptied, unless it was the
+/// user's before agent-ways wrote there; then it stays, empty.
+fn drop_emptied(doc: &mut Doc, ptr: &str, existing: &[String], empty: Value) {
+    if existing.iter().any(|e| e == ptr) {
+        doc.set(ptr, empty);
+    } else {
+        doc.remove(ptr);
+    }
+}
+
 fn union(a: &[String], b: &[String]) -> Vec<String> {
     let mut out = a.to_vec();
     out.extend(b.iter().filter(|x| !a.contains(x)).cloned());
@@ -323,7 +379,7 @@ fn both_forms(entries: &[Value], shape: &Shape) -> Vec<Value> {
 /// Remove from the table at `ptr` every entry in `removal` (and, with
 /// `predicate`, every entry the shape's predicate claims). Returns whether
 /// anything changed.
-fn strip_hooks(doc: &mut Doc, ptr: &str, removal: &Map<String, Value>, shape: &Shape, predicate: bool) -> bool {
+fn strip_hooks(doc: &mut Doc, ptr: &str, removal: &Map<String, Value>, shape: &Shape, predicate: bool, existing: &[String]) -> bool {
     let Some(Value::Object(table)) = doc.get(ptr) else { return false };
     let mut out = Map::new();
     for (event, entries) in &table {
@@ -340,7 +396,7 @@ fn strip_hooks(doc: &mut Doc, ptr: &str, removal: &Map<String, Value>, shape: &S
         return false;
     }
     if out.is_empty() {
-        doc.remove(ptr);
+        drop_emptied(doc, ptr, existing, Value::Object(Map::new()));
     } else {
         doc.set(ptr, Value::Object(out));
     }
@@ -362,19 +418,19 @@ fn render_events(events: &[harness_api::activation::EventEntries], shape: &Shape
     out
 }
 
-/// The app roots `table`'s entries were rendered for, other than those in
+/// The roots `table`'s entries were rendered for, other than those in
 /// `known`: each root for which a live command equals a shipped template
-/// rendered for it. A guess, used only with no base on disk, and only to
-/// match entries exactly; a guessed root never widens the predicate.
-fn guessed_roots(table: &Map<String, Value>, h: &HookEntries, shape: &Shape, known: &[Roots]) -> Vec<Roots> {
+/// rendered for it, read beside `like`, the roots of this run. A guess,
+/// used only with no base on disk, and only to match entries exactly; a
+/// guessed root never widens the predicate.
+fn guessed_roots(table: &Map<String, Value>, h: &HookEntries, shape: &Shape, known: &[Roots], like: &Roots) -> Vec<Roots> {
     let templates: Vec<String> = h.events.iter().flat_map(|ev| ev.entries.iter().flat_map(|e| shape.commands(e))).collect();
     let mut out: Vec<Roots> = Vec::new();
     for entries in table.values().filter_map(Value::as_array) {
         for cmd in entries.iter().flat_map(|e| shape.commands(e)) {
             let exe = exe_token(&cmd);
             for t in &templates {
-                let Some(root) = root_for(t, &exe) else { continue };
-                let r = Roots::of_app(Path::new(&root));
+                let Some(r) = roots_for(t, &exe, like) else { continue };
                 if r.command(t) == cmd && !known.contains(&r) && !out.contains(&r) {
                     out.push(r);
                 }
@@ -415,9 +471,10 @@ fn hooks(
     recorded: Option<&Map<String, Value>>,
     base_exists: bool,
     roots: &[Roots],
+    existing: &[String],
     ctx: &DocCtx,
     name: &str,
-) -> (Step, HookClaim, Map<String, Value>) {
+) -> (Vec<Step>, HookClaim, Map<String, Value>) {
     let shape = Shape::of(h, roots);
     let subject = format!("{name}#{}", h.pointer);
     let live: Map<String, Value> = doc.get(&h.pointer).and_then(|v| v.as_object().cloned()).unwrap_or_default();
@@ -425,7 +482,7 @@ fn hooks(
     if ctx.mode == Mode::Withdraw {
         let mut removal_roots: Vec<Roots> = roots.to_vec();
         if !base_exists {
-            removal_roots.extend(guessed_roots(&live, h, &shape, roots));
+            removal_roots.extend(guessed_roots(&live, h, &shape, roots, &ctx.current));
         }
         let mut removal = Map::new();
         let mut add = |m: Map<String, Value>| {
@@ -449,11 +506,19 @@ fn hooks(
         }
         add(h.earlier.iter().map(|ev| (ev.event.clone(), Value::Array(ev.entries.clone()))).collect());
         let users = user_positions(&live, |ev, e| !removal.get(ev).and_then(Value::as_array).is_some_and(|a| a.contains(e)));
-        let changed = strip_hooks(doc, &h.pointer, &removal, &shape, false);
+        let changed = strip_hooks(doc, &h.pointer, &removal, &shape, false, existing);
         let after: Map<String, Value> = doc.get(&h.pointer).and_then(|v| v.as_object().cloned()).unwrap_or_default();
-        let mut step = Step::new("hook-entries", subject, if changed { State::Remove } else { State::Keep }, if changed { "remove agent-ways' entries" } else { "holds no entry of agent-ways'" });
-        if ctx.review.is_some() {
-            step.review = moved_lines(&users, &after, &shape);
+        let mut step = Step::new("hook-entries", subject.clone(), if changed { State::Remove } else { State::Keep }, if changed { "remove agent-ways' entries" } else { "holds no entry of agent-ways'" });
+        // A user entry the removal moves changes nothing of ours, and the
+        // harness reviews it again: a step of its own, awaiting review.
+        let mut review = None;
+        if let Some(place) = ctx.review {
+            let moved = moved_lines(&users, &after, &shape);
+            if !moved.is_empty() {
+                let mut s = Step::new("hook-entries", subject, State::AwaitingReview, format!("entries of the user's whose index changes await review in {place}"));
+                s.review = moved;
+                review = Some(s);
+            }
         }
         let survivors: Vec<String> = after
             .iter()
@@ -462,7 +527,7 @@ fn hooks(
         if !survivors.is_empty() {
             step.notes.push(format!("left in place, ours by shape but not shipped by this version: {}", survivors.join(", ")));
         }
-        return (step, HookClaim { pointer: h.pointer.clone(), entries: removal, shape }, Map::new());
+        return (std::iter::once(step).chain(review).collect(), HookClaim { pointer: h.pointer.clone(), entries: removal, shape }, Map::new());
     }
 
     let ours = render_events(&h.events, &shape, &ctx.current);
@@ -478,7 +543,7 @@ fn hooks(
         (None, false) => {
             // The first apply: what the predicate claims, and what equals a
             // shipped entry rendered for a root the live entries name.
-            let guessed = guessed_roots(&live, h, &shape, &[]);
+            let guessed = guessed_roots(&live, h, &shape, &[], &ctx.current);
             let mut seed = Map::new();
             for (event, entries) in &live {
                 let mut exact: Vec<Value> = Vec::new();
@@ -522,7 +587,7 @@ fn hooks(
     };
     if state != State::Keep {
         if table.is_empty() {
-            doc.remove(&h.pointer);
+            drop_emptied(doc, &h.pointer, existing, Value::Object(Map::new()));
         } else {
             doc.set(&h.pointer, Value::Object(table.clone()));
         }
@@ -555,7 +620,7 @@ fn hooks(
             }
         }
     }
-    (step, HookClaim { pointer: h.pointer.clone(), entries: claim_entries, shape }, ours_quoted)
+    (vec![step], HookClaim { pointer: h.pointer.clone(), entries: claim_entries, shape }, ours_quoted)
 }
 
 /// The table at `ptr` in the document at `path`, read as JSON or TOML by
@@ -573,7 +638,7 @@ fn render_table(table: &Map<String, Value>, shape: &Shape, roots: &Roots) -> Map
         .collect()
 }
 
-fn strings(doc: &mut Doc, ptr: &str, wanted: &[String], recorded: Option<&Vec<String>>, mode: Mode, name: &str) -> (Step, Vec<String>) {
+fn strings(doc: &mut Doc, ptr: &str, wanted: &[String], recorded: Option<&Vec<String>>, mode: Mode, existing: &[String], name: &str) -> (Step, Vec<String>) {
     let subject = format!("{name}#{ptr}");
     let recorded: &[String] = recorded.map_or(&[], |v| v);
     let theirs: Vec<Value> = doc.get(ptr).and_then(|v| v.as_array().cloned()).unwrap_or_default();
@@ -588,9 +653,9 @@ fn strings(doc: &mut Doc, ptr: &str, wanted: &[String], recorded: Option<&Vec<St
     let kept: Vec<String> = wanted.iter().filter(|w| recorded.contains(w) || !theirs_strs.contains(w)).cloned().collect();
     let changed = out != theirs;
     if changed {
-        if out.is_empty() && mode == Mode::Withdraw {
+        if out.is_empty() && mode == Mode::Withdraw && !existing.iter().any(|e| e == ptr) {
             doc.remove(ptr);
-            prune_empty_parents(doc, ptr);
+            prune_empty_parents(doc, ptr, existing);
         } else {
             doc.set(ptr, Value::Array(out));
         }
@@ -610,12 +675,15 @@ fn strings(doc: &mut Doc, ptr: &str, wanted: &[String], recorded: Option<&Vec<St
 }
 
 /// After a withdrawal emptied the value at `ptr`, remove each parent object
-/// it leaves empty.
-fn prune_empty_parents(doc: &mut Doc, ptr: &str) {
+/// it leaves empty, up to the first that was the user's.
+fn prune_empty_parents(doc: &mut Doc, ptr: &str, existing: &[String]) {
     let mut segs = pointer::segments(ptr);
     while segs.len() > 1 {
         segs.pop();
         let parent: String = segs.iter().map(|s| pointer::child("", s)).collect();
+        if existing.contains(&parent) {
+            break;
+        }
         match doc.get(&parent) {
             Some(Value::Object(m)) if m.is_empty() => doc.remove(&parent),
             _ => break,

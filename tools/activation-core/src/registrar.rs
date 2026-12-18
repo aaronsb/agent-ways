@@ -244,7 +244,7 @@ pub(crate) fn plan_extension(ext: &Extension, mode: Mode, recorded: Option<&Exte
     }
 
     let files_differ = rendered.files.iter().any(|(p, c)| std::fs::read_to_string(rendered.dir.join(p)).ok().as_deref() != Some(c.as_str()));
-    let record = Some(ExtensionRecord { marketplace_dir: Some(dir.clone()), installed: true, version: Some(rendered.version.clone()) });
+    let record = Some(ExtensionRecord { marketplace_dir: Some(dir.clone()), installed: true, version: Some(rendered.version.clone()), item: Some(ext.clone()) });
     let (state, detail) = match market {
         Some(src) if !market_ours => {
             let step = Step::new("extension", subject, State::KeptForUser, format!("a {} marketplace from {src}, which agent-ways did not add, is configured; it is left as it is", ext.marketplace));
@@ -282,6 +282,9 @@ pub(crate) fn plan_extension(ext: &Extension, mode: Mode, recorded: Option<&Exte
                 (State::Add, format!("install {listed} {}", rendered.version))
             }
             Some(v) if *v == rendered.version && !files_differ => (State::Keep, format!("{listed} {v} is installed")),
+            // The version follows the files, so the harness has these files
+            // already: writing them again is enough, and no command runs.
+            Some(v) if *v == rendered.version => (State::Refresh, format!("write the files of {listed} {v} again, which differ on disk")),
             Some(v) => {
                 match &ext.update {
                     Some(u) => calls.push(f(u)),
@@ -313,7 +316,7 @@ pub(crate) fn apply_extension(w: &ExtensionWork, ext: &Extension, runner: &dyn R
         }
     }
     if w.calls.is_empty() {
-        return Ok(None);
+        return Ok(w.write_files.then(|| format!("wrote the files of {} in {} again", ext.id, w.rendered.dir.display())));
     }
     let env = env_of(&ext.env, roots);
     for args in &w.calls {

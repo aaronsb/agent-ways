@@ -7,17 +7,24 @@
 //!
 //! A target's base lives in a folder its caller names, which is
 //! `$XDG_STATE_HOME/agent-ways/targets/<key>/`. The folder holds the
-//! target's record (`target.json`: the app roots its templates were
-//! rendered for, the links its last apply wanted, the extensions it
-//! installed), one file per document a spec touches (the slices of that
-//! document agent-ways wrote), and each rendered extension bundle. A caller
-//! may keep one document's base at a file of its own choosing, as a target
-//! set up before this store keeps its base at an older path.
+//! target's record (`target.json`: the app and binary roots its templates
+//! were rendered for, the documents that hold a base, the links its last
+//! apply wanted, and the named entries and extensions it registered, each
+//! with the item that registered it), one file per document a spec touches
+//! (the slices of that document agent-ways wrote), and each rendered
+//! extension bundle. A caller may keep one document's base at a file of its
+//! own choosing, as a target set up before this store keeps its base at an
+//! older path.
+//!
+//! The record names every item a withdrawal must reach, so a withdrawal
+//! works from the record and not only from the spec: a document, a named
+//! entry or an extension a later spec drops is still found and removed.
 //!
 //! References:
 //! - ADR-520 item 3: where a target's base lives, and a file per document.
 
 use crate::Error;
+use harness_api::activation::{Extension, Format, NamedEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -33,9 +40,15 @@ pub struct BaseStore {
 /// The target's own record.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TargetRecord {
-    /// The app roots the target's templates were last rendered for.
+    /// The roots the target's templates were rendered for and that what is
+    /// on disk may still name: the current ones, and an earlier one while a
+    /// step that would replace what it rendered has not run.
     #[serde(default)]
-    pub roots: Vec<String>,
+    pub roots: Vec<Root>,
+    /// Each document that holds a base, with its format, so a withdrawal
+    /// reaches a document the spec no longer names.
+    #[serde(default)]
+    pub documents: BTreeMap<String, Format>,
     /// Each link path the last apply wanted, with the folder it points at.
     #[serde(default)]
     pub links: BTreeMap<String, String>,
@@ -43,13 +56,37 @@ pub struct TargetRecord {
     #[serde(default)]
     pub extensions: BTreeMap<String, ExtensionRecord>,
     /// Each named entry registered through a harness's command line, by
-    /// name, with the value registered.
+    /// name.
     #[serde(default)]
-    pub named: BTreeMap<String, Value>,
+    pub named: BTreeMap<String, NamedRecord>,
+}
+
+impl TargetRecord {
+    /// Whether the record names nothing a withdrawal would still reach.
+    pub fn is_empty(&self) -> bool {
+        self.documents.is_empty() && self.links.is_empty() && self.extensions.is_empty() && self.named.is_empty()
+    }
+}
+
+/// The two roots a template names, as the record keeps them: the app and
+/// the folder its binaries are in, which need not be under the app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Root {
+    pub app: String,
+    pub bin: String,
+}
+
+/// A named entry the driver registered through a harness's command line:
+/// the value registered and the item that registered it, which names the
+/// commands that remove it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NamedRecord {
+    pub value: Value,
+    pub item: NamedEntry,
 }
 
 /// What the driver did with one extension.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExtensionRecord {
     /// The marketplace folder it added.
     #[serde(default)]
@@ -60,6 +97,9 @@ pub struct ExtensionRecord {
     /// The version it installed.
     #[serde(default)]
     pub version: Option<String>,
+    /// The item that installed it, which names the commands that remove it.
+    #[serde(default)]
+    pub item: Option<Extension>,
 }
 
 /// The slices of one document agent-ways wrote, by pointer.
@@ -77,6 +117,11 @@ pub struct DocBase {
     /// Each named entry written, by its full pointer.
     #[serde(default)]
     pub named: BTreeMap<String, Value>,
+    /// Each table the driver writes into that was in the document before
+    /// its first write there: the user's, so a withdrawal that empties it
+    /// leaves it in place, where it removes a table it created.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub existing: Vec<String>,
 }
 
 /// A scalar the driver owns: the value it wrote and the one it replaced.
@@ -142,9 +187,24 @@ impl BaseStore {
     }
 }
 
-/// A file name for `s`: letters, digits, `.` and `_` kept, the rest `-`.
+/// A file name for `s`, one to one: ASCII letters, digits, `.` and `_`
+/// kept, `/` written `-`, and every other byte, `-` among them, written
+/// `%XX`. Two paths never share a file.
 fn file_key(s: &str) -> String {
-    s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_') { c } else { '-' }).collect()
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            c if c.is_ascii_alphanumeric() || matches!(c, '.' | '_') => out.push(c),
+            '/' => out.push('-'),
+            c => {
+                let mut buf = [0u8; 4];
+                for b in c.encode_utf8(&mut buf).bytes() {
+                    out.push_str(&format!("%{b:02X}"));
+                }
+            }
+        }
+    }
+    out
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, Error> {
@@ -175,5 +235,15 @@ mod tests {
         let store = store.with_document_file("/h/p.json", "/state/applied.json");
         assert_eq!(store.document_file("/h/p.json"), PathBuf::from("/state/applied.json"));
         assert!(DocBase::default().is_empty());
+    }
+
+    #[test]
+    fn two_document_paths_never_share_a_base_file() {
+        let store = BaseStore::new("/state/t");
+        let paths = ["/h/.x/c", "/h-.x/c", "/h%2D.x/c", "/h/.x-c", "C:\\h\\c", "C:/h/c", "/h/é"];
+        let files: std::collections::BTreeSet<PathBuf> = paths.iter().map(|p| store.document_file(p)).collect();
+        assert_eq!(files.len(), paths.len(), "{files:?}");
+        assert_eq!(file_key("/h-.x/c"), "-h%2D.x-c");
+        assert_eq!(file_key("C:\\h"), "C%3A%5Ch");
     }
 }

@@ -21,6 +21,24 @@ impl Roots {
         Roots { app: app.to_path_buf(), bin: app.join("bin") }
     }
 
+    /// The roots a record keeps.
+    pub fn of_record(r: &crate::base::Root) -> Roots {
+        Roots { app: PathBuf::from(&r.app), bin: PathBuf::from(&r.bin) }
+    }
+
+    /// The roots as the record keeps them.
+    pub fn record(&self) -> crate::base::Root {
+        crate::base::Root { app: self.app.display().to_string(), bin: self.bin.display().to_string() }
+    }
+
+    /// The binary folder's path under the app, `/`-separated, when the app
+    /// holds it.
+    fn bin_under_app(&self) -> Option<String> {
+        let rel = self.bin.strip_prefix(&self.app).ok()?;
+        let rel = path_key(&rel.to_string_lossy());
+        (!rel.is_empty()).then_some(rel)
+    }
+
     /// A command template as one shell word: a leading `{bin}` or `{app}`
     /// and the rest of the first word become the absolute path, double
     /// quoted so a space or a `$` in it stays literal; the arguments after
@@ -118,17 +136,33 @@ pub fn exe_token(cmd: &str) -> String {
     }
 }
 
-/// The root a command `template` names if its executable rendered to
-/// `exe`: `exe` less the template's path after `{app}`, or after `{bin}`
-/// together with the `/bin` an app root holds its binaries under.
-pub fn root_for(template: &str, exe: &str) -> Option<String> {
-    let (tail, under_bin) = match template.strip_prefix("{bin}") {
+/// The roots a command `template` names if its executable rendered to
+/// `exe`, read beside `like`, the roots of this run. The root the
+/// template's placeholder names is `exe` less the template's path after
+/// it. The other root keeps its place relative to that one as in `like`
+/// when `like`'s app holds its binary folder, and is `like`'s otherwise,
+/// since a binary folder outside the app does not move with it.
+pub fn roots_for(template: &str, exe: &str, like: &Roots) -> Option<Roots> {
+    let (tail, is_bin) = match template.strip_prefix("{bin}") {
         Some(rest) => (rest, true),
         None => (template.strip_prefix("{app}")?, false),
     };
     let tail = tail.split(char::is_whitespace).next().unwrap_or(tail);
-    let suffix = if under_bin { format!("/bin{tail}") } else { tail.to_string() };
-    path_key(exe).strip_suffix(&suffix).filter(|r| !r.is_empty()).map(String::from)
+    let root = path_key(exe).strip_suffix(tail).filter(|r| !r.is_empty())?.to_string();
+    let rel = like.bin_under_app();
+    Some(if is_bin {
+        let app = match &rel {
+            Some(rel) => PathBuf::from(root.strip_suffix(&format!("/{rel}")).filter(|a| !a.is_empty())?),
+            None => like.app.clone(),
+        };
+        Roots { app, bin: PathBuf::from(root) }
+    } else {
+        let bin = match &rel {
+            Some(rel) => PathBuf::from(format!("{root}/{rel}")),
+            None => like.bin.clone(),
+        };
+        Roots { app: PathBuf::from(root), bin }
+    })
 }
 
 #[cfg(test)]
@@ -142,9 +176,22 @@ mod tests {
         assert_eq!(r.command("{app}/hooks/x.sh"), "\"/Users/A B/\\$x/app/hooks/x.sh\"");
         assert_eq!(r.command("echo {bin}"), "echo {bin}");
         assert_eq!(exe_token(&r.command("{bin}/tool init")), "/Users/A B/$x/app/bin/tool");
-        assert_eq!(root_for("{bin}/tool init", "/Users/A B/$x/app/bin/tool").as_deref(), Some("/Users/A B/$x/app"));
-        assert_eq!(root_for("{app}/hooks/x.sh", "/a/hooks/x.sh").as_deref(), Some("/a"));
-        assert_eq!(root_for("/usr/bin/true", "/usr/bin/true"), None);
+        let like = Roots::of_app(Path::new("/now"));
+        assert_eq!(roots_for("{bin}/tool init", "/Users/A B/$x/app/bin/tool", &like), Some(Roots::of_app(Path::new("/Users/A B/$x/app"))));
+        assert_eq!(roots_for("{app}/hooks/x.sh", "/a/hooks/x.sh", &like), Some(Roots::of_app(Path::new("/a"))));
+        assert_eq!(roots_for("/usr/bin/true", "/usr/bin/true", &like), None);
+    }
+
+    #[test]
+    fn a_guessed_root_keeps_a_binary_folder_outside_the_app() {
+        let like = Roots { app: "/opt/app".into(), bin: "/home/u/.local/bin".into() };
+        let r = roots_for("{bin}/tool stop", "/old/bin/tool", &like).unwrap();
+        assert_eq!(r, Roots { app: "/opt/app".into(), bin: "/old/bin".into() });
+        let r = roots_for("{app}/hooks/x.sh", "/moved/hooks/x.sh", &like).unwrap();
+        assert_eq!(r, Roots { app: "/moved".into(), bin: "/home/u/.local/bin".into() });
+        let nested = Roots { app: "/a".into(), bin: "/a/libexec/bin".into() };
+        assert_eq!(roots_for("{bin}/t", "/b/libexec/bin/t", &nested).unwrap(), Roots { app: "/b".into(), bin: "/b/libexec/bin".into() });
+        assert_eq!(roots_for("{bin}/t", "/elsewhere/t", &nested), None, "a binary folder not where the app keeps it names no app");
     }
 
     #[test]

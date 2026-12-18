@@ -120,6 +120,9 @@ fn withdrawal_lists_each_user_entry_it_moves_as_awaiting_review() {
         let spec = s.spec(env, Variant::Base);
         let plan = Driver::new(env).plan(&spec, Mode::Withdraw)?;
         let review: Vec<&String> = plan.steps.iter().flat_map(|st| st.review.iter()).collect();
+        if let Some(st) = plan.steps.iter().find(|st| !st.review.is_empty() && st.state != State::AwaitingReview) {
+            return Err(format!("review lines sit on a {:?} step, not one awaiting review: {st:?}", st.state));
+        }
         // The seed holds a user entry after each entry of ours, and removing
         // ours moves it up one.
         let moved = seeded_tables(s, env)

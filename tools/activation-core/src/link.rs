@@ -11,7 +11,9 @@
 //! or folder there blocks the item. Two targets may want one path only for
 //! the same folder. Withdrawing a target removes a link of agent-ways'
 //! unless another target the run leaves active records the same path, so a
-//! shared link goes with the last target that wants it.
+//! shared link goes with the last target that wants it. When the record of
+//! another target cannot be read, a withdrawal keeps every link of ours and
+//! blocks its step, since that target may want the link.
 
 use crate::plan::{Blocker, Mode, State, Step};
 use std::collections::BTreeMap;
@@ -40,8 +42,9 @@ fn resolved(path: &Path) -> Option<PathBuf> {
 /// Plan one link. `folder` is the folder relative to an app root;
 /// `ours_under` are the folders it resolves to that make it agent-ways';
 /// `others` maps each path another active target's base records to the
-/// folder it points at.
-pub(crate) fn plan(path: &Path, want: Option<&Path>, ours_under: &[PathBuf], others: &BTreeMap<String, String>, mode: Mode) -> LinkWork {
+/// folder it points at; `unread` names the other targets' records that
+/// could not be read.
+pub(crate) fn plan(path: &Path, want: Option<&Path>, ours_under: &[PathBuf], others: &BTreeMap<String, String>, unread: &[String], mode: Mode) -> LinkWork {
     let subject = path.display().to_string();
     let other = others.get(&subject).map(PathBuf::from);
     let is_ours = |r: &Path| want.is_some_and(|w| same_path(r, w)) || ours_under.iter().any(|o| same_path(r, o)) || other.as_deref().is_some_and(|o| same_path(r, o));
@@ -70,6 +73,12 @@ pub(crate) fn plan(path: &Path, want: Option<&Path>, ours_under: &[PathBuf], oth
         }
         _ => match link {
             Some(r) if is_ours(&r) && other.is_some() => mk(State::Keep, "another active target keeps this link".to_string()),
+            Some(r) if is_ours(&r) && !unread.is_empty() => {
+                let why = format!("the record of another target cannot be read ({}), and that target may want this link", unread.join("; "));
+                let mut s = mk(State::Blocked, format!("{why}; it stays until that record reads and the repair runs again"));
+                s.blocked_by = Some(Blocker::Reason(why));
+                s
+            }
             Some(r) if is_ours(&r) => mk(State::Remove, format!("unlink from {}", r.display())),
             Some(r) => mk(State::KeptForUser, format!("a link to {}, which is not agent-ways', is left as it is", r.display())),
             None if exists => mk(State::KeptForUser, "a real file or folder, which is not agent-ways', is left as it is".to_string()),
