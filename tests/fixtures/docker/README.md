@@ -18,6 +18,20 @@ The branch flavor clones the checkout, so it tests the committed HEAD. Commit be
 
 The release-asset downloads go through `gh`, so the wrapper exports `GH_TOKEN` from `gh auth token` when it is unset.
 
+## Gen 2 activation with both CLIs
+
+On a Linux host, run the following from the repository root with the standalone Codex executable on PATH. Use a cached tier 1 image with Claude Code new enough to install the Attend and images plugins. The example builds that image once.
+
+```bash
+docker build --build-arg CLAUDE_VERSION=2.1.306 -t agent-ways-fixture:tier1-native-2.1.306 tests/fixtures/docker
+cargo build --locked --manifest-path tools/Cargo.toml -p ways -p ways-audit -p ways-mcp -p ways-agent -p attend -p attend-chat
+WAYS_BINARIES=tools/target/debug tests/fixtures/docker/test-activation.sh
+```
+
+The runner takes the committed source from `git archive HEAD`. Rebuild the suite after a Rust change. Set `ACTIVATION_IMAGE` for a different local image or `CODEX_BIN` to select the Codex executable. The mounts are read-only, networking is disabled, and the container receives no credentials. Downloads of optional tools can fail here. The test covers installation, repair and withdrawal without calling a model or changing hook trust.
+
+For ADR-520 cards A2 and B the installer activates Claude Code. Adding Codex explicitly should report it as unsupported. The test checks the user's Codex files after each operation and checks that removing Codex leaves Claude Code alone. Card C will change the expected Codex state when it ships the host and plugin.
+
 ## Files
 
 | Path | Role |

@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
+# The cached CLI may have initialized files in the image user's home.
+# Run under a new home so only this test's own seeds are present.
+set -euo pipefail
+[[ -e /.dockerenv && $HOME == /home/tester && -f /fixture/source.tar ]] || {
+    echo "Use test-activation.sh to run this inside the tier 1 fixture" >&2
+    exit 2
+}
+HOME=$(mktemp -d)
+export HOME PATH="$HOME/.local/bin:$PATH"
+app="$HOME/.local/share/agent-ways"
+trap 'echo "Activation failed at line $LINENO" >&2; tail -60 "$HOME/install.log" >&2 || true' ERR
+
+# Use a snapshot so the run works from a linked worktree whose git
+# directory is outside the checkout. Keep the supplied binaries at setup.
+mkdir -p "$app" "$HOME/.claude" "$HOME/.codex"
+cd "$app"
+tar xf /fixture/source.tar
+git init -q
+git add -A
+git -c user.name=tester -c user.email=tester@example.invalid commit -qm fixture
+mkdir -p bin
+cp /fixture/binaries/* bin/
+cp tests/fixtures/docker/seed/claude/settings.json "$HOME/.claude/settings.json"
+echo '{"mcpServers":{"personal":{"type":"stdio","command":"my-server","args":[]}}}' > "$HOME/.claude.json"
+echo '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo USER"}]}]}}' > "$HOME/.codex/hooks.json"
+printf '# keep me\n[mcp_servers.personal]\ncommand = "my-server"\n' > "$HOME/.codex/config.toml"
+sha256sum "$HOME"/.codex/{hooks.json,config.toml} > "$HOME/codex.hash"
+
+bash scripts/install.sh </dev/null > "$HOME/install.log" 2>&1
+cd "$HOME"
+claude --version
+codex --version
+ways manage detect
+ways manage target list --json | jq -e '[.targets[].harness] == ["claude-code"] and .targets[0].state == "active"'
+sha256sum -c codex.hash
+test -L .claude/skills
+jq -e '.mcpServers.personal.command == "my-server" and (.mcpServers."agent-ways".command | endswith("/bin/ways-mcp"))' .claude.json
+jq -e '.hooks.UserPromptSubmit | length > 1' .claude/settings.json
+claude plugin list --json | jq -e 'any(.[]; .id == "attend@agent-ways")'
+sha256sum .claude/settings.json > claude.hash
+
+# Until Codex ships a host, even explicit activation must leave it alone.
+ways manage target add "$HOME/.codex" --commit
+ways manage target list --json | jq -e 'any(.targets[]; .harness == "codex" and (.state | startswith("unsupported")))'
+ways manage repair --commit
+sha256sum -c claude.hash
+sha256sum -c codex.hash
+ways manage target remove "$HOME/.codex" --commit
+sha256sum -c claude.hash
+sha256sum -c codex.hash
+
+ways manage uninstall --commit
+test ! -L .claude/skills
+test ! -e "$app"
+claude plugin list --json | jq -e 'all(.[]; .id | endswith("@agent-ways") | not)'
+jq -e '.mcpServers.personal.command == "my-server" and (.mcpServers | has("agent-ways") | not)' .claude.json
+jq -e '.hooks.UserPromptSubmit | length == 1 and .[0].hooks[0].command == "echo USER-HOOK-PROMPT"' .claude/settings.json
+sha256sum -c codex.hash
+echo 'Gen 2 installation and withdrawal passed'
