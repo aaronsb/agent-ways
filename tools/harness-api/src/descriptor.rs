@@ -111,15 +111,6 @@ const CLAUDE_CODE: Descriptor = Descriptor {
     facilities: capability::claude_code,
 };
 
-/// Codex's home is declared, so `ways manage detect` reports it and
-/// `ways manage target add ~/.codex` records a Codex target. Its host comes
-/// with its activation; until then no default list holds Codex's home and
-/// the repair reports a Codex target as unsupported.
-///
-/// References:
-/// - ADR-520 card C: Codex's home fields, its host and its activation.
-/// - ADR-520 card A2: a target whose harness has no spec in this build is
-///   reported unsupported and left untouched.
 const CODEX: Descriptor = Descriptor {
     harness: HarnessKind::Codex,
     name: "Codex",
@@ -128,7 +119,7 @@ const CODEX: Descriptor = Descriptor {
     package: "@openai/codex",
     home: Home { var: Some("CODEX_HOME"), var_subdir: None, default: Some(".codex") },
     version_args: &["--version"],
-    host: None,
+    host: Some("agent-ways-codex"),
     facilities: capability::codex,
 };
 

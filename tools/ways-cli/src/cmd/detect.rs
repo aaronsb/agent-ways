@@ -72,7 +72,7 @@ mod tests {
         };
         assert_eq!(
             line(&d),
-            "Codex: program /usr/bin/codex (codex-cli 0.178.0); home /home/u/.codex (present); no target records it; this build has no activation for it"
+            "Codex: program /usr/bin/codex (codex-cli 0.178.0); home /home/u/.codex (present); no target records it"
         );
         let d = Detected { harness: harness_api::HarnessKind::ClaudeCode, name: "Claude Code", program: None, version: None, home: None, home_exists: false, target: true };
         assert_eq!(line(&d), "Claude Code: program not on PATH; home not declared yet; a target records it");

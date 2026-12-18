@@ -125,7 +125,7 @@ fn plan_from(roots: &Roots, recorded: Vec<Target>, links: Vec<PathBuf>, purge: b
         // References:
         // - ADR-520 card A2: such a target is reported unsupported and left
         //   untouched.
-        (targets, untouched) = targets.into_iter().partition(Target::is_claude_code);
+        (targets, untouched) = targets.into_iter().partition(|t| crate::cmd::activation::available(&roots.data, &roots.state, t));
     }
 
     let owned = vec![roots.config.clone(), roots.state.clone()];

@@ -414,7 +414,7 @@ fn target_add_refuses_to_change_the_harness_of_a_listed_target() {
 /// `target add ~/.codex` with no `--harness` records a Codex target, as
 /// Codex's registry row names that home, and reports it unsupported:
 /// nothing in the home changes. `ways manage detect` reports the home and
-/// that this build has no activation for Codex.
+/// the harness, even when this fixture has no host binary.
 ///
 /// References:
 /// - ADR-520 card A2: a target whose harness has no spec in this build is
@@ -443,7 +443,7 @@ fn target_add_of_the_codex_home_records_a_codex_target_reported_unsupported() {
 
     let detect = text(&fx.ways(&["manage", "detect"]));
     let line = detect.lines().find(|l| l.starts_with("Codex:")).unwrap_or_else(|| panic!("{detect}"));
-    assert!(line.contains(&format!("home {c} (present)")) && line.contains("a target records it") && line.ends_with("this build has no activation for it"), "{line}");
+    assert!(line.contains(&format!("home {c} (present)")) && line.contains("a target records it") && !line.contains("no activation"), "{line}");
 }
 
 /// `--dest` runs Claude Code's activation outside the list, but not into a

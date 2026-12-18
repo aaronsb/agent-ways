@@ -412,6 +412,7 @@ fn a_named_entry_through_the_command_line_is_read_first_and_written_only_on_chan
 fn extension(f: &Fixture, hook_cmd: &str) -> Item {
     let a = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
     ItemKind::Extension(Extension {
+        review_hooks: vec![],
         id: "agent-ways".into(),
         marketplace: "agent-ways-local".into(),
         bundle: Bundle::Rendered {

@@ -16,6 +16,7 @@
 //! - ADR-520 item 4: a target names its harness.
 
 use crate::cmd::lifecycle::{self, Mark, Mode, Report};
+use crate::cmd::activation;
 use crate::cmd::reconcile::{self, Plan};
 use crate::config::{Config, Target};
 use crate::paths;
@@ -30,6 +31,9 @@ pub const EXIT_BLOCKED: i32 = 3;
 /// The converged state of one target, read from its directory.
 pub fn state(t: &Target) -> String {
     if !t.is_claude_code() {
+        if activation::available(&paths::data_root(), &paths::state_root(), t) {
+            return activation::state(t);
+        }
         return format!("unsupported (no activation for harness {} in this build)", t.harness_name());
     }
     let plan = match reconcile::plan_target(&t.dir()) {
@@ -224,7 +228,15 @@ pub fn print_plan(title: String, plan: &Plan, json: bool) -> Result<()> {
 }
 
 pub fn plan(dir: &str, json: bool) -> Result<()> {
-    let (_, canonical) = resolve_dir(dir)?;
+    let (stored, canonical) = resolve_dir(dir)?;
+    let list = Config::listed_targets()?;
+    let t = match find_target(&list, dir) {
+        Some(i) => list[i].clone(),
+        None => Target::of(stored, harness_for(&canonical, None)?),
+    };
+    if !t.is_claude_code() {
+        return activation::print(&t, false, json);
+    }
     let plan = reconcile::plan_target(&canonical)?;
     // The title names the directory as given, as the `--commit` hint does;
     // the resolved path can differ (macOS resolves /var to /private/var).
@@ -334,21 +346,29 @@ pub fn add(dir: &str, harness: Option<&str>, force: bool, mode: Mode, json: bool
     let (stored, canonical) = resolve_dir(dir)?;
     let kind = harness_for(&canonical, harness)?;
     check_harness(dir, kind)?;
-    if kind != reconcile::IN_PROCESS {
+    let target = Target::of(stored.clone(), kind);
+    let external = kind != reconcile::IN_PROCESS;
+    if external && !activation::available(&paths::data_root(), &paths::state_root(), &target) {
         return add_unsupported(dir, stored, kind, mode);
     }
-    let plan = reconcile::plan_target(&canonical)?;
     let title = match mode {
         Mode::WhatIf => format!("ways manage target add: what-if for {dir}"),
         Mode::Commit => format!("ways manage target add: {dir}"),
     };
-    print_plan(title, &plan, json)?;
+    let blocked = if external {
+        activation::print(&target, force, json)?;
+        false
+    } else {
+        let plan = reconcile::plan_target(&canonical)?;
+        print_plan(title, &plan, json)?;
+        plan.blocked
+    };
     if mode == Mode::WhatIf {
         let force = if force { " --force" } else { "" };
         whatif_footer(&format!("ways manage target add {}{force}", lifecycle::shell_word(dir)), json);
         return Ok(());
     }
-    if plan.blocked && !force {
+    if blocked && !force {
         std::process::exit(EXIT_BLOCKED);
     }
     let _ = canonical;
@@ -369,7 +389,7 @@ pub fn add(dir: &str, harness: Option<&str>, force: bool, mode: Mode, json: bool
                 list[i].clone()
             }
             None => {
-                let t = Target::new(stored.clone());
+                let t = Target::of(stored.clone(), kind);
                 list.push(t.clone());
                 t
             }

@@ -508,7 +508,14 @@ fn actions(app: &Path, channel: &Channel, relation: Relation, head: Option<&str>
     for t in targets {
         let dir = t.dir();
         if !t.is_claude_code() {
-            out.push((Mark::Info, crate::cmd::reconcile::unsupported_line(&t)));
+            if crate::cmd::activation::available(&crate::paths::data_root(), &crate::paths::state_root(), &t) {
+                match crate::cmd::activation::preview(&t, false) {
+                    Ok(plan) => out.extend(crate::cmd::activation::report(&plan).into_iter().map(|l| (Mark::Info, l))),
+                    Err(e) => out.push((Mark::Warn, e.to_string())),
+                }
+            } else {
+                out.push((Mark::Info, crate::cmd::reconcile::unsupported_line(&t)));
+            }
             continue;
         }
         if !t.enabled {

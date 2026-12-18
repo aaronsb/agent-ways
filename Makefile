@@ -116,7 +116,7 @@ deps:
 	@echo "Toolchain ready. Now run: make setup"
 
 # Build ways CLI + set up embedding engine + generate initial corpus.
-setup: ways ways-audit attend attend-chat
+setup: ways ways-audit attend attend-chat agent-ways-codex
 	@# The MCP server (ADR-501) is optional until a module depends on it: a
 	@# missing prebuilt with no cargo warns instead of failing the install.
 	@$(MAKE) -s --no-print-directory ways-mcp || echo "  ⚠ ways-mcp not installed; the agent-ways MCP server stays unregistered."

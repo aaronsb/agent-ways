@@ -17,5 +17,4 @@ hook-host = { path = "../hook-host" }
 # through the `ways` binary, so nothing of Claude Code is linked.
 ways-hooks = { path = "../ways-hooks" }
 
-[dev-dependencies]
 serde_json = "1"

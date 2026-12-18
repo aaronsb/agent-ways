@@ -45,7 +45,37 @@ fn attend_not_yet(_: &HookEvent, _: &Deadline, budget: usize) -> Part {
     Part::new(HookOutput::new(budget))
 }
 
+fn print_spec() -> Result<(), String> {
+    use std::path::PathBuf;
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let protocol = harness_api::PROTOCOL_VERSION.to_string();
+    if args != ["activation", "spec", "--protocol", &protocol] {
+        return Err(format!("expected activation spec --protocol {protocol}"));
+    }
+    let user = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from).ok_or("missing user home")?;
+    let target = harness_api::HarnessKind::Codex.registered().home_dir(&user, |k| std::env::var(k).ok()).ok_or("missing target")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let app = std::env::var_os("WAYS_ACTIVATION_APP").map(PathBuf::from)
+        .or_else(|| exe.parent()?.parent().map(PathBuf::from)).ok_or("missing app")?;
+    if !target.is_absolute() || !app.is_absolute() || !user.is_absolute() {
+        return Err("activation requires absolute paths".into());
+    }
+    let spec = harness_codex::activation::spec(&app, &target, &user);
+    println!("{}", serde_json::to_string(&spec).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
 fn main() {
+    if std::env::args_os().len() > 1 {
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+            println!("agent-ways-codex {}", env!("CARGO_PKG_VERSION"));
+        } else if let Err(e) = print_spec() {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+        return;
+    }
     // The release profile aborts on a panic; the hook exits first, with
     // the code the adapter gives a failed operation.
     hook_host::exit_on_panic(harness_codex::HOST_NAME, harness_codex::exit_code(&Err(HostError::OperationFailed)));

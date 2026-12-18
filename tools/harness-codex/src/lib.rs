@@ -22,6 +22,7 @@
 //! - ADR-420 item 2, Inject: Codex's hook payloads in, its hook output out,
 //!   within its size limit, and a multi-file tool split one path per file.
 
+pub mod activation;
 pub mod tools;
 pub use tools::map_tools;
 

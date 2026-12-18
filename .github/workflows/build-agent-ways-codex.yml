@@ -1,0 +1,52 @@
+name: Build agent-ways-codex
+
+on:
+  push:
+    branches: [main]
+    tags: ['agent-ways-codex-v*']
+    paths:
+      - 'tools/agent-ways-codex/**'
+      - 'tools/activation-core/**'
+      - 'tools/agent-settings/**'
+      - 'tools/harness-api/**'
+      - 'tools/harness-codex/**'
+      - 'tools/hook-host/**'
+      - 'tools/host-process/**'
+      - 'tools/ways-hooks/**'
+      - 'tools/Cargo.toml'
+      - 'tools/Cargo.lock'
+      - '.github/workflows/build-agent-ways-codex.yml'
+      - '.github/workflows/reusable-build.yml'
+  pull_request:
+    paths:
+      - 'tools/agent-ways-codex/**'
+      - 'tools/activation-core/**'
+      - 'tools/agent-settings/**'
+      - 'tools/harness-api/**'
+      - 'tools/harness-codex/**'
+      - 'tools/hook-host/**'
+      - 'tools/host-process/**'
+      - 'tools/ways-hooks/**'
+      - 'tools/Cargo.toml'
+      - 'tools/Cargo.lock'
+      - '.github/workflows/build-agent-ways-codex.yml'
+      - '.github/workflows/reusable-build.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    # A release bump PR changes only a version line and the lockfile; the tag
+    # push that follows it builds and tests every platform.
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release/')
+    uses: ./.github/workflows/reusable-build.yml
+    permissions:
+      contents: write  # the release job publishes; the others drop to read
+    with:
+      component: agent-ways-codex
+      test-os: '["ubuntu-latest", "macos-latest"]'
+      test: |
+        cargo test --manifest-path tools/Cargo.toml -p agent-ways-codex -p harness-codex -p hook-host
+      release-notes: |-
+        Pre-built agent-ways-codex binaries for linux-x86_64 and linux-aarch64; the macOS binaries (darwin-x86_64, darwin-arm64) attach when their builds complete.
+
+        Build from source: `make agent-ways-codex`

@@ -311,6 +311,7 @@ impl Subject for TomlPlugin {
                 ItemKind::Link { path: env.shared_link().display().to_string(), folder: "skills".into() }.into(),
                 ItemKind::Protect { document: conf.clone(), pointer: "/hooks/state".into() }.into(),
                 ItemKind::Extension(Extension {
+                    review_hooks: vec![],
                     id: "agent-ways".into(),
                     marketplace: "aw-local".into(),
                     bundle: Bundle::Rendered { files: Self::bundle(env, v), version: "1.0.0-{hash}".into() },

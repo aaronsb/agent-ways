@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
+pub mod activation;
 pub mod agent;
 pub mod banner;
 pub mod context;

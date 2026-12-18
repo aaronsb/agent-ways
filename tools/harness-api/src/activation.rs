@@ -301,6 +301,9 @@ pub enum Read {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Extension {
+    /// Hook names to list for operator review when this bundle changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_hooks: Vec<String>,
     pub id: String,
     pub marketplace: String,
     pub bundle: Bundle,
