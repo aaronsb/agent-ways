@@ -440,7 +440,8 @@ pub fn ancestors(pid: u32) -> Vec<u32> {
     out
 }
 
-/// One process of the current user: its pid and its command line.
+/// One process whose real user is the current user's: its pid and its
+/// command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
     pub pid: u32,
@@ -459,10 +460,12 @@ impl std::fmt::Display for ListError {
 
 impl std::error::Error for ListError {}
 
-/// The current user's processes with their command lines, in pid order.
-/// Linux reads `/proc` (and asks `ps` when it is not mounted); macOS asks
-/// libproc for every pid and keeps those whose real user is this one;
-/// other Unix systems ask `ps`. A process whose command line cannot be
+/// The processes whose real user id is this process's real user id, with
+/// their command lines, in pid order: the processes the user started, a
+/// set-user-id program among them. Linux reads each process's real user id
+/// from `/proc/<pid>/status` (and asks `ps` when `/proc` is not mounted);
+/// macOS asks libproc for every pid and compares `pbi_ruid`; other Unix
+/// systems ask `ps -U`, which selects by real user id too. A process whose command line cannot be
 /// read, such as one that exited during the listing, is left out. Windows
 /// has no listing and answers an error that says so.
 pub fn list_user_processes() -> Result<Vec<Process>, ListError> {
@@ -474,7 +477,6 @@ pub fn list_user_processes() -> Result<Vec<Process>, ListError> {
 
 #[cfg(target_os = "linux")]
 fn list_impl() -> Result<Vec<Process>, ListError> {
-    use std::os::unix::fs::MetadataExt;
     if !proc_mounted() {
         return list_by_ps();
     }
@@ -484,7 +486,7 @@ fn list_impl() -> Result<Vec<Process>, ListError> {
     let mut out = Vec::new();
     for entry in dir.flatten() {
         let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
-        if entry.metadata().ok().map(|m| m.uid()) != Some(uid) {
+        if real_uid(pid) != Some(uid) {
             continue;
         }
         let Ok(raw) = std::fs::read(format!("/proc/{pid}/cmdline")) else { continue };
@@ -494,6 +496,19 @@ fn list_impl() -> Result<Vec<Process>, ListError> {
         }
     }
     Ok(out)
+}
+
+/// The real user id of `pid`: the first number of the `Uid:` line of its
+/// `/proc/<pid>/status`.
+#[cfg(target_os = "linux")]
+fn real_uid(pid: u32) -> Option<libc::uid_t> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    parse_real_uid(&status)
+}
+
+#[cfg(target_os = "linux")]
+fn parse_real_uid(status: &str) -> Option<libc::uid_t> {
+    status.lines().find_map(|l| l.strip_prefix("Uid:"))?.split_whitespace().next()?.parse().ok()
 }
 
 #[cfg(target_os = "macos")]
@@ -516,7 +531,7 @@ fn list_impl() -> Result<Vec<Process>, ListError> {
     let uid = unsafe { libc::getuid() };
     let mut out = Vec::new();
     for pid in pids.into_iter().filter_map(|p| u32::try_from(p).ok()).filter(|p| *p > 0) {
-        if bsd_info(pid).map(|i| i.pbi_uid) != Some(uid) {
+        if bsd_info(pid).map(|i| i.pbi_ruid) != Some(uid) {
             continue;
         }
         if let Some(argv) = procargs(pid).filter(|a| !a.is_empty()) {
@@ -579,6 +594,13 @@ mod tests {
                 Process { pid: 400, argv: vec!["node".into(), "/usr/lib/node_modules/x/bin/x.js".into(), "run".into()] },
             ]
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_status_file_gives_the_real_user_id() {
+        assert_eq!(parse_real_uid("Name:\tx\nUid:\t1000\t0\t0\t0\nGid:\t1\n"), Some(1000));
+        assert_eq!(parse_real_uid("Name:\tx\n"), None);
     }
 
     #[test]
