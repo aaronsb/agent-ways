@@ -185,7 +185,8 @@ impl Fx {
         write(
             &self.user_config(),
             &format!(
-                "mods:\n  attend:\n    install: {attend}\n  ways-judge:\n    install: {judge}\n{}",
+                "{}{}",
+                seeded(&format!("  attend:\n    install: {attend}\n  ways-judge:\n    install: {judge}\n")),
                 self.targets(&[(&self.dest(), enabled)])
             ),
         );
@@ -340,15 +341,30 @@ impl Drop for Fx {
     }
 }
 
-/// The `install` value `text`, a config file, sets for mod `name`, under
-/// either of the names a mod's settings read by: the new one wins, as the
-/// settings loader reads it.
+/// The `install` value `text`, a config file, sets for mod `name`, read
+/// under the new name only. Every writer writes
+/// `harnesses.claude-code.extensions`, and every fixture seeds it there, so
+/// the file holds no `mods` key; one that does means a writer went back to
+/// the old name.
+///
+/// References:
+/// - ADR-520 item 4: gen2 writes the new key.
 fn install_in(text: &str, name: &str) -> Option<bool> {
     let doc: serde_yaml::Value = serde_yaml::from_str(text).ok()?;
-    let new = doc.get("harnesses").and_then(|h| h.get("claude-code")).and_then(|c| c.get("extensions")).and_then(|e| e.get(name));
-    let old = doc.get("mods").and_then(|m| m.get(name));
-    let found = [new, old].into_iter().flatten().find_map(|m| m.get("install").and_then(serde_yaml::Value::as_bool));
-    found
+    assert!(doc.get("mods").is_none(), "a writer wrote the old name: {text}");
+    let new = doc.get("harnesses").and_then(|h| h.get("claude-code")).and_then(|c| c.get("extensions")).and_then(|e| e.get(name))?;
+    new.get("install").and_then(serde_yaml::Value::as_bool)
+}
+
+/// `mods` as a fixture seeds it, under the new name:
+/// `harnesses.claude-code.extensions`, each line of `body` indented under
+/// it.
+fn seeded(body: &str) -> String {
+    let mut out = "harnesses:\n  claude-code:\n    extensions:\n".to_string();
+    for l in body.lines() {
+        out.push_str(&format!("    {l}\n"));
+    }
+    out
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -1463,4 +1479,29 @@ fn a_retired_copy_as_keeps_the_theme_mod_installed() {
     let out = fx.run(&["settings", "lint"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("mods.ways-theme.copy_as: `mods.ways-theme.copy_as` was retired by ADR-514 and is ignored"), "{text}");
+}
+
+/// A `targets` key that does not parse stops `mod install` and `mod
+/// uninstall` before any target, as it stops the repair: no fall back to
+/// the default directory, which may not be in the user's list, no `claude`
+/// call, and the config byte-identical.
+///
+/// References:
+/// - ADR-520 item 2: a `targets` key that does not parse counts as present.
+#[test]
+fn mod_install_refuses_a_targets_key_that_does_not_parse() {
+    let fx = Fx::new("unreadable-targets");
+    let bad = "targets: not-a-list\n";
+    write(&fx.user_config(), bad);
+    // The default directory exists, so a fall back would install there.
+    std::fs::create_dir_all(fx.root.join("home/.claude")).unwrap();
+    for args in [&["manage", "mod", "install", "attend", "--commit"][..], &["manage", "mod", "uninstall", "attend", "--commit"], &["manage", "mod", "repair", "--commit"]] {
+        let out = fx.run(args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{args:?}: {err}");
+        assert!(err.contains("config.yaml") && err.contains("the targets key does not parse"), "{args:?}: {err}");
+        assert_eq!(std::fs::read_to_string(fx.user_config()).unwrap(), bad, "{args:?}");
+        assert_eq!(fx.changes(), Vec::<String>::new(), "{args:?}: no claude call changed anything");
+        assert!(fx.plugins().is_empty(), "{args:?}: {}", fx.plugins());
+    }
 }
