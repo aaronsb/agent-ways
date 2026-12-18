@@ -5,6 +5,7 @@ members = [
     "harness-api",
     "host-process",
     "activation-core",
+    "harness-conformance",
     "hook-host",
     "harness-codex",
     "agent-ways-codex",

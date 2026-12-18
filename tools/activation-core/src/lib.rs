@@ -19,6 +19,7 @@
 //! - The merge-with-base of each item kind, generalised from the
 //!   `settings.json` merge; every write keeps a backup and checks that the
 //!   user's view of the document is unchanged.
+//! - [`detect`]: which harnesses the host has, from the registry rows.
 //! - The running-harness rule: a step that writes a document the harness
 //!   writes while it runs is blocked while a process of that harness runs,
 //!   unless it is an ancestor of the run, and `--force` runs it.
@@ -32,6 +33,7 @@
 
 pub mod base;
 pub mod codec;
+pub mod detect;
 mod doc;
 mod driver;
 pub mod env;
