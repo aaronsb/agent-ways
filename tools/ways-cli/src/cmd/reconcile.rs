@@ -307,14 +307,21 @@ pub(crate) struct Defaults {
 /// - ADR-520 item 2: the default list replaces it, and a harness joins it
 ///   in the release that ships its host.
 pub(crate) fn default_list(env: &Env) -> Defaults {
-    let runner = activation_core::SystemRunner { timeout: std::time::Duration::from_secs(10) };
+    homes(env, true)
+}
+
+/// The default home of each harness whose host the suite ships and which
+/// this host has: its program on `PATH`, found without running it, or its
+/// default home present. With `always`, [`IN_PROCESS`]'s home is there
+/// whether or not the host has it. Each home a harness's variable names
+/// that is not its default home is a guess.
+fn homes(env: &Env, always: bool) -> Defaults {
     let mut out = Defaults::default();
     for d in env.registry.iter().filter(|d| d.host.is_some()) {
         let Some(home) = d.home.default.map(|h| env.user_home.join(h)) else { continue };
-        let found = d.harness == IN_PROCESS || {
-            let seen = activation_core::detect::detect(d, env.path.as_deref(), &env.user_home, &*env.var, &[], &runner);
-            seen.program.is_some() || home.is_dir()
-        };
+        let found = (always && d.harness == IN_PROCESS)
+            || activation_core::detect::find_program(d.program, env.path.as_deref()).is_some()
+            || home.is_dir();
         if !found {
             continue;
         }
@@ -413,8 +420,8 @@ pub(crate) fn run_list_in(env: &Env, cc: &ClaudeCode, dry_run: bool, quiet: bool
 /// A line for each home of a harness the suite activates that this host
 /// has and the list lacks, with the command that adds it. Nothing
 /// activates it unasked.
-fn unlisted(env: &Env, targets: &[crate::config::Target]) -> Vec<String> {
-    let d = default_list(env);
+pub(crate) fn unlisted(env: &Env, targets: &[crate::config::Target]) -> Vec<String> {
+    let d = homes(env, false);
     let listed = |h: &Path| targets.iter().any(|t| same_path(&t.dir(), h));
     let homes = d.list.iter().map(|t| (t.harness_kind().unwrap_or(crate::config::DEFAULT_HARNESS), t.dir())).chain(d.guesses);
     homes
@@ -2581,6 +2588,19 @@ mod tests {
         assert_eq!(ran, Ran::default(), "no bootstrap, nothing unsupported");
         assert!(is_link(&work.join("skills")), "the target converged as Claude Code's");
         assert_eq!(std::fs::read_to_string(&env.user_config).unwrap(), text, "the file is byte-identical");
+        // A later repair names a home the host has and the list lacks, and
+        // adds nothing; a home the host lacks is not named.
+        assert!(unlisted(&env, &list).is_empty(), "no ~/.claude, no claude on PATH: nothing to name");
+        std::fs::create_dir_all(env.user_home.join(".codex")).unwrap();
+        let claude = env.user_home.join(".claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        assert_eq!(
+            unlisted(&env, &list),
+            vec![
+                format!("claude-code at {} is not a target; `ways manage target add {} --commit` activates it", claude.display(), claude.display()),
+                format!("codex at {0} is not a target; `ways manage target add {0} --harness codex --commit` activates it", env.user_home.join(".codex").display()),
+            ]
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
