@@ -1,0 +1,21 @@
+
+Scanned: 1 ADRs
+
+Status distribution:
+  proposed: 1
+
+Contract: adr/v1 (1 v0 records remain)
+
+────────────────────────────────────────────────────────────
+Issues found in 1 files:
+────────────────────────────────────────────────────────────
+
+docs/architecture/system/ADR-114-open-concern.md
+  ⚠️ imported record has no 'basis' yet; its source cited none. Add one when it is found
+  ⚠️ open concern: Batch size may starve small tenants
+
+════════════════════════════════════════════════════════════
+Summary: 0 errors, 2 warnings
+════════════════════════════════════════════════════════════
+
+[exit 0]

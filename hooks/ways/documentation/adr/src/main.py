@@ -116,7 +116,7 @@ def main():
     p_archive.add_argument('--superseded-by', dest='superseded_by',
                            help='Superseding ADR(s), comma-separated (e.g., ADR-51 or 51,52#4)')
     p_archive.add_argument('--status',
-                           help='Archive status (default: Superseded; validated against adr.yaml)')
+                           help="Archive status (default: adr.yaml's superseded status, in its case; validated against adr.yaml)")
     p_archive.add_argument('--dry-run', '--whatif', action='store_true',
                            help='Report what would change without changing it')
 
@@ -187,8 +187,8 @@ def main():
     args = parser.parse_args()
 
     if not args.command:
-        parser.print_help()
-        return 0
+        parser.print_help(sys.stderr)
+        return 2
 
     commands = {
         'list': cmd_list,
