@@ -27,6 +27,10 @@ fn the_committed_capabilities_equal_what_ways_prints() {
     );
 }
 
+/// The home is named by `USERPROFILE` as well as `HOME`, since `ways`
+/// reads `USERPROFILE` first on Windows (`agent_fmt::permissions::env_home_dir`),
+/// and the run starts in the scratch home with no project named, so no
+/// project configuration is read.
 #[test]
 fn detect_reports_every_harness_and_changes_nothing() {
     let home = std::env::temp_dir().join(format!("ways-detect-{}", std::process::id()));
@@ -34,7 +38,11 @@ fn detect_reports_every_harness_and_changes_nothing() {
     std::fs::create_dir_all(&home).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ways"))
         .args(["manage", "detect", "--json"])
+        .current_dir(&home)
         .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .env_remove("PWD")
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("XDG_STATE_HOME", home.join(".state"))
         .env("XDG_DATA_HOME", home.join(".data"))
