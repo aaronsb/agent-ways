@@ -887,9 +887,9 @@ mod tests {
         assert!(text.contains("    ways-v1.41.0\n      ### Added\n      - a thing (#5)\n"), "{text}");
         assert!(!text.contains("Pre-built"), "the CI tail is dropped");
         assert!(!text.contains("ways-v1.40.0"), "the installed release is not repeated");
-        assert!(text.contains("⚠ /p/.agents/ways.yaml:3 holds attend_mod, now mods.attend; nothing reads it: `ways settings fix mods.attend --project /p` moves it"), "{text}");
+        assert!(text.contains("⚠ /p/.agents/ways.yaml:3 holds attend_mod, now harnesses.claude-code.extensions.attend; nothing reads it: `ways settings fix mods.attend --project /p` moves it"), "{text}");
         assert!(
-            text.contains("⚠ /p/.agents/ways.yaml:7 holds mods.attend.keepalive, now mods.attend.continuity; it is still read: `ways settings fix mods.attend.continuity --project /p` moves it"),
+            text.contains("⚠ /p/.agents/ways.yaml:7 holds mods.attend.keepalive, now harnesses.claude-code.extensions.attend.continuity; it is still read: `ways settings fix mods.attend.continuity --project /p` moves it"),
             "{text}"
         );
         assert!(text.ends_with("· Nothing changed. Run `ways manage update --commit` to apply.\n"), "{text}");

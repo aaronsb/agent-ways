@@ -8,17 +8,16 @@ agent-tui frame 100x30
 |│     manage_mode               whatif                ││                                           │|
 |│                                                     ││Changed by actions, since each change      │|
 |│                                                     ││reconciles: `ways manage target            │|
-|│                                                     ││add|enable|disable|remove <dir> --commit`  │|
-|│                                                     ││(ADR-184). Until the key is written the    │|
+|│                                                     ││add|enable|disable|remove <dir> --commit`. │|
+|│                                                     ││Until the key is written the hooks read the│|
 |│ ┌plan: error───────────────────────────────────────────────────────────────────────────────────┐ │|
-|│ │ $ ways manage target plan ~/elsewhere                                                        │e│|
-|│ │                                                                                              │n│|
+|│ │ $ ways manage target plan ~/elsewhere                                                        │ │|
+|│ │                                                                                              │ │|
 |│ │ Error: ~/elsewhere is not a directory. A target is a Claude Code config directory (the       │ │|
 |│ │ default is ~/.claude; a relocated one is what CLAUDE_CONFIG_DIR points at).                  │ │|
-|│ │                                                                                              │ │|
+|│ │                                                                                              │s│|
 |│ │ exit 1                                                                                       │ │|
-|│ └──────────────────────────────────────────────────────────────────────────────────────────────┘ │|
-|│                                                     ││(ADR-520).                                 │|
+|│ └──────────────────────────────────────────────────────────────────────────────────────────────┘.│|
 |│                                                     ││                                           │|
 |│                                                     ││1 entry, 0 changed                         │|
 |│                                                     ││                                           │|
@@ -27,6 +26,7 @@ agent-tui frame 100x30
 |│                                                     ││    guided: pick Claude config directories,│|
 |│                                                     ││preview the plan                           │|
 |│                                                     ││  A add (asks first)                       │|
+|│                                                     ││    ways manage target add '<arg>' --commit│|
 |└─────────────────────────────────────────────────────┘└───────────────────────────────────────────┘|
 | error   ↑↓ PgUp PgDn scroll · Esc Enter q close  plan: exit 1: Error: ~/elsewhere is not a director|
 styles
@@ -119,30 +119,29 @@ styles
  19  54-55  - - DIM
  19  99-99  - - DIM
  20   0-0   - - DIM
- 20  54-55  - - DIM
+ 20  54-73  - - DIM
  20  99-99  - - DIM
  21   0-0   - - DIM
- 21  54-73  - - DIM
+ 21  54-55  - - DIM
  21  99-99  - - DIM
  22   0-0   - - DIM
- 22  54-55  - - DIM
+ 22  54-62  - - DIM
  22  99-99  - - DIM
  23   0-0   - - DIM
- 23  54-62  - - DIM
+ 23  54-55  - - DIM
+ 23  56-59  Cyan - -
  23  99-99  - - DIM
  24   0-0   - - DIM
- 24  54-55  - - DIM
- 24  56-59  Cyan - -
- 24  99-99  - - DIM
+ 24  54-99  - - DIM
  25   0-0   - - DIM
- 25  54-99  - - DIM
+ 25  54-71  - - DIM
+ 25  99-99  - - DIM
  26   0-0   - - DIM
- 26  54-71  - - DIM
+ 26  54-55  - - DIM
+ 26  56-59  Cyan - -
  26  99-99  - - DIM
  27   0-0   - - DIM
- 27  54-55  - - DIM
- 27  56-59  Cyan - -
- 27  99-99  - - DIM
+ 27  54-99  - - DIM
  28   0-99  - - DIM
  29   0-6   White Red BOLD
  29   7-47  - - DIM|ITALIC
