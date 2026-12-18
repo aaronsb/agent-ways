@@ -193,6 +193,12 @@ def get_statuses() -> set:
         statuses = ['Draft', 'Proposed', 'Accepted', 'Superseded', 'Deprecated']
     return set(statuses)
 
+def print_index_hint():
+    """Tell the reader to refresh INDEX.md, when the project keeps one. A
+    project that indexes its records some other way never sees the hint."""
+    if (get_project_root() / 'docs' / 'architecture' / 'INDEX.md').exists():
+        print("Run `adr index -y` to refresh INDEX.md.")
+
 def relative_path(path: Path, base: Path = None) -> Path:
     """Get path relative to base, or return absolute if not possible."""
     if base is None:

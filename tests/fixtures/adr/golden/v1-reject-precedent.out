@@ -1,3 +1,2 @@
 Marked ADR-114 rejected: Cap batch size
-Run `adr index -y` to refresh INDEX.md.
 [exit 0]

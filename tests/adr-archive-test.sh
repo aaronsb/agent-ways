@@ -104,6 +104,7 @@ git add -A && git commit -qm 'fixture'
 echo "== Round trip"
 out=$("$ADR_TOOL" archive 101 --reason "Replaced wholesale" --superseded-by ADR-102 2>&1)
 assert_contains "archive reports the move" "$out" 'system/ADR-101-test.md -> .*archive/system/ADR-101-test.md'
+assert_not_contains "no index hint while the project keeps no INDEX.md" "$out" 'index -y'
 [[ -f docs/architecture/archive/system/ADR-101-test.md ]] && pass "file exists at archive path" || fail "file exists at archive path"
 [[ ! -f docs/architecture/system/ADR-101-test.md ]] && pass "file gone from active path" || fail "file gone from active path"
 list_out=$("$ADR_TOOL" list 2>&1)
@@ -238,6 +239,8 @@ assert_contains "missing status is appended on archive" \
 
 # 9: --all and --archived are mutually exclusive
 assert_exit "list --all --archived refuses" 2 "$ADR_TOOL" list --all --archived
+out=$("$ADR_TOOL" archive 102 --reason "Index hint check" 2>&1)
+assert_contains "index hint once the project keeps an INDEX.md" "$out" 'index -y'
 
 # 3: a repo living under a directory named 'archive' still sees its active set
 mkdir -p "$TMPDIR/archive"
@@ -262,6 +265,36 @@ Body.
 EOF
 list_out=$("$ADR_TOOL" list 2>&1)
 assert_contains "repo under archive/ parent still lists active ADRs" "$list_out" 'ADR-110'
+
+echo "== Default status follows adr.yaml"
+# A project whose statuses are lowercase (adr/v1) archives as 'superseded'.
+write_statuses() {
+  python3 - "$@" <<'PY2'
+import sys
+path = 'docs/architecture/adr.yaml'
+text = open(path).read()
+head = text.split('statuses:')[0]
+tail = text.split('defaults:')[1]
+items = ''.join(f"  - {s}\n" for s in sys.argv[1:])
+open(path, 'w').write(f"{head}statuses:\n{items}defaults:{tail}")
+PY2
+}
+write_statuses proposed accepted superseded archived
+sed 's/^status: Accepted$/status: accepted/' docs/architecture/system/ADR-110-test.md > ADR-110.tmp \
+  && mv ADR-110.tmp docs/architecture/system/ADR-110-test.md
+cp docs/architecture/system/ADR-110-test.md "$TMPDIR/ADR-110-test.md"
+out=$("$ADR_TOOL" archive 110 --reason "Lowercase default" 2>&1) || true
+assert_contains "archive without --status uses the lowercase superseded" \
+  "$(cat docs/architecture/archive/system/ADR-110-test.md 2>/dev/null)" '^status: superseded$'
+# A project that declares no superseded status must name one.
+rm -rf docs/architecture/archive
+cp "$TMPDIR/ADR-110-test.md" docs/architecture/system/ADR-110-test.md
+write_statuses proposed accepted archived
+out=$("$ADR_TOOL" archive 110 --reason "No default" 2>&1) && rc=0 || rc=$?
+[[ $rc -eq 1 ]] && pass "no superseded status: archive without --status refuses" \
+  || fail "no superseded status: archive without --status refuses" "exit was $rc" "$out"
+assert_contains "refusal asks for --status" "$out" 'pass --status'
+assert_exit "an explicit --status still archives" 0 "$ADR_TOOL" archive 110 --reason x --status archived
 cd "$TMPDIR/repo"
 
 echo

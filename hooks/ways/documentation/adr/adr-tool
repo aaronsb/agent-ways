@@ -89,7 +89,7 @@ except ImportError:
 
 # Vendored-tool version (ADR-177). Bump when this tool changes — way macros
 # compare it against the installed template to tell stale from customized.
-TOOL_VERSION = "2.3.1"
+TOOL_VERSION = "2.3.2"
 
 # The record contract this tool writes (ADR-304). `adr contract --upgrade`
 # brings adr.yaml to it, and the way macro reads this line to tell a config
@@ -305,6 +305,12 @@ def get_statuses() -> set:
     if statuses is None:
         statuses = ['Draft', 'Proposed', 'Accepted', 'Superseded', 'Deprecated']
     return set(statuses)
+
+def print_index_hint():
+    """Tell the reader to refresh INDEX.md, when the project keeps one. A
+    project that indexes its records some other way never sees the hint."""
+    if (get_project_root() / 'docs' / 'architecture' / 'INDEX.md').exists():
+        print("Run `adr index -y` to refresh INDEX.md.")
 
 def relative_path(path: Path, base: Path = None) -> Path:
     """Get path relative to base, or return absolute if not possible."""
@@ -1085,9 +1091,15 @@ def rule_v1_required_fields(adr, ctx):
     schema = v1_kind_schema(adr, ctx)
     if not is_v1_record(adr, ctx) or schema is None:
         return
+    imported = 'imported' in adr.frontmatter
     for name in v1_requires(schema):
         if adr.frontmatter.get(name) in (None, '', [], {}):
-            v1_issue(adr, f"a {v1_record_kind(adr)} record requires '{name}'")
+            if name == 'basis' and imported:
+                # ADR-304 §7: an imported record whose source cites nothing
+                # migrates with no basis, and lint warns until one is found.
+                v1_issue(adr, "imported record has no 'basis' yet (ADR-304 §7)", 'warning')
+            else:
+                v1_issue(adr, f"a {v1_record_kind(adr)} record requires '{name}'")
 
 @file_rule(contract=V1)
 def rule_v1_capability(adr, ctx):
@@ -3082,7 +3094,7 @@ def cmd_rename(args):
         print(f"  Title: {args.title}")
     if new_path != old_path:
         print(f"  File:  {relative_path(old_path)} → {relative_path(new_path)}")
-    print("Run `adr index -y` to refresh INDEX.md.")
+    print_index_hint()
     return 0
 
 def cmd_lint(args):
@@ -3320,8 +3332,13 @@ def cmd_archive(args):
     today = date.today().isoformat()
 
     # Validate status against config
-    archive_status = args.status or 'Superseded'
     valid_statuses = get_statuses()
+    archive_status = args.status or next(
+        (s for s in sorted(valid_statuses) if s.lower() == 'superseded'), None)
+    if archive_status is None:
+        print("Error: adr.yaml declares no superseded status; pass --status "
+              f"(valid: {', '.join(sorted(valid_statuses))})", file=sys.stderr)
+        return 1
     if archive_status not in valid_statuses:
         print(f"Error: status '{archive_status}' not in adr.yaml "
               f"(valid: {', '.join(sorted(valid_statuses))})", file=sys.stderr)
@@ -3485,7 +3502,7 @@ def cmd_archive(args):
           + ("" if moved_by_git else "  (plain rename — git mv unavailable or failed)"))
     print(f"  status: {archive_status}"
           + (f", superseded by: {', '.join(sup_refs)}" if sup_refs else ""))
-    print(f"\nRegenerate the index: {sys.argv[0]} index -y")
+    print_index_hint()
     return 0
 
 def cmd_domains(args):
@@ -5333,7 +5350,7 @@ def cmd_accept(args):
         print(f"Error: ADR-{adr.number} not changed: {error}", file=sys.stderr)
         return 1
     print(f"Accepted ADR-{adr.number}: {adr.title}")
-    print(f"Run `adr index -y` to refresh INDEX.md.")
+    print_index_hint()
     return 0
 
 def _close(args, status: str):
@@ -5359,7 +5376,7 @@ def _close(args, status: str):
         print(f"Error: ADR-{adr.number} not changed: {error}", file=sys.stderr)
         return 1
     print(f"Marked ADR-{adr.number} {status}: {adr.title}")
-    print(f"Run `adr index -y` to refresh INDEX.md.")
+    print_index_hint()
     return 0
 
 def cmd_reject(args):
@@ -5685,7 +5702,7 @@ def cmd_supersede(args):
         done = f"ADR-{new.number} supersedes ADR-{old.number}; ADR-{old.number} is superseded"
     code = _finish(edits, args.dry_run, done)
     if not args.dry_run and not section:
-        print("Run `adr index -y` to refresh INDEX.md.")
+        print_index_hint()
     return code
 
 # --- enact --------------------------------------------------------------------------
@@ -6211,7 +6228,7 @@ def main():
     p_archive.add_argument('--superseded-by', dest='superseded_by',
                            help='Superseding ADR(s), comma-separated (e.g., ADR-51 or 51,52#4)')
     p_archive.add_argument('--status',
-                           help='Archive status (default: Superseded; validated against adr.yaml)')
+                           help="Archive status (default: adr.yaml's superseded status, in its case; validated against adr.yaml)")
     p_archive.add_argument('--dry-run', '--whatif', action='store_true',
                            help='Report what would change without changing it')
 
@@ -6282,8 +6299,8 @@ def main():
     args = parser.parse_args()
 
     if not args.command:
-        parser.print_help()
-        return 0
+        parser.print_help(sys.stderr)
+        return 2
 
     commands = {
         'list': cmd_list,

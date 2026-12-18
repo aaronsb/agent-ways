@@ -110,7 +110,7 @@ def cmd_accept(args):
         print(f"Error: ADR-{adr.number} not changed: {error}", file=sys.stderr)
         return 1
     print(f"Accepted ADR-{adr.number}: {adr.title}")
-    print(f"Run `adr index -y` to refresh INDEX.md.")
+    print_index_hint()
     return 0
 
 def _close(args, status: str):
@@ -136,7 +136,7 @@ def _close(args, status: str):
         print(f"Error: ADR-{adr.number} not changed: {error}", file=sys.stderr)
         return 1
     print(f"Marked ADR-{adr.number} {status}: {adr.title}")
-    print(f"Run `adr index -y` to refresh INDEX.md.")
+    print_index_hint()
     return 0
 
 def cmd_reject(args):
