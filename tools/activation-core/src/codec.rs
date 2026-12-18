@@ -10,12 +10,20 @@
 //! [`Doc::set`], [`Doc::remove`]) and a JSON view of the whole document
 //! ([`Doc::view`]) for the merge and the audit. A harness that needs another
 //! format, such as JSON with comments, adds a variant here once.
+//!
+//! JSON has no datetime, so a TOML datetime reads in the view as an object
+//! of one key, [`DATETIME`], holding its text, and that object is written
+//! back as a datetime. A datetime turned into a string is a change the
+//! audit sees.
 
 use crate::pointer;
 use crate::Error;
 use harness_api::activation::Format;
 use serde_json::{Map, Value};
 use std::path::Path;
+
+/// The key of the object a TOML datetime reads as in the view.
+pub const DATETIME: &str = "$toml-datetime";
 
 /// One document as read.
 #[derive(Clone, Debug)]
@@ -58,18 +66,14 @@ impl Doc {
         }
     }
 
-    /// Set the value at `ptr`. A TOML value equal to what is there already
-    /// is left untouched, with its comments; an array keeps the elements it
-    /// already holds that the new one keeps.
+    /// Set the value at `ptr`. In TOML the value is merged into what is
+    /// there: each table, array of tables and array keeps every part the
+    /// new value keeps, with its comments and layout, and only what differs
+    /// is written.
     pub fn set(&mut self, ptr: &str, value: Value) {
         match self {
             Doc::Json(v) => pointer::set(v, ptr, value),
-            Doc::Toml(d) => {
-                if toml_get(d.as_item(), &pointer::segments(ptr)).as_ref() == Some(&value) {
-                    return;
-                }
-                toml_set(d.as_item_mut(), &pointer::segments(ptr), value);
-            }
+            Doc::Toml(d) => toml_set(d.as_item_mut(), &pointer::segments(ptr), value),
         }
     }
 
@@ -101,7 +105,7 @@ fn toml_get(item: &toml_edit::Item, segs: &[String]) -> Option<Value> {
 
 fn toml_set(item: &mut toml_edit::Item, segs: &[String], value: Value) {
     let Some((first, rest)) = segs.split_first() else {
-        *item = json_to_item(&value, false);
+        update(item, &value, false);
         return;
     };
     if !item.is_table_like() {
@@ -110,11 +114,12 @@ fn toml_set(item: &mut toml_edit::Item, segs: &[String], value: Value) {
     let inline = item.as_inline_table().is_some();
     let table = item.as_table_like_mut().expect("table-like");
     if rest.is_empty() {
-        let new = match table.get(first) {
-            Some(old) => merge_array(old, &value).unwrap_or_else(|| json_to_item(&value, inline)),
-            None => json_to_item(&value, inline),
-        };
-        table.insert(first, new);
+        match table.get_mut(first) {
+            Some(old) => update(old, &value, inline),
+            None => {
+                table.insert(first, json_to_item(&value, inline));
+            }
+        }
         return;
     }
     if table.get(first).is_none_or(|i| !i.is_table_like()) {
@@ -129,6 +134,58 @@ fn implicit_table() -> toml_edit::Item {
     let mut t = toml_edit::Table::new();
     t.set_implicit(true);
     toml_edit::Item::Table(t)
+}
+
+/// Make `item` hold `value`, keeping each part of it that already holds
+/// what `value` holds there, with its comments: a table keeps its header,
+/// its decor and the keys `value` keeps, in place; an array of tables and
+/// an array keep each element `value` keeps. `inline` says `item` sits in
+/// an inline table.
+fn update(item: &mut toml_edit::Item, value: &Value, inline: bool) {
+    if item_to_json(item) == *value {
+        return;
+    }
+    match value {
+        Value::Object(m) if item.is_table_like() && datetime_text(value).is_none() => {
+            let inner = inline || item.as_inline_table().is_some();
+            let t = item.as_table_like_mut().expect("table-like");
+            let gone: Vec<String> = t.iter().map(|(k, _)| k.to_string()).filter(|k| !m.contains_key(k)).collect();
+            for k in gone {
+                t.remove(&k);
+            }
+            for (k, v) in m {
+                match t.get_mut(k) {
+                    Some(old) => update(old, v, inner),
+                    None => {
+                        t.insert(k, json_to_item(v, inner));
+                    }
+                }
+            }
+        }
+        Value::Array(new) if item.is_array_of_tables() && !new.is_empty() && new.iter().all(|v| v.is_object() && datetime_text(v).is_none()) => {
+            let old = item.as_array_of_tables().expect("an array of tables");
+            let mut pool: Vec<Option<&toml_edit::Table>> = old.iter().map(Some).collect();
+            let mut out = toml_edit::ArrayOfTables::new();
+            for v in new {
+                let reused = pool.iter_mut().find(|t| t.is_some_and(|t| table_to_json(t) == *v)).and_then(Option::take);
+                match reused {
+                    Some(t) => out.push(t.clone()),
+                    None => {
+                        if let toml_edit::Item::Table(t) = json_to_item(v, false) {
+                            out.push(t);
+                        }
+                    }
+                }
+            }
+            *item = toml_edit::Item::ArrayOfTables(out);
+        }
+        Value::Array(_) if item.is_array() => {
+            if let Some(merged) = merge_array(item, value) {
+                *item = merged;
+            }
+        }
+        _ => *item = json_to_item(value, inline),
+    }
 }
 
 /// `value` as an array that reuses the elements of `old` it keeps, so their
@@ -148,6 +205,7 @@ fn merge_array(old: &toml_edit::Item, value: &Value) -> Option<toml_edit::Item> 
         out.set_trailing(old.trailing().clone());
         out.set_trailing_comma(old.trailing_comma());
     }
+    out.decor_mut().clone_from(old.decor());
     Some(toml_edit::Item::Value(toml_edit::Value::Array(out)))
 }
 
@@ -195,9 +253,21 @@ fn value_to_json(v: &toml_edit::Value) -> Value {
         toml_edit::Value::Integer(i) => Value::from(*i.value()),
         toml_edit::Value::Float(f) => serde_json::Number::from_f64(*f.value()).map_or(Value::Null, Value::Number),
         toml_edit::Value::Boolean(b) => Value::Bool(*b.value()),
-        toml_edit::Value::Datetime(d) => Value::String(d.value().to_string()),
+        toml_edit::Value::Datetime(d) => {
+            let mut m = Map::new();
+            m.insert(DATETIME.to_string(), Value::String(d.value().to_string()));
+            Value::Object(m)
+        }
         toml_edit::Value::Array(a) => Value::Array(a.iter().map(value_to_json).collect()),
         toml_edit::Value::InlineTable(t) => table_to_json(t),
+    }
+}
+
+/// The text of a datetime as the view holds it.
+fn datetime_text(value: &Value) -> Option<&str> {
+    match value {
+        Value::Object(m) if m.len() == 1 => m.get(DATETIME)?.as_str(),
+        _ => None,
     }
 }
 
@@ -207,6 +277,7 @@ fn value_to_json(v: &toml_edit::Value) -> Value {
 /// empty string.
 fn json_to_item(value: &Value, inline: bool) -> toml_edit::Item {
     match value {
+        Value::Object(_) if datetime_text(value).is_some() => toml_edit::Item::Value(json_to_value(value)),
         Value::Object(m) if !inline => {
             let mut t = toml_edit::Table::new();
             for (k, v) in m {
@@ -214,7 +285,7 @@ fn json_to_item(value: &Value, inline: bool) -> toml_edit::Item {
             }
             toml_edit::Item::Table(t)
         }
-        Value::Array(a) if !inline && !a.is_empty() && a.iter().all(Value::is_object) => {
+        Value::Array(a) if !inline && !a.is_empty() && a.iter().all(|v| v.is_object() && datetime_text(v).is_none()) => {
             let mut out = toml_edit::ArrayOfTables::new();
             for v in a {
                 if let toml_edit::Item::Table(t) = json_to_item(v, false) {
@@ -228,6 +299,9 @@ fn json_to_item(value: &Value, inline: bool) -> toml_edit::Item {
 }
 
 fn json_to_value(value: &Value) -> toml_edit::Value {
+    if let Some(d) = datetime_text(value).and_then(|t| t.parse::<toml_edit::Datetime>().ok()) {
+        return toml_edit::Value::from(d);
+    }
     match value {
         Value::Null => toml_edit::Value::from(""),
         Value::Bool(b) => toml_edit::Value::from(*b),
@@ -288,6 +362,31 @@ mod tests {
         let d = toml("a = 1\n[[h.Stop]]\ncommand = \"x\"\n[t]\nf = 1.5\nb = true\n");
         assert_eq!(d.view(), json!({"a": 1, "h": {"Stop": [{"command": "x"}]}, "t": {"f": 1.5, "b": true}}));
         assert_eq!(d.get("/h/Stop/0/command"), Some(json!("x")));
+    }
+
+    #[test]
+    fn a_toml_datetime_has_a_type_of_its_own_in_the_view() {
+        let text = "[t]\nwhen = 1979-05-27T07:32:00Z # dated\n";
+        let mut d = toml(text);
+        let dated = json!({"when": {DATETIME: "1979-05-27T07:32:00Z"}});
+        assert_eq!(d.get("/t"), Some(dated.clone()));
+        assert_ne!(d.get("/t"), Some(json!({"when": "1979-05-27T07:32:00Z"})), "a datetime turned string is a change the audit sees");
+        d.set("/t", dated);
+        assert_eq!(d.render(), text, "an equal value is not rewritten");
+        d.set("/t/also", json!({DATETIME: "2001-01-01"}));
+        assert!(d.render().contains("also = 2001-01-01\n"), "{}", d.render());
+    }
+
+    #[test]
+    fn a_toml_table_is_merged_in_place_with_each_element_kept() {
+        let text = "[[h.Stop]]\n# the user's\nc = \"mine\" # here\n\n[[h.Stop]]\nc = \"ours\"\n";
+        let mut d = toml(text);
+        d.set("/h", json!({"Stop": [{"c": "mine"}]}));
+        assert_eq!(d.render(), "[[h.Stop]]\n# the user's\nc = \"mine\" # here\n");
+        d.set("/h", json!({"Stop": [{"c": "mine"}, {"c": "new"}]}));
+        assert!(d.render().starts_with("[[h.Stop]]\n# the user's\nc = \"mine\" # here\n"), "{}", d.render());
+        d.set("/h", json!({}));
+        assert_eq!(d.render(), "", "an implicit table left empty prints nothing");
     }
 
     #[test]
