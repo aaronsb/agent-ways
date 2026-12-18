@@ -47,10 +47,8 @@ pub struct ProjectionRoot {
 /// The projection roots that exist at `source_root` — the link units the
 /// reconciler operates on. Filters the allowlist to what's actually present.
 pub fn projection_roots(source_root: &Path) -> Vec<ProjectionRoot> {
-    PROJECTED_TREES
-        .iter()
-        .filter(|t| source_root.join(t).is_dir())
-        .map(|t| ProjectionRoot { rel: (*t).to_string() })
+    harness_claude::activation::projected_trees(source_root)
+        .map(|t| ProjectionRoot { rel: t.to_string() })
         .collect()
 }
 

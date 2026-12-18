@@ -8,7 +8,9 @@
 //! References:
 //! - ADR-520 item 8, the Claude Code adapter owns these values.
 
+use harness_api::activation::{Document, EventEntries, Format, HookEntries, Item, ItemKind, Owned, Source};
 use serde_json::{Map, Value};
+use std::path::Path;
 
 /// Subtrees projected wholesale; contents enumerated via `git ls-files`.
 pub const PROJECTED_TREES: &[&str] = &["skills", "agents", "commands"];
@@ -85,4 +87,61 @@ pub const DEFAULT_THEME_FILE: &str = "{\n  \"name\": \"ways\",\n  \"base\": \"da
 /// the withdrawal removes.
 pub fn gen1_hooks() -> Value {
     serde_json::from_str(include_str!("gen1-hooks.json")).unwrap_or(Value::Object(Map::new()))
+}
+
+/// Link only directories present in this build of the app.
+pub fn projected_trees(app: &Path) -> impl Iterator<Item = &'static str> + '_ {
+    PROJECTED_TREES.iter().copied().filter(move |tree| app.join(tree).is_dir())
+}
+
+fn events(table: &Value) -> anyhow::Result<Vec<EventEntries>> {
+    let table = table.as_object().ok_or_else(|| anyhow::anyhow!("expected a hooks object"))?;
+    table.iter().map(|(event, entries)| {
+        let entries = entries.as_array().ok_or_else(|| anyhow::anyhow!("expected an array for hooks.{event}"))?;
+        Ok(EventEntries { event: event.clone(), entries: entries.clone() })
+    }).collect()
+}
+
+/// The link and settings items for one target. The caller supplies the
+/// shipped hooks as templates and decides whether the theme mod owns the
+/// theme. Registration commands are separate items in the same plan.
+pub fn file_items(app: &Path, home: &Path, hooks: &Value, deny_secrets: bool, claim_theme: bool) -> anyhow::Result<Vec<Item>> {
+    let mut items: Vec<Item> = projected_trees(app).map(|tree| {
+        ItemKind::Link { path: home.join(tree).display().to_string(), folder: tree.into() }.into()
+    }).collect();
+    let document = Document { path: home.join("settings.json").display().to_string(), format: Format::Json };
+    items.push(ItemKind::HookEntries(HookEntries {
+        document: document.clone(),
+        pointer: "/hooks".into(),
+        events: events(hooks)?,
+        earlier: events(&gen1_hooks())?,
+        source: Some(Source { path: "settings.json".into(), pointer: "/hooks".into() }),
+        handlers: "/hooks".into(),
+        command: "command".into(),
+        owned: vec![
+            Owned::Exact("{bin}/ways".into()),
+            Owned::Prefix("{app}/hooks/".into()),
+            Owned::Contains(".claude/hooks/".into()),
+            Owned::Contains(".claude/bin/".into()),
+        ],
+    }).into());
+    for (pointer, entries) in [
+        ("/permissions/allow", WAYS_PERMS),
+        ("/permissions/deny", if deny_secrets { WAYS_DENY } else { &[] }),
+    ] {
+        items.push(ItemKind::StringSet {
+            document: document.clone(),
+            pointer: pointer.into(),
+            values: entries.iter().map(|s| s.to_string()).collect(),
+        }.into());
+    }
+    if claim_theme {
+        items.push(ItemKind::Scalar {
+            document,
+            pointer: "/theme".into(),
+            value: Value::String(WAYS_THEME.into()),
+            only_ours: true,
+        }.into());
+    }
+    Ok(items)
 }

@@ -121,6 +121,10 @@ impl Home {
         self.ship(if old { "{bin}/ways hook old" } else { "{bin}/ways hook prompt" });
         self.ways(&["manage", "repair", "--commit"]);
         self.ship("{bin}/ways hook prompt");
+        self.add_personal_hooks();
+    }
+
+    fn add_personal_hooks(&self) {
         let mut settings: Value = serde_json::from_str(&self.read(SETTINGS)).unwrap();
         let entries = settings["hooks"]["UserPromptSubmit"].as_array_mut().unwrap();
         entries.insert(0, json!({"hooks":[{"type":"command","command":"personal-before"}]}));
@@ -249,4 +253,64 @@ fn config_directory_and_language_precedence() {
     }
     home.write("project/.claude/settings.json", r#"{"language":"fr"}"#);
     check(other.to_str(), "other", Some("fr"));
+}
+
+// Exercise the adapter through the driver beside the installed CLI. Never
+// record from the driver here. The CLI fixtures are the compatibility bar.
+#[test]
+fn shared_driver_matches_claude_files() {
+    use activation_core::{apply, plan, BaseStore, Context, HostProcesses, Mode, SystemRunner};
+    use harness_api::{ActivationSpec, HarnessKind, PROTOCOL_VERSION};
+
+    for case in ["sandwich", "upgrade"] {
+        let home = Home::new(&format!("driver-{case}"));
+        let app = home.0.join(APP);
+        let target = home.0.join(".claude");
+        let base = BaseStore::new(home.0.join("driver-base"));
+        let ctx = Context {
+            base: &base, others: &[], processes: &HostProcesses, runner: &SystemRunner::default(),
+            force: false, support: None,
+        };
+        let spec = |theme, deny| {
+            let shipped: Value = serde_json::from_str(&home.read(&format!("{APP}/settings.json"))).unwrap();
+            ActivationSpec {
+                protocol: PROTOCOL_VERSION,
+                harness: HarnessKind::ClaudeCode,
+                home: target.display().to_string(),
+                app: app.display().to_string(),
+                bin: app.join("bin").display().to_string(),
+                items: harness_claude::activation::file_items(&app, &target, &shipped["hooks"], deny, theme).unwrap(),
+                running: Default::default(),
+                review: None,
+            }
+        };
+        let run = |spec: &ActivationSpec, mode| {
+            let result = apply(spec, mode, &ctx).unwrap();
+            assert!(result.failed.is_empty(), "{:?}", result.failed);
+        };
+        home.ship(if case == "upgrade" { "{bin}/ways hook old" } else { "{bin}/ways hook prompt" });
+        run(&spec(false, true), Mode::Converge);
+        home.ship("{bin}/ways hook prompt");
+        home.add_personal_hooks();
+        let current = spec(false, true);
+        run(&current, Mode::Converge);
+        let check = |name: &str, actual: String| {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/activation").join(name);
+            assert_eq!(actual.replace(home.0.to_str().unwrap(), "$HOME"), fs::read_to_string(path).unwrap(), "{name}");
+        };
+        check(&format!("{case}/settings.json"), home.read(SETTINGS));
+        check("links.txt", home.links());
+        assert!(!plan(&current, Mode::Converge, &ctx).unwrap().changes());
+
+        // Claiming the theme and opting out of the deny list must still
+        // leave the user's earlier theme and permissions on withdrawal.
+        let themed = spec(true, false);
+        run(&themed, Mode::Converge);
+        let settings: Value = serde_json::from_str(&home.read(SETTINGS)).unwrap();
+        assert_eq!(settings["theme"], "custom:ways");
+        assert!(settings["permissions"].get("deny").is_none());
+        run(&themed, Mode::Withdraw);
+        check("recorded/settings.json", home.read(SETTINGS));
+        assert!(home.links().is_empty());
+    }
 }
