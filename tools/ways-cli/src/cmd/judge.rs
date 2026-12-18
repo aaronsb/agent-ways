@@ -87,7 +87,7 @@ pub(crate) fn reason(state: &Readiness) -> Option<(String, String)> {
 /// that holds it disabled, naming that target's config dir when it is not
 /// the default.
 pub(crate) fn enable_command() -> String {
-    let projection = crate::paths::projection_root();
+    let projection = harness_claude::projection_root();
     let disabled = enabled_targets()
         .into_iter()
         .find(|dir| attend_mod::listed_in(&JUDGE, dir) && !attend_mod::enabled_in(&JUDGE, dir));
@@ -375,7 +375,7 @@ fn repair_judge() {
 /// Whether this host can run the ways-judge mod, judged against the first
 /// enabled target.
 fn mod_host() -> Result<(), String> {
-    let projection = crate::paths::projection_root();
+    let projection = harness_claude::projection_root();
     let dest = enabled_targets().into_iter().next().unwrap_or_else(|| projection.clone());
     attend_mod::host_can_load(&JUDGE, &dest, &projection)
 }

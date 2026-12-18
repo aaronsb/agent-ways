@@ -7,7 +7,7 @@
 //! Every file agent-ways touches is classified by *durability and ownership*,
 //! and placed in the XDG location whose contract matches. This module is the
 //! single source of truth for those locations; no call site should hand-build a
-//! path under `~/.claude` or `$XDG_*`.
+//! path under `$XDG_*`. Harness-owned paths live in their adapters.
 //!
 //! | Root | Holds | Durability |
 //! |---|---|---|
@@ -15,7 +15,6 @@
 //! | [`config_root`] `$XDG_CONFIG_HOME/agent-ways` | the operator's own ways/macros + config           | never touched by update |
 //! | [`state_root`]  `$XDG_STATE_HOME/agent-ways`  | session substrate (ledger, events, focus)         | survives a `~/.claude` wipe |
 //! | [`cache_root`]  `$XDG_CACHE_HOME/agent-ways`  | derived (corpus, embeddings, model)               | regenerable; safe to delete |
-//! | [`projection_root`] `~/.claude`               | the Claude-Code-owned projection floor            | regenerable from the manifest |
 //!
 //! **Naming.** The XDG *application directory* is `agent-ways` across all four
 //! tiers (harmonized in ADR-142). The domain term *ways* is untouched: the
@@ -102,13 +101,6 @@ pub fn cache_root() -> PathBuf {
     normalize_path_sep(&xdg_cache_base().join(APP))
 }
 
-/// The Claude-Code-owned projection floor (`~/.claude`). What *stays*:
-/// transcripts, auto-memory, and `settings.json` live here and are owned by
-/// Claude Code; agent-ways only reads them (and surgically merges settings).
-pub fn projection_root() -> PathBuf {
-    normalize_path_sep(&home_dir().join(".claude"))
-}
-
 // ---------------------------------------------------------------------------
 // Convenience accessors — the concrete files/dirs, so no call site rebuilds a
 // path. Grouped by which root they derive from.
@@ -152,16 +144,6 @@ pub fn user_ways_root() -> PathBuf {
 /// sessions running under that target's config directory.
 pub fn target_config_root(target_dir: &Path) -> PathBuf {
     config_root().join("targets").join(crate::util::encode_project_key(target_dir))
-}
-
-/// The Claude Code config directory this process runs under: `CLAUDE_CONFIG_DIR`
-/// when set, else the default projection root. Hooks inherit the variable from
-/// the session, so this names the active target at runtime.
-pub fn current_config_dir() -> PathBuf {
-    match std::env::var("CLAUDE_CONFIG_DIR") {
-        Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
-        _ => projection_root(),
-    }
 }
 
 /// User config file: `$XDG_CONFIG/agent-ways/config.yaml`.
@@ -228,14 +210,6 @@ pub fn corpus_dir() -> PathBuf {
     cache_root().join("user")
 }
 
-// --- projection (~/.claude, Claude-Code-owned — stays) ---
-
-/// Claude Code's settings file. agent-ways *reads* it and surgically merges the
-/// hooks block + ways permissions; it does not own it. The one shared-write seam.
-pub fn settings_json() -> PathBuf {
-    projection_root().join("settings.json")
-}
-
 // --- project (`<project>/.agents`, the project's own files) ---
 
 /// The folder at a project's root that holds its agent-ways files. gen2
@@ -296,13 +270,6 @@ pub fn is_core_root(root: &Path) -> bool {
     root.join(SCHEMA_FILE).is_file() || canonical(&shipped_ways_root()) == root
 }
 
-/// The trusted-project-macros list: `~/.claude/trusted-project-macros`. The
-/// projects whose own macros may run; `ways show` reads it and `ways
-/// author permissions` reports it.
-pub fn trusted_project_macros() -> PathBuf {
-    projection_root().join("trusted-project-macros")
-}
-
 // --- the embedding engine ---
 
 /// The English embedding model's file name in the engine dir ([`corpus_dir`]).
@@ -332,12 +299,6 @@ pub fn way_embed() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn trusted_project_macros_lives_in_the_projection() {
-        let p = trusted_project_macros();
-        assert!(p.ends_with(".claude/trusted-project-macros"), "{}", p.display());
-    }
 
     #[test]
     fn shipped_ways_live_in_the_app() {
@@ -424,11 +385,6 @@ mod tests {
     }
 
     #[test]
-    fn projection_is_dotclaude() {
-        assert!(projection_root().ends_with(".claude"));
-    }
-
-    #[test]
     fn ways_term_survives_inside_roots() {
         // The app dir renames to agent-ways, but "ways" persists as the domain term.
         assert!(shipped_ways_root().ends_with("ways"));
@@ -446,13 +402,5 @@ mod tests {
         assert_eq!(decisions_log().parent(), events_log().parent(), "the decision log sits beside the event log");
         assert!(decisions_log().ends_with("decisions.jsonl"));
         assert!(bin_root().ends_with("bin"));
-    }
-
-    #[test]
-    fn claude_owned_surfaces_stay_under_projection() {
-        // settings.json must resolve under ~/.claude, not XDG — it is Claude
-        // Code's, and the taxonomy must not relocate it.
-        assert!(settings_json().ends_with("settings.json"));
-        assert!(settings_json().parent().unwrap().ends_with(".claude"));
     }
 }

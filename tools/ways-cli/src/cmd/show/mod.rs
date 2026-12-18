@@ -1229,7 +1229,7 @@ pub fn core(session_id: &str) -> Result<String> {
         let mut body = body_text(&content);
 
         // Replace hardcoded English directive with configured language
-        let lang = crate::agents::resolve_language();
+        let lang = crate::cmd::language::resolve_language();
         if lang != "en" {
             body = body.replace(
                 "All file output (commit messages, comments, documentation, PR descriptions) must be in English regardless of interface language setting.",

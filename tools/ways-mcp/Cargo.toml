@@ -10,6 +10,5 @@ name = "ways-mcp"
 path = "src/main.rs"
 
 [dependencies]
-attend-presence = { path = "../attend-presence" }
-claude-sessions = { path = "../claude-sessions" }
+harness-claude = { path = "../harness-claude" }
 serde_json = "1"

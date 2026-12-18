@@ -92,7 +92,7 @@ pub fn run(json_output: bool) -> Result<()> {
         .unwrap_or_default();
 
     // Output language
-    let output_language = crate::agents::resolve_language();
+    let output_language = crate::cmd::language::resolve_language();
 
     // config::global() — future migration: ctx.config.disabled_domains
     let disabled = crate::config::global().disabled_domains.clone();
@@ -437,7 +437,7 @@ fn install_json() -> serde_json::Value {
             "enabled": t.enabled,
             "observe": t.observes(),
             "state": crate::cmd::target::state(t),
-            "mcp_command": crate::cmd::mcp_register::status(&t.dir(), &crate::paths::projection_root()),
+            "mcp_command": crate::cmd::mcp_register::status(&t.dir(), &harness_claude::projection_root()),
             "mods": if t.is_active_claude_code() { crate::cmd::mods::status_json(&t.dir(), &t.config_path()) } else { serde_json::Value::Null },
         })).collect::<Vec<_>>(),
     })
@@ -476,7 +476,7 @@ fn settings_findings() -> Vec<String> {
 
 /// Whether a target has the agent-ways MCP server registered.
 fn mcp_registration(dir: &std::path::Path) -> String {
-    match crate::cmd::mcp_register::status(dir, &crate::paths::projection_root()) {
+    match crate::cmd::mcp_register::status(dir, &harness_claude::projection_root()) {
         Some(cmd) => format!("{} → {cmd}", crate::cmd::mcp_register::SERVER),
         None => format!("{} not registered (`ways manage repair --commit` registers it)", crate::cmd::mcp_register::SERVER),
     }

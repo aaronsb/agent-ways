@@ -16,13 +16,19 @@ use crate::agents;
 use crate::frontmatter;
 use agent_fmt::Table;
 
+/// A hook served on another host's behalf must not inherit Claude Code's
+/// user or project settings. The engine still resolves ways config and locale.
+pub(crate) fn resolve_language() -> String {
+    agents::resolve_language(crate::cmd::harness::settings())
+}
+
 pub fn run(filter_lang: Option<&str>, audit: bool, json_output: bool) -> Result<()> {
     let ways_dir = crate::paths::shipped_ways_root();
     let xdg_way = crate::paths::corpus_dir();
     let excluded = crate::util::load_excluded_segments();
 
     // Resolved language
-    let resolved = agents::resolve_language();
+    let resolved = resolve_language();
 
     // Model availability
     let en_model = xdg_way.join(crate::paths::EN_MODEL).is_file();

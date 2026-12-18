@@ -799,6 +799,8 @@ dependencies = [
 name = "harness-claude"
 version = "0.1.0"
 dependencies = [
+ "agent-fmt",
+ "anyhow",
  "attend-presence",
  "claude-sessions",
  "harness-api",
@@ -2375,8 +2377,7 @@ dependencies = [
 name = "ways-mcp"
 version = "1.0.0"
 dependencies = [
- "attend-presence",
- "claude-sessions",
+ "harness-claude",
  "serde_json",
 ]
 

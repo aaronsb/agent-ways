@@ -25,7 +25,6 @@ pub mod list;
 pub mod lookup;
 pub mod manifest;
 pub mod match_cmd;
-pub mod memory_seed;
 pub mod mods;
 pub mod modules;
 pub mod permissions;

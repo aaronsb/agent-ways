@@ -16,7 +16,8 @@
 
 mod modules;
 mod server;
-mod session;
+// The MCP lookup and status readers for Claude Code live with its adapter.
+use harness_claude::session;
 
 use std::io::{self, BufRead, Write};
 use std::sync::mpsc;

@@ -120,7 +120,7 @@ pub fn build_manifest(source_root: &Path) -> Result<Vec<ManifestEntry>> {
 /// `ways manifest` — print the desired-state manifest for inspection.
 pub fn run(json_output: bool, source: Option<String>) -> Result<()> {
     let source_root: PathBuf = source.map(PathBuf::from).unwrap_or_else(paths::data_root);
-    let projection_root = paths::projection_root();
+    let projection_root = harness_claude::projection_root();
     let entries = build_manifest(&source_root)?;
 
     if json_output {

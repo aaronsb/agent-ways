@@ -209,9 +209,10 @@ fn init_seeds_project_memory() {
 #[test]
 fn config_directory_and_language_precedence() {
     if let Ok(expected) = std::env::var("WAYS_TEST_EXPECT_CONFIG") {
-        use ways_core::agents::{claude_code::ClaudeCode, AgentConfig};
-        assert_eq!(ways_core::paths::current_config_dir(), Path::new(&expected));
-        assert_eq!(ClaudeCode.language(), std::env::var("WAYS_TEST_EXPECT_LANGUAGE").ok());
+        use harness_claude::settings::ClaudeSettings;
+        use ways_core::agents::AgentConfig;
+        assert_eq!(harness_claude::current_config_dir(), Path::new(&expected));
+        assert_eq!(ClaudeSettings.language(), std::env::var("WAYS_TEST_EXPECT_LANGUAGE").ok());
         return;
     }
     let home = Home::new("readers");

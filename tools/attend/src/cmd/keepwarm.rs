@@ -676,7 +676,7 @@ pub(super) fn policy_settings(dir: &Path, sid: &str, project: &str, now: u64, ti
 /// while these are unchanged, so a file written, created or deleted since
 /// is seen at once. Taken before ways reads them.
 fn settings_stamps(project: &str) -> serde_json::Value {
-    let current = ways_core::paths::current_config_dir();
+    let current = harness_claude::current_config_dir();
     let target = ways_core::paths::target_config_root(&current).join("config.yaml");
     let root = ways_core::settings::project_root(Path::new(project)).unwrap_or_else(|| PathBuf::from(project));
     let mut files = vec![ways_core::paths::user_config(), target, ways_core::settings::project_file(&root)];

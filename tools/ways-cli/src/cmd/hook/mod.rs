@@ -41,7 +41,7 @@ fn log_switched_off(request: &Request, project: Option<&str>, transcript: Option
         Request::Tool { session, tool, hook_event } => project_off(OffSurface::Tool { tool, hook_event }, session, project),
         Request::Task { session, query, team, subagent_type } => {
             let defined = subagent_type.as_deref().zip(project).is_some_and(|(t, p)| {
-                subagent::is_defined_agent(t, std::path::Path::new(p), &crate::paths::projection_root())
+                subagent::is_defined_agent(t, std::path::Path::new(p), &harness_claude::projection_root())
             });
             if !defined {
                 project_off(OffSurface::Task { query, team: team.as_deref() }, session, project);
@@ -129,7 +129,7 @@ pub fn run(event: HookEvent) -> Result<()> {
 
     // A Task naming a defined agent injects nothing, whatever the switches say.
     if let Request::Task { subagent_type: Some(t), .. } = &request {
-        if subagent::is_defined_agent(t, std::path::Path::new(&project_dir), &crate::paths::projection_root()) {
+        if subagent::is_defined_agent(t, std::path::Path::new(&project_dir), &harness_claude::projection_root()) {
             return Ok(());
         }
     }

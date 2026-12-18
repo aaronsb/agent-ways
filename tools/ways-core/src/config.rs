@@ -64,6 +64,24 @@ fn default_true() -> bool {
 /// The harness a target written without `harness` belongs to.
 pub const DEFAULT_HARNESS: harness_api::HarnessKind = harness_api::HarnessKind::ClaudeCode;
 
+/// A registered harness's default home, ignoring any shell override.
+pub fn default_home(kind: harness_api::HarnessKind) -> Option<PathBuf> {
+    kind.registered().home_dir(&crate::util::home_dir(), |_| None)
+}
+
+/// Apply the home override declared by this harness alone.
+pub fn current_home(kind: harness_api::HarnessKind) -> Option<PathBuf> {
+    kind.registered().home_dir(&crate::util::home_dir(), |key| std::env::var(key).ok())
+}
+
+/// Use the same target layer for config loading and the settings schema.
+/// An inherited variable cannot redirect a hook into another harness's layer.
+pub(crate) fn current_target(targets: &[Target]) -> Option<&Target> {
+    let kind = crate::hook::current().map_or(DEFAULT_HARNESS, |hook| hook.harness);
+    let home = current_home(kind)?;
+    targets.iter().find(|t| t.harness_kind() == Some(kind) && t.matches_dir(&home))
+}
+
 impl Target {
     /// A Claude Code target at `path`, enabled.
     pub fn new(path: impl Into<String>) -> Self {
@@ -450,7 +468,7 @@ impl Config {
     pub fn targets(&self) -> Vec<Target> {
         match &self.targets {
             Some(list) => list.clone(),
-            None => vec![Target::new(crate::paths::projection_root().to_string_lossy().to_string())],
+            None => vec![Target::new(default_home(DEFAULT_HARNESS).expect("the implicit target has a home").to_string_lossy().to_string())],
         }
     }
 
@@ -617,8 +635,7 @@ impl Config {
         // Layer 3.5: the current target's own config (ADR-184). The session's
         // config directory names the target; its config.yaml, when present,
         // overrides the user layer for every key except `targets` itself.
-        let current = crate::paths::current_config_dir();
-        if let Some(t) = cfg.targets().iter().find(|t| t.matches_dir(&current)) {
+        if let Some(t) = current_target(&cfg.targets()) {
             let path = t.config_path();
             if let Some(doc) = checked_file(&path, LayerScope::Target, sections) {
                 cfg.apply_layer(&doc, LayerScope::Target);
@@ -1361,7 +1378,7 @@ mod tests {
         assert!(!cfg.targets_explicit());
         let t = cfg.targets();
         assert_eq!(t.len(), 1);
-        assert_eq!(t[0].dir(), crate::paths::projection_root());
+        assert_eq!(t[0].dir(), default_home(DEFAULT_HARNESS).unwrap());
         assert!(t[0].enabled);
         assert!(t[0].observes());
     }

@@ -123,7 +123,7 @@ pub fn run(project: Option<&str>) -> Result<()> {
 
     // ADR-128: seed MEMORY.md with routing guidance, detect drift, preserve
     // diffs. Idempotent — only emits output when drift is detected.
-    super::memory_seed::apply(&project_dir)?;
+    harness_claude::memory_seed::apply(&project_dir)?;
 
     Ok(())
 }

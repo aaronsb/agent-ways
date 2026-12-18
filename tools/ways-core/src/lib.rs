@@ -27,6 +27,7 @@ pub mod finding;
 pub mod firing;
 pub mod frontmatter;
 pub mod handoff;
+pub mod hook;
 pub mod introspection;
 pub mod paths;
 pub mod proc;

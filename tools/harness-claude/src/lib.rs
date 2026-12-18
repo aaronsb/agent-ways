@@ -28,10 +28,13 @@
 
 mod config_dir;
 mod lifecycle;
+pub mod memory_seed;
+pub mod session;
+pub mod settings;
 pub mod transcript;
 pub mod usage;
 
-pub use config_dir::{claude_dir, transcripts_root};
+pub use config_dir::{claude_dir, current_config_dir, projection_root, settings_json, transcripts_root, trusted_project_macros};
 pub use lifecycle::ClaudeSessions;
 pub use usage::ClaudeUsage;
 

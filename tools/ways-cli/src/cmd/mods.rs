@@ -94,7 +94,7 @@ pub fn converge(only: Option<&Mod>, dry_run: bool) -> Vec<String> {
 }
 
 fn converge_in(targets: &[Enabled], only: Option<&Mod>, dry_run: bool) -> Vec<(PathBuf, Vec<String>)> {
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     let src = source();
     let mut out = Vec::new();
     let align = if only.is_none_or(|m| *m == JUDGE) { attend_mod::align_judge(dry_run) } else { Vec::new() };
@@ -146,7 +146,7 @@ pub fn list(as_json: bool) -> Result<()> {
         return Ok(());
     }
     let src = source();
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     let targets = enabled()?;
     let views: Vec<Vec<(Mod, View)>> = targets.iter().map(|t| attend_mod::views(&src, &t.target(&default_root), None)).collect();
     let mut r = Report::new("ways manage mod list");
@@ -218,7 +218,7 @@ fn engine_phrase() -> String {
 pub fn check(name: Option<&str>) -> Result<()> {
     let only = name.map(named).transpose()?;
     let src = source();
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     let targets = enabled()?;
     let mut r = Report::new("ways manage mod check");
     let mut problems = 0;
@@ -501,7 +501,7 @@ pub fn repair(name: Option<&str>, mode: Mode) -> Result<()> {
 /// of `targets`.
 fn run(m: &Mod, command: &str, targets: &[Enabled], plan: Plan, mode: Mode) -> Result<()> {
     let src = source();
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     if mode == Mode::WhatIf {
         let mut r = Report::new(format!("{command}: what-if"));
         r.section("settings");
@@ -572,7 +572,7 @@ fn run(m: &Mod, command: &str, targets: &[Enabled], plan: Plan, mode: Mode) -> R
 /// shipped mod.
 pub fn status_lines(dir: &Path, config: &Path) -> Vec<String> {
     let src = source();
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     let t = Target { dest_root: dir, default_root: &default_root, config };
     let claude_code = super::settings::engine::claude_code_chosen();
     attend_mod::views(&src, &t, None)
@@ -636,7 +636,7 @@ pub struct InTarget {
 /// `ways status --json`'s mods of one enabled target, by name.
 pub fn status_json(dir: &Path, config: &Path) -> serde_json::Value {
     let src = source();
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     let t = Target { dest_root: dir, default_root: &default_root, config };
     let claude_code = super::settings::engine::claude_code_chosen();
     let mut out = serde_json::Map::new();
@@ -723,7 +723,7 @@ pub fn attention(m: &Mod, v: &View, claude_code: bool, default_root: &Path) -> O
 /// `targets` key that does not parse it reads no target.
 pub fn overview() -> Vec<Overview> {
     let src = source();
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     let targets = enabled().unwrap_or_default();
     let views: Vec<Vec<(Mod, View)>> = targets.iter().map(|t| attend_mod::views(&src, &t.target(&default_root), None)).collect();
     let claude_code = super::settings::engine::claude_code_chosen();

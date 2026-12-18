@@ -1368,9 +1368,8 @@ pub fn layers(project_dir: &Path) -> Vec<Layer> {
     let targets: Option<Vec<crate::config::Target>> =
         user_layer.get(&["targets".into()]).and_then(|v| serde_yaml::from_value(v.clone()).ok());
     out.push(user_layer);
-    let current = crate::paths::current_config_dir();
     let list = targets.unwrap_or_else(|| crate::config::Config::default().targets());
-    if let Some(t) = list.iter().find(|t| t.matches_dir(&current)) {
+    if let Some(t) = crate::config::current_target(&list) {
         let path = t.config_path();
         if path.is_file() {
             out.push(Layer::read(&SCHEMA, "target", FILE, LayerScope::Target, &path));

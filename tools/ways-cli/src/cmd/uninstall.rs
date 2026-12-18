@@ -38,7 +38,7 @@ impl Roots {
     fn from_env() -> Roots {
         Roots {
             home: crate::util::home_dir(),
-            projection: paths::projection_root(),
+            projection: harness_claude::projection_root(),
             data: paths::data_root(),
             caches: vec![paths::cache_root()],
             config: paths::config_root(),

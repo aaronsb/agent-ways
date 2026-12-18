@@ -121,6 +121,7 @@ impl Fixture {
         std::fs::create_dir_all(&runtime).unwrap();
         let vars = [
             ("HOME", home.clone()),
+            ("CODEX_HOME", home.join("codex-work")),
             ("USERPROFILE", home.clone()),
             ("XDG_RUNTIME_DIR", runtime),
             ("XDG_CACHE_HOME", home.join(".cache")),
@@ -304,6 +305,41 @@ fn a_session_start_shows_the_same_core_posture() {
     let codex = codex_context(&codex_payload(&f, "session-start", &x));
     assert!(codex.contains(CORE), "{codex}");
     assert_eq!(codex, claude);
+}
+
+#[test]
+fn each_host_reads_only_its_own_target_and_language_settings() {
+    let directive = "All file output (commit messages, comments, documentation, PR descriptions) must be in English regardless of interface language setting.";
+    let f = Fixture::with_core(&format!("---\nname: core\n---\n{directive}\n"), None);
+    let home = f.base.join("home");
+    let config = home.join(".config/agent-ways");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::create_dir_all(f.project.join(".claude")).unwrap();
+    std::fs::write(f.project.join(".claude/settings.json"), r#"{"language":"French"}"#).unwrap();
+    let start = |name| codex_context(&codex_payload(&f, "session-start", &session(name)));
+    let claude_start = |name| {
+        let payload = claude_payload(&f, &session(name), json!({"hook_event_name":"SessionStart", "source":"startup"}));
+        claude(&f, &[("session-start", payload.clone()), ("state", payload)])
+    };
+    // The user has both homes. Only Claude Code should consult its own
+    // project file when ways.language is auto.
+    assert!(claude_start("claude-auto").contains("must be in French"));
+    let auto = start("codex-auto");
+    assert!(auto.contains("All file output") && !auto.contains("must be in French"), "{auto}");
+
+    // Give the two targets distinct ways configurations. The Codex one
+    // uses the non-default home selected by its environment variable.
+    let targets = json!({"targets":[
+        {"path":"~/.claude", "config":"~/.config/agent-ways/claude.yaml"},
+        {"path":"~/codex-work", "harness":"codex", "config":"~/.config/agent-ways/codex.yaml"}
+    ]});
+    std::fs::write(config.join("config.yaml"), targets.to_string()).unwrap();
+    std::fs::write(config.join("claude.yaml"), "language: es\n").unwrap();
+    std::fs::write(config.join("codex.yaml"), "language: ja\n").unwrap();
+    let c = claude_start("claude-configured");
+    let x = start("codex-configured");
+    assert!(c.contains("must be in Spanish"), "{c}");
+    assert!(x.contains("must be in Japanese"), "{x}");
 }
 
 /// The shipped core posture, padded to within 100 bytes of Codex's 7,500,

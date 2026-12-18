@@ -595,7 +595,7 @@ pub fn plan_target(dest_root: &Path) -> Result<Plan> {
 /// the path every install before ADR-184 wrote, so an existing base is honored;
 /// every other target gets its own under `state/targets/<key>/`.
 pub(crate) fn base_path_for(state_root: &Path, dest_root: &Path) -> PathBuf {
-    if same_path(dest_root, &paths::projection_root()) {
+    if same_path(dest_root, &harness_claude::projection_root()) {
         state_root.join("settings-applied.json")
     } else {
         let key = ways_core::util::encode_project_key(dest_root);
@@ -697,7 +697,7 @@ fn plan_with(state_root: &Path, cc: &ClaudeCode, dest_root: &Path, want_theme: b
             Some(p) => p.merged.settings.clone(),
             None => sm::read_json_or_empty(&dest_settings)?,
         },
-        mcp: crate::cmd::mcp_register::registered_after(Some(&cc.mcp_server()), dest_root, &paths::projection_root()),
+        mcp: crate::cmd::mcp_register::registered_after(Some(&cc.mcp_server()), dest_root, &harness_claude::projection_root()),
     };
     let retired = gen1_links(cc, dest_root, &left)
         .into_iter()
@@ -860,7 +860,7 @@ fn converge_one(
     // A dry run names only the theme change it would make; the write is
     // backed up + self-audited inside apply_to_files.
     let src_settings = cc.settings();
-    let default_root = paths::projection_root();
+    let default_root = harness_claude::projection_root();
     if dry_run && !quiet && src_settings.exists() {
         for line in theme_plan(&src_settings, &cc.hooks, dest_root, base_path, theme_claim_ahead(dest_root))? {
             eprintln!("{line}");
@@ -1052,8 +1052,8 @@ fn withdraw_one(
     }
     // The MCP registration and the mods go before the links, so none names a
     // removed path. Every mod goes, whatever its setting (ADR-512 item 3).
-    let mcp_line = crate::cmd::mcp_register::withdraw(dest_root, &paths::projection_root(), dry_run);
-    let mod_lines = crate::cmd::attend_mod::withdraw_target(&cc.source, dest_root, &paths::projection_root(), dry_run);
+    let mcp_line = crate::cmd::mcp_register::withdraw(dest_root, &harness_claude::projection_root(), dry_run);
+    let mod_lines = crate::cmd::attend_mod::withdraw_target(&cc.source, dest_root, &harness_claude::projection_root(), dry_run);
     let mut outcomes = Vec::new();
     for root in &cc.roots {
         let src = cc.source.join(&root.rel);
@@ -1110,7 +1110,7 @@ impl Left {
     fn now(dest_root: &Path) -> Left {
         Left {
             settings: crate::cmd::settings_merge::read_json_or_empty(&dest_root.join("settings.json")).unwrap_or_default(),
-            mcp: crate::cmd::mcp_register::status(dest_root, &paths::projection_root()),
+            mcp: crate::cmd::mcp_register::status(dest_root, &harness_claude::projection_root()),
         }
     }
 
@@ -1124,7 +1124,7 @@ impl Left {
         } else {
             crate::cmd::settings_merge::read_json_or_empty(&dest_settings)?
         };
-        let mcp = crate::cmd::mcp_register::registered_after(Some(&cc.mcp_server()), dest_root, &paths::projection_root());
+        let mcp = crate::cmd::mcp_register::registered_after(Some(&cc.mcp_server()), dest_root, &harness_claude::projection_root());
         Ok(Left { settings, mcp })
     }
 
@@ -1137,7 +1137,7 @@ impl Left {
         } else {
             serde_json::Value::Object(serde_json::Map::new())
         };
-        let mcp = crate::cmd::mcp_register::registered_after(None, dest_root, &paths::projection_root());
+        let mcp = crate::cmd::mcp_register::registered_after(None, dest_root, &harness_claude::projection_root());
         Ok(Left { settings, mcp })
     }
 }
@@ -1848,7 +1848,7 @@ mod tests {
     fn default_root_keeps_the_legacy_base_path() {
         let state = Path::new("/tmp/ways-state-test");
         let legacy = state.join("settings-applied.json");
-        assert_eq!(base_path_for(state, &paths::projection_root()), legacy);
+        assert_eq!(base_path_for(state, &harness_claude::projection_root()), legacy);
         let other = base_path_for(state, Path::new("/tmp/some-other-claude"));
         assert_ne!(other, legacy);
         assert!(other.to_string_lossy().contains("targets"));

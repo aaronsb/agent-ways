@@ -12,6 +12,15 @@
 use anyhow::Result;
 use harness_api::{Facility, REGISTRY};
 
+/// The adapter whose settings the engine may consult. A neutral hook
+/// identifies its own harness. A standalone ways command uses the default.
+pub(crate) fn settings() -> Option<&'static dyn ways_core::agents::AgentConfig> {
+    match crate::session::hook_harness().unwrap_or(crate::config::DEFAULT_HARNESS) {
+        harness_api::HarnessKind::ClaudeCode => Some(&harness_claude::settings::ClaudeSettings),
+        _ => None,
+    }
+}
+
 pub fn capabilities(json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&harness_api::capabilities_json())?);
