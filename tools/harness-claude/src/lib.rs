@@ -26,6 +26,7 @@
 //! - ADR-420 item 3: a Claude Code session's member id is its session id.
 //! - ADR-420 item 8: the increments.
 
+pub mod activation;
 mod config_dir;
 mod lifecycle;
 pub mod memory_seed;

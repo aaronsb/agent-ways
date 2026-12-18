@@ -313,7 +313,7 @@ fn a_what_if_on_a_gen1_target_names_what_the_commit_does_with_its_links() {
         std::os::unix::fs::symlink(fx.src(), &app).unwrap();
         write(&fx.src().join("bin/ways"), "#!/bin/sh\n");
         let dest = fx.root.join("home/.claude");
-        let gen1: serde_json::Value = serde_json::from_str(include_str!("../src/cmd/gen1-hooks.json")).unwrap();
+        let gen1: serde_json::Value = harness_claude::activation::gen1_hooks();
         write(&dest.join("settings.json"), &serde_json::json!({ "hooks": gen1 }).to_string());
         std::fs::create_dir_all(dest.join("bin")).unwrap();
         for rel in ["hooks/ways", "hooks/check-config-updates.sh", "bin/ways", "bin/ways-mcp"] {

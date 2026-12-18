@@ -17,7 +17,7 @@ use anyhow::{bail, Result};
 
 use super::attend_mod::{self, Degraded, Mod, State, Target, View, IMAGES, JUDGE, MODS};
 use super::lifecycle::{self, Mark, Mode, Report};
-use super::hook_command::HookPaths;
+use super::hook_command::{HookPaths, RenderHooks};
 
 /// The exit code of `check` with any problem, as `ways settings lint`.
 const PROBLEMS: i32 = 3;

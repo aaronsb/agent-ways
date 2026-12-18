@@ -961,7 +961,7 @@ fn merge_settings_for(src_settings: &Path, hooks: &HookPaths, dest_root: &Path, 
     let file = theme_file(dest_root);
     if claim && !file.exists() {
         std::fs::create_dir_all(dest_root.join("themes")).with_context(|| format!("creating {}", dest_root.join("themes").display()))?;
-        std::fs::write(&file, crate::cmd::settings_merge::DEFAULT_THEME_FILE).with_context(|| format!("writing {}", file.display()))?;
+        std::fs::write(&file, harness_claude::activation::DEFAULT_THEME_FILE).with_context(|| format!("writing {}", file.display()))?;
     }
     let owned = holds_theme(base_path, &dest_root.join("settings.json"));
     let summary = crate::cmd::settings_merge::apply_to_files(src_settings, hooks, &dest_root.join("settings.json"), base_path, claim)?;
@@ -1458,7 +1458,8 @@ fn report(outcomes: &[Outcome], source: &Path, dest: &Path, dry_run: bool, quiet
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd::hook_command::portable;
+    use crate::cmd::hook_command::RenderHooks;
+    use activation_core::template::portable;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static SEQ: AtomicU32 = AtomicU32::new(0);
@@ -1820,7 +1821,7 @@ mod tests {
         // Installed: claimed, and the default file laid down.
         with_plugin(true);
         merge_settings_for(&src, &HookPaths::of_app(&dir), &dir, &base, true).unwrap();
-        assert_eq!(theme(), Some(serde_json::json!(crate::cmd::settings_merge::WAYS_THEME)));
+        assert_eq!(theme(), Some(serde_json::json!(harness_claude::activation::WAYS_THEME)));
         assert!(theme_file(&dir).exists());
         // Gone from Claude Code while still wanted: given back.
         with_plugin(false);
@@ -2005,7 +2006,7 @@ mod tests {
     /// whole: quoted, through the `${HOME}` projection, with a user hook
     /// among them.
     fn gen1_settings() -> String {
-        let shipped: serde_json::Value = serde_json::from_str(include_str!("gen1-hooks.json")).unwrap();
+        let shipped: serde_json::Value = harness_claude::activation::gen1_hooks();
         let quoted = |entry: &serde_json::Value| {
             let mut e = entry.clone();
             for h in e["hooks"].as_array_mut().unwrap() {

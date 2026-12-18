@@ -27,25 +27,8 @@ use crate::paths;
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
-/// Subtrees projected wholesale; contents enumerated via `git ls-files`.
-const PROJECTED_TREES: &[&str] = &["skills", "agents", "commands"];
-
-/// What gen1 projected and gen2 no longer does: the shipped ways, the
-/// update-check hook script, and the binary links. Activation removes a
-/// link left at one of these only when it points into the app.
-///
-/// References:
-/// - ADR-519 item 1: `~/.claude` holds only what Claude Code itself manages.
-pub const RETIRED_ROOTS: &[&str] = &[
-    "hooks/ways",
-    "hooks/check-config-updates.sh",
-    "bin/ways",
-    "bin/ways-mcp",
-    "bin/ways-agent",
-    "bin/attend",
-    "bin/attend-chat",
-    "bin/way-embed",
-];
+pub use harness_claude::activation::RETIRED_ROOTS;
+use harness_claude::activation::PROJECTED_TREES;
 
 /// One materialization unit: a whole subtree linked as one directory link,
 /// so a `git pull` in the app appears live underneath it, the zero-step
