@@ -38,6 +38,7 @@ use crate::template::{exe_token, path_key, quote_first_token, roots_for, Roots};
 use crate::Error;
 use harness_api::activation::{Format, HookEntries, NamedEntry, Owned};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// One item of a document, as the merge sees it.
@@ -66,6 +67,21 @@ pub(crate) struct DocCtx<'a> {
     /// The roots the target's record names.
     pub recorded: &'a [Root],
     pub review: Option<&'a str>,
+    /// Why the base's slice at a pointer is withdrawn when no item names
+    /// it: an item left out as unsupported. A slice not listed here is of
+    /// an item the spec no longer ships.
+    pub why: &'a BTreeMap<String, String>,
+}
+
+impl DocCtx<'_> {
+    /// The detail of a step that withdraws the base's slice at `ptr`, which
+    /// no item names: the reason its item was left out, or `shipped`.
+    fn dropped(&self, ptr: &str, shipped: &str) -> String {
+        match self.why.get(ptr) {
+            Some(w) => format!("withdrawn: {w}"),
+            None => shipped.to_string(),
+        }
+    }
 }
 
 /// One document's merge.
@@ -214,11 +230,12 @@ pub(crate) fn compute(path: &Path, format: Format, items: &[DocItem], base: Opti
     }
 
     // The tables the user had before agent-ways wrote into them: those the
-    // base records, and, while converging, each table an item writes into
-    // that the document holds and under which the base records no slice of
-    // ours. Withdrawing with no base consults none, as today.
+    // base records, and, while converging or with no base, each table an
+    // item writes into that the document holds and under which the base
+    // records no slice of ours. With no base nothing shows who created a
+    // table, so a withdrawal keeps each the document holds, empty.
     let mut existing = old.existing.clone();
-    if ctx.mode == Mode::Converge {
+    if ctx.mode == Mode::Converge || base.is_none() {
         let slices: Vec<&String> = old.hooks.keys().chain(old.strings.keys()).chain(old.scalars.keys()).chain(old.named.keys()).collect();
         for c in items.iter().flat_map(DocItem::tables) {
             if !existing.contains(&c) && live.get(&c).is_some() && !slices.iter().any(|p| under(p, &c)) {
@@ -289,22 +306,28 @@ pub(crate) fn compute(path: &Path, format: Format, items: &[DocItem], base: Opti
         let removal: Map<String, Value> = events.iter().map(|(e, v)| (e.clone(), Value::Array(both_forms(v.as_array().map_or(&[][..], |a| a), &shape)))).collect();
         let changed = strip_hooks(&mut merged, ptr, &removal, &shape, false, &existing);
         claims.hooks.push(HookClaim { pointer: ptr.clone(), entries: removal, shape });
-        steps.push(Step::new("hook-entries", format!("{doc}#{ptr}"), if changed { State::Remove } else { State::Keep }, "entries the spec no longer ships"));
+        steps.push(Step::new("hook-entries", format!("{doc}#{ptr}"), if changed { State::Remove } else { State::Keep }, ctx.dropped(ptr, "entries the spec no longer ships")));
     }
     for (ptr, recorded) in &old.strings {
         if covered.contains(ptr) {
             continue;
         }
-        let (step, _) = strings(&mut merged, ptr, &[], Some(recorded), Mode::Withdraw, &existing, &doc);
+        let (mut step, _) = strings(&mut merged, ptr, &[], Some(recorded), Mode::Withdraw, &existing, &doc);
         claims.strings.push((ptr.clone(), recorded.clone()));
+        if let Some(w) = ctx.why.get(ptr) {
+            step.detail = format!("{}: {w}", step.detail);
+        }
         steps.push(step);
     }
     for (ptr, s) in &old.scalars {
         if covered.contains(ptr) {
             continue;
         }
-        let (step, _) = scalar(&mut merged, ptr, None, &s.value, false, Some(s), &doc);
+        let (mut step, _) = scalar(&mut merged, ptr, None, &s.value, false, Some(s), &doc);
         claims.pointers.push(ptr.clone());
+        if let Some(w) = ctx.why.get(ptr) {
+            step.detail = format!("{}: {w}", step.detail);
+        }
         steps.push(step);
     }
     for (ptr, v) in &old.named {
@@ -318,7 +341,7 @@ pub(crate) fn compute(path: &Path, format: Format, items: &[DocItem], base: Opti
             State::Keep
         };
         claims.pointers.push(ptr.clone());
-        steps.push(Step::new("named-entry", format!("{doc}#{ptr}"), state, "an entry the spec no longer ships"));
+        steps.push(Step::new("named-entry", format!("{doc}#{ptr}"), state, ctx.dropped(ptr, "an entry the spec no longer ships")));
     }
 
     Ok(DocOutcome { text, live, merged, new_base, steps, claims })

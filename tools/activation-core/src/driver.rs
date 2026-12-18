@@ -108,6 +108,9 @@ struct DocUnit<'a> {
     base: Option<DocBase>,
     outcome: DocOutcome,
     blocked: bool,
+    /// Why a slice of an item left out as unsupported is withdrawn, by
+    /// pointer.
+    why: BTreeMap<String, String>,
 }
 
 /// A named entry registered through a harness's command line: one the spec
@@ -132,6 +135,9 @@ struct Prepared<'a> {
     roots: Roots,
     record: TargetRecord,
     unsupported: Vec<Step>,
+    /// The document slices of each item left out as unsupported, with the
+    /// reason: what the record holds of them is withdrawn for it.
+    unsupported_slices: Vec<(Document, String, String)>,
     links: Vec<LinkWork>,
     docs: Vec<DocUnit<'a>>,
     named: Vec<NamedUnit>,
@@ -232,7 +238,7 @@ impl<'a> Prepared<'a> {
         let roots = Roots { app: PathBuf::from(&spec.app), bin: PathBuf::from(&spec.bin) };
         let registered = spec.harness.registered();
         let support = |f: Facility| ctx.support.map_or_else(|| registered.support(f), |s| s(f));
-        let mut prepared = Prepared { spec, mode, roots, record, unsupported: Vec::new(), links: Vec::new(), docs: Vec::new(), named: Vec::new(), extensions: Vec::new() };
+        let mut prepared = Prepared { spec, mode, roots, record, unsupported: Vec::new(), unsupported_slices: Vec::new(), links: Vec::new(), docs: Vec::new(), named: Vec::new(), extensions: Vec::new() };
 
         // The items this run converges. A withdrawal reaches every item,
         // whatever the facility table says; converging leaves out an item
@@ -243,7 +249,11 @@ impl<'a> Prepared<'a> {
             if let (Mode::Converge, Some(f)) = (mode, item.needs) {
                 if let Support::Unsupported(reason) = support(f) {
                     let (kind, subject) = describe(&item.kind);
-                    let mut step = Step::new(kind, subject, State::Unsupported, format!("{} does not offer {} ({f}): {reason}", registered.name, f.phrase()));
+                    let why = format!("{} does not offer {} ({f}): {reason}", registered.name, f.phrase());
+                    if let Some((d, ptr)) = doc_slice(&item.kind) {
+                        prepared.unsupported_slices.push((d.clone(), ptr, why.clone()));
+                    }
+                    let mut step = Step::new(kind, subject, State::Unsupported, why);
                     step.blocked_by = Some(Blocker::Reason(reason.to_string()));
                     prepared.unsupported.push(step);
                     continue;
@@ -316,14 +326,15 @@ impl<'a> Prepared<'a> {
                 })
                 .collect();
             let base = ctx.base.read_document(&document.path)?;
-            let dctx = DocCtx { mode, current: prepared.roots.clone(), recorded: &prepared.record.roots, review };
+            let why: BTreeMap<String, String> = prepared.unsupported_slices.iter().filter(|(d, ..)| *d == document).map(|(_, p, w)| (p.clone(), w.clone())).collect();
+            let dctx = DocCtx { mode, current: prepared.roots.clone(), recorded: &prepared.record.roots, review, why: &why };
             let mut outcome = doc::compute(Path::new(&document.path), document.format, &items, base.as_ref(), &dctx)?;
             let rule = running_rule(spec, outcome.changed().then_some(document.path.as_str()), ctx);
             for s in &mut outcome.steps {
                 block(s, &rule, spec);
             }
             let blocked = rule.blocker.is_some() && outcome.changed();
-            prepared.docs.push(DocUnit { document, items, base, outcome, blocked });
+            prepared.docs.push(DocUnit { document, items, base, outcome, blocked, why });
         }
 
         // Named entries and extensions through the command line: the
@@ -396,7 +407,7 @@ impl<'a> Prepared<'a> {
             return Ok(None);
         }
         let path = Path::new(&unit.document.path);
-        let dctx = DocCtx { mode: self.mode, current: self.roots.clone(), recorded: &self.record.roots, review: self.spec.review.as_deref() };
+        let dctx = DocCtx { mode: self.mode, current: self.roots.clone(), recorded: &self.record.roots, review: self.spec.review.as_deref(), why: &unit.why };
         let fresh = doc::compute(path, unit.document.format, &unit.items, unit.base.as_ref(), &dctx).map_err(|e| e.0)?;
         if fresh.changed() {
             let rule = running_rule(self.spec, Some(&unit.document.path), ctx);

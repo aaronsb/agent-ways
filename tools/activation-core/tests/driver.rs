@@ -768,6 +768,45 @@ fn a_withdrawal_removes_a_table_agent_ways_created_and_keeps_one_the_user_wrote(
 }
 
 #[test]
+fn a_withdrawal_with_no_base_keeps_a_table_the_user_wrote() {
+    let f = Fixture::new("tomlnobase");
+    let spec = f.spec(vec![toml_hooks(&f)]);
+    let (procs, cli) = (no_procs(), Cli::default());
+    let c = ctx(&f, &procs, &cli);
+    let seed = "model = \"o\"\n\n# my hooks live here\n[hooks]\n";
+    std::fs::write(f.home.join("conf.toml"), seed).unwrap();
+    apply(&spec, Mode::Converge, &c).unwrap();
+    let held = read(f.home.join("conf.toml"));
+    assert!(held.contains("[[hooks.Stop]]"), "{held}");
+    // The file holds an exact copy of our entry, and no base is on disk.
+    std::fs::remove_dir_all(f.store.dir()).unwrap();
+    let w = apply(&spec, Mode::Withdraw, &c).unwrap();
+    assert!(w.failed.is_empty(), "{:?}", w.failed);
+    assert_eq!(states(&w.plan), [("hook-entries", State::Remove)]);
+    let text = read(f.home.join("conf.toml"));
+    assert!(text.contains("# my hooks live here\n[hooks]"), "the user's comment and header stay:\n{text}");
+    assert!(text.contains("model = \"o\""), "{text}");
+    assert!(!text.contains("[[hooks.Stop]]"), "our entry goes:\n{text}");
+}
+
+#[test]
+fn an_unsupported_item_s_removal_names_the_reason() {
+    let f = Fixture::new("unsupreason");
+    let mut item = hooks_item(&f, &[("Stop", &["{bin}/tool stop"])]);
+    item.needs = Some(Facility::HookStop);
+    let spec = f.spec(vec![item]);
+    let (procs, cli) = (no_procs(), Cli::default());
+    apply(&spec, Mode::Converge, &ctx(&f, &procs, &cli)).unwrap();
+    let gone = |fac: Facility| if fac == Facility::HookStop { Support::Unsupported("no turn-end hook") } else { Support::Supported };
+    let c = Context { support: Some(&gone), ..ctx(&f, &procs, &cli) };
+    let p = plan(&spec, Mode::Converge, &c).unwrap();
+    assert_eq!(states(&p), [("hook-entries", State::Unsupported), ("hook-entries", State::Remove)]);
+    let detail = &p.steps[1].detail;
+    assert!(detail.contains("no turn-end hook"), "{detail}");
+    assert!(!detail.contains("no longer ships"), "{detail}");
+}
+
+#[test]
 fn a_bundle_file_deleted_at_the_same_version_is_written_again_without_a_command() {
     let f = Fixture::new("rewrite");
     let spec = f.spec(vec![extension(&f, "{bin}/h")]);
