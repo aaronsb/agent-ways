@@ -3,17 +3,27 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # From agent-ways: https://github.com/aaronsb/agent-ways
 
-# The installer prints the staged report every `ways manage` verb prints
-# (ADR-511): one ruled header per stage, a mark per outcome, plain text in a
-# pipe, under NO_COLOR and with TERM dumb or empty, colour when forced. Run
-# against a sandboxed HOME and XDG tree with a stand-in app: its Makefile's
-# `setup` writes a `bin/ways` stub, or fails when BUILD_FAILS is set. The stub's
-# `reconcile` fails when RECONCILE_FAILS is set, its `status` reports no engine
-# when ENGINE_OFF is set, and its `reconcile --help` lacks --commit when
-# OLD_WAYS is set, as a release from before ADR-511 does.
+# The installer prints the staged report every `ways manage` verb prints: one
+# ruled header per stage, a mark per outcome, plain text in a pipe, under
+# NO_COLOR and with TERM dumb or empty, colour when forced. Run against a
+# sandboxed HOME and XDG tree with a stand-in app: its Makefile's `setup`
+# writes a `bin/ways` stub, or fails when BUILD_FAILS is set. The stub's
+# `reconcile` prints its arguments and fails when RECONCILE_FAILS is set, its
+# `status` reports no engine when ENGINE_OFF is set, and its `reconcile --help`
+# lacks --commit and its `withdraw` is an unknown command when OLD_WAYS is set,
+# as a release from before the lifecycle report and the target list does.
+#
+# The target list section runs the real `ways` ($WAYS_TEST_BIN, the build
+# `make test-hooks` makes) behind a wrapper, so the repair and the clobber
+# mode's withdrawal act on the sandbox's own harness homes.
 #
 # The bootstrap is checked under this bash, and under bash 3.2 when a local
 # `bash:3.2` Docker image is present (stock macOS bash; nothing is pulled).
+#
+# References:
+# - ADR-511: the staged report, and --commit.
+# - ADR-520 card A2: the repair with no destination, the target list and the
+#   clobber mode's withdrawal.
 
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -60,7 +70,7 @@ setup:
 	@echo "Pre-built binary installed."
 	@[ -z "$$BUILD_FAILS" ] || { echo "cargo: build failed" >&2; exit 1; }
 	@mkdir -p bin
-	@printf '#!/bin/sh\ncase "$$1 $$2" in\n  "reconcile --help") [ -n "$$OLD_WAYS" ] || echo "      --commit  Make the changes"; i=0; while [ $$i -lt 4000 ]; do echo "      --option-$$i  more help text, enough to outlast a pipe buffer"; i=$$((i+1)); done ;;\n  reconcile*) echo "linked skills (absent)"; [ -z "$$RECONCILE_FAILS" ] || { echo "refused: skills is a real directory" >&2; exit 1; } ;;\n  status*) [ -n "$$ENGINE_OFF" ] || echo "Engine: embedding" ;;\nesac\nexit 0\n' > bin/ways
+	@printf '#!/bin/sh\ncase "$$1 $$2" in\n  "reconcile --help") [ -n "$$OLD_WAYS" ] || echo "      --commit  Make the changes"; i=0; while [ $$i -lt 4000 ]; do echo "      --option-$$i  more help text, enough to outlast a pipe buffer"; i=$$((i+1)); done ;;\n  reconcile*) echo "linked skills (absent)"; echo "reconcile args: $$*"; [ -z "$$RECONCILE_FAILS" ] || { echo "refused: skills is a real directory" >&2; exit 1; } ;;\n  withdraw*) [ -z "$$OLD_WAYS" ] || { echo "error: unrecognized subcommand withdraw" >&2; exit 2; }; echo "withdrew (stub)" ;;\n  status*) [ -n "$$ENGINE_OFF" ] || echo "Engine: embedding" ;;\nesac\nexit 0\n' > bin/ways
 	@chmod +x bin/ways
 MK
     git -C "$src" init -q
@@ -87,6 +97,9 @@ check "one header per stage, in order" "yes" "$(stage_order "$out" "Stage" "Buil
 has "the build's output sits under its stage" "    Pre-built binary installed." "$out"
 has "the reconcile's output sits under its stage" "    linked skills (absent)" "$out"
 has "a stage outcome is marked" "  ✓ projection reconciled" "$out"
+has "the repair runs under its fixed name with the app as its source" "reconcile args: reconcile --source " "$out"
+lacks "and names no destination: it converges every target in the list" "--dest" "$out"
+has "the closing message points at the target list" "ways manage target list" "$out"
 has "the link stage counts what it linked" "  ✓ suite linked onto PATH in" "$out"
 has "the engine check is marked" "  ✓ the embedding engine runs" "$out"
 check "plain text in a pipe" "0" "$(grep -c "$ESC" <<<"$out")"
@@ -144,9 +157,104 @@ chmod +x "$WORK/shim/git"
 install pulled >/dev/null
 out=$(SHIM_PATH="$WORK/shim" install pulled); rc=$?
 check "an update in place exits 0" "0" "$rc"
+lacks "the update's repair names no destination" "--dest" "$out"
 check "the update's stages, in order" "yes" "$(stage_order "$out" "Pull" "Build" "Link" "Reproject" "Semantic matching" "Judge" "Done")"
 has "the pull's output sits under its stage" "    Already up to date." "$out"
 has "it ends updated" "  ✓ Updated." "$out"
+
+echo "clobber with an old ways:"
+# A clobber withdraws through the installed app's ways under a fixed name. A
+# ways from before that name, or no ways at all, cannot, and then nothing is
+# removed: not the app, not a harness home.
+install old-clobber >/dev/null
+base="$WORK/old-clobber"
+mkdir -p "$base/home/.claude" && echo mine > "$base/home/.claude/notes"
+out=$(INSTALL_ARGS=--dangerously-clobber install old-clobber OLD_WAYS=1); rc=$?
+check "a clobber whose ways lacks the fixed name exits 1" "1" "$rc"
+has "and says to install once without clobber first" "without --dangerously-clobber" "$out"
+check "the app is still there" "yes" "$([[ -x "$base/home/.local/share/agent-ways/bin/ways" ]] && echo yes || echo no)"
+check "and ~/.claude is as it was" "mine" "$(cat "$base/home/.claude/notes")"
+chmod -x "$base/home/.local/share/agent-ways/bin/ways"
+out=$(INSTALL_ARGS=--dangerously-clobber install old-clobber); rc=$?
+check "a clobber with no runnable ways in the app exits 1" "1" "$rc"
+check "and removes nothing" "yes" "$([[ -f "$base/home/.local/share/agent-ways/bin/ways" ]] && echo yes || echo no)"
+out=$(INSTALL_ARGS=--dangerously-clobber install no-app); rc=$?
+check "a clobber with no app dir has nothing to withdraw and installs" "0" "$rc"
+
+echo "the target list, with the real ways:"
+WAYS_TEST_BIN="${WAYS_TEST_BIN:-${CARGO_TARGET_DIR:-$ROOT/tools/target}/debug/ways}"
+if [[ ! -x "$WAYS_TEST_BIN" ]]; then
+    echo "  FAIL: no ways build at $WAYS_TEST_BIN; make test-hooks builds it, or set WAYS_TEST_BIN"
+    fail=1
+else
+    # A source that ships a skills root and a hook in its settings.json, and
+    # whose `setup` puts a wrapper over the real ways in bin/: the wrapper
+    # answers the engine check and the judge offer, which reach no target,
+    # and runs everything else, the repair and the withdrawal among them.
+    make_real_source() {
+        local src="$1"
+        make_source "$src"
+        mkdir -p "$src/skills/wrap"
+        printf -- '---\nname: wrap\n---\n' > "$src/skills/wrap/SKILL.md"
+        printf '%s\n' '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"{app}/hooks/check-config-updates.sh"}]}]}}' > "$src/settings.json"
+        {
+            printf '#!/bin/sh\ncase "$1" in\n  judge-setup) exit 0 ;;\n  status) echo "Engine: embedding"; exit 0 ;;\nesac\n'
+            printf 'exec "%s" "$@"\n' "$WAYS_TEST_BIN"
+        } > "$src/ways-wrapper"
+        cat > "$src/Makefile" <<'MK'
+# agent-ways stand-in over the real ways
+setup:
+	@[ -z "$$BUILD_FAILS" ] || { echo "cargo: build failed" >&2; exit 1; }
+	@mkdir -p bin && cp ways-wrapper bin/ways && chmod +x bin/ways
+MK
+        git -C "$src" -c user.name=t -c user.email=t@e add -A
+        git -C "$src" -c user.name=t -c user.email=t@e commit -qm two
+    }
+    # Stand-ins for the harness programs, so detection finds both and no
+    # real harness runs.
+    mkdir -p "$WORK/harness-shim"
+    printf '#!/bin/sh\necho "2.1.300 (Claude Code)"\n' > "$WORK/harness-shim/claude"
+    printf '#!/bin/sh\necho "codex-cli 0.178.0"\n' > "$WORK/harness-shim/codex"
+    chmod +x "$WORK/harness-shim/claude" "$WORK/harness-shim/codex"
+    make_real_source "$WORK/real/src"
+    home="$WORK/real/home"
+    mkdir -p "$home/.codex"
+    printf 'model = "o5"\n' > "$home/.codex/config.toml"
+    codex_state() { (cd "$home/.codex" && find . | sort && cat config.toml); }
+    codex_before=$(codex_state)
+
+    out=$(SHIM_PATH="$WORK/harness-shim" install real); rc=$?
+    check "a fresh install with the real ways exits 0" "0" "$rc"
+    check "it creates ~/.claude, which did not exist" "yes" "$([[ -d "$home/.claude" ]] && echo yes || echo no)"
+    check "with its links" "yes" "$([[ -L "$home/.claude/skills" ]] && echo yes || echo no)"
+    has "the bootstrap writes the default list" "bootstrap: no targets list yet" "$out"
+    config=$(cat "$home/.config/agent-ways/config.yaml" 2>/dev/null)
+    has "the list names Claude Code's home and its harness" "harness: claude-code" "$config"
+    lacks "Codex, whose host this build does not ship, is not in it" ".codex" "$config"
+    check "the Codex home is untouched" "$codex_before" "$(codex_state)"
+
+    # The user's own hook and file in ~/.claude, which the clobber keeps.
+    jq '.hooks.Stop = [{"hooks":[{"type":"command","command":"echo user-stop"}]}]' "$home/.claude/settings.json" > "$home/.claude/s.json" && mv "$home/.claude/s.json" "$home/.claude/settings.json"
+    echo mine > "$home/.claude/notes"
+    # A build that fails after the clobber stops the install before its
+    # repair, so the state the withdrawal left can be read.
+    out=$(SHIM_PATH="$WORK/harness-shim" INSTALL_ARGS=--dangerously-clobber install real BUILD_FAILS=1); rc=$?
+    has "the clobber withdraws through the installed ways" "Withdrew from every target in the list" "$out"
+    check "~/.claude stays in place" "yes" "$([[ -d "$home/.claude" && ! -L "$home/.claude" ]] && echo yes || echo no)"
+    check "with the user's file in it" "mine" "$(cat "$home/.claude/notes" 2>/dev/null)"
+    check "and no link of agent-ways'" "" "$(find "$home/.claude" -maxdepth 1 -type l)"
+    check "and no hook of agent-ways' in its settings.json" "echo user-stop" "$(jq -r '[.hooks[]?[]?.hooks[]?.command] | join(",")' "$home/.claude/settings.json")"
+    check "~/.codex stays in place, untouched" "$codex_before" "$(codex_state)"
+    check "no harness home was moved aside" "" "$(find "$home" -maxdepth 1 -name '*-backup-*')"
+    has "the target list survives the clobber" "harness: claude-code" "$(cat "$home/.config/agent-ways/config.yaml")"
+    # The next install activates the same targets again. The app dir the
+    # failed install staged is a clone of the upstream, so the git shim
+    # answers its pull.
+    out=$(SHIM_PATH="$WORK/shim:$WORK/harness-shim" install real); rc=$?
+    check "the install after the clobber exits 0" "0" "$rc"
+    check "and activates the same target again" "yes" "$([[ -L "$home/.claude/skills" ]] && echo yes || echo no)"
+    lacks "with no bootstrap: the list was kept" "bootstrap: no targets list yet" "$out"
+fi
 
 echo "probes under pipefail:"
 # A ways whose help names --commit on its first line and then runs on past a
