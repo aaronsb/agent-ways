@@ -1886,3 +1886,30 @@ fn unset_removes_a_renamed_key_under_its_old_name_too() {
     let text = std::fs::read_to_string(f.overlay()).unwrap();
     assert!(!text.contains("margin_minutes"), "{text}");
 }
+
+/// ADR-520 item 4: `mods.<name>` and `harnesses.claude-code.extensions.<name>`
+/// read the same, with nothing set as with a value, for every shipped mod:
+/// the new name binds the mod's own key and its default, never the generic
+/// `harnesses.*.extensions.*.install`.
+#[test]
+fn a_mod_s_two_names_read_the_same_with_nothing_set() {
+    let f = Fx::new();
+    let get = |name: &str| {
+        let (out, err, code) = f.run(&["settings", "get", name, "--json"]);
+        assert_eq!(code, 0, "{name}: {err}");
+        let mut v: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{name}: {e}: {out}"));
+        v.as_object_mut().unwrap().remove("key");
+        v
+    };
+    for (m, _) in ways_core::settings::MODS {
+        let (old, new) = (format!("mods.{m}.install"), format!("harnesses.claude-code.extensions.{m}.install"));
+        let (o, n) = (get(&old), get(&new));
+        assert!(o["value"].is_boolean(), "{old} has a default: {o}");
+        assert_eq!(o, n, "{m}");
+        let plain = |name: &str| f.run(&["settings", "get", name]).0;
+        assert_eq!(plain(&old), plain(&new), "{m}");
+    }
+    // Another harness's extension still binds the key every harness shares.
+    let (_, err, code) = f.run(&["settings", "get", "harnesses.codex.extensions.agent-ways.install"]);
+    assert_eq!(code, 0, "{err}");
+}

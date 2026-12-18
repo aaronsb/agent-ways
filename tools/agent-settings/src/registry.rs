@@ -61,26 +61,37 @@ impl Registry {
     /// matches `gate.profiles.*.model` too, with `*` bound to
     /// `a.judgements.continuance`; the longer pattern names the key meant.
     ///
-    /// A name no key has, under a file's alias, is looked up as the name it
-    /// is read as, so both names find the one key.
+    /// A name under a file's alias is looked up first as the name it is
+    /// read as, so both names find the one key, its default included, even
+    /// where a pattern would also match the alias's name. A name the alias
+    /// reaches that no key has under the other name falls through to the
+    /// keys declared under its own.
+    ///
+    /// References:
+    /// - ADR-520 item 4: `mods.<name>` and
+    ///   `harnesses.claude-code.extensions.<name>` read the same.
     pub fn lookup(&self, name: &str) -> Option<Bound> {
         if let Some((schema, spec)) = self.keys().find(|(_, k)| !k.is_pattern() && k.name == name) {
             return Some(Bound { schema, spec, bound: vec![] });
         }
+        let parts: Vec<String> = name.split('.').map(str::to_string).collect();
+        let aliased = self.schemas.iter().flat_map(|s| s.files.iter()).flat_map(|f| f.aliases.iter()).find_map(|a| a.old_form(&parts));
+        if let Some(b) = aliased.and_then(|old| self.lookup(&old.join("."))) {
+            return Some(b);
+        }
+        self.lookup_pattern(name)
+    }
+
+    /// The pattern key `name` matches that binds the fewest segments.
+    fn lookup_pattern(&self, name: &str) -> Option<Bound> {
         let segments = |b: &Bound| b.bound.iter().map(|s| s.split('.').count()).sum::<usize>();
-        let found = self
-            .keys()
+        self.keys()
             .filter(|(_, k)| k.is_pattern())
             .filter_map(|(schema, spec)| spec.match_name(name).map(|bound| Bound { schema, spec, bound }))
             .fold(None, |best: Option<Bound>, b| match best {
                 Some(x) if segments(&x) <= segments(&b) => Some(x),
                 _ => Some(b),
-            });
-        found.or_else(|| {
-            let parts: Vec<String> = name.split('.').map(str::to_string).collect();
-            let old = self.schemas.iter().flat_map(|s| s.files.iter()).flat_map(|f| f.aliases.iter()).find_map(|a| a.old_form(&parts))?;
-            self.lookup(&old.join("."))
-        })
+            })
     }
 
     /// A key by the file kind and key path it is stored at.
