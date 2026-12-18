@@ -117,6 +117,9 @@ impl From<ItemKind> for Item {
 
 /// The closed set of item kinds. A mechanism none of them describes needs a
 /// new kind here, decided once for every harness.
+// A spec is built once per target and read; boxing the large variants would
+// only add noise to every adapter's spec.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ItemKind {
