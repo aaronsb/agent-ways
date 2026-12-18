@@ -4,48 +4,40 @@
 
 //! Harness names stay out of the core's code.
 //!
-//! The test reads the non-test sources of every core crate, and of
-//! `ways-cli` outside its composition root (`src/main.rs`), and finds each
-//! harness literal: a string literal that holds `.claude`, `.codex`,
-//! `.gemini`, `CLAUDE_`, `CODEX_`, `GEMINI_`, `settings.json` or
-//! `config.toml`, and a harness's program name in `Command::new`. Comments
-//! and test modules are not read. Each hit sits in
-//! `tests/literal-allowlist.txt` with its count, the issue that removes it
-//! and its reason. A count must equal the hits found: a new hit fails, and
-//! so does a hit removed without lowering its count, so the list only
-//! shrinks, apart from a decision that adds to it.
+//! The test reads the non-test sources of every core crate
+//! (`harness_conformance::CORE`), and of `ways-cli` outside its composition
+//! root (`src/main.rs`), and finds each harness literal: a string literal
+//! that holds `.claude`, `.codex`, `.gemini`, `CLAUDE_`, `CODEX_`,
+//! `GEMINI_`, `settings.json` or `config.toml`, and a harness's program
+//! name in `Command::new`. It also reads the text a `concat!` joins, the
+//! file an `include_str!` names, and a program name held in a `const` or
+//! `static` that a `Command::new` names. Comments and test modules are not
+//! read. Each hit sits in `tests/literal-allowlist.txt` with its count, the
+//! issue that removes it and its reason.
+//!
+//! A count above the allowlist's fails: a new hit takes a decision and a
+//! line. A count below it passes, and the test prints a note to lower the
+//! count, so the next change that touches the list shrinks it. A line with
+//! no hit left fails, since it would allow a hit back unseen.
+//!
+//! The scan is lexical. It misses a name built at run time, such as
+//! `format!` or `String::push_str` over pieces, a program name reached
+//! through a variable or a function, and a literal in a macro other than
+//! `concat!` and `include_str!`.
 //!
 //! References:
 //! - ADR-520 item 8: the literal test and its allowlist.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const LITERALS: &[&str] = &[".claude", ".codex", ".gemini", "CLAUDE_", "CODEX_", "GEMINI_", "settings.json", "config.toml"];
 const PROGRAMS: &[&str] = &["claude", "codex", "gemini"];
 
-/// The crates every harness shares, and ways-cli, whose composition root is
-/// left out.
-///
-/// References:
-/// - ADR-520 item 8: which crates count as core.
-const SCANNED: &[&str] = &[
-    "harness-api",
-    "activation-core",
-    "host-process",
-    "hook-host",
-    "ways-core",
-    "ways-hooks",
-    "judge-core",
-    "agent-settings",
-    "attend-presence",
-    "attend-state",
-    "attend-groups",
-    "attend-membership",
-    "attend-instances",
-    "attend-config",
-    "ways-cli",
-];
+/// The crates scanned besides the core: ways-cli, whose composition root
+/// is left out.
+const ALSO_SCANNED: &[&str] = &["ways-cli"];
 
 const COMPOSITION_ROOTS: &[&str] = &["ways-cli/src/main.rs"];
 
@@ -215,11 +207,79 @@ fn test_module_files(file: &Path, toks: &[Tok]) -> Vec<PathBuf> {
     out
 }
 
+/// The name a `const` or `static` binds a string literal to: the word
+/// after `const` or `static` (and `mut`) in the few tokens before `= "..."`.
+fn bound_name(toks: &[Tok], k: usize) -> Option<&str> {
+    if k < 2 || toks[k - 1] != Tok::Punct('=') {
+        return None;
+    }
+    let from = k.saturating_sub(10);
+    let at = (from..k).rev().find(|&j| matches!(&toks[j], Tok::Word(w) if w == "const" || w == "static"))?;
+    let mut n = at + 1;
+    if matches!(toks.get(n), Some(Tok::Word(w)) if w == "mut") {
+        n += 1;
+    }
+    match toks.get(n) {
+        Some(Tok::Word(w)) => Some(w),
+        _ => None,
+    }
+}
+
+/// The index of the `)` that closes the `(` at `open`.
+fn closing(toks: &[Tok], open: usize) -> usize {
+    let mut depth = 0;
+    for (j, t) in toks.iter().enumerate().skip(open) {
+        match t {
+            Tok::Punct('(') => depth += 1,
+            Tok::Punct(')') => {
+                depth -= 1;
+                if depth == 0 {
+                    return j;
+                }
+            }
+            _ => {}
+        }
+    }
+    toks.len()
+}
+
+/// The text the scan reads at each string literal: the literal, the text a
+/// `concat!` joins (read once, at its first literal), or the file an
+/// `include_str!` names. Each comes with the label its hits are listed
+/// under.
+fn texts(file: &Path, toks: &[Tok]) -> Vec<(usize, String, &'static str)> {
+    let word = |j: usize, w: &str| matches!(toks.get(j), Some(Tok::Word(x)) if x == w);
+    let mac = |j: usize, w: &str| word(j, w) && toks.get(j + 1) == Some(&Tok::Punct('!')) && toks.get(j + 2) == Some(&Tok::Punct('('));
+    let mut out = Vec::new();
+    let mut skip_to = 0;
+    for k in 0..toks.len() {
+        if k < skip_to {
+            continue;
+        }
+        if mac(k, "concat") {
+            let end = closing(toks, k + 2);
+            let joined: String = toks[k + 3..end].iter().filter_map(|t| if let Tok::Str(s) = t { Some(s.as_str()) } else { None }).collect();
+            out.push((k, joined, ""));
+            skip_to = end;
+        } else if mac(k, "include_str") {
+            if let Some(Tok::Str(rel)) = toks.get(k + 3) {
+                let text = std::fs::read_to_string(file.parent().unwrap_or(Path::new(".")).join(rel)).unwrap_or_else(|e| panic!("{}: include_str!({rel:?}): {e}", file.display()));
+                out.push((k, text, " in include_str!"));
+            }
+            skip_to = k + 5;
+        } else if let Tok::Str(s) = &toks[k] {
+            out.push((k, s.clone(), ""));
+        }
+    }
+    out
+}
+
 /// Each (file, literal) and how often it occurs.
 fn hits() -> BTreeMap<(String, String), usize> {
     let root = tools();
     let mut out = BTreeMap::new();
-    for krate in SCANNED {
+    let mut scanned: Vec<(PathBuf, Vec<Tok>)> = Vec::new();
+    for krate in harness_conformance::CORE.iter().chain(ALSO_SCANNED) {
         let mut files = Vec::new();
         rust_files(&root.join(krate).join("src"), &mut files);
         assert!(!files.is_empty(), "{krate} has no sources: the scan would be vacuous");
@@ -233,20 +293,43 @@ fn hits() -> BTreeMap<(String, String), usize> {
             if COMPOSITION_ROOTS.contains(&rel.as_str()) || tests.contains(&f) {
                 continue;
             }
-            let toks = strip_tests(toks);
-            for (k, t) in toks.iter().enumerate() {
-                let Tok::Str(s) = t else { continue };
-                for lit in LITERALS {
-                    let n = s.matches(lit).count();
-                    if n > 0 {
-                        *out.entry((rel.clone(), lit.to_string())).or_insert(0) += n;
-                    }
+            scanned.push((f, strip_tests(toks)));
+        }
+    }
+    // A program name a const or static holds, by the name it is bound to.
+    let mut programs: BTreeMap<String, String> = BTreeMap::new();
+    for (_, toks) in &scanned {
+        for (k, t) in toks.iter().enumerate() {
+            if let (Tok::Str(s), Some(name)) = (t, bound_name(toks, k)) {
+                if PROGRAMS.contains(&s.as_str()) {
+                    programs.insert(name.to_string(), s.clone());
                 }
-                let word = |j: usize, w: &str| matches!(toks.get(j), Some(Tok::Word(x)) if x == w);
-                let in_command = k >= 5 && word(k - 5, "Command") && toks[k - 4] == Tok::Punct(':') && toks[k - 3] == Tok::Punct(':') && word(k - 2, "new") && toks[k - 1] == Tok::Punct('(');
-                if in_command && PROGRAMS.contains(&s.as_str()) {
-                    *out.entry((rel.clone(), format!("Command::new(\"{s}\")"))).or_insert(0) += 1;
+            }
+        }
+    }
+    for (f, toks) in &scanned {
+        let rel = f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        for (_, text, label) in texts(f, toks) {
+            for lit in LITERALS {
+                let n = text.matches(lit).count();
+                if n > 0 {
+                    *out.entry((rel.clone(), format!("{lit}{label}"))).or_insert(0) += n;
                 }
+            }
+        }
+        let word = |j: usize, w: &str| matches!(toks.get(j), Some(Tok::Word(x)) if x == w);
+        for k in 5..toks.len() {
+            let in_command = word(k - 5, "Command") && toks[k - 4] == Tok::Punct(':') && toks[k - 3] == Tok::Punct(':') && word(k - 2, "new") && toks[k - 1] == Tok::Punct('(');
+            if !in_command {
+                continue;
+            }
+            let program = match &toks[k] {
+                Tok::Str(s) if PROGRAMS.contains(&s.as_str()) => Some(s.clone()),
+                Tok::Word(w) if toks.get(k + 1) == Some(&Tok::Punct(')')) => programs.get(w).cloned(),
+                _ => None,
+            };
+            if let Some(p) = program {
+                *out.entry((rel.clone(), format!("Command::new(\"{p}\")"))).or_insert(0) += 1;
             }
         }
     }
@@ -328,7 +411,11 @@ fn the_core_holds_no_harness_literal_outside_the_allowlist() {
         match allowed.get(&(f.clone(), l.clone())) {
             None => problems.push(format!("{f}: {n} new {l:?} literal(s), outside the allowlist")),
             Some(a) if a.count < *n => problems.push(format!("{f}: {n} {l:?} literal(s), the allowlist has {} ({})", a.count, a.issue)),
-            Some(a) if a.count > *n => problems.push(format!("{f}: {n} {l:?} literal(s) left; lower the allowlist's count from {} ({})", a.count, a.issue)),
+            // Written to stderr itself, past the test harness's capture, so
+            // the note shows on a passing run.
+            Some(a) if a.count > *n => {
+                let _ = writeln!(std::io::stderr(), "note: {f}: {n} {l:?} literal(s) left; lower the allowlist's count from {} to {n} ({})", a.count, a.issue);
+            }
             Some(_) => {}
         }
     }
@@ -363,4 +450,11 @@ fn the_scanner_reads_literals_and_skips_comments_and_tests() {
     let toks = lex(src);
     let found = toks.windows(6).any(|w| w[0] == Tok::Word("Command".into()) && w[5] == Tok::Str("codex".into()));
     assert!(found, "a program name in Command::new is seen");
+
+    // concat! is read joined, once; a const program name is bound.
+    let src = r#"const P: &str = "claude"; const Q: &str = concat!(".cl", "aude", "/x");"#;
+    let toks = lex(src);
+    assert_eq!(bound_name(&toks, toks.iter().position(|t| *t == Tok::Str("claude".into())).unwrap()), Some("P"));
+    let read: Vec<String> = texts(Path::new("/nowhere/x.rs"), &toks).into_iter().map(|(_, t, _)| t).collect();
+    assert_eq!(read, ["claude", ".claude/x"]);
 }

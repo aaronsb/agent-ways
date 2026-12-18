@@ -5,8 +5,9 @@
 //! The separation between harnesses, checked on each binary's resolved
 //! dependency tree.
 //!
-//! Every core crate is listed once, in [`CORE`], and reaches no harness's
-//! adapter; each host reaches only its own harness's adapter. The test reads
+//! Every core crate is listed once, in `harness_conformance::CORE`, and
+//! reaches no harness's adapter; each host reaches only its own harness's
+//! adapter. The test reads
 //! the workspace's crates and their path dependencies from `cargo metadata
 //! --no-deps`, which needs no registry, and follows them transitively.
 //! Every crate it forbids is a workspace crate, and a registry crate cannot
@@ -35,27 +36,10 @@
 //! - ADR-520 item 8: one crate lists the core crates once, and adding an
 //!   adapter adds a row.
 
+use harness_conformance::CORE;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
-
-/// The crates every harness shares, which reach no adapter.
-const CORE: &[&str] = &[
-    "harness-api",
-    "activation-core",
-    "host-process",
-    "hook-host",
-    "ways-core",
-    "ways-hooks",
-    "judge-core",
-    "agent-settings",
-    "attend-presence",
-    "attend-state",
-    "attend-groups",
-    "attend-membership",
-    "attend-instances",
-    "attend-config",
-];
 
 /// Each harness's adapter crates. Adding a harness adds a row.
 const ADAPTERS: &[(&str, &[&str])] = &[("claude-code", &["harness-claude", "claude-sessions"]), ("codex", &["harness-codex"])];

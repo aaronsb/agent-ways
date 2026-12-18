@@ -19,12 +19,37 @@
 //!
 //! References:
 //! - ADR-520 item 9: the conformance suite and what it checks.
+//! - ADR-520 item 8: the core crates, listed once in [`CORE`] for the
+//!   dependency test and the literal test.
 
 use activation_core::{BaseStore, Context, HostProcesses, Mode, Plan, State, SystemRunner};
 use harness_api::activation::*;
 use harness_api::{HarnessKind, PROTOCOL_VERSION};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
+
+/// The crates every harness shares, listed once. The dependency test
+/// checks that none reaches an adapter, and the literal test scans their
+/// sources for harness names. Adding a core crate adds a row here.
+///
+/// References:
+/// - ADR-520 item 8: one list of the core crates.
+pub const CORE: &[&str] = &[
+    "harness-api",
+    "activation-core",
+    "host-process",
+    "hook-host",
+    "ways-core",
+    "ways-hooks",
+    "judge-core",
+    "agent-settings",
+    "attend-presence",
+    "attend-state",
+    "attend-groups",
+    "attend-membership",
+    "attend-instances",
+    "attend-config",
+];
 
 /// One scratch world: a user home, the target's home inside it, an app,
 /// the target's base and the stub program.
