@@ -368,3 +368,45 @@ fn a_what_if_on_a_gen1_target_names_what_the_commit_does_with_its_links() {
         assert_eq!(done, rows, "{verb}: the commit does what the what-if named: {commit}");
     }
 }
+
+#[test]
+fn target_add_refuses_to_change_the_harness_of_a_listed_target() {
+    let fx = Fx::new("reharness");
+    let app = fx.root.join("home/.local/share/agent-ways");
+    std::os::unix::fs::symlink(fx.src(), &app).unwrap();
+    let other = fx.root.join("other");
+    let o = other.to_str().unwrap();
+    let config = fx.root.join("home/.config/agent-ways/config.yaml");
+    let recorded = || std::fs::read_to_string(&config).unwrap_or_default();
+
+    let out = fx.ways(&["manage", "target", "add", o, "--commit"]);
+    assert!(out.status.success() && std::fs::read_link(other.join("skills")).is_ok(), "{}", text(&out));
+    let active = recorded();
+
+    // An active Claude Code target is not turned into a Codex one, with or
+    // without --commit: its links and hooks would stay with no verb left
+    // to withdraw them.
+    for args in [&["manage", "target", "add", o, "--harness", "codex"][..], &["manage", "target", "add", o, "--harness", "codex", "--commit"]] {
+        let out = fx.ways(args);
+        let t = text(&out);
+        assert!(!out.status.success(), "{args:?}: {t}");
+        assert!(t.contains("is already a claude-code target") && t.contains("ways manage target remove"), "{args:?}: {t}");
+        assert_eq!(recorded(), active, "{args:?}: the list is unchanged");
+        assert!(std::fs::read_link(other.join("skills")).is_ok(), "{args:?}: the links stay");
+    }
+    let listed = text(&fx.ways(&["manage", "target", "list", "--json"]));
+    assert!(listed.contains("\"harness\": \"claude-code\"") && listed.contains("\"state\": \"active\""), "{listed}");
+
+    // The other way round: a listed Codex target does not become a Claude
+    // Code one.
+    let codex = fx.root.join("codex-home");
+    std::fs::create_dir_all(&codex).unwrap();
+    let c = codex.to_str().unwrap();
+    let out = fx.ways(&["manage", "target", "add", c, "--harness", "codex", "--commit"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let both = recorded();
+    let out = fx.ways(&["manage", "target", "add", c, "--harness", "claude-code", "--commit"]);
+    assert!(!out.status.success() && text(&out).contains("is already a codex target"), "{}", text(&out));
+    assert_eq!(recorded(), both);
+    assert!(std::fs::read_link(codex.join("skills")).is_err(), "nothing was linked into the Codex home");
+}
