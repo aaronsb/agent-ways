@@ -445,3 +445,36 @@ fn target_add_of_the_codex_home_records_a_codex_target_reported_unsupported() {
     let line = detect.lines().find(|l| l.starts_with("Codex:")).unwrap_or_else(|| panic!("{detect}"));
     assert!(line.contains(&format!("home {c} (present)")) && line.contains("a target records it") && line.ends_with("this build has no activation for it"), "{line}");
 }
+
+/// `--dest` runs Claude Code's activation outside the list, but not into a
+/// directory the list records under another harness: `repair` and the
+/// fixed-name `reconcile` refuse it, say why, and change nothing there.
+#[test]
+fn a_dest_the_list_records_under_another_harness_is_refused() {
+    let fx = Fx::new("destother");
+    let app = fx.root.join("home/.local/share/agent-ways");
+    std::os::unix::fs::symlink(fx.src(), &app).unwrap();
+    let s = fx.src();
+    let s = s.to_str().unwrap();
+    let other = fx.root.join("other");
+    let o = other.to_str().unwrap();
+    let out = fx.ways(&["manage", "target", "add", o, "--harness", "codex", "--commit"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    for args in [
+        &["manage", "repair", "--source", s, "--dest", o][..],
+        &["manage", "repair", "--commit", "--source", s, "--dest", o],
+        &["reconcile", "--source", s, "--dest", o],
+    ] {
+        let out = fx.ways(args);
+        let t = text(&out);
+        assert!(!out.status.success(), "{args:?}: {t}");
+        assert!(t.contains("as a codex target") && t.contains("nothing was changed"), "{args:?}: {t}");
+        assert!(std::fs::read_dir(&other).unwrap().next().is_none(), "{args:?}: nothing was written in {o}");
+    }
+
+    // A directory the list does not hold is still a --dest run.
+    let free = fx.root.join("home/.claude");
+    let out = fx.ways(&["manage", "repair", "--commit", "--source", s, "--dest", free.to_str().unwrap()]);
+    assert!(out.status.success() && std::fs::read_link(free.join("skills")).is_ok(), "{}", text(&out));
+}

@@ -152,7 +152,10 @@ pub fn repair(source: Option<String>, dest: Option<String>, mode: Option<String>
     // The targets the repair converges: --dest alone, else every enabled
     // Claude Code target of the list the repair reads.
     let converging: Vec<PathBuf> = match &dest {
-        Some(d) => vec![PathBuf::from(d)],
+        Some(d) => {
+            check_dest(&Env::from_process(), Path::new(d))?;
+            vec![PathBuf::from(d)]
+        }
         None => match repair_list(&Env::from_process()) {
             Ok((list, _)) => list.into_iter().filter(crate::config::Target::is_active_claude_code).map(|t| t.dir()).collect(),
             Err(e) => bail!(stopped(&e)),
@@ -223,15 +226,40 @@ pub fn run(
     }
 
     // An explicit --dest is a single-target run against that directory, with
-    // the base that directory has always used. The targets list is not
-    // consulted and not changed.
+    // the base that directory has always used. The targets list is read
+    // only to refuse a directory it records under another harness, and is
+    // not changed.
     if let Some(d) = dest {
         let dest_root = PathBuf::from(d);
+        check_dest(&Env::from_process(), &dest_root)?;
         let base = base_path_for(&paths::state_root(), &dest_root);
         return converge_one(&cc, &dest_root, &base, dry_run, quiet, force);
     }
 
     run_list_in(&Env::from_process(), &cc, dry_run, quiet, force).map(|_| ())
+}
+
+/// Refuse a `--dest` run into `dest` when the target list records `dest`
+/// under a harness other than [`IN_PROCESS`]: the run is Claude Code's
+/// activation, and that home is another harness's. A list that does not
+/// parse stops the run, as it stops the repair.
+///
+/// References:
+/// - ADR-520 item 4: a target names its harness.
+pub(crate) fn check_dest(env: &Env, dest: &Path) -> Result<()> {
+    let list = crate::config::Config::targets_at(&env.user_config).map_err(|e| anyhow::anyhow!(stopped(&e)))?.unwrap_or_default();
+    if let Some(t) = list.iter().find(|t| same_path(&t.dir(), dest) && t.harness_kind() != Some(IN_PROCESS)) {
+        bail!(
+            "{} is recorded in {} as a {} target, so a {} repair does not run there; nothing was changed. \
+             `ways manage target remove {} --commit` drops the record if the directory is not that harness's home.",
+            dest.display(),
+            env.user_config.display(),
+            t.harness_name(),
+            IN_PROCESS,
+            crate::cmd::lifecycle::shell_word(&dest.display().to_string())
+        );
+    }
+    Ok(())
 }
 
 /// Reads an environment variable by name.
