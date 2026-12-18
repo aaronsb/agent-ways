@@ -23,7 +23,9 @@
 //! The scan is lexical. It misses a name built at run time, such as
 //! `format!` or `String::push_str` over pieces, a program name reached
 //! through a variable or a function, and a literal in a macro other than
-//! `concat!` and `include_str!`.
+//! `concat!` and `include_str!`. An `include_str!` whose argument is not a
+//! plain string literal fails the test, since the scan cannot read its
+//! file.
 //!
 //! References:
 //! - ADR-520 item 8: the literal test and its allowlist.
@@ -262,10 +264,14 @@ fn texts(file: &Path, toks: &[Tok]) -> Vec<(usize, String, &'static str)> {
             out.push((k, joined, ""));
             skip_to = end;
         } else if mac(k, "include_str") {
-            if let Some(Tok::Str(rel)) = toks.get(k + 3) {
-                let text = std::fs::read_to_string(file.parent().unwrap_or(Path::new(".")).join(rel)).unwrap_or_else(|e| panic!("{}: include_str!({rel:?}): {e}", file.display()));
-                out.push((k, text, " in include_str!"));
-            }
+            // Only a plain string literal names a file the scan can read; any
+            // other argument, such as `concat!(env!(...), ...)`, fails here
+            // rather than go unread.
+            let (Some(Tok::Str(rel)), Some(Tok::Punct(')'))) = (toks.get(k + 3), toks.get(k + 4)) else {
+                panic!("{}: an include_str! whose argument is not a plain string literal; the scan cannot read the file it names. Name the file with a literal, or teach the scan this form", file.display());
+            };
+            let text = std::fs::read_to_string(file.parent().unwrap_or(Path::new(".")).join(rel)).unwrap_or_else(|e| panic!("{}: include_str!({rel:?}): {e}", file.display()));
+            out.push((k, text, " in include_str!"));
             skip_to = k + 5;
         } else if let Tok::Str(s) = &toks[k] {
             out.push((k, s.clone(), ""));
@@ -457,4 +463,13 @@ fn the_scanner_reads_literals_and_skips_comments_and_tests() {
     assert_eq!(bound_name(&toks, toks.iter().position(|t| *t == Tok::Str("claude".into())).unwrap()), Some("P"));
     let read: Vec<String> = texts(Path::new("/nowhere/x.rs"), &toks).into_iter().map(|(_, t, _)| t).collect();
     assert_eq!(read, ["claude", ".claude/x"]);
+}
+
+/// An include_str! the scan cannot read fails the test, rather than go
+/// unread.
+#[test]
+#[should_panic(expected = "not a plain string literal")]
+fn an_include_str_of_a_built_path_fails_the_scan() {
+    let toks = lex(r#"const T: &str = include_str!(concat!(env!("OUT_DIR"), "/x.txt"));"#);
+    texts(Path::new("/nowhere/x.rs"), &toks);
 }

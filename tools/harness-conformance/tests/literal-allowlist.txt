@@ -7,7 +7,9 @@
 #
 # What the scan misses: a name built at run time (format!, push_str), a
 # program name reached through a variable or a function, and a literal in
-# a macro other than concat! and include_str!.
+# a macro other than concat! and include_str!. An include_str! whose
+# argument is not a plain string literal, such as concat!(env!(...)),
+# fails the test instead of going unread.
 
 attend-config/src/schema.rs | settings.json | 1 | #1479 | a settings description names Claude Code's settings.json; the permissions check moves behind the capability table
 attend-config/src/sensors.rs | .claude in include_str! | 1 | #1479 | a shipped sensor's comment names Claude Code's .claude.json, where an MCP server is registered; the sensor examples move behind the capability table
