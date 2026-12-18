@@ -496,8 +496,21 @@ fn actions(app: &Path, channel: &Channel, relation: Relation, head: Option<&str>
     out.push((Mark::Act, format!("relink the suite onto PATH in {}", lifecycle::xdg_bin().display())));
     out.push((Mark::Act, "regenerate the corpus".to_string()));
     let claude_code_chosen = crate::cmd::settings::engine::claude_code_chosen();
-    for t in crate::config::global().targets() {
+    // The list the repair will run over, read as it reads it: a `targets`
+    // key that does not parse stops the repair, and the preview says so.
+    let targets = match crate::cmd::reconcile::repair_list(&crate::cmd::reconcile::Env::from_process()) {
+        Ok((list, _)) => list,
+        Err(e) => {
+            out.push((Mark::Warn, format!("{e}: the targets key does not parse, so the repair would stop before any target; fix the key by hand")));
+            Vec::new()
+        }
+    };
+    for t in targets {
         let dir = t.dir();
+        if !t.is_claude_code() {
+            out.push((Mark::Info, crate::cmd::reconcile::unsupported_line(&t)));
+            continue;
+        }
         if !t.enabled {
             out.push((Mark::Info, format!("{}: disabled, so repair keeps it withdrawn", dir.display())));
             continue;
@@ -874,9 +887,9 @@ mod tests {
         assert!(text.contains("    ways-v1.41.0\n      ### Added\n      - a thing (#5)\n"), "{text}");
         assert!(!text.contains("Pre-built"), "the CI tail is dropped");
         assert!(!text.contains("ways-v1.40.0"), "the installed release is not repeated");
-        assert!(text.contains("⚠ /p/.agents/ways.yaml:3 holds attend_mod, now mods.attend; nothing reads it: `ways settings fix mods.attend --project /p` moves it"), "{text}");
+        assert!(text.contains("⚠ /p/.agents/ways.yaml:3 holds attend_mod, now harnesses.claude-code.extensions.attend; nothing reads it: `ways settings fix mods.attend --project /p` moves it"), "{text}");
         assert!(
-            text.contains("⚠ /p/.agents/ways.yaml:7 holds mods.attend.keepalive, now mods.attend.continuity; it is still read: `ways settings fix mods.attend.continuity --project /p` moves it"),
+            text.contains("⚠ /p/.agents/ways.yaml:7 holds mods.attend.keepalive, now harnesses.claude-code.extensions.attend.continuity; it is still read: `ways settings fix mods.attend.continuity --project /p` moves it"),
             "{text}"
         );
         assert!(text.ends_with("· Nothing changed. Run `ways manage update --commit` to apply.\n"), "{text}");

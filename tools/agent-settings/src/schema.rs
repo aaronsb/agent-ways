@@ -600,6 +600,68 @@ pub struct FileSpec {
     /// top-level key, its value and the file's scope; nothing it returns
     /// leaves the one message.
     pub explain: Option<Explain>,
+    /// Subtrees read under a second name. Empty for most files.
+    pub aliases: &'static [Alias],
+}
+
+/// A subtree of a file read under two names: the settings at `path` are
+/// the settings at `reads_as`, and where a file sets a leaf under both,
+/// the one under `path` wins. A load folds `path` into `reads_as` before
+/// it checks the file, so the keys declared under `reads_as` check and
+/// resolve both, and a read of a path under `path` reads the same value.
+///
+/// References:
+/// - ADR-520 item 4: `mods.<name>` is read as
+///   `harnesses.claude-code.extensions.<name>`, and the new key wins.
+#[derive(Debug, Clone, Copy)]
+pub struct Alias {
+    pub path: &'static [&'static str],
+    pub reads_as: &'static [&'static str],
+}
+
+impl Alias {
+    /// `p` under `reads_as` when it is under `path`.
+    pub fn old_form(&self, p: &[String]) -> Option<Vec<String>> {
+        Self::swap(p, self.path, self.reads_as)
+    }
+
+    /// `p` under `path` when it is under `reads_as`.
+    pub fn new_form(&self, p: &[String]) -> Option<Vec<String>> {
+        Self::swap(p, self.reads_as, self.path)
+    }
+
+    /// Where a write of `p` goes in a file with `aliases`, and the paths
+    /// the same edit clears: a path either name reaches is written under
+    /// the alias's own `path` and cleared under `reads_as`, so the file
+    /// holds the key once, under its new name. Any other path is written
+    /// where it is, with nothing to clear.
+    ///
+    /// References:
+    /// - ADR-520 item 4: gen2 writes the new key.
+    pub fn written_at(aliases: &[Alias], p: &[String]) -> (Vec<String>, Vec<Vec<String>>) {
+        for a in aliases {
+            if let Some(new) = a.new_form(p) {
+                return (new, vec![p.to_vec()]);
+            }
+            if let Some(old) = a.old_form(p) {
+                return (p.to_vec(), vec![old]);
+            }
+        }
+        (p.to_vec(), Vec::new())
+    }
+
+    /// The edits that set (`Some`) or remove (`None`) the value at `p` in a
+    /// file with `aliases`: the write [`Alias::written_at`] names, then a
+    /// removal at each path it clears.
+    pub fn edits(aliases: &[Alias], p: &[String], v: Option<Value>) -> Vec<(Vec<String>, Option<Value>)> {
+        let (at, clear) = Self::written_at(aliases, p);
+        std::iter::once((at, v)).chain(clear.into_iter().map(|c| (c, None))).collect()
+    }
+
+    fn swap(p: &[String], from: &[&str], to: &[&str]) -> Option<Vec<String>> {
+        let under = p.len() >= from.len() && from.iter().zip(p).all(|(a, b)| *a == b);
+        under.then(|| to.iter().map(|s| s.to_string()).chain(p[from.len()..].iter().cloned()).collect())
+    }
 }
 
 /// See [`FileSpec::explain`]: each old key's path and its message.
@@ -724,7 +786,7 @@ mod tests {
         vec![l]
     }
 
-    static EMPTY: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[], explain: None }], sections: &[], keys: &[] };
+    static EMPTY: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[], explain: None, aliases: &[] }], sections: &[], keys: &[] };
 
     #[test]
     fn a_pattern_key_s_choice_is_checked_per_instance_never_unbound() {

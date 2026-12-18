@@ -27,7 +27,13 @@ pub fn global() -> &'static Config {
     &GLOBAL
 }
 
-/// One Claude Code config directory agent-ways projects into (ADR-184).
+/// One harness home agent-ways activates: a Claude Code config directory,
+/// or another harness's home.
+///
+/// References:
+/// - ADR-184: targets are the unit of activation.
+/// - ADR-520 item 4: a target names its harness, and one written without
+///   it is a Claude Code target.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     /// The config directory, as written. `~` is expanded on read.
@@ -35,6 +41,12 @@ pub struct Target {
     /// Projected and merged when true; withdrawn when false.
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// The harness whose home this is, by its stored name (`claude-code`,
+    /// `codex`). Absent reads as Claude Code. A name this build does not
+    /// know is kept as written, so a target a later release recorded is
+    /// reported unsupported, never rewritten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
     /// Included in transcript-derived readers. Defaults to `enabled`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observe: Option<bool>,
@@ -49,9 +61,41 @@ fn default_true() -> bool {
     true
 }
 
+/// The harness a target written without `harness` belongs to.
+pub const DEFAULT_HARNESS: harness_api::HarnessKind = harness_api::HarnessKind::ClaudeCode;
+
 impl Target {
+    /// A Claude Code target at `path`, enabled.
     pub fn new(path: impl Into<String>) -> Self {
-        Target { path: path.into(), enabled: true, observe: None, config: None }
+        Target::of(path, DEFAULT_HARNESS)
+    }
+
+    /// A target of `harness` at `path`, enabled.
+    pub fn of(path: impl Into<String>, harness: harness_api::HarnessKind) -> Self {
+        Target { path: path.into(), enabled: true, harness: Some(harness.as_str().to_string()), observe: None, config: None }
+    }
+
+    /// The stored name of this target's harness: as written, else Claude
+    /// Code's.
+    pub fn harness_name(&self) -> &str {
+        self.harness.as_deref().unwrap_or(DEFAULT_HARNESS.as_str())
+    }
+
+    /// This target's harness, when this build knows its name.
+    pub fn harness_kind(&self) -> Option<harness_api::HarnessKind> {
+        self.harness_name().parse().ok()
+    }
+
+    /// Whether this is a Claude Code target, the one harness whose
+    /// activation `ways` runs in this build.
+    pub fn is_claude_code(&self) -> bool {
+        self.harness_kind() == Some(harness_api::HarnessKind::ClaudeCode)
+    }
+
+    /// Whether this is an enabled Claude Code target, where agent-ways'
+    /// Claude Code activation, its mods among it, is meant to be.
+    pub fn is_active_claude_code(&self) -> bool {
+        self.enabled && self.is_claude_code()
     }
 
     /// Where this target's own config.yaml lives, explicit or default.
@@ -80,6 +124,21 @@ impl Target {
         self.observe.unwrap_or(self.enabled)
     }
 }
+
+/// A user file whose `targets` key, or whose whole text, does not parse.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetsUnreadable {
+    pub path: PathBuf,
+    pub message: String,
+}
+
+impl std::fmt::Display for TargetsUnreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path.display(), self.message)
+    }
+}
+
+impl std::error::Error for TargetsUnreadable {}
 
 fn expand_tilde(p: &str) -> PathBuf {
     if let Some(rest) = p.strip_prefix("~/") {
@@ -411,18 +470,100 @@ impl Config {
         F: FnOnce(Option<Vec<Target>>) -> Option<Vec<Target>>,
     {
         let path = crate::paths::user_config();
-        let (list, _) = agent_settings::writer::edit_file(&path, None, |doc| {
-            let current = doc.get(&["targets".to_string()]).and_then(Self::read_targets_value);
+        Self::edit_targets_at(&path, edit).map(|list| (path, list))
+    }
+
+    /// [`Config::edit_user_targets`] on the file at `path`. A `targets` key
+    /// that is there and does not read as a list of targets is never
+    /// written over: the edit fails with `InvalidData` and the parse error,
+    /// and the file is left as it was.
+    ///
+    /// References:
+    /// - ADR-520 item 2: a `targets` key that does not parse counts as
+    ///   present, and nothing writes the key over it.
+    pub fn edit_targets_at<F>(path: &Path, edit: F) -> std::io::Result<Vec<Target>>
+    where
+        F: FnOnce(Option<Vec<Target>>) -> Option<Vec<Target>>,
+    {
+        let (list, _) = agent_settings::writer::edit_file(path, None, |doc| {
+            let current = match doc.get(&["targets".to_string()]) {
+                None => None,
+                Some(v) => match serde_yaml::from_value::<Vec<Target>>(v.clone()) {
+                    Ok(list) => Some(list),
+                    Err(e) => return Ok(Err(e.to_string())),
+                },
+            };
             let found = current.clone().unwrap_or_default();
             match edit(current) {
                 Some(list) => {
                     doc.set(&["targets".to_string()], &targets_value(&list))?;
-                    Ok(list)
+                    Ok(Ok(list))
                 }
-                None => Ok(found),
+                None => Ok(Ok(found)),
             }
         })?;
-        Ok((path, list))
+        list.map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{}: targets does not parse ({e}); nothing was written, and the key is fixed by hand", path.display()),
+            )
+        })
+    }
+
+    /// The `targets` key of the user file as written, read for the repair
+    /// and the withdrawal rather than through the schema's fallback: `None`
+    /// when the file or the key is absent, the list when it parses, and
+    /// [`TargetsUnreadable`] when the file or the key does not parse.
+    ///
+    /// References:
+    /// - ADR-520 item 2: a `targets` key that does not parse stops the
+    ///   repair before any target and is not written.
+    pub fn user_targets() -> Result<Option<Vec<Target>>, TargetsUnreadable> {
+        Self::targets_at(&crate::paths::user_config())
+    }
+
+    /// The targets the user file lists, read as the repair reads them: the
+    /// list as written, or with no `targets` key the one implicit target
+    /// the hooks read, and [`TargetsUnreadable`] when the file or the key
+    /// does not parse. A command that acts on the targets stops on the
+    /// error, as the repair does, rather than fall back to the default
+    /// directory, which may not be in the user's list.
+    ///
+    /// References:
+    /// - ADR-520 item 2: a `targets` key that does not parse counts as
+    ///   present.
+    pub fn listed_targets() -> Result<Vec<Target>, TargetsUnreadable> {
+        Self::listed_targets_at(&crate::paths::user_config())
+    }
+
+    /// [`Config::listed_targets`] for the file at `path`.
+    pub fn listed_targets_at(path: &Path) -> Result<Vec<Target>, TargetsUnreadable> {
+        Ok(Self::targets_at(path)?.unwrap_or_else(|| Config::default().targets()))
+    }
+
+    /// The enabled Claude Code targets of [`Config::listed_targets`]: where
+    /// the mods, the judge's mod and the theme live.
+    ///
+    /// References:
+    /// - ADR-520 item 4: `mods.<name>` is Claude Code's extension `<name>`.
+    pub fn claude_targets() -> Result<Vec<Target>, TargetsUnreadable> {
+        Ok(Self::listed_targets()?.into_iter().filter(Target::is_active_claude_code).collect())
+    }
+
+    /// [`Config::user_targets`] for the file at `path`.
+    pub fn targets_at(path: &Path) -> Result<Option<Vec<Target>>, TargetsUnreadable> {
+        let unreadable = |message: String| TargetsUnreadable { path: path.to_path_buf(), message };
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(unreadable(e.to_string())),
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let doc = agent_settings::load::parse_text(&text, Some(path)).map_err(|f| unreadable(f.message.clone()))?;
+        match doc.get("targets") {
+            None => Ok(None),
+            Some(v) => serde_yaml::from_value::<Vec<Target>>(v.clone()).map(Some).map_err(|e| unreadable(format!("targets: {e}"))),
+        }
     }
 
     /// The writer behind [`Config::edit_user_targets`]: rewrites only the
@@ -1249,7 +1390,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml");
         std::fs::write(&path, "language: es\ndisabled_domains: [ea]\n").unwrap();
-        let list = vec![Target::new("~/.claude"), Target { path: "/x/.claude".into(), enabled: false, observe: Some(true), config: None }];
+        let list = vec![Target::new("~/.claude"), Target { path: "/x/.claude".into(), enabled: false, harness: None, observe: Some(true), config: None }];
         Config::write_targets_to(&path, &list).unwrap();
         let body = std::fs::read_to_string(&path).unwrap();
         let doc: serde_yaml::Value = serde_yaml::from_str(&body).unwrap();
@@ -1278,12 +1419,12 @@ mod tests {
         assert_eq!(doc.get("language").and_then(|v| v.as_str()), Some("es"));
         assert_eq!(Config::read_targets(&doc).unwrap()[0].path, "~/.claude");
         // Second write replaces the block in place, comments still intact.
-        Config::write_targets_to(&path, &[Target { path: "/x".into(), enabled: false, observe: Some(true), config: None }]).unwrap();
+        Config::write_targets_to(&path, &[Target { path: "/x".into(), enabled: false, harness: None, observe: Some(true), config: None }]).unwrap();
         let body = std::fs::read_to_string(&path).unwrap();
         assert_eq!(body.matches("targets:").count(), 1, "{body}");
         assert!(body.contains("# tail comment\n"), "{body}");
         let doc: serde_yaml::Value = serde_yaml::from_str(&body).unwrap();
-        assert_eq!(Config::read_targets(&doc).unwrap(), vec![Target { path: "/x".into(), enabled: false, observe: Some(true), config: None }]);
+        assert_eq!(Config::read_targets(&doc).unwrap(), vec![Target { path: "/x".into(), enabled: false, harness: None, observe: Some(true), config: None }]);
         // A comment between the block and the next key survives a rewrite.
         std::fs::write(&path, "targets:\n  - path: /a\n    enabled: true\n# language setting\n\nlanguage: es\n").unwrap();
         Config::write_targets_to(&path, &[Target::new("/b")]).unwrap();
@@ -1324,7 +1465,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let cfg_file = base.join("work.yaml");
         std::fs::write(&cfg_file, "language: es\ndisabled_domains: [ea]\ntargets: [{path: /elsewhere}]\n").unwrap();
-        let t = Target { path: dir.to_string_lossy().to_string(), enabled: true, observe: None, config: Some(cfg_file.to_string_lossy().to_string()) };
+        let t = Target { path: dir.to_string_lossy().to_string(), enabled: true, harness: None, observe: None, config: Some(cfg_file.to_string_lossy().to_string()) };
         assert!(t.matches_dir(&dir));
         assert!(!t.matches_dir(&base));
         assert_eq!(t.config_path(), cfg_file);

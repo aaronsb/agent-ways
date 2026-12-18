@@ -53,6 +53,9 @@ struct Plan {
     /// Withdrawn first. Empty when the app is already gone: withdrawal
     /// identifies our links by the app they point into.
     targets: Vec<Target>,
+    /// The targets of a harness this build cannot activate: reported and
+    /// left as they are, nothing withdrawn there.
+    untouched: Vec<Target>,
     links: Vec<PathBuf>,
     /// Deleted in order; the app itself comes last, so a failure part way
     /// leaves `ways` in place to run again.
@@ -105,14 +108,24 @@ fn plan_from(roots: &Roots, recorded: Vec<Target>, links: Vec<PathBuf>, purge: b
         }
     }
     let mut targets = Vec::new();
+    let mut untouched = Vec::new();
     if roots.data.exists() {
-        // The recorded targets, plus ~/.claude: the installer projects into it
-        // whatever the list says.
+        // The recorded targets, plus ~/.claude when the list lacks it: it is
+        // the one target the hooks read while no `targets` key is written,
+        // and an install from before the list, or a `repair --dest`, may
+        // have projected there whatever the list says.
         targets = recorded;
         if !targets.iter().any(|t| t.dir() == roots.projection) {
             targets.push(Target::new(roots.projection.to_string_lossy().to_string()));
         }
         targets.retain(|t| t.dir().is_dir());
+        // A target of a harness this build cannot activate holds nothing
+        // this build wrote, and its withdrawal is its own host's.
+        //
+        // References:
+        // - ADR-520 card A2: such a target is reported unsupported and left
+        //   untouched.
+        (targets, untouched) = targets.into_iter().partition(Target::is_claude_code);
     }
 
     let owned = vec![roots.config.clone(), roots.state.clone()];
@@ -151,6 +164,7 @@ fn plan_from(roots: &Roots, recorded: Vec<Target>, links: Vec<PathBuf>, purge: b
 
     Ok(Plan {
         targets,
+        untouched,
         links,
         remove: remove.into_iter().filter(|p| p.exists()).collect(),
         keep: keep.into_iter().filter(|p| p.exists()).collect(),
@@ -186,6 +200,8 @@ fn plan_into(r: &mut Report, p: &Plan, app_present: bool, purge: bool, nested: b
         }
         r.item(Mark::Warn, "The app is already gone, so nothing can be withdrawn; reinstall and uninstall again to clear a projection left behind.");
     }
+    let untouched: Vec<PathBuf> = p.untouched.iter().map(|t| t.dir()).collect();
+    part(r, "Leave untouched", "targets of a harness this build cannot activate; nothing is withdrawn there", Mark::Same, &untouched);
     part(r, "Remove command links", "", Mark::Remove, &p.links);
     part(r, "Delete", "", Mark::Remove, &p.remove);
     if !purge {
@@ -205,14 +221,17 @@ impl Uninstall {
     /// Plans the uninstall; None when nothing of agent-ways is installed.
     pub(crate) fn plan(purge: bool) -> Result<Option<Uninstall>> {
         let roots = Roots::from_env();
-        let project = std::env::var("PWD").unwrap_or_else(|_| ".".to_string());
         let links: Vec<PathBuf> = bin_dirs(&roots.home)
             .iter()
             .filter_map(|d| std::fs::read_dir(d).ok())
             .flat_map(|rd| rd.flatten().map(|e| e.path()))
             .filter(|l| is_our_link(l, &roots.data))
             .collect();
-        let plan = plan_from(&roots, Config::load(&project).targets(), links, purge)?;
+        // A `targets` key that does not parse stops the uninstall, as it
+        // stops the repair: removing the app would strand what agent-ways
+        // wrote in the targets the key names.
+        let recorded = Config::listed_targets().map_err(|e| crate::cmd::reconcile::unreadable(&e))?;
+        let plan = plan_from(&roots, recorded, links, purge)?;
         if plan.targets.is_empty() && plan.links.is_empty() && plan.remove.is_empty() {
             return Ok(None);
         }
@@ -335,6 +354,27 @@ mod tests {
         let p = plan_from(&r, vec![], vec![], true).unwrap();
         assert!(p.keep.is_empty());
         assert_eq!(p.remove, vec![r.config.clone(), r.state.clone(), r.caches[0].clone(), r.data.clone()]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A target of a harness this build cannot activate is listed as left
+    /// untouched, never under "Withdraw from", and the apply withdraws only
+    /// the Claude Code targets.
+    #[test]
+    fn a_target_of_another_harness_is_left_untouched() {
+        let base = sandbox("other-harness");
+        let r = roots(&base, ".local/share", ".config", ".local/state");
+        let codex = base.join("codex-home");
+        std::fs::create_dir_all(&codex).unwrap();
+        let recorded = vec![Target::of(codex.to_string_lossy().to_string(), harness_api::HarnessKind::Codex)];
+        let p = plan_from(&r, recorded, vec![], false).unwrap();
+        assert_eq!(p.targets.iter().map(Target::dir).collect::<Vec<_>>(), vec![r.projection.clone()]);
+        assert_eq!(p.untouched.iter().map(Target::dir).collect::<Vec<_>>(), vec![codex.clone()]);
+        let mut report = Report::new("t");
+        plan_into(&mut report, &p, true, false, false);
+        let text = report.render(&crate::cmd::lifecycle::painter_for(false));
+        let (withdraw, rest) = text.split_once("Leave untouched").unwrap_or_else(|| panic!("{text}"));
+        assert!(!withdraw.contains("codex-home") && rest.contains("codex-home"), "{text}");
         let _ = std::fs::remove_dir_all(&base);
     }
 

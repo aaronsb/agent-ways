@@ -2,11 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! `ways manage target` (ADR-184, ADR-185, ADR-507): the projection targets, the
-//! Claude Code config directories agent-ways is active in.
+//! `ways manage target`: the targets, the harness homes agent-ways is
+//! active in. Each names its harness; this build activates Claude Code's
+//! and records the others.
 //!
-//! Output follows ADR-185: tables for people, one JSON document under
-//! `--json`, a debug rendering never.
+//! Output is tables for people, one JSON document under `--json`, and a
+//! debug rendering never.
+//!
+//! References:
+//! - ADR-184: targets are the unit of activation.
+//! - ADR-185: the output conventions.
+//! - ADR-507: the command's place under `ways manage`.
+//! - ADR-520 item 4: a target names its harness.
 
 use crate::cmd::lifecycle::{self, Mark, Mode, Report};
 use crate::cmd::reconcile::{self, Plan};
@@ -22,6 +29,9 @@ pub const EXIT_BLOCKED: i32 = 3;
 
 /// The converged state of one target, read from its directory.
 pub fn state(t: &Target) -> String {
+    if !t.is_claude_code() {
+        return format!("unsupported (no activation for harness {} in this build)", t.harness_name());
+    }
     let plan = match reconcile::plan_target(&t.dir()) {
         Ok(p) => p,
         Err(e) => return format!("unreadable ({e})"),
@@ -56,6 +66,7 @@ pub fn list(json: bool) -> Result<()> {
                 serde_json::json!({
                     "path": t.path,
                     "dir": t.dir(),
+                    "harness": t.harness_name(),
                     "enabled": t.enabled,
                     "observe": t.observes(),
                     "config": t.config_path(),
@@ -233,8 +244,99 @@ fn whatif_footer(command: &str, json: bool) {
     }
 }
 
-pub fn add(dir: &str, force: bool, mode: Mode, json: bool) -> Result<()> {
+/// The harness a target added at `dir` belongs to: `named` when given,
+/// else the harness whose default home `dir` is, else Claude Code, as
+/// every target was before targets named their harness.
+///
+/// References:
+/// - ADR-520 item 4: a target names its harness.
+fn harness_for(dir: &std::path::Path, named: Option<&str>) -> Result<harness_api::HarnessKind> {
+    if let Some(n) = named {
+        return n.parse().map_err(|e: harness_api::UnknownHarness| anyhow::anyhow!("{e}"));
+    }
+    let home = crate::util::home_dir();
+    let by_home = harness_api::REGISTRY.iter().find(|d| d.home.default.is_some_and(|h| reconcile::same_path(&home.join(h), dir)));
+    Ok(by_home.map(|d| d.harness).unwrap_or(crate::config::DEFAULT_HARNESS))
+}
+
+/// The refusal for adding `dir` as a `harness` target when the list
+/// already holds it under another harness. Changing the harness in place
+/// would leave what the old harness's activation wrote in the home, links
+/// and hooks among them, with no verb able to withdraw it, because every
+/// verb then reads the target as the new harness's.
+///
+/// References:
+/// - ADR-520 item 4: a target names its harness.
+fn harness_conflict(list: &[Target], dir: &str, harness: harness_api::HarnessKind) -> Option<String> {
+    let t = &list[find_target(list, dir)?];
+    (t.harness_name() != harness.as_str()).then(|| {
+        let word = lifecycle::shell_word(dir);
+        let flag = if harness == crate::config::DEFAULT_HARNESS { String::new() } else { format!(" --harness {harness}") };
+        format!(
+            "{} is already a {} target, and a target's harness does not change in place. \
+             `ways manage target remove {word} --commit` withdraws it and drops it from the list; \
+             `ways manage target add {word}{flag} --commit` then adds it as a {harness} target.",
+            t.dir().display(),
+            t.harness_name()
+        )
+    })
+}
+
+/// Refuse before anything is shown or written when the list holds `dir`
+/// under another harness. The writers check again under the lock.
+fn check_harness(dir: &str, harness: harness_api::HarnessKind) -> Result<()> {
+    match harness_conflict(&Config::load(&crate::util::project_dir()).targets(), dir, harness) {
+        Some(why) => bail!(why),
+        None => Ok(()),
+    }
+}
+
+/// `ways manage target add` for a harness this build cannot activate: the
+/// target is recorded, so the release that ships its host activates it,
+/// and nothing in the directory changes now.
+///
+/// References:
+/// - ADR-520 card A2: a target whose harness has no spec in this build is
+///   reported unsupported and left untouched.
+fn add_unsupported(dir: &str, stored: String, harness: harness_api::HarnessKind, mode: Mode) -> Result<()> {
+    let target = Target::of(stored, harness);
+    if mode == Mode::WhatIf {
+        let mut r = Report::new(format!("ways manage target add: what-if for {dir}"));
+        r.section("Record").item(Mark::Act, format!("record {} as a {harness} target", target.dir().display()));
+        r.item(Mark::Info, reconcile::unsupported_line(&target));
+        r.print();
+        whatif_footer(&format!("ways manage target add {} --harness {harness}", lifecycle::shell_word(dir)), false);
+        return Ok(());
+    }
+    let implicit = Config::load(&crate::util::project_dir()).targets();
+    let mut conflict = None;
+    let (path, _) = Config::edit_user_targets(|current| {
+        let mut list = current.unwrap_or(implicit);
+        if let Some(why) = harness_conflict(&list, dir, harness) {
+            conflict = Some(why);
+            return None;
+        }
+        match find_target(&list, dir) {
+            Some(i) => list[i].enabled = true,
+            None => list.push(target.clone()),
+        }
+        Some(list)
+    })?;
+    if let Some(why) = conflict {
+        bail!(why);
+    }
+    eprintln!("{}", reconcile::unsupported_line(&target));
+    eprintln!("target recorded in {}", path.display());
+    Ok(())
+}
+
+pub fn add(dir: &str, harness: Option<&str>, force: bool, mode: Mode, json: bool) -> Result<()> {
     let (stored, canonical) = resolve_dir(dir)?;
+    let kind = harness_for(&canonical, harness)?;
+    check_harness(dir, kind)?;
+    if kind != reconcile::IN_PROCESS {
+        return add_unsupported(dir, stored, kind, mode);
+    }
     let plan = reconcile::plan_target(&canonical)?;
     let title = match mode {
         Mode::WhatIf => format!("ways manage target add: what-if for {dir}"),
@@ -252,10 +354,15 @@ pub fn add(dir: &str, force: bool, mode: Mode, json: bool) -> Result<()> {
     let _ = canonical;
     let implicit = Config::load(&crate::util::project_dir()).targets();
     let mut chosen: Option<Target> = None;
+    let mut conflict = None;
     let (path, _) = Config::edit_user_targets(|current| {
         // A file with no key starts from the implicit list, so the default
         // target is recorded alongside the new one.
         let mut list = current.unwrap_or(implicit);
+        if let Some(why) = harness_conflict(&list, dir, kind) {
+            conflict = Some(why);
+            return None;
+        }
         let t = match find_target(&list, dir) {
             Some(i) => {
                 list[i].enabled = true;
@@ -270,7 +377,10 @@ pub fn add(dir: &str, force: bool, mode: Mode, json: bool) -> Result<()> {
         chosen = Some(t);
         Some(list)
     })?;
-    let target = chosen.expect("edit closure always runs");
+    if let Some(why) = conflict {
+        bail!(why);
+    }
+    let target = chosen.expect("set unless the harness conflicts");
     // Under --json the plan document is the whole of stdout; the apply logs
     // to stderr.
     if let Err(e) = reconcile::run_for_targets(&[target], false, json, force) {

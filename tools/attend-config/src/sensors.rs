@@ -594,7 +594,7 @@ pub fn file_layer(name: &str, origin: Origin, path: Option<&Path>, text: &str) -
         Origin::User => ("user", LayerScope::User),
         Origin::Project => ("project", LayerScope::Project),
     };
-    Layer { name: label.into(), file: crate::schema::SENSOR_FILE, scope, path: path.map(Path::to_path_buf), accepted, findings, present: true }
+    Layer { name: label.into(), file: crate::schema::SENSOR_FILE, scope, path: path.map(Path::to_path_buf), accepted, findings, present: true, aliases: &[] }
 }
 
 /// The sensor a file at `path` holds, and the layer it is: a `.yaml` file in

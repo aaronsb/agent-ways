@@ -16,8 +16,9 @@ attend-config/src/sensors.rs | .claude in include_str! | 1 | #1479 | a shipped s
 attend-config/src/sensors.rs | settings.json in include_str! | 2 | #1479 | shipped sensors' comments say the permissions check reads Claude Code's settings.json; the permissions check moves behind the capability table
 attend-presence/src/session.rs | .claude | 1 | #1479 | the fixture temp folder refuses a Claude Code managed worktree; the Claude Code readers move to the adapter (ADR-420 item 1)
 harness-api/src/descriptor.rs | .claude | 1 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
+harness-api/src/descriptor.rs | .codex | 1 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
 harness-api/src/descriptor.rs | CLAUDE_ | 2 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
-harness-api/src/descriptor.rs | CODEX_ | 1 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
+harness-api/src/descriptor.rs | CODEX_ | 2 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
 harness-api/src/project.rs | .claude | 2 | #1479 | attend's project key folds a Claude Code worktree under .claude/worktrees into its project; the worktree path comes from the adapter
 ways-cli/src/cmd/attend_mod.rs | .claude | 4 | #1530 | Claude Code's mod installation, which card B moves into harness-claude as the Claude Code spec
 ways-cli/src/cmd/attend_mod.rs | CLAUDE_ | 2 | #1530 | Claude Code's mod installation, which card B moves into harness-claude as the Claude Code spec

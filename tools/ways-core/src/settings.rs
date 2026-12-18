@@ -129,10 +129,48 @@ const SECTIONS: &[SectionSpec] = &[
         columns: None,
         doc: "The Claude Code mods agent-ways ships, one entry per mod (ADR-512): whether repair installs each one, and its other settings.",
     },
+    // Not in HOOK_SECTIONS: no hook reads it. One entry per harness, each
+    // falling back alone; one set of keys for every harness.
+    //
+    // References:
+    // - ADR-520 item 4: `harnesses.<kind>`, one schema for every kind.
+    SectionSpec {
+        name: "harnesses",
+        file: FILE,
+        top: &["harnesses"],
+        per_entry: true, units: &[], entry: None, repair: None,
+        columns: None,
+        doc: "Settings per harness, one entry per harness, with the same keys for every harness: the extensions agent-ways ships it. Claude Code's are the mods, so extensions.<name> in its claude-code entry reads as mods.<name>.",
+    },
     // Not in HOOK_SECTIONS: no hook path reads a theme (ADR-504 §11). Declared
     // in agent-theme, so attend reads the same keys (one source).
     agent_theme::settings::SECTION,
 ];
+
+/// The subtrees of the config file read under two names:
+/// `harnesses.claude-code.extensions.<name>` is `mods.<name>`, and where a
+/// file sets a leaf under both, the `harnesses` one wins.
+///
+/// References:
+/// - ADR-520 item 4: `mods.<name>` is read as
+///   `harnesses.claude-code.extensions.<name>`.
+pub const ALIASES: &[agent_settings::Alias] =
+    &[agent_settings::Alias { path: &["harnesses", "claude-code", "extensions"], reads_as: &["mods"] }];
+
+/// The harnesses the `harnesses` section lists with no file setting them:
+/// every row of the harness registry, by its stored name.
+pub const HARNESSES: &[&str] = &["claude-code", "codex"];
+
+/// `harnesses.<kind>.extensions`: the extensions this build ships to the
+/// harness `bound` names. Claude Code's are the mods; no other harness has
+/// one in this build.
+fn shipped_extensions(bound: &[String]) -> Value {
+    let names: Vec<&str> = match bound.first().map(String::as_str) {
+        Some("claude-code") => MODS.iter().map(|(n, _)| *n).collect(),
+        _ => Vec::new(),
+    };
+    Value::String(if names.is_empty() { "none in this build".to_string() } else { names.join(", ") })
+}
 
 const RETIRED: &[(&str, &str)] = &[
     ("attend_mod", ATTEND_MOD_RETIRED),
@@ -365,8 +403,8 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::ReadOnly,
         scope: Scope::User,
         check: Some(check_targets),
-        doc: "The Claude Code config directories agent-ways is active in.",
-        long: "Changed by actions, since each change reconciles: `ways manage target add|enable|disable|remove <dir> --commit` (ADR-184). Absent means the default ~/.claude, enabled.",
+        doc: "The harness homes agent-ways is active in, each naming its harness.",
+        long: "Changed by actions: `ways manage target add|enable|disable|remove <dir> --commit`. When the key is absent, the first repair writes the default list. A key that does not parse stops the repair.",
         ..BASE
     },
     agent_theme::settings::ACTIVE,
@@ -871,6 +909,28 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
+        name: "harnesses.*.extensions",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions"],
+        kind: Kind::ReadOnly,
+        instances: HARNESSES,
+        scope: Scope::Machine,
+        computed: Some(shipped_extensions),
+        doc: "The extensions agent-ways ships to this harness.",
+        long: "Shown, never set: what this build ships. Claude Code's extensions are the mods on this tab, and each one's settings read under either name: extensions.<name> in the claude-code entry here is mods.<name>, and where one file sets a key under both, the harnesses one wins. Codex has none in this build.",
+        ..BASE
+    },
+    KeySpec {
+        name: "harnesses.*.extensions.*.install",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions", "*", "install"],
+        kind: Kind::Bool,
+        scope: Scope::Machine,
+        doc: "Whether `ways manage repair` installs this extension in the harness's targets.",
+        long: "One key for every harness. For claude-code it is mods.<name>.install under its other name. Read per target, from the user file and the target's own file; a project cannot set it.",
+        ..BASE
+    },
+    KeySpec {
         name: "install.manage_mode",
         section: "install.manage_mode",
         path: &["manage_mode"],
@@ -1110,7 +1170,7 @@ fn check_targets(v: &Value) -> Result<(), String> {
 
 pub static SCHEMA: Schema = Schema {
     component: "ways",
-    files: &[FileSpec { id: FILE, retired: RETIRED, explain: None }],
+    files: &[FileSpec { id: FILE, retired: RETIRED, explain: None, aliases: ALIASES }],
     sections: SECTIONS,
     keys: KEYS,
 };
@@ -1204,7 +1264,10 @@ fn mod_entry_ignored_in(name: &str, files: &[(Layer, String)]) -> Option<agent_s
             return Some(f.clone());
         }
         let doc = agent_settings::load::parse_text(text, None).ok();
-        let Some(raw) = doc.as_ref().and_then(|d| agent_settings::yaml_edit::value_at(d, &key)) else { continue };
+        // The key under its harnesses name wins where the file sets both.
+        let aliased = ALIASES.iter().find_map(|a| a.new_form(&key)).unwrap_or_else(|| key.to_vec());
+        let raw = doc.as_ref().and_then(|d| agent_settings::yaml_edit::value_at(d, &aliased).or_else(|| agent_settings::yaml_edit::value_at(d, &key)));
+        let Some(raw) = raw else { continue };
         if *raw == Value::Bool(false) {
             return None;
         }
@@ -1323,6 +1386,61 @@ mod tests {
 
     fn layer(name: &str, scope: LayerScope, text: &str) -> Layer {
         Layer::from_text(&SCHEMA, name, FILE, scope, None, text)
+    }
+
+    /// The value `name` resolves to through `layers`, a pattern key bound.
+    fn resolved_name(name: &str, layers: &[Layer]) -> Option<Value> {
+        let reg = agent_settings::Registry::new(vec![&SCHEMA]);
+        let b = reg.lookup(name).unwrap_or_else(|| panic!("{name} is a key"));
+        agent_settings::load::resolve(b.spec, &b.bound, layers).value
+    }
+
+    #[test]
+    fn a_mod_and_its_claude_code_extension_read_the_same_and_the_new_key_wins() {
+        let old = layer("user", LayerScope::User, "mods:\n  attend:\n    listening: active\n    install: false\n");
+        let new = layer("user", LayerScope::User, "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n        install: false\n");
+        for l in [&old, &new] {
+            assert!(l.findings.is_empty(), "{:?}", l.findings);
+            let ls = std::slice::from_ref(l);
+            assert_eq!(resolved_name("mods.attend.listening", ls), Some(Value::from("active")));
+            assert_eq!(resolved_name("mods.attend.install", ls), Some(Value::Bool(false)));
+            assert_eq!(resolved_name("harnesses.claude-code.extensions.attend.install", ls), Some(Value::Bool(false)));
+            assert!(!mod_install_in("attend", ls));
+        }
+        // Both in one file: the harnesses name wins, leaf by leaf.
+        let both = layer(
+            "user",
+            LayerScope::User,
+            "mods:\n  attend:\n    listening: active\n    keepwarm: 'off'\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: dormant\n",
+        );
+        let ls = std::slice::from_ref(&both);
+        assert_eq!(resolved_name("mods.attend.listening", ls), Some(Value::from("dormant")));
+        assert_eq!(resolved_name("mods.attend.keepwarm", ls), Some(Value::from("off")), "a leaf only the old name sets still reads");
+        // Across layers the higher file wins, whichever name each uses.
+        let user = layer("user", LayerScope::User, "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: dormant\n");
+        let project = layer("project", LayerScope::Project, "mods:\n  attend:\n    listening: active\n");
+        assert_eq!(resolved_name("mods.attend.listening", &[user, project]), Some(Value::from("active")));
+        // A bad value under the new name falls its mod's entry back, as under the old.
+        let bad = layer("user", LayerScope::User, "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: loud\n");
+        assert!(bad.findings.iter().any(|f| f.unit.as_deref() == Some("mods.attend")), "{:?}", bad.findings);
+    }
+
+    #[test]
+    fn the_harnesses_section_lists_every_registered_harness_with_one_set_of_keys() {
+        let names: Vec<&str> = harness_api::REGISTRY.iter().map(|d| d.harness.as_str()).collect();
+        assert_eq!(HARNESSES, names.as_slice());
+        let reg = agent_settings::Registry::new(vec![&SCHEMA]);
+        let shown: Vec<String> = reg.concrete("harnesses", &[]).iter().map(|b| b.name()).collect();
+        assert_eq!(shown, ["harnesses.claude-code.extensions", "harnesses.codex.extensions"]);
+        let mods: Vec<&str> = MODS.iter().map(|(n, _)| *n).collect();
+        assert_eq!(resolved_name("harnesses.claude-code.extensions", &[]), Some(Value::from(mods.join(", "))));
+        assert_eq!(resolved_name("harnesses.codex.extensions", &[]), Some(Value::from("none in this build")));
+        // Another harness's extension switch checks and reads under the same key.
+        let l = layer("user", LayerScope::User, "harnesses:\n  codex:\n    extensions:\n      agent-ways:\n        install: false\n");
+        assert!(l.findings.is_empty(), "{:?}", l.findings);
+        assert_eq!(resolved_name("harnesses.codex.extensions.agent-ways.install", std::slice::from_ref(&l)), Some(Value::Bool(false)));
+        let bad = layer("user", LayerScope::User, "harnesses:\n  codex:\n    extensions:\n      agent-ways:\n        install: maybe\n");
+        assert!(bad.findings.iter().any(|f| f.unit.as_deref() == Some("harnesses.codex")), "{:?}", bad.findings);
     }
 
     fn resolved(name: &str, layers: &[Layer]) -> Option<Value> {
