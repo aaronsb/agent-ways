@@ -6,18 +6,11 @@ agent-tui frame 100x30
 |│ ▾ settings                    value                 ││The harness homes agent-ways is active in, │|
 |│     secret_path_deny          true                  ││each naming its harness.                   │|
 |│     manage_mode               whatif                ││                                           │|
-|│                                                     ││Changed by actions, since each change      │|
-|│                                                     ││reconciles: `ways manage target            │|
+|│                                                     ││Changed by actions: `ways manage target    │|
 |│                                                     ││add|enable|disable|remove <dir> --commit`. │|
-|│                                                     ││Until the key is written the hooks read the│|
-|│                                                     ││default ~/.claude, and the first repair    │|
-|│                                                     ││writes the default list: that directory,   │|
-|│                                                     ││and the home of each other harness whose   │|
-|│                                                     ││activation this build ships. A target with │|
-|│                                                     ││no harness is a Claude Code target; one    │|
-|│                                                     ││whose harness this build cannot activate is│|
-|│                                                     ││left untouched. A key that does not parse  │|
-|│                                                     ││stops the repair and is never written over.│|
+|│                                                     ││When the key is absent, the first repair   │|
+|│                                                     ││writes the default list. A key that does   │|
+|│                                                     ││not parse stops the repair.                │|
 |│                                                     ││                                           │|
 |│                                                     ││1 entry, 0 changed                         │|
 |│                                                     ││                                           │|
@@ -27,6 +20,13 @@ agent-tui frame 100x30
 |│                                                     ││preview the plan                           │|
 |│                                                     ││  A add (asks first)                       │|
 |│                                                     ││    ways manage target add '<arg>' --commit│|
+|│                                                     ││  p plan                                   │|
+|│                                                     ││    ways manage target plan '<arg>'        │|
+|│                                                     ││                                           │|
+|│                                                     ││                                           │|
+|│                                                     ││                                           │|
+|│                                                     ││                                           │|
+|│                                                     ││                                           │|
 |└─────────────────────────────────────────────────────┘└───────────────────────────────────────────┘|
 | browse  0 changed │ 0 queued │ mouse on (m) │ t activate · A add · p plan                          |
 styles
@@ -89,50 +89,51 @@ styles
  12  54-55  - - DIM
  12  99-99  - - DIM
  13   0-0   - - DIM
- 13  54-55  - - DIM
+ 13  54-73  - - DIM
  13  99-99  - - DIM
  14   0-0   - - DIM
  14  54-55  - - DIM
  14  99-99  - - DIM
  15   0-0   - - DIM
- 15  54-55  - - DIM
+ 15  54-62  - - DIM
  15  99-99  - - DIM
  16   0-0   - - DIM
  16  54-55  - - DIM
+ 16  56-59  Cyan - -
  16  99-99  - - DIM
  17   0-0   - - DIM
- 17  54-55  - - DIM
- 17  99-99  - - DIM
+ 17  54-99  - - DIM
  18   0-0   - - DIM
- 18  54-55  - - DIM
+ 18  54-71  - - DIM
  18  99-99  - - DIM
  19   0-0   - - DIM
  19  54-55  - - DIM
+ 19  56-59  Cyan - -
  19  99-99  - - DIM
  20   0-0   - - DIM
- 20  54-73  - - DIM
- 20  99-99  - - DIM
+ 20  54-99  - - DIM
  21   0-0   - - DIM
  21  54-55  - - DIM
+ 21  56-59  Cyan - -
  21  99-99  - - DIM
  22   0-0   - - DIM
- 22  54-62  - - DIM
+ 22  54-90  - - DIM
  22  99-99  - - DIM
  23   0-0   - - DIM
  23  54-55  - - DIM
- 23  56-59  Cyan - -
  23  99-99  - - DIM
  24   0-0   - - DIM
- 24  54-99  - - DIM
+ 24  54-55  - - DIM
+ 24  99-99  - - DIM
  25   0-0   - - DIM
- 25  54-71  - - DIM
+ 25  54-55  - - DIM
  25  99-99  - - DIM
  26   0-0   - - DIM
  26  54-55  - - DIM
- 26  56-59  Cyan - -
  26  99-99  - - DIM
  27   0-0   - - DIM
- 27  54-99  - - DIM
+ 27  54-55  - - DIM
+ 27  99-99  - - DIM
  28   0-99  - - DIM
  29   0-7   Black Cyan BOLD
  29   9-17  - - DIM|ITALIC

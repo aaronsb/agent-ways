@@ -404,7 +404,7 @@ const KEYS: &[KeySpec] = &[
         scope: Scope::User,
         check: Some(check_targets),
         doc: "The harness homes agent-ways is active in, each naming its harness.",
-        long: "Changed by actions, since each change reconciles: `ways manage target add|enable|disable|remove <dir> --commit`. Until the key is written the hooks read the default ~/.claude, and the first repair writes the default list: that directory, and the home of each other harness whose activation this build ships. A target with no harness is a Claude Code target; one whose harness this build cannot activate is left untouched. A key that does not parse stops the repair and is never written over.",
+        long: "Changed by actions: `ways manage target add|enable|disable|remove <dir> --commit`. When the key is absent, the first repair writes the default list. A key that does not parse stops the repair.",
         ..BASE
     },
     agent_theme::settings::ACTIVE,
