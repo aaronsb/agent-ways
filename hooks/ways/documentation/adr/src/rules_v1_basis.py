@@ -80,7 +80,7 @@ def rule_v1_basis_shape(adr, ctx):
         return
     basis = adr.frontmatter.get('basis')
     schema = v1_kind_schema(adr, ctx)
-    if basis == [] and schema is not None and 'basis' in v1_requires(schema):
+    if basis in (None, '', []) and schema is not None and 'basis' in v1_requires(schema):
         return  # empty where the kind requires a basis: the requires rule reports it
     if not isinstance(basis, list):
         v1_issue(adr, "basis: expected a list of entries, each naming one source")

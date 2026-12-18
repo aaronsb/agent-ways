@@ -13,7 +13,7 @@ Issues found in 1 files:
 docs/architecture/system/ADR-115-nightly-ingest-window.md
   ❌ a decision record requires a verb (add, cut, change, retire, constrain)
   ❌ a decision record requires 'capability'
-  ⚠️ imported record has no 'basis' yet (ADR-304 §7)
+  ⚠️ imported record has no 'basis' yet; its source cited none. Add one when it is found
   ❌ agent: records 'name'
   ⚠️ imported record has no '## Summary' yet (ADR-306 §4)
 

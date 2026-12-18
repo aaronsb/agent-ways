@@ -184,7 +184,10 @@ def rule_v1_required_fields(adr, ctx):
             if name == 'basis' and imported:
                 # ADR-304 §7: an imported record whose source cites nothing
                 # migrates with no basis, and lint warns until one is found.
-                v1_issue(adr, "imported record has no 'basis' yet (ADR-304 §7)", 'warning')
+                # Acceptance still requires one (cmd_accept blocks on the code).
+                adr.issues.append(Issue(
+                    "imported record has no 'basis' yet; its source cited none. "
+                    "Add one when it is found", 'warning', 'imported-no-basis'))
             else:
                 v1_issue(adr, f"a {v1_record_kind(adr)} record requires '{name}'")
 

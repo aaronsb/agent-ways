@@ -306,10 +306,14 @@ def get_statuses() -> set:
         statuses = ['Draft', 'Proposed', 'Accepted', 'Superseded', 'Deprecated']
     return set(statuses)
 
+def index_path(root: Path = None) -> Path:
+    """Where `adr index` writes INDEX.md."""
+    return (root or get_project_root()) / 'docs' / 'architecture' / 'INDEX.md'
+
 def print_index_hint():
     """Tell the reader to refresh INDEX.md, when the project keeps one. A
     project that indexes its records some other way never sees the hint."""
-    if (get_project_root() / 'docs' / 'architecture' / 'INDEX.md').exists():
+    if index_path().exists():
         print("Run `adr index -y` to refresh INDEX.md.")
 
 def relative_path(path: Path, base: Path = None) -> Path:
@@ -1097,7 +1101,10 @@ def rule_v1_required_fields(adr, ctx):
             if name == 'basis' and imported:
                 # ADR-304 §7: an imported record whose source cites nothing
                 # migrates with no basis, and lint warns until one is found.
-                v1_issue(adr, "imported record has no 'basis' yet (ADR-304 §7)", 'warning')
+                # Acceptance still requires one (cmd_accept blocks on the code).
+                adr.issues.append(Issue(
+                    "imported record has no 'basis' yet; its source cited none. "
+                    "Add one when it is found", 'warning', 'imported-no-basis'))
             else:
                 v1_issue(adr, f"a {v1_record_kind(adr)} record requires '{name}'")
 
@@ -1240,7 +1247,7 @@ def rule_v1_basis_shape(adr, ctx):
         return
     basis = adr.frontmatter.get('basis')
     schema = v1_kind_schema(adr, ctx)
-    if basis == [] and schema is not None and 'basis' in v1_requires(schema):
+    if basis in (None, '', []) and schema is not None and 'basis' in v1_requires(schema):
         return  # empty where the kind requires a basis: the requires rule reports it
     if not isinstance(basis, list):
         v1_issue(adr, "basis: expected a list of entries, each naming one source")
@@ -3286,12 +3293,12 @@ def cmd_index(args):
     content = '\n'.join(lines)
 
     # Check against existing index
-    index_path = get_project_root() / 'docs' / 'architecture' / 'INDEX.md'
+    target = index_path()
 
-    if index_path.exists():
-        existing = index_path.read_text()
+    if target.exists():
+        existing = target.read_text()
         if existing == content:
-            print(f"Index is up to date: {relative_path(index_path)}")
+            print(f"Index is up to date: {relative_path(target)}")
             print(f"  {len(adrs)} ADRs across {len(domains)} domains")
             return 0
 
@@ -3302,7 +3309,7 @@ def cmd_index(args):
         added = len([l for l in new_lines if l not in existing_lines])
         removed = len([l for l in existing_lines if l not in new_lines])
 
-        print(f"Index needs updating: {relative_path(index_path)}")
+        print(f"Index needs updating: {relative_path(target)}")
         print(f"  {len(adrs)} ADRs across {len(domains)} domains")
         print(f"  Changes: +{added} -{removed} lines")
 
@@ -3316,8 +3323,8 @@ def cmd_index(args):
                 print("\nSkipped.")
                 return 0
 
-    index_path.write_text(content)
-    print(f"Updated: {relative_path(index_path)}")
+    target.write_text(content)
+    print(f"Updated: {relative_path(target)}")
     return 0
 
 def cmd_archive(args):
@@ -3650,7 +3657,7 @@ def _write_rewrites(relocation: Relocation, root: Path, changes: list) -> None:
 
 def _refresh_index(root: Path) -> None:
     """Regenerate INDEX.md when the project keeps one."""
-    if (root / 'docs' / 'architecture' / 'INDEX.md').exists():
+    if index_path(root).exists():
         cmd_index(argparse.Namespace(yes=True))
 
 
@@ -5332,10 +5339,14 @@ def cmd_accept(args):
     if adr is None:
         return code
     trial, new = _trial(adr, 'accepted')
+    # A missing basis only warns on an imported record, so the record can
+    # keep its status; accepting it still needs a basis (ADR-304 §7, §11).
+    new += [(relative_path(trial.path), "an accepted decision requires 'basis'")
+            for i in trial.issues if i.code == 'imported-no-basis']
     if new:
         return _refuse(adr, 'accepting', new)
     concerns = [i for i in trial.issues if i.code == 'open-concern']
-    others = [i for i in trial.issues if i.severity == 'warning' and i.code != 'open-concern']
+    others = [i for i in trial.issues if i.severity == 'warning' and i.code not in ('open-concern', 'imported-no-basis')]
     if concerns:
         print(f"Open concerns on ADR-{adr.number} at acceptance (shown, not blocking):")
         for issue in concerns:
