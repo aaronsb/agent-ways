@@ -1637,7 +1637,10 @@ fn a_file_holding_attend_mod_is_linted_with_its_fix_and_moved_by_fix() {
     assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nattend_mod:\n  listening: active\n", "lint writes nothing");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend"]);
     assert_eq!(code, 0, "{err}");
-    // ADR-520 item 4: the fix writes the new key.
+    // The fix writes the new key.
+    //
+    // References:
+    // - ADR-520 item 4: gen2 writes the new key.
     assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n");
     assert_eq!(f.run(&["settings", "get", "mods.attend.listening"]).0, "active\n");
     assert_eq!(f.run(&["settings", "lint"]).2, 0);
@@ -1895,10 +1898,13 @@ fn unset_removes_a_renamed_key_under_its_old_name_too() {
     assert!(!text.contains("margin_minutes"), "{text}");
 }
 
-/// ADR-520 item 4: `mods.<name>` and `harnesses.claude-code.extensions.<name>`
-/// read the same, with nothing set as with a value, for every shipped mod:
-/// the new name binds the mod's own key and its default, never the generic
+/// `mods.<name>` and `harnesses.claude-code.extensions.<name>` read the
+/// same, with nothing set as with a value, for every shipped mod: the new
+/// name binds the mod's own key and its default, never the generic
 /// `harnesses.*.extensions.*.install`.
+///
+/// References:
+/// - ADR-520 item 4: the two names read the same.
 #[test]
 fn a_mod_s_two_names_read_the_same_with_nothing_set() {
     let f = Fx::new();

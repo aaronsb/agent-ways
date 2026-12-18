@@ -89,7 +89,10 @@ impl Fx {
 
     /// Whether the user config wants the mod, read under the new name
     /// only: every writer writes `harnesses.claude-code.extensions`, and the
-    /// file holds no `mods` key (ADR-520 item 4).
+    /// file holds no `mods` key.
+    ///
+    /// References:
+    /// - ADR-520 item 4: gen2 writes the new key.
     fn judge_wanted(&self) -> bool {
         let text = std::fs::read_to_string(self.user_config()).unwrap_or_default();
         let doc: serde_yaml::Value = serde_yaml::from_str(&text).unwrap_or_default();

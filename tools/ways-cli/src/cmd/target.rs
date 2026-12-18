@@ -2,12 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! `ways manage target` (ADR-184, ADR-185, ADR-507, ADR-520): the
-//! targets, the harness homes agent-ways is active in. Each names its
-//! harness; this build activates Claude Code's and records the others.
+//! `ways manage target`: the targets, the harness homes agent-ways is
+//! active in. Each names its harness; this build activates Claude Code's
+//! and records the others.
 //!
-//! Output follows ADR-185: tables for people, one JSON document under
-//! `--json`, a debug rendering never.
+//! Output is tables for people, one JSON document under `--json`, and a
+//! debug rendering never.
+//!
+//! References:
+//! - ADR-184: targets are the unit of activation.
+//! - ADR-185: the output conventions.
+//! - ADR-507: the command's place under `ways manage`.
+//! - ADR-520 item 4: a target names its harness.
 
 use crate::cmd::lifecycle::{self, Mark, Mode, Report};
 use crate::cmd::reconcile::{self, Plan};

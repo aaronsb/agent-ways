@@ -177,8 +177,8 @@ enum Commands {
     /// Update, repair, reinstall or remove agent-ways (ADR-509)
     ///
     /// The install's lifecycle: update, repair, uninstall, reinstall, the
-    /// config directories agent-ways is active in, and the Claude Code mods
-    /// it ships. Run bare on a terminal, it
+    /// harness homes agent-ways is active in, and the Claude Code mods it
+    /// ships. Run bare on a terminal, it
     /// opens the settings screens on their install tab; in a pipe, it prints
     /// this help.
     Manage {
@@ -1207,7 +1207,7 @@ enum ManageCommand {
         #[arg(long)]
         json: bool,
     },
-    /// The harness homes agent-ways is active in: Claude Code config directories, and other harnesses' homes (ADR-184, ADR-520)
+    /// The harness homes agent-ways is active in: Claude Code config directories, and other harnesses' homes
     ///
     /// Run bare on a terminal, it opens the settings screens on their install
     /// tab; in a pipe, it prints this help.

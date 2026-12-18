@@ -656,8 +656,11 @@ mod tests {
         );
     }
 
-    /// ADR-520 item 4: a fix writes the new key, so a file that held only
-    /// the old sections holds no `mods:` key after it.
+    /// A fix writes the new key, so a file that held only the old sections
+    /// holds no `mods:` key after it.
+    ///
+    /// References:
+    /// - ADR-520 item 4: gen2 writes the new key.
     #[test]
     fn a_fixed_file_holds_no_mods_key() {
         let (text, c) = carried("attend_mod:\n  listening: active\n");
