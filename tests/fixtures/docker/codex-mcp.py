@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from claude_exchange import exchange
+
 
 home = Path.home()
 app = home / ".local/share/agent-ways"
@@ -71,6 +73,7 @@ def check():
         read = tool(thread, "ways_read", id="fixture/probe")
         assert read["session"] == member and "MVP lookup marker" in read["body"], read
     print("Codex app server verified five pending hooks and two independent MCP sessions")
+    exchange(app, project, thread, member)
 
 
 with subprocess.Popen(["codex", "app-server"], cwd=project, text=True,

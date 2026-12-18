@@ -36,6 +36,8 @@ The runtime check feeds captured payloads directly to the installed host. It exe
 
 The Docker run also starts the real Codex app server. It checks that all five plugin hooks await review, starts two threads in the same project and checks that each starts unbound. It replays SessionStart for each thread, then calls `ways_status` and `ways_read` through Codex. Codex supplies the thread ID in each call's `params._meta.threadId`. The test leaves hook trust to the operator. Actual hook execution after review still needs a separate check.
 
+The same run drives Claude Code with scripted responses from a loopback Messages endpoint. Claude Code receives Ways guidance, turns on the mod's Stop delivery through the CLI and sends a direct message by name. The test replays Codex Stop and runs the reply command with the thread's shell variable. It checks the sender and parent IDs and observes the reply in Claude Code's next request. This covers Claude's real hooks and the installed Codex host. It does not exercise the interactive mod or a logged-in Codex turn.
+
 Run `bash tests/codex-mvp-test.sh` after the same build for the CI version. It uses a disposable home and a stub Codex program, with no Docker requirement.
 
 ## Files
