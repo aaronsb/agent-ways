@@ -201,7 +201,7 @@ impl Fx {
     }
 
     fn judge_wanted(&self) -> bool {
-        std::fs::read_to_string(self.user_config()).unwrap_or_default().contains("ways-judge:\n    install: true")
+        install_in(&std::fs::read_to_string(self.user_config()).unwrap_or_default(), "ways-judge") == Some(true)
     }
 
     /// Both mods wanted and installed: attend by default, ways-judge as
@@ -338,6 +338,17 @@ impl Drop for Fx {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+/// The `install` value `text`, a config file, sets for mod `name`, under
+/// either of the names a mod's settings read by: the new one wins, as the
+/// settings loader reads it.
+fn install_in(text: &str, name: &str) -> Option<bool> {
+    let doc: serde_yaml::Value = serde_yaml::from_str(text).ok()?;
+    let new = doc.get("harnesses").and_then(|h| h.get("claude-code")).and_then(|c| c.get("extensions")).and_then(|e| e.get(name));
+    let old = doc.get("mods").and_then(|m| m.get(name));
+    let found = [new, old].into_iter().flatten().find_map(|m| m.get("install").and_then(serde_yaml::Value::as_bool));
+    found
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -838,7 +849,7 @@ fn a_judge_mod_uninstalled_by_hand_stays_gone_and_is_written_back_as_install_fal
     let said: Vec<&str> = err.lines().filter(|l| l.contains("removed by hand")).collect();
     assert_eq!(said.len(), 1, "one line says so: {err}");
     assert!(said[0].contains("mods.ways-judge.install: false") && said[0].contains("ways manage mod install ways-judge"), "{}", said[0]);
-    assert!(fx.target_text(&fx.dest()).contains("ways-judge:\n    install: false"), "{}", fx.target_text(&fx.dest()));
+    assert!(install_in(&fx.target_text(&fx.dest()), "ways-judge") == Some(false), "{}", fx.target_text(&fx.dest()));
     assert!(fx.judge_wanted(), "the user config is untouched");
     assert_eq!(std::fs::read_to_string(fx.agent_yaml()).unwrap(), "engine: claude-code\n", "gate.engine stays");
     assert!(!fx.has(JUDGE) && fx.has(ATTEND), "{}", fx.plugins());
@@ -915,7 +926,7 @@ fn a_judge_mod_uninstalled_by_hand_stays_gone_after_the_app_moves() {
         assert!(!changes.iter().any(|c| c.contains(JUDGE)), "attend {attend}: not reinstalled: {changes:?}");
         assert_eq!(fx.has(ATTEND), attend, "attend {attend}: {}", fx.plugins());
         assert!(!fx.has(JUDGE), "attend {attend}: {}", fx.plugins());
-        assert!(fx.target_text(&fx.dest()).contains("ways-judge:\n    install: false"), "attend {attend}: {}", fx.target_text(&fx.dest()));
+        assert!(install_in(&fx.target_text(&fx.dest()), "ways-judge") == Some(false), "attend {attend}: {}", fx.target_text(&fx.dest()));
         fx.repair_targets(&moved);
         fx.repair_targets(&moved);
         assert!(!fx.changes().iter().any(|c| c.contains(JUDGE)), "attend {attend}: and stays gone");
@@ -1021,7 +1032,7 @@ fn attend_removed_by_hand_in_one_target_is_kept_out_of_that_target_only() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(fx.changes().iter().all(|c| !c.contains("install")), "nothing reinstalled");
     assert!(err.contains("removed by hand") && err.contains("ways manage mod install attend"), "{err}");
-    assert!(fx.target_text(&fx.dest()).contains("attend:\n    install: false"), "{}", fx.target_text(&fx.dest()));
+    assert!(install_in(&fx.target_text(&fx.dest()), "attend") == Some(false), "{}", fx.target_text(&fx.dest()));
     assert_eq!(fx.target_text(&other), "", "the other target's config is untouched");
     assert!(other_plugins().contains(ATTEND), "the other target keeps attend");
     assert!(!std::fs::read_to_string(fx.user_config()).unwrap().contains("install"), "the user config is untouched");
@@ -1051,7 +1062,7 @@ fn mod_uninstall_attend_reports_until_commit() {
     assert_eq!(std::fs::read_to_string(fx.user_config()).unwrap(), before, "nothing written");
     let out = fx.run(&["manage", "mod", "uninstall", "attend", "--commit"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(std::fs::read_to_string(fx.user_config()).unwrap().contains("attend:\n    install: false"));
+    assert!(install_in(&std::fs::read_to_string(fx.user_config()).unwrap(), "attend") == Some(false));
     assert!(!fx.has(ATTEND), "{}", fx.plugins());
     assert!(fx.changes().contains(&format!("{}|plugin uninstall {ATTEND} --scope user", fx.dest().display())));
 }
@@ -1124,7 +1135,7 @@ fn a_marketplace_removed_by_hand_is_a_removal_of_every_mod_on_the_list() {
     fx.repair_targets(&fx.src());
     assert_eq!(fx.changes(), Vec::<String>::new(), "nothing reinstalled");
     let text = fx.target_text(&fx.dest());
-    assert!(text.contains("attend:\n    install: false") && text.contains("ways-judge:\n    install: false"), "{text}");
+    assert!(install_in(&text, "attend") == Some(false) && install_in(&text, "ways-judge") == Some(false), "{text}");
 }
 
 /// `mod list` names each mod, its version, its word and each target's state.
@@ -1289,7 +1300,7 @@ fn reasserting_claude_code_respects_an_unseen_removal_by_hand() {
         assert!(out.status.success(), "apply {via_apply}: {}", String::from_utf8_lossy(&out.stderr));
         fx.repair_targets(&fx.src());
         assert!(!fx.has(JUDGE), "apply {via_apply}: not reinstalled: {}", fx.plugins());
-        assert!(fx.target_text(&fx.dest()).contains("ways-judge:\n    install: false"), "apply {via_apply}: {}", fx.target_text(&fx.dest()));
+        assert!(install_in(&fx.target_text(&fx.dest()), "ways-judge") == Some(false), "apply {via_apply}: {}", fx.target_text(&fx.dest()));
     }
 }
 

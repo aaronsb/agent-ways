@@ -114,7 +114,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     assert!(marked.len() == 1 && marked[0].contains("dormant"), "the value in effect is marked: {marked:#?}");
     click_on(&mut c, "active");
     let file = proj.join(".agents/ways.yaml");
-    assert_eq!(read(&file), format!("{}mods:\n  attend:\n    listening: active\n", ways_core::settings::PROJECT_HEADER));
+    assert_eq!(read(&file), format!("{}harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n", ways_core::settings::PROJECT_HEADER));
     assert!(!ways_core::paths::user_config().exists(), "the user file is not touched");
     assert!(c.status() == "mods.attend.listening = active · proj/.agents/ways.yaml", "{}", c.status());
     open_settings(&mut c);
@@ -124,7 +124,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     click_on(&mut c, "mods.attend.keepwarm =");
     click_on(&mut c, "user: not set");
     click_on(&mut c, "off");
-    assert_eq!(read(&ways_core::paths::user_config()), "mods:\n  attend:\n    keepwarm: off\n");
+    assert_eq!(read(&ways_core::paths::user_config()), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        keepwarm: off\n");
     open_settings(&mut c);
     assert!(shown(&mut c).contains("mods.attend.keepwarm = off (user)"), "{}", shown(&mut c));
 
@@ -207,7 +207,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     click_on(&mut c, "mods.attend.continuity.wrap =");
     click_on(&mut c, "project ~/work/proj:");
     click_on(&mut c, "send");
-    assert!(read(&file).contains("continuity:\n      wrap: send"), "{}", read(&file));
+    assert!(read(&file).contains("continuity:\n          wrap: send"), "{}", read(&file));
 
     // Relay is a choice, written to the project's file like the rest.
     open_settings(&mut c);
@@ -239,7 +239,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     keys(&mut c, &[KeyCode::Backspace; 40]);
     typed(&mut c, "Mon-Fri 08:00-19:00, Sat 10:00-14:00");
     keys(&mut c, &[KeyCode::Enter]);
-    assert!(read(&file).contains("windows:\n        - Mon-Fri 08:00-19:00\n        - Sat 10:00-14:00"), "{}", read(&file));
+    assert!(read(&file).contains("windows:\n            - Mon-Fri 08:00-19:00\n            - Sat 10:00-14:00"), "{}", read(&file));
     open_settings(&mut c);
     assert!(shown(&mut c).contains("mods.attend.continuity.windows = Mon-Fri 08:00-19:00, Sat 10:00-14:00 (project)"), "{}", shown(&mut c));
 

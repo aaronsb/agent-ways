@@ -28,31 +28,52 @@ pub struct Tab {
     pub name: &'static str,
     pub prefix: &'static str,
     pub skip: &'static [&'static str],
+    /// Other prefixes whose keys this tab shows too, each under a group
+    /// named by its whole name.
+    pub also: &'static [&'static str],
 }
 
 impl Tab {
     const fn root(name: &'static str) -> Tab {
-        Tab { name, prefix: name, skip: &[] }
+        Tab { name, prefix: name, skip: &[], also: &[] }
     }
 
     /// Whether a dotted name or section belongs on this tab.
     pub fn holds(&self, name: &str) -> bool {
-        agent_settings::registry::under(name, self.prefix) && !self.skip.iter().any(|s| agent_settings::registry::under(name, s))
+        use agent_settings::registry::under;
+        (under(name, self.prefix) && !self.skip.iter().any(|s| under(name, s))) || self.also.iter().any(|a| under(name, a))
+    }
+
+    /// The prefix a name on this tab is shown under: the tab's own, whose
+    /// parts the tab stands for, or empty for a name one of `also` holds.
+    fn prefix_of(&self, name: &str) -> &'static str {
+        if agent_settings::registry::under(name, self.prefix) {
+            self.prefix
+        } else {
+            ""
+        }
     }
 }
 
 /// The settings tabs, in order; the theme tab follows them. attend's
-/// settings are two tabs beside ways' (ADR-504 §8): its governor, engagement
-/// and cleanup, and its sensors. The mods' section, which ways owns (ADR-406,
-/// ADR-512), has a tab of its own after them, with a group per mod.
+/// settings are two tabs beside ways': its governor, engagement and
+/// cleanup, and its sensors. The mods' section, which ways owns, has a tab
+/// of its own after them, with a group per mod, and the harnesses section
+/// after the mods: Claude Code's extensions are the mods.
+///
+/// References:
+/// - ADR-504 §8: attend's two tabs.
+/// - ADR-406, ADR-512: the mods' section, which ways owns.
+/// - ADR-520 item 4: the harnesses section, and the mods as Claude Code's
+///   extensions.
 pub const TABS: [Tab; 7] = [
     Tab::root("ways"),
     Tab::root("matching"),
     Tab::root("gate"),
     Tab::root("install"),
-    Tab { name: "attend", prefix: "attend", skip: &["attend.sensors"] },
-    Tab { name: "sensors", prefix: "attend.sensors", skip: &[] },
-    Tab { name: "mod", prefix: "mods", skip: &[] },
+    Tab { name: "attend", prefix: "attend", skip: &["attend.sensors"], also: &[] },
+    Tab { name: "sensors", prefix: "attend.sensors", skip: &[], also: &[] },
+    Tab { name: "mod", prefix: "mods", skip: &[], also: &["harnesses"] },
 ];
 
 /// The tab named `name`.
@@ -313,7 +334,7 @@ pub(super) fn summarize(n: &mut Node) -> (usize, usize) {
 /// with ways under it is both.
 pub(super) fn insert(root: &mut Node, path: &[String], leaf: Node, docs: &dyn Fn(&str) -> String, prefix: &str) {
     let (first, rest) = path.split_first().expect("a key has a name");
-    let name = format!("{prefix}.{first}");
+    let name = if prefix.is_empty() { first.clone() } else { format!("{prefix}.{first}") };
     let at = match root.children.iter().position(|c| c.name == *first) {
         Some(i) => i,
         None => {
@@ -341,6 +362,9 @@ impl Ways {
             return super::sensors::keys(&self.reg, layers);
         }
         let mut keys = self.reg.concrete(tab.prefix, layers);
+        for a in tab.also {
+            keys.extend(self.reg.concrete(a, layers));
+        }
         keys.retain(|b| tab.holds(&b.name()));
         if tab.name == "ways" {
             if let Some(b) = self.reg.lookup("ways.project.x") {
@@ -417,8 +441,12 @@ impl Ways {
         let mut root = Node::group(tab.name, help_text(Some(tab.name)).unwrap_or_default(), vec![]).opened();
         let docs = |name: &str| self.section_doc(name);
         let mut files: BTreeSet<&'static str> = BTreeSet::new();
-        // The parts of a name the tab itself stands for.
-        let depth = tab.prefix.split('.').count();
+        // The parts of a name the tab itself stands for: none for a name
+        // under one of the tab's other prefixes.
+        let depth_of = |name: &str| match tab.prefix_of(name) {
+            "" => 0,
+            p => p.split('.').count(),
+        };
         let scopes = if tab.name == "ways" { self.way_scopes() } else { BTreeMap::new() };
         // The switches the project's file sets, by id, so a way that sets none
         // can be shown as a session will treat it: off under a disabling pattern.
@@ -435,6 +463,7 @@ impl Ways {
         for b in self.keys_of(tab, layers, &scopes) {
             files.insert(b.spec.file);
             let segs = segments(&b);
+            let (depth, prefix) = (depth_of(&b.name()), tab.prefix_of(&b.name()));
             let rest = &segs[depth.min(segs.len())..];
             if rest.is_empty() {
                 continue;
@@ -520,7 +549,7 @@ impl Ways {
                 insert(&mut root, &at, node, &docs, tab.prefix);
                 continue;
             }
-            insert(&mut root, rest, node, &docs, tab.prefix);
+            insert(&mut root, rest, node, &docs, prefix);
         }
         if tab.name == "ways" {
             self.scope_sections(&mut root);

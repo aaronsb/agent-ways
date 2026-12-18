@@ -49,7 +49,16 @@ fn write_mod_install_within(path: &Path, name: &str, value: Option<bool>, wait: 
     match value {
         Some(v) => write_file_checked(path, false, &[(key, Value::Bool(v))], wait, |_| Ok(())).map_err(|f| f.message)?,
         None if !path.is_file() => Ok(false),
-        None => agent_settings::writer::edit_file_within(path, header_for(path), wait, |d| d.unset(&key))
+        None => agent_settings::writer::edit_file_within(path, header_for(path), wait, |d| {
+            // Under either name.
+            //
+            // References:
+            // - ADR-520 item 4: a mod's key reads under both names.
+            for (k, _) in agent_settings::Alias::edits(ways_core::settings::ALIASES, &key, None) {
+                d.unset(&k)?;
+            }
+            Ok(())
+        })
             .map(|(_, changed)| changed)
             .map_err(|e| write_failed(e).message),
     }
@@ -91,7 +100,7 @@ pub fn write_engine_within(engine: Option<&str>, wait: Option<Duration>) -> Resu
         // Choosing the engine is an explicit want: a removal by hand that no
         // repair has seen yet is not written back as `install: false`.
         if !chosen {
-            for t in crate::config::Config::load(&crate::util::project_dir()).targets().into_iter().filter(|t| t.enabled) {
+            for t in crate::config::Config::load(&crate::util::project_dir()).targets().into_iter().filter(|t| t.enabled && t.is_claude_code()) {
                 crate::cmd::attend_mod::forget_within(&t.dir(), &crate::cmd::attend_mod::JUDGE, wait)
                     .map_err(|e| fail(exit::WRITE_FAILED, format!("{e}; gate.engine is unchanged")))?;
             }

@@ -88,7 +88,12 @@ impl Fx {
     }
 
     fn judge_wanted(&self) -> bool {
-        std::fs::read_to_string(self.user_config()).unwrap_or_default().contains("ways-judge:\n    install: true")
+        // Under either of the mod's names, the harnesses one winning.
+        let doc: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(self.user_config()).unwrap_or_default()).unwrap_or_default();
+        let new = doc.get("harnesses").and_then(|h| h.get("claude-code")).and_then(|c| c.get("extensions")).and_then(|e| e.get("ways-judge"));
+        let old = doc.get("mods").and_then(|m| m.get("ways-judge"));
+        let wanted = [new, old].into_iter().flatten().find_map(|m| m.get("install").and_then(serde_yaml::Value::as_bool));
+        wanted == Some(true)
     }
 
     fn agent_yaml(&self) -> String {
@@ -229,7 +234,8 @@ fn an_old_claude_code_gets_three_choices_and_a_key_choice_names_its_engine() {
     fx.want_judge();
     let shown = fx.setup("2.1.296", Some("Choice [1-3"), "1\n");
     assert!(!fx.judge_wanted(), "a key engine chosen: the mod is no longer wanted");
-    assert!(std::fs::read_to_string(fx.user_config()).unwrap().contains("ways-judge:\n    install: false"));
+    // Written under the mod's harnesses name.
+    assert!(std::fs::read_to_string(fx.user_config()).unwrap().contains("ways-judge:\n        install: false"));
     // The line wraps at 80 columns.
     for line in shown.lines() {
         assert!(line.chars().count() <= 80, "{line:?}");
