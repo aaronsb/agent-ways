@@ -622,6 +622,7 @@ fn a_blocked_withdrawal_keeps_the_record_and_a_later_one_removes_the_entry() {
     assert!(f.store.read_record().unwrap().unwrap().is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unreadable_record_of_another_target_keeps_a_link() {
     let f = Fixture::new("unread");
