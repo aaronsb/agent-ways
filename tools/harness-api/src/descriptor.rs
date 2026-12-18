@@ -111,17 +111,22 @@ const CLAUDE_CODE: Descriptor = Descriptor {
     facilities: capability::claude_code,
 };
 
-/// Codex's home fields and host come with its activation.
+/// Codex's home is declared, so `ways manage detect` reports it and
+/// `ways manage target add ~/.codex` records a Codex target. Its host comes
+/// with its activation; until then no default list holds Codex's home and
+/// the repair reports a Codex target as unsupported.
 ///
 /// References:
 /// - ADR-520 card C: Codex's home fields, its host and its activation.
+/// - ADR-520 card A2: a target whose harness has no spec in this build is
+///   reported unsupported and left untouched.
 const CODEX: Descriptor = Descriptor {
     harness: HarnessKind::Codex,
     name: "Codex",
     session_var: "CODEX_THREAD_ID",
     program: "codex",
     package: "@openai/codex",
-    home: Home { var: None, var_subdir: None, default: None },
+    home: Home { var: Some("CODEX_HOME"), var_subdir: None, default: Some(".codex") },
     version_args: &["--version"],
     host: None,
     facilities: capability::codex,
@@ -185,7 +190,9 @@ mod tests {
         assert_eq!(claude.home_dir(user, |_| Some("  ".into())), Some(user.join(".claude")), "a blank variable is unset");
         let nested = Descriptor { home: Home { var: Some("X_HOME"), var_subdir: Some(".x"), default: Some(".x") }, ..CODEX };
         assert_eq!(nested.home_dir(user, |_| Some("/srv".into())), Some("/srv/.x".into()));
-        assert_eq!(HarnessKind::Codex.registered().home_dir(user, |_| Some("/x".into())), None, "not declared yet");
+        let codex = HarnessKind::Codex.registered();
+        assert_eq!(codex.home_dir(user, |_| None), Some(user.join(".codex")));
+        assert_eq!(codex.home_dir(user, |v| (v == "CODEX_HOME").then(|| "/cfg/x".into())), Some("/cfg/x".into()));
     }
 
     #[test]

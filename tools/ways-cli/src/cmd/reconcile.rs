@@ -2460,13 +2460,9 @@ mod tests {
         }
     }
 
-    /// Codex's registry row with a host named and its home declared, as
-    /// card C will ship it; this build's row names neither.
-    const CODEX_WITH_HOST: harness_api::Descriptor = harness_api::Descriptor {
-        host: Some("agent-ways-codex"),
-        home: harness_api::Home { var: Some("CODEX_HOME"), var_subdir: None, default: Some(".codex") },
-        ..harness_api::REGISTRY[1]
-    };
+    /// Codex's registry row with a host named, as card C will ship it;
+    /// this build's row declares Codex's home and names no host.
+    const CODEX_WITH_HOST: harness_api::Descriptor = harness_api::Descriptor { host: Some("agent-ways-codex"), ..harness_api::REGISTRY[1] };
     const TEST_REGISTRY: &[harness_api::Descriptor] = &[harness_api::REGISTRY[0], CODEX_WITH_HOST];
 
     /// A repair environment in `base`: home, user config and state in the
@@ -2502,9 +2498,16 @@ mod tests {
         let claude = home.join(".claude").to_string_lossy().to_string();
         let codex = home.join(".codex").to_string_lossy().to_string();
 
-        // This build's registry: Codex names no host, so it joins no list.
+        // This build's registry: Codex declares its home but names no host,
+        // so it joins no list and no repair names it, whether or not its
+        // program and its home are there.
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        assert_eq!(harness_api::REGISTRY[1].home.default, Some(".codex"));
         let d = default_list(&env_in(&base, harness_api::REGISTRY));
         assert_eq!(d.list, vec![crate::config::Target::of(claude.clone(), harness_api::HarnessKind::ClaudeCode)]);
+        assert!(d.guesses.is_empty());
+        let lines = unlisted(&env_in(&base, harness_api::REGISTRY), &[]);
+        assert!(!lines.is_empty() && lines.iter().all(|l| !l.contains("codex")), "{lines:?}");
 
         let d = default_list(&env_in(&base, TEST_REGISTRY));
         assert_eq!(

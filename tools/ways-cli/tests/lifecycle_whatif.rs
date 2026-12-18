@@ -410,3 +410,38 @@ fn target_add_refuses_to_change_the_harness_of_a_listed_target() {
     assert_eq!(recorded(), both);
     assert!(std::fs::read_link(codex.join("skills")).is_err(), "nothing was linked into the Codex home");
 }
+
+/// `target add ~/.codex` with no `--harness` records a Codex target, as
+/// Codex's registry row names that home, and reports it unsupported:
+/// nothing in the home changes. `ways manage detect` reports the home and
+/// that this build has no activation for Codex.
+///
+/// References:
+/// - ADR-520 card A2: a target whose harness has no spec in this build is
+///   reported unsupported and left untouched.
+#[test]
+fn target_add_of_the_codex_home_records_a_codex_target_reported_unsupported() {
+    let fx = Fx::new("codexhome");
+    let app = fx.root.join("home/.local/share/agent-ways");
+    std::os::unix::fs::symlink(fx.src(), &app).unwrap();
+    let codex = fx.root.join("home/.codex");
+    std::fs::create_dir_all(&codex).unwrap();
+    std::fs::write(codex.join("config.toml"), "# mine\n").unwrap();
+    let c = codex.to_str().unwrap();
+
+    let out = fx.ways(&["manage", "target", "add", c]);
+    let t = text(&out);
+    assert!(out.status.success() && t.contains("as a codex target") && t.contains("unsupported"), "{t}");
+    let out = fx.ways(&["manage", "target", "add", c, "--commit"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let listed = text(&fx.ways(&["manage", "target", "list", "--json"]));
+    assert!(listed.contains("\"harness\": \"codex\"") && listed.contains("unsupported (no activation for harness codex"), "{listed}");
+    let mut names: Vec<String> = std::fs::read_dir(&codex).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, ["config.toml"], "nothing in the Codex home changed");
+    assert_eq!(std::fs::read_to_string(codex.join("config.toml")).unwrap(), "# mine\n");
+
+    let detect = text(&fx.ways(&["manage", "detect"]));
+    let line = detect.lines().find(|l| l.starts_with("Codex:")).unwrap_or_else(|| panic!("{detect}"));
+    assert!(line.contains(&format!("home {c} (present)")) && line.contains("a target records it") && line.ends_with("this build has no activation for it"), "{line}");
+}

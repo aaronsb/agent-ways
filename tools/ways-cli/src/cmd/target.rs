@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! `ways manage target` (ADR-184, ADR-185, ADR-507): the projection targets, the
-//! Claude Code config directories agent-ways is active in.
+//! `ways manage target` (ADR-184, ADR-185, ADR-507, ADR-520): the
+//! targets, the harness homes agent-ways is active in. Each names its
+//! harness; this build activates Claude Code's and records the others.
 //!
 //! Output follows ADR-185: tables for people, one JSON document under
 //! `--json`, a debug rendering never.

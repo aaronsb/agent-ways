@@ -1199,14 +1199,15 @@ enum ManageCommand {
     /// Which harnesses this host has: program, version, home and target
     ///
     /// For each harness agent-ways knows: whether its program is on PATH and
-    /// at which version, whether its home exists, and whether a target
-    /// records that home. Reads only; changes nothing.
+    /// at which version, whether its home exists, whether a target records
+    /// that home, and, where this build has no activation for the harness,
+    /// that it has none. Reads only; changes nothing.
     Detect {
         /// One JSON array, an object per harness
         #[arg(long)]
         json: bool,
     },
-    /// Claude Code config directories agent-ways is active in (ADR-184)
+    /// The harness homes agent-ways is active in: Claude Code config directories, and other harnesses' homes (ADR-184, ADR-520)
     ///
     /// Run bare on a terminal, it opens the settings screens on their install
     /// tab; in a pipe, it prints this help.
@@ -1385,13 +1386,18 @@ enum TargetCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Record a config directory as a target and reconcile into it
+    /// Record a harness home as a target and activate agent-ways there
     ///
-    /// Stops on a blocked plan unless --force.
+    /// A Claude Code target is reconciled now, and the add stops on a
+    /// blocked plan unless --force. A target of a harness this build cannot
+    /// activate, codex in this build, is recorded and reported unsupported,
+    /// and nothing in its home changes. A listed target keeps its harness:
+    /// remove it first to add it under another.
     Add {
         dir: String,
         /// The harness whose home this is: claude-code or codex. Default:
-        /// the harness whose default home the directory is, else claude-code
+        /// the harness whose default home the directory is (~/.claude for
+        /// claude-code, ~/.codex for codex), else claude-code
         #[arg(long)]
         harness: Option<String>,
         /// Move real paths at projection roots aside and proceed past a blocked plan
