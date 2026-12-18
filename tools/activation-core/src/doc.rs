@@ -676,7 +676,9 @@ fn strings(doc: &mut Doc, ptr: &str, wanted: &[String], recorded: Option<&Vec<St
     let kept: Vec<String> = wanted.iter().filter(|w| recorded.contains(w) || !theirs_strs.contains(w)).cloned().collect();
     let changed = out != theirs;
     if changed {
-        if out.is_empty() && mode == Mode::Withdraw && !existing.iter().any(|e| e == ptr) {
+        // An opt-out can remove the last owned string during convergence.
+        // Once the base drops this slice, withdrawal cannot prune it later.
+        if out.is_empty() && !existing.iter().any(|e| e == ptr) {
             doc.remove(ptr);
             prune_empty_parents(doc, ptr, existing);
         } else {

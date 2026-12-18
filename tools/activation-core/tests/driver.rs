@@ -822,3 +822,21 @@ fn a_bundle_file_deleted_at_the_same_version_is_written_again_without_a_command(
     assert!(cli.writes().is_empty(), "no command of the harness runs: {:?}", cli.writes());
     assert_eq!(states(&plan(&spec, Mode::Converge, &c).unwrap()), [("extension", State::Keep)]);
 }
+
+#[test]
+fn opting_out_of_a_string_set_restores_the_original_list_or_its_absence() {
+    for user in [json!({}), json!({"allow":[]}), json!({"allow":["personal"]})] {
+        let f = Fixture::new("empty-strings");
+        let doc = f.json_doc();
+        std::fs::write(&doc.path, user.to_string()).unwrap();
+        let (procs, cli) = (no_procs(), Cli::default());
+        let c = ctx(&f, &procs, &cli);
+        for wanted in [&["suite"][..], &[]] {
+            let spec = f.spec(vec![strings_item(doc.clone(), wanted)]);
+            let applied = apply(&spec, Mode::Converge, &c).unwrap();
+            assert!(applied.failed.is_empty(), "{:?}", applied.failed);
+            assert!(!plan(&spec, Mode::Converge, &c).unwrap().changes());
+        }
+        assert_eq!(read_json(&doc.path), user);
+    }
+}
