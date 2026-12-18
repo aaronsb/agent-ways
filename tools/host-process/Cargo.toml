@@ -1,0 +1,13 @@
+[package]
+name = "host-process"
+version = "0.1.0"
+edition = "2021"
+description = "What agent-ways reads about the processes on this host: one process's parent, command line, start time and working directory, and a listing of the current user's processes"
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "host_process"
+path = "src/lib.rs"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

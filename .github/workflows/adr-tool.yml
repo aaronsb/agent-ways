@@ -15,6 +15,8 @@ on:
       - 'tests/adr-*.sh'
       - 'tests/fixtures/adr/**'
       - 'docs/architecture/**'
+      - 'docs/reference/features.yaml'
+      - 'docs/reference/harness-capabilities.json'
       - 'Makefile'
       - '.github/workflows/adr-tool.yml'
   pull_request:
@@ -25,6 +27,8 @@ on:
       - 'tests/adr-*.sh'
       - 'tests/fixtures/adr/**'
       - 'docs/architecture/**'
+      - 'docs/reference/features.yaml'
+      - 'docs/reference/harness-capabilities.json'
       - 'Makefile'
       - '.github/workflows/adr-tool.yml'
   workflow_dispatch:

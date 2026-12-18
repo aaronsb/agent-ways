@@ -1,0 +1,23 @@
+[package]
+name = "activation-core"
+version = "0.1.0"
+edition = "2021"
+description = "The one activation driver every harness shares: plan, apply and withdraw an adapter's spec, the JSON and TOML merge-with-base codecs, the base store and the running-harness rule"
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "activation_core"
+path = "src/lib.rs"
+
+[dependencies]
+# The spec types, the registry and the facility table.
+harness-api = { path = "../harness-api" }
+# Listing processes for the running-harness rule.
+host-process = { path = "../host-process" }
+# The atomic writer the settings crates share.
+agent-settings = { path = "../agent-settings" }
+serde = { version = "1", features = ["derive"] }
+# Key order of a JSON document survives a merge.
+serde_json = { version = "1", features = ["preserve_order"] }
+# A TOML document keeps the user's comments and layout.
+toml_edit = "0.22"

@@ -19,6 +19,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
+name = "activation-core"
+version = "0.1.0"
+dependencies = [
+ "agent-settings",
+ "harness-api",
+ "host-process",
+ "serde",
+ "serde_json",
+ "toml_edit",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -287,6 +299,7 @@ dependencies = [
  "agent-settings",
  "claude-sessions",
  "harness-api",
+ "host-process",
  "libc",
 ]
 
@@ -804,6 +817,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "harness-conformance"
+version = "0.1.0"
+dependencies = [
+ "activation-core",
+ "harness-api",
+ "serde_json",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -837,6 +859,13 @@ version = "0.1.0"
 dependencies = [
  "harness-api",
  "serde_json",
+]
+
+[[package]]
+name = "host-process"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -2231,6 +2260,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 name = "ways"
 version = "1.64.1"
 dependencies = [
+ "activation-core",
  "agent-fmt",
  "agent-identity",
  "agent-settings",

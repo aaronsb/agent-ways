@@ -16,6 +16,10 @@ Usage:
     features check             exit 1 when the YAML or the page has a defect
     features check --issues    also ask GitHub (gh) that each issue exists,
                                and that the issue behind a `planned` cell is open
+    features check --capabilities FILE
+                               read the harness facility tables from FILE, the
+                               output of `ways harness capabilities --json`,
+                               instead of docs/reference/harness-capabilities.json
 
 `features check` reports, one line each:
   - a row whose id repeats, or whose required field is missing or malformed;
@@ -24,7 +28,13 @@ Usage:
   - an ADR number with no record under docs/architecture;
   - a support cell outside the allowed values, a missing harness column,
     a `partial` or `no` cell with no note, a `planned` cell with no issue;
-  - a page that differs from what `features render` would write.
+  - a page that differs from what `features render` would write;
+  - against the facility tables each harness declares (harness-api, printed
+    by `ways harness capabilities --json` and kept in
+    docs/reference/harness-capabilities.json, which a cargo test holds equal
+    to that output): a harness in the tables with no column here, a facility
+    list that differs from the declared one, and a `yes` or `partial` cell for
+    a harness that declares a facility the row relies on unsupported.
 """
 
 import argparse
@@ -45,6 +55,7 @@ DATA = ROOT / "docs" / "reference" / "features.yaml"
 PAGE = ROOT / "docs" / "reference" / "features.md"
 ADR_DIR = ROOT / "docs" / "architecture"
 ADR_CONFIG = ADR_DIR / "adr.yaml"
+CAPABILITIES = ROOT / "docs" / "reference" / "harness-capabilities.json"
 
 STATUSES = ("shipped", "proposed", "retired")
 SUPPORT = ("yes", "partial", "planned", "no", "unknown")
@@ -198,6 +209,47 @@ def check_data(data):
     return errors
 
 
+def check_capabilities(data, caps):
+    """Defects in the YAML against the facility tables each harness
+    declares, as (where, message) pairs.
+
+    References:
+    - ADR-520 item 7: features.yaml is a checked copy of the declaration.
+    """
+    errors = []
+    declared = caps.get("facilities") or []
+    listed = [f for f in data["facilities"] if f != "none"]
+    if listed != declared:
+        missing = [f for f in declared if f not in listed]
+        extra = [f for f in listed if f not in declared]
+        detail = []
+        if missing:
+            detail.append("missing " + ", ".join(missing))
+        if extra:
+            detail.append("not declared " + ", ".join(extra))
+        if not detail:
+            detail.append("the order differs from the declared " + ", ".join(declared))
+        errors.append(("facilities", "the facility list differs from the one harness-api declares: " + "; ".join(detail)))
+    tables = {}
+    for h in caps.get("harnesses") or []:
+        name = h.get("harness")
+        if name not in data["harnesses"]:
+            errors.append(("harnesses", f"no column for {name}, which the harness registry holds"))
+            continue
+        tables[name] = h.get("facilities") or {}
+    for row in data["features"]:
+        rid = row.get("id", "?")
+        for h, table in tables.items():
+            c = cell((row.get("support") or {}).get(h))
+            if c["value"] not in ("yes", "partial"):
+                continue
+            for f in row.get("relies_on") or []:
+                entry = table.get(f) or {}
+                if entry.get("support") == "unsupported":
+                    errors.append((rid, f"{h} is {c['value']}, but {h} declares {f} unsupported: {entry.get('reason', 'no reason given')}"))
+    return errors
+
+
 def issue_numbers(data):
     """(issue, must_be_open, where) for every issue the YAML names."""
     out = []
@@ -348,6 +400,8 @@ def main():
     sub.add_parser("render", help="write docs/reference/features.md from the YAML")
     chk = sub.add_parser("check", help="exit 1 when the YAML or the generated page has a defect")
     chk.add_argument("--issues", action="store_true", help="also check each issue on GitHub with gh")
+    chk.add_argument("--capabilities", metavar="FILE", type=Path, default=CAPABILITIES,
+                     help="the facility tables, as `ways harness capabilities --json` prints them")
     args = ap.parse_args()
 
     data = load_data()
@@ -363,6 +417,13 @@ def main():
         print(f"wrote {PAGE.relative_to(ROOT)} ({len(data['features'])} features)")
         return 0
 
+    if not errors:
+        try:
+            caps = json.loads(args.capabilities.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            errors.append((str(args.capabilities), f"cannot read the facility tables: {e}"))
+        else:
+            errors += check_capabilities(data, caps)
     if args.issues and not errors:
         errors += check_issues(data)
     if not errors:

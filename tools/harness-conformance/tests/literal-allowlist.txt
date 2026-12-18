@@ -1,0 +1,78 @@
+# The harness literals the core still holds (ADR-520 item 8). One line each:
+#   file | literal | count | issue | reason
+# A literal ending "in include_str!" counts hits in the file an
+# include_str! names. A count above this list's fails; a count below it
+# passes with a note to lower it here, and a line with no hit left fails.
+# Adding a line takes a decision.
+#
+# What the scan misses: a name built at run time (format!, push_str), a
+# program name reached through a variable or a function, and a literal in
+# a macro other than concat! and include_str!. An include_str! whose
+# argument is not a plain string literal, such as concat!(env!(...)),
+# fails the test instead of going unread.
+
+attend-config/src/schema.rs | settings.json | 1 | #1479 | a settings description names Claude Code's settings.json; the permissions check moves behind the capability table
+attend-config/src/sensors.rs | .claude in include_str! | 1 | #1479 | a shipped sensor's comment names Claude Code's .claude.json, where an MCP server is registered; the sensor examples move behind the capability table
+attend-config/src/sensors.rs | settings.json in include_str! | 2 | #1479 | shipped sensors' comments say the permissions check reads Claude Code's settings.json; the permissions check moves behind the capability table
+attend-presence/src/session.rs | .claude | 1 | #1479 | the fixture temp folder refuses a Claude Code managed worktree; the Claude Code readers move to the adapter (ADR-420 item 1)
+harness-api/src/descriptor.rs | .claude | 1 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
+harness-api/src/descriptor.rs | CLAUDE_ | 2 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
+harness-api/src/descriptor.rs | CODEX_ | 1 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
+harness-api/src/project.rs | .claude | 2 | #1479 | attend's project key folds a Claude Code worktree under .claude/worktrees into its project; the worktree path comes from the adapter
+ways-cli/src/cmd/attend_mod.rs | .claude | 4 | #1530 | Claude Code's mod installation, which card B moves into harness-claude as the Claude Code spec
+ways-cli/src/cmd/attend_mod.rs | CLAUDE_ | 2 | #1530 | Claude Code's mod installation, which card B moves into harness-claude as the Claude Code spec
+ways-cli/src/cmd/attend_mod.rs | settings.json | 3 | #1530 | Claude Code's mod installation, which card B moves into harness-claude as the Claude Code spec
+ways-cli/src/cmd/context.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/corpus.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/handoff.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/hook/mod.rs | CLAUDE_ | 2 | #1497 | Claude Code's hook host reads CLAUDE_ variables; its decoding moves into harness-claude in a later card
+ways-cli/src/cmd/hook/neutral.rs | CLAUDE_ | 3 | #1497 | Claude Code's hook host reads CLAUDE_ variables; its decoding moves into harness-claude in a later card
+ways-cli/src/cmd/hook/post_tool.rs | CLAUDE_ | 2 | #1497 | Claude Code's hook host reads CLAUDE_ variables; its decoding moves into harness-claude in a later card
+ways-cli/src/cmd/hook/pre_compact.rs | .claude | 2 | #1497 | Claude Code's hook host reads its home and CLAUDE_ variables; its decoding moves into harness-claude in a later card
+ways-cli/src/cmd/hook/pre_compact.rs | CLAUDE_ | 1 | #1497 | Claude Code's hook host reads its home and CLAUDE_ variables; its decoding moves into harness-claude in a later card
+ways-cli/src/cmd/hook/subagent.rs | .claude | 1 | #1497 | Claude Code's hook host names its home; its decoding moves into harness-claude in a later card
+ways-cli/src/cmd/introspect/mod.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/introspect/scope.rs | .claude | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/introspect/scope.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/introspect/scope.rs | settings.json | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/lint/tool_lane.rs | settings.json | 2 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/mcp_register.rs | .claude | 1 | #1530 | claude mcp registration under CLAUDE_CONFIG_DIR, which card B moves into the Claude Code spec
+ways-cli/src/cmd/mcp_register.rs | CLAUDE_ | 4 | #1530 | claude mcp registration under CLAUDE_CONFIG_DIR, which card B moves into the Claude Code spec
+ways-cli/src/cmd/memory_seed.rs | .claude in include_str! | 1 | #1530 | the first memory seed names Claude Code's project memory folder; card B moves the memory seed into harness-claude (ADR-520 item 8)
+ways-cli/src/cmd/mods.rs | settings.json | 5 | #1530 | the mod lifecycle reads enabledPlugins in settings.json; card B moves it behind the Claude Code spec
+ways-cli/src/cmd/projects/mod.rs | .claude | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/projects/relocate.rs | .claude | 8 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/reconcile.rs | settings.json | 12 | #1530 | the reconciler's only plan is Claude Code's; card B drives the Claude Code spec through activation-core
+ways-cli/src/cmd/scan/judged.rs | CLAUDE_ | 2 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/settings/tui/build.rs | .claude | 2 | #1530 | the install screens describe Claude Code's activation; card B renders the one plan shape
+ways-cli/src/cmd/settings/tui/build.rs | settings.json | 1 | #1530 | the install screens describe Claude Code's activation; card B renders the one plan shape
+ways-cli/src/cmd/settings/tui/flows.rs | .claude | 11 | #1530 | the install screens describe Claude Code's activation; card B renders the one plan shape
+ways-cli/src/cmd/settings/tui/flows.rs | CLAUDE_ | 1 | #1530 | the install screens describe Claude Code's activation; card B renders the one plan shape
+ways-cli/src/cmd/settings/tui/flows.rs | settings.json | 8 | #1530 | the install screens describe Claude Code's activation; card B renders the one plan shape
+ways-cli/src/cmd/settings/tui/judge.rs | .claude | 1 | #1497 | the judge screen names Claude Code's home
+ways-cli/src/cmd/settings/tui/mod.rs | CLAUDE_ | 2 | #1497 | the settings screens read CLAUDE_ variables of the session they run in
+ways-cli/src/cmd/settings/tui/mods.rs | settings.json | 1 | #1530 | the mod screen reads settings.json; card B moves it behind the Claude Code spec
+ways-cli/src/cmd/settings_merge.rs | .claude | 3 | #1530 | the settings.json merge, which card B moves into activation-core and the Claude Code spec
+ways-cli/src/cmd/settings_merge.rs | .claude in include_str! | 37 | #1530 | the gen1 hook table, Claude Code's earlier hook commands; card B moves it into the Claude Code spec as its earlier forms
+ways-cli/src/cmd/settings_merge.rs | settings.json | 6 | #1530 | the settings.json merge, which card B moves into activation-core and the Claude Code spec
+ways-cli/src/cmd/show/helpers.rs | .claude | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/show/helpers.rs | CLAUDE_ | 2 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/show/helpers.rs | settings.json | 2 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/show/metrics.rs | .claude | 3 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/show/mod.rs | .claude | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/subagents.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-cli/src/cmd/target.rs | .claude | 4 | #1530 | target verbs name Claude Code's home and settings.json; card B renders the one plan shape
+ways-cli/src/cmd/target.rs | CLAUDE_ | 1 | #1530 | target verbs name Claude Code's home and settings.json; card B renders the one plan shape
+ways-cli/src/cmd/target.rs | settings.json | 1 | #1530 | target verbs name Claude Code's home and settings.json; card B renders the one plan shape
+ways-cli/src/cmd/update/whatif.rs | .claude | 2 | #1530 | the update preview reads the Claude Code plugin manifests the app ships
+ways-cli/src/session.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-core/src/agents/claude_code.rs | .claude | 1 | #1530 | the Claude Code language reader, which card B moves into harness-claude (ADR-520 item 8)
+ways-core/src/agents/claude_code.rs | settings.json | 1 | #1530 | the Claude Code language reader, which card B moves into harness-claude (ADR-520 item 8)
+ways-core/src/context_window.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-core/src/handoff.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-core/src/paths.rs | .claude | 1 | #1530 | the projection root ~/.claude and current_config_dir, which card B moves into harness-claude (ADR-520 item 8)
+ways-core/src/paths.rs | CLAUDE_ | 1 | #1530 | the projection root ~/.claude and current_config_dir, which card B moves into harness-claude (ADR-520 item 8)
+ways-core/src/paths.rs | settings.json | 1 | #1530 | the projection root ~/.claude and current_config_dir, which card B moves into harness-claude (ADR-520 item 8)
+ways-core/src/settings.rs | .claude | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-core/src/settings.rs | settings.json | 3 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
+ways-core/src/util.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness

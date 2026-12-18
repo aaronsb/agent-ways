@@ -6,6 +6,7 @@ on:
     tags: ['ways-v*']
     paths:
       - 'tools/ways-cli/**'
+      - 'tools/activation-core/**'
       - 'tools/agent-fmt/**'
       - 'tools/agent-identity/**'
       - 'tools/agent-settings/**'
@@ -19,6 +20,7 @@ on:
       - 'tools/harness-claude/**'
       - 'tools/harness-codex/**'
       - 'tools/hook-host/**'
+      - 'tools/host-process/**'
       - 'tools/judge-core/**'
       - 'tools/sensor-spec/**'
       - 'tools/sensor-trait/**'
@@ -35,6 +37,7 @@ on:
   pull_request:
     paths:
       - 'tools/ways-cli/**'
+      - 'tools/activation-core/**'
       - 'tools/agent-fmt/**'
       - 'tools/agent-identity/**'
       - 'tools/agent-settings/**'
@@ -48,6 +51,7 @@ on:
       - 'tools/harness-claude/**'
       - 'tools/harness-codex/**'
       - 'tools/hook-host/**'
+      - 'tools/host-process/**'
       - 'tools/judge-core/**'
       - 'tools/sensor-spec/**'
       - 'tools/sensor-trait/**'
