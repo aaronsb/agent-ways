@@ -13,8 +13,8 @@ agent-tui frame 100x30
 |│ ┌plan: error───────────────────────────────────────────────────────────────────────────────────┐ │|
 |│ │ $ ways manage target plan ~/elsewhere                                                        │ │|
 |│ │                                                                                              │ │|
-|│ │ Error: ~/elsewhere is not a directory. A target is a Claude Code config directory (the       │ │|
-|│ │ default is ~/.claude; a relocated one is what CLAUDE_CONFIG_DIR points at).                  │ │|
+|│ │ Error: ~/elsewhere is not a directory. A target is a harness home such as ~/.claude or       │ │|
+|│ │ ~/.codex.                                                                                    │ │|
 |│ │                                                                                              │ │|
 |│ │ exit 1                                                                                       │,│|
 |│ └──────────────────────────────────────────────────────────────────────────────────────────────┘ │|
