@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # From agent-ways: https://github.com/aaronsb/agent-ways
 
-# Release helper for the Cargo-versioned components. Two steps, because
+# Release helper for the suite and way-embed. Two steps, because
 # `main` is branch-protected and the repo is PR-first:
 #
 #   bump  — create one release branch with the version bump of every listed
@@ -21,8 +21,8 @@
 #   scripts/release.sh check <component>
 #   scripts/release.sh mod-version <component> <version>   # MOD_VERSION alone, as bump moves it
 #
-# <list> names components from ways, ways-audit, ways-mcp, ways-agent, attend
-# and attend-chat, separated by spaces or commas. For bump, an entry may name
+# <list> names components from ways, ways-audit, ways-mcp, ways-agent, attend,
+# attend-chat, agent-ways-codex and way-embed, separated by spaces or commas. For bump, an entry may name
 # its own level as <comp>:<level>; the level argument is the default for an
 # entry that names none. One component gets the branch `release/<comp>-vX.Y.Z`;
 # several get `release/<date>-<n>components`.
@@ -34,8 +34,7 @@
 # moves the ways-judge, ways-theme and images plugins' versions.
 #
 # `tag` without --push creates the annotated tags locally and prints the push
-# commands (keeps the publish deliberate); `--push` pushes them. way-embed is out
-# of scope — it versions via tools/way-embed/Makefile.
+# commands (keeps the publish deliberate); `--push` pushes them.
 #
 # Each tag's message is its subject, `<comp> vX.Y.Z`, then the release notes
 # `ways manage release-notes <comp>` prints for the commits since the
@@ -54,7 +53,7 @@ die() { echo "release: $*" >&2; exit 1; }
 
 # Every list is worked in this order. attend comes first: its bump sets the
 # plugin version that the plugin check reads for the others.
-ORDER=(attend ways ways-audit ways-mcp ways-agent attend-chat)
+ORDER=(attend ways ways-audit ways-mcp ways-agent attend-chat agent-ways-codex way-embed)
 
 manifest_for() {
   case "$1" in
@@ -64,11 +63,17 @@ manifest_for() {
     ways-agent)  echo "tools/ways-agent/Cargo.toml" ;;
     attend)      echo "tools/attend/Cargo.toml" ;;
     attend-chat) echo "tools/attend-chat/Cargo.toml" ;;
-    *) die "unknown component '$1' (ways|ways-audit|ways-mcp|ways-agent|attend|attend-chat)" ;;
+    agent-ways-codex) echo "tools/agent-ways-codex/Cargo.toml" ;;
+    way-embed) echo "tools/way-embed/way-embed.cpp" ;;
+    *) die "unknown component '$1' (expected one of ${ORDER[*]})" ;;
   esac
 }
 
 current_version() {
+  if [[ "$1" == *.cpp ]]; then
+    awk -F'"' '/^#define VERSION "/ {print $2; exit}' "$1"
+    return
+  fi
   grep -m1 -E '^version *= *"' "$1" | sed -E 's/.*"([^"]+)".*/\1/'
 }
 
@@ -203,6 +208,12 @@ next_version() {
 bump_component() {
   local comp="$1" next="$2" manifest got m
   manifest="$(manifest_for "$comp")"
+  if [[ "$comp" == way-embed ]]; then
+    awk -v ver="$next" '/^#define VERSION "/ { $3 = "\"" ver "\"" } {print}' "$manifest" > "$manifest.tmp" && mv "$manifest.tmp" "$manifest"
+    [[ "$(current_version "$manifest")" == "$next" ]] || die "could not move $comp to $next"
+    FILES+=("$manifest")
+    return
+  fi
   # Bump ONLY the package's own version line (column-0 `version = "..."`), never a
   # dependency's `version` field. `!done` makes it a one-shot on the first match.
   awk -v ver="$next" '
@@ -241,8 +252,10 @@ tag_for() {
   version="$(current_version "$manifest")"
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unparseable version '$version' in $manifest"
   # The lock must agree — otherwise the bump PR wasn't merged (or is inconsistent).
-  got="$(lock_version "$comp")"
-  [[ "$got" == "$version" ]] || die "Cargo.lock records $comp=${got:-none} but manifest is $version — is the bump PR merged?"
+  if [[ "$comp" != way-embed ]]; then
+    got="$(lock_version "$comp")"
+    [[ "$got" == "$version" ]] || die "Cargo.lock records $comp=${got:-none} but manifest is $version — is the bump PR merged?"
+  fi
   if [[ "$comp" == "attend" && -f "$PLUGIN_MANIFEST" ]]; then
     pv="$(plugin_version_of < "$PLUGIN_MANIFEST")"
     [[ "$pv" == "$version" ]] || die "$PLUGIN_MANIFEST is $pv but attend is $version; they release together"

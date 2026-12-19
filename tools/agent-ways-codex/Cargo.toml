@@ -1,6 +1,6 @@
 [package]
 name = "agent-ways-codex"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2021"
 description = "Codex's thin hook host: decodes a Codex hook event, runs the shared attend and ways operations, and renders Codex's hook output"
 license = "AGPL-3.0-or-later"
