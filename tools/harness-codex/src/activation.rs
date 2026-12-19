@@ -50,7 +50,9 @@ pub fn spec(app: &Path, home: &Path, user: &Path) -> ActivationSpec {
         program: descriptor.program.into(),
         env: vec![EnvVar { name: descriptor.home.var.unwrap().into(), value: home.display().to_string() }],
         listed: "{id}@{marketplace}".into(),
-        list: Listing { args: args("plugin list --json"), array: "/installed".into(), key: "/pluginId".into(), value: "/version".into() },
+        // An authenticated CLI may consult remote marketplaces for an
+        // unfiltered list. This local plugin only needs its own scope.
+        list: Listing { args: args("plugin list --marketplace {marketplace} --json"), array: "/installed".into(), key: "/pluginId".into(), value: "/version".into() },
         markets: Listing { args: args("plugin marketplace list --json"), array: "/marketplaces".into(), key: "/name".into(), value: "/root".into() },
         add: args("plugin add {listed}"), remove: args("plugin remove {listed}"), update: None,
         market_add: args("plugin marketplace add {dir}"), market_remove: args("plugin marketplace remove {marketplace}"),

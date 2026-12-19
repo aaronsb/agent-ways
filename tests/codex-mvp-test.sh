@@ -29,7 +29,7 @@ case "$*" in
     if [[ -f "$CODEX_HOME/market" ]]; then
         jq -cn --arg root "$(cat "$CODEX_HOME/market")" '{marketplaces:[{name:"agent-ways",root:$root}]}'
     else echo '{"marketplaces":[]}'; fi ;;
-  'plugin list --json')
+  'plugin list --marketplace agent-ways --json')
     if [[ -f "$CODEX_HOME/plugin" ]]; then
         jq -cn --arg v "$(cat "$CODEX_HOME/plugin")" '{installed:[{pluginId:"agent-ways@agent-ways",version:$v}]}'
     else echo '{"installed":[]}'; fi ;;
