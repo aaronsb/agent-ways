@@ -163,7 +163,15 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
             pending.remove(&d.key);
             continue;
         }
-        let line = format!("{} [{}]\n", mod_line(d), super::defuse_fence(&super::one_line(&d.id)));
+        // A new session can reuse its predecessor's display name. The
+        // scheduler knows which IDs the author addressed, even when the
+        // same @name appears in the two-minute conversation history.
+        let label = if !d.wakes && matches!(d.room, attend_groups::Room::Open) {
+            "[context only, no reply expected] "
+        } else {
+            ""
+        };
+        let line = format!("{label}{} [{}]\n", mod_line(d), super::defuse_fence(&super::one_line(&d.id)));
         if line.len() > remaining {
             continue;
         }
