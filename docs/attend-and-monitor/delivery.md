@@ -2,6 +2,12 @@
 
 ## Interactive Codex on Linux
 
+During a fresh interactive install you can approve the eight Ways and Attend MCP tools for your user. This includes sending new messages. Press Enter to skip. The installer preserves any per-tool choice you already made. Review the plugin hooks separately in Codex with `/hooks`.
+
+Open `ways settings approvals` to change a tool. Select the Codex group to approve the remaining tools together. Press `w` to review and `a` to apply. The choices live in the plugin entry in `$CODEX_HOME/config.toml` (by default `~/.codex/config.toml`) and apply across projects. Restart Codex after editing.
+
+For replies alone, run `ways settings approvals --set attend_reply approve`. Use `prompt` to ask each time or `inherit` to remove that override. Use `--list` to see the current overrides and `--approve-missing` for all eight tools without replacing explicit choices. These commands leave the shell sandbox unchanged.
+
 To let Attend start a turn while Codex is idle, run this in the project before starting Codex.
 
 ```sh

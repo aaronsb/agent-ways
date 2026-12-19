@@ -339,6 +339,16 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_choices_cover_exactly_the_shipped_tools() {
+        let (s, _) = server();
+        let mut names: Vec<_> = s.routes.keys().copied().collect();
+        let mut editable: Vec<_> = harness_api::MCP_TOOLS.iter().map(|(name, _)| *name).collect();
+        names.sort_unstable();
+        editable.sort_unstable();
+        assert_eq!(editable, names);
+    }
+
+    #[test]
     fn attend_requires_the_callers_harness_metadata() {
         let (s, _) = server();
         call(&s, r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-mcp-client"}}}"#);

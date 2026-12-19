@@ -175,6 +175,73 @@ fn goldens() -> Goldens {
 
 // ── the apply path writes what `set` writes ────────────────────
 
+const CODEX: &str = r#"# personal config
+model = "example"
+[plugins."agent-ways@agent-ways"]
+enabled = true
+[plugins."agent-ways@agent-ways".mcp_servers.agent-ways.tools.attend_send]
+approval_mode = "prompt" # ask before sending
+[hooks.state]
+user_hook = "keep"
+[mcp_servers.personal]
+command = "my-server"
+"#;
+
+#[test]
+fn approvals_review_one_tool_and_approve_only_the_missing_choices() {
+    let fx = Fx::new();
+    let file = ".codex/config.toml";
+    fx.file(file, CODEX);
+    let frame = fx.snap("approvals", "", "100x30", "none");
+    for (tool, _) in harness_api::MCP_TOOLS {
+        assert!(frame.contains(tool), "{frame}");
+    }
+    assert!(fx.snap("approvals", "p y w", "100x30", "none").contains("--approve-missing"));
+    assert_eq!(fx.read(file).as_deref(), Some(CODEX), "review grants nothing");
+    assert_eq!(fx.drive("approvals", "down enter down enter w a"), "nothing pending\n");
+    let (list, _, rc) = fx.run(&["settings", "approvals", "--list"]);
+    assert_eq!(rc, 0);
+    assert!(list.contains("attend_reply=approve"));
+    assert_eq!(list.matches("=inherit").count(), 6);
+    assert_eq!(fx.drive("approvals", "p y w a"), "nothing pending\n");
+    let after = fx.read(file).unwrap();
+    let (before, rest) = CODEX.split_once("[hooks.state]").unwrap();
+    assert!(after.starts_with(before) && after.ends_with(&format!("[hooks.state]{rest}")), "{after}");
+    assert_eq!(after.matches("approval_mode = \"approve\"").count(), 7);
+    assert_eq!(fx.run(&["settings", "approvals", "--approve-missing"]).2, 0);
+    assert_eq!(fx.read(file).unwrap(), after);
+    assert!(!fx.path("proj/.agents/ways.yaml").exists());
+}
+
+#[test]
+fn approvals_use_the_native_home_and_never_accept_arbitrary_config_paths() {
+    let fx = Fx::new();
+    let file = "alternate/config.toml";
+    fx.file(file, CODEX);
+    let home = fx.path("alternate");
+    let run = |args: &[&str]| fx.run_with(args, &[("CODEX_HOME", &home)]);
+    let set = |tool, mode| run(&["settings", "approvals", "--set", tool, mode]).2;
+    assert!(run(&["settings", "approvals", "--setup"]).0.contains("--approve-missing"));
+    assert_ne!(set("../../hooks", "approve"), 0);
+    assert_ne!(set("attend_send", "yes"), 0);
+    assert_eq!(fx.read(file).as_deref(), Some(CODEX));
+    for mode in ["approve", "prompt", "auto", "writes", "inherit"] {
+        assert_eq!(set("attend_send", mode), 0);
+        let text = run(&["settings", "approvals", "--list"]).0;
+        assert!(text.contains(&format!("attend_send={mode}")), "{text}");
+        if mode != "inherit" {
+            assert!(fx.read(file).unwrap().contains("# ask before sending"));
+        }
+    }
+    assert!(!fx.read(file).unwrap().contains("approval_mode"));
+    assert!(!fx.path(".codex/config.toml").exists());
+    for broken in ["bad = [", "[plugins.\"agent-ways@agent-ways\"]\nenabled = true\nmcp_servers = 3", "model = 'keep'"] {
+        fx.file(file, broken);
+        assert_ne!(set("ways_status", "approve"), 0);
+        assert_eq!(fx.read(file).as_deref(), Some(broken));
+    }
+}
+
 /// A user file with comments and a hand-set value, which both writers must
 /// keep as they are.
 const USER: &str = "# my settings, by hand\nsemantic_fire_probability: 0.5  # tuned\n\nlanguage: auto\n";

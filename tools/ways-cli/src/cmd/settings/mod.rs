@@ -17,6 +17,7 @@
 //! on `agent-tui` (ADR-504 §8). This module holds what they share: the
 //! registry, the layers, where a key is written, and the one write path.
 
+pub mod approvals;
 pub mod engine;
 mod help;
 pub mod items;

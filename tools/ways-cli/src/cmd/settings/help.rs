@@ -19,12 +19,16 @@ pub fn help(topic: Option<&str>) -> Out {
 
 /// What `ways settings help [topic]` prints.
 pub fn help_text(topic: Option<&str>) -> Result<String, Failure> {
+    if topic == Some("approvals") {
+        return Ok(format!("{}\n", super::approvals::HELP));
+    }
     let reg = registry();
     let mut out = String::new();
     let Some(topic) = topic else {
         let _ = writeln!(out, "ways settings: the settings of ways and its agent, read and written through their files.\n");
         let _ = writeln!(out, "  (no verb)            the settings screens on a terminal; `list` in a pipe");
-        let _ = writeln!(out, "  <tab>                the screens, opened on ways, matching, gate, install, attend, sensors or theme");
+        let _ = writeln!(out, "  <tab>                the screens, opened on ways, matching, gate, install, attend, sensors, mod or theme");
+        let _ = writeln!(out, "  approvals            user MCP tool permissions for Codex (--list, --set TOOL MODE, --approve-missing)");
         let _ = writeln!(out, "  get <key>            the value in effect (--json: with its layer, default and file)");
         let _ = writeln!(out, "  set <key> <value>    write it (--project <dir> for a project's ways.yaml)");
         let _ = writeln!(out, "  unset <key>          remove it, so the layer below applies");

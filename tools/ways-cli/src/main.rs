@@ -981,6 +981,8 @@ enum ShowCommand {
 
 #[derive(Subcommand)]
 enum SettingsCommand {
+    /// Edit per-tool MCP approvals in the harness user config
+    Approvals(cmd::settings::approvals::Args),
     /// Print a key's value in effect
     Get {
         key: String,
@@ -1748,6 +1750,7 @@ fn run() -> Result<()> {
             cmd::settings::exit_with(match action {
                 None if tab.is_none() && project.is_none() && keys.is_empty() && snap.is_none() => st::bare(),
                 None => st::tui::open(&st::tui::Open { tab, project, keys, snap, depth }),
+                Some(SettingsCommand::Approvals(args)) => st::approvals::run(args),
                 Some(SettingsCommand::Get { key, json, file, project }) => st::get(&key, json, file.as_deref(), project.as_deref()),
                 Some(SettingsCommand::Set { key, value, project }) => st::set(&key, &value, project.as_deref()),
                 Some(SettingsCommand::Unset { key, project }) => st::unset(&key, project.as_deref()),

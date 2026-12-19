@@ -34,13 +34,13 @@ WAYS_BINARIES=tools/target/debug tests/fixtures/docker/test-activation.sh
 
 The runner takes the committed source from `git archive HEAD`. Rebuild the suite after a Rust change. Set `ACTIVATION_IMAGE` for a different local image or `CODEX_BIN` to select the Codex executable. The mounts are read-only, networking is disabled, and the container receives no credentials. Downloads of optional tools can fail here. The test covers installation, repair and withdrawal without calling a model or changing hook trust.
 
-The installer activates both targets. The test checks that Codex discovers the plugin's MCP server, that a repeat repair leaves its config unchanged, and that removing Codex leaves Claude Code alone. It checks the user's hooks and personal MCP server throughout.
+The installer activates both targets. A noninteractive installation leaves tool approvals unset. The fixture declines and then accepts the optional approval prompt on a disposable terminal. It checks that Codex discovers the plugin's MCP server, that a repeat repair leaves the eight choices intact, and that removing Codex leaves Claude Code alone. It checks the user's hooks and personal MCP server throughout.
 
 The runtime check feeds captured payloads directly to the installed host. It exercises guidance, registration, a direct message, a lost acknowledgement, a bounded retry, resume, fork and an MCP lookup.
 
 The Docker run starts the real Codex app server and scripts a turn with a loopback Responses endpoint. It verifies that all five plugin hooks await review and that Codex can read a way without receiving hook guidance or registering with Attend. It then starts two threads in the same project, checks that each starts unbound, replays SessionStart for each and calls `ways_status` and `ways_read`. Codex supplies the thread ID in each call's `params._meta.threadId`.
 
-The same run drives Claude Code with scripted responses from a loopback Messages endpoint. Claude Code receives Ways guidance, turns on the mod's Stop delivery through the CLI and sends a direct message by name. The default test replays Codex Stop. Codex launches the reply command in its own shell and supplies the thread ID. The test checks the sender and parent IDs and observes the reply in Claude Code's next request.
+The same run drives Claude Code with scripted responses from a loopback Messages endpoint. Claude Code receives Ways guidance, turns on the mod's Stop delivery through the CLI and sends a direct message by name. The default test replays Codex Stop. Codex invokes the plugin's `attend_reply` MCP tool and supplies the thread ID. The test checks the sender and parent IDs and observes the reply in Claude Code's next request.
 
 The unprivileged, networkless Docker container provides the sandbox for scripted Codex turns. Nested Bubblewrap namespaces are unavailable in this fixture. The test uses Debian's default login profile so Codex finds the installed commands on PATH.
 

@@ -77,6 +77,30 @@ ways manage detect
 ways manage target list --json | jq -e '[.targets[].harness] == ["claude-code","codex"] and all(.targets[]; .state == "active")'
 check_codex active
 grep -F 'Open Codex and review the agent-ways hooks in /hooks.' install.log
+grep -F 'ways settings approvals --approve-missing' install.log
+test "$(ways settings approvals --list | grep -c '=inherit$')" = 8
+# Exercise the installer's exact opt-in on a disposable terminal. The
+# first response declines, the second grants only this plugin's tools.
+python3 - <<'PY'
+import os, pty, subprocess
+from pathlib import Path
+config = Path(".codex/config.toml")
+before = config.read_bytes()
+for answer in (b"\n", b"y\n"):
+    master, slave = pty.openpty()
+    try:
+        with subprocess.Popen(["ways", "settings", "approvals", "--setup"],
+                              stdin=slave, stdout=slave) as process:
+            os.write(master, answer)
+            assert process.wait(timeout=8) == 0
+    finally:
+        os.close(master)
+        os.close(slave)
+    if answer == b"\n":
+        assert config.read_bytes() == before
+PY
+test "$(ways settings approvals --list | grep -c '=approve$')" = 8
+check_codex active
 for event in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop; do
     grep -F "$event of agent-ways@agent-ways awaits review in /hooks" install.log
 done

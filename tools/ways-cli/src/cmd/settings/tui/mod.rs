@@ -145,6 +145,7 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// The adapter between the registry and the shell.
 pub struct Ways {
     pub ctx: Ctx,
+    approvals: Option<super::approvals::Target>,
     reg: Registry,
     /// The files the tree was read from, for the change watch: found when
     /// the tree is built, so the watch reads metadata only.
@@ -181,6 +182,7 @@ impl Ways {
     pub fn new(ctx: Ctx) -> Ways {
         let mods = RefCell::new(modread::ModRead::new(ctx.mods, MODS_FRESH));
         Ways {
+            approvals: super::approvals::Target::current(&ctx.home).filter(|t| t.active()),
             ctx,
             reg: registry(),
             watched: RefCell::default(),
@@ -251,6 +253,7 @@ impl Ways {
         let mut paths: Vec<PathBuf> = layers.iter().filter_map(|l| l.path.clone()).collect();
         paths.push(ways_agent_core::profile::user_layer_path());
         paths.push(ways_core::paths::config_root().join("keys"));
+        paths.extend(self.approvals.iter().map(|t| t.path.clone()));
         // The cached model lists the model keys offer: `ways agent models`
         // run while the screen is open reloads the picker.
         paths.extend(model_caches());
@@ -416,6 +419,9 @@ impl Adapter for Ways {
     /// `ways settings set` parses its argument. A file that does not parse,
     /// or a key that changed on disk since it was read, takes no write.
     fn write(&mut self, file: &Path, values: &[Write]) -> Result<(), String> {
+        if let Some(t) = self.approvals.as_ref().filter(|t| t.path == file) {
+            return t.write(file, values);
+        }
         // gate.engine goes through the engine choice, which writes the judge
         // mod's wanted state with it (ADR-512 item 4).
         if let Some(engine) = values.iter().find(|w| w.store.key == "gate.engine") {
@@ -615,6 +621,9 @@ impl Adapter for Ways {
     /// Every tab names the files its keys write, by layer; the ways tab
     /// names the view it shows too.
     fn title(&self, tab: &str) -> Option<String> {
+        if tab == "approvals" {
+            return self.approvals.as_ref().map(|t| format!("writes user — {}", build::tilde(&t.path, &self.ctx.home)));
+        }
         let view = (tab == "ways").then_some(if self.all_projects.get() { "all projects" } else { "this project" });
         let writes = self.writes.borrow_mut().entry(tab.to_string()).or_insert_with(|| self.tab_writes(tab)).clone();
         Some(title(&self.ctx, view, &writes))
@@ -868,7 +877,7 @@ pub fn app(ways: Ways, tab: Option<&str>, depth: ColorDepth) -> Result<App, Fail
     let shape = ways.value("theme.shape", &layers).and_then(|v| v.as_str().map(Shape::named)).unwrap_or(Shape::PLAIN);
     let waypoints = ways.value("theme.waypoints", &layers).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "theme".into());
     let themes = themes(&ways, &layers, depth);
-    let names = tab_names();
+    let names: Vec<_> = roots.iter().map(|n| n.name.as_str()).chain(["theme"]).collect();
     let at = match tab {
         None => 0,
         Some(t) => names.iter().position(|n| *n == t).ok_or_else(|| fail(exit::USAGE, format!("no tab {t}; the tabs are {}", names.join(", "))))?,

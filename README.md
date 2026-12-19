@@ -213,6 +213,7 @@ For the complete system guide — trigger flow, state machines, the pipeline fro
 | attend | Tune attend's rate limits, its cleanup and the chat. |
 | sensors | See every awareness sensor, shipped or your own, its state and what to do when one needs attention. |
 | mod | Install, check and repair the Claude Code mods agent-ways ships. |
+| approvals | Choose which Ways and Attend MCP tools Codex can run across projects. Appears when the Codex plugin is enabled. |
 | theme | Pick a theme; the arrows preview it over the whole screen first. |
 
 <img src="docs/images/ways/settings-ways.png" alt="The ways tab of ways settings in the Terra theme: the shipped domains in a tree, documentation open with a switch per way, and on the right the selected adr way's switch, the file it writes, and the way's description, file, vocabulary and patterns" width="800" />

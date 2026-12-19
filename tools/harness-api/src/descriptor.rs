@@ -29,6 +29,8 @@ pub struct Descriptor {
     pub session_var: &'static str,
     /// How a shared MCP connection identifies the session for each call.
     pub mcp: Option<McpBinding>,
+    /// The user-owned policy for the suite's bundled MCP server.
+    pub approvals: Option<ToolPolicy>,
     /// The name of the harness's executable: a process whose program has
     /// this file name runs the harness.
     pub program: &'static str,
@@ -58,6 +60,30 @@ pub struct McpBinding {
     pub client: &'static str,
     pub meta_key: &'static str,
 }
+
+/// Pointers into a native harness document. These settings are edited
+/// only at the user's request, never projected from a project or by repair.
+#[derive(Clone, Copy, Debug)]
+pub struct ToolPolicy {
+    pub file: &'static str,
+    pub format: crate::activation::Format,
+    pub enabled: &'static str,
+    pub tools: &'static str,
+    pub field: &'static str,
+    pub modes: &'static [&'static str],
+}
+
+/// Expose only reviewed tools. A newly shipped tool gets no implicit grant.
+pub const MCP_TOOLS: &[(&str, &str)] = &[
+    ("attend_reply", "Reply to a peer or person in the parent message's conversation."),
+    ("attend_send", "Send a new direct message or post to a channel, including #open."),
+    ("attend_peers", "See live peers and their channels."),
+    ("attend_inbox", "Read messages addressed to this session and its rooms."),
+    ("ways_search", "Search the Ways corpus."),
+    ("ways_read", "Read a way by ID."),
+    ("ways_neighbors", "List related ways."),
+    ("ways_status", "Inspect the current session and loaded server modules."),
+];
 
 /// Where a harness keeps its configuration: the variable that names it,
 /// the folder under that variable's value where a harness puts its home
@@ -116,6 +142,7 @@ const CLAUDE_CODE: Descriptor = Descriptor {
     name: "Claude Code",
     session_var: "CLAUDE_CODE_SESSION_ID",
     mcp: None,
+    approvals: None,
     program: "claude",
     package: "@anthropic-ai/claude-code",
     home: Home { var: Some("CLAUDE_CONFIG_DIR"), var_subdir: None, default: Some(".claude") },
@@ -130,6 +157,14 @@ const CODEX: Descriptor = Descriptor {
     name: "Codex",
     session_var: "CODEX_THREAD_ID",
     mcp: Some(McpBinding { client: "codex-mcp-client", meta_key: "threadId" }),
+    approvals: Some(ToolPolicy {
+        file: "config.toml",
+        format: crate::activation::Format::Toml,
+        enabled: "/plugins/agent-ways@agent-ways/enabled",
+        tools: "/plugins/agent-ways@agent-ways/mcp_servers/agent-ways/tools",
+        field: "approval_mode",
+        modes: &["approve", "prompt", "auto", "writes"],
+    }),
     program: "codex",
     package: "@openai/codex",
     home: Home { var: Some("CODEX_HOME"), var_subdir: None, default: Some(".codex") },

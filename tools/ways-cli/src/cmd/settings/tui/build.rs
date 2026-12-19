@@ -428,7 +428,7 @@ impl Ways {
 
     /// The tree: one root per tab.
     pub fn build(&self, layers: &[Layer]) -> Vec<Node> {
-        TABS.iter().map(|tab| self.tab(tab, layers)).collect()
+        TABS.iter().map(|tab| self.tab(tab, layers)).chain(self.approvals.iter().map(|t| t.tab(&self.ctx.home))).collect()
     }
 
     /// The doc of a group: its section's, or for one mod, a line on it. A

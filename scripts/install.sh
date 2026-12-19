@@ -462,6 +462,18 @@ judge_setup() {
   fi
 }
 
+# Only a fresh installation offers user-wide tool permissions. A pipe
+# without a controlling terminal receives instructions and grants nothing.
+approval_setup() {
+  local ways="$APP_DIR/bin/ways"
+  "$ways" settings approvals --help >/dev/null 2>&1 || return 0
+  if { : </dev/tty >/dev/tty; } 2>/dev/null; then
+    ( trap 'exit 0' INT; "$ways" settings approvals --setup </dev/tty >/dev/tty ) || true
+  else
+    "$ways" settings approvals --setup </dev/null || true
+  fi
+}
+
 # --- Clobber: withdraw from every target, then remove the app dir ---
 #
 # A harness home holds the harness's own data and the user's, so no home is
@@ -606,6 +618,7 @@ if [[ -x "$APP_DIR/bin/ways" ]]; then
   # ADR-146 verify: the projection is up, but if semantic matching didn't come
   # up (no prebuilt way-embed for this platform / toolchain missing), guide recovery.
   check_engine
+  approval_setup
   section "Judge"
   judge_setup
   section "Done"
