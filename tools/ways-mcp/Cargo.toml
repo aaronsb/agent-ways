@@ -10,6 +10,7 @@ name = "ways-mcp"
 path = "src/main.rs"
 
 [dependencies]
+attend = { path = "../attend" }
 attend-presence = { path = "../attend-presence" }
 harness-api = { path = "../harness-api" }
 harness-claude = { path = "../harness-claude" }

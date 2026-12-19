@@ -6,6 +6,15 @@
 
 use serde::{Deserialize, Serialize};
 
+/// A new, untouched interactive session identified by an adapter in the
+/// MCP server's startup directory. The host verifies the attachment again
+/// before delivery. No message, tool call or hook is implied.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Discovery {
+    pub native_id: crate::NativeId,
+    pub attachment: String,
+}
+
 /// An adapter checks its attachment and optionally submits one framed batch.
 /// Only the registered native id addresses the session. The opaque attachment
 /// pins the original interactive client across checks.

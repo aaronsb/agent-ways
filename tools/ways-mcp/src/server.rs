@@ -77,7 +77,7 @@ pub trait Module: Send + Sync {
     /// is initialized would be lost.
     /// It runs on the thread that reads requests, so it must return promptly:
     /// long-running work belongs on a thread the module spawns.
-    fn start(&self, _outbox: Outbox) {}
+    fn start(&self, _outbox: Outbox, _client: Option<crate::session::Client>) {}
 }
 
 pub struct Server {
@@ -137,7 +137,7 @@ impl Server {
         if method == "notifications/initialized" {
             self.started.call_once(|| {
                 for m in &self.modules {
-                    m.start(self.outbox.clone());
+                    m.start(self.outbox.clone(), self.client.get().copied().flatten());
                 }
             });
         }
@@ -317,7 +317,7 @@ mod tests {
         fn call(&self, _: &str, _: &Value, _: &Context) -> ToolResult {
             unreachable!()
         }
-        fn start(&self, outbox: Outbox) {
+        fn start(&self, outbox: Outbox, _: Option<crate::session::Client>) {
             outbox.push("hello", &[("kind", "test")]);
         }
     }
@@ -339,6 +339,19 @@ mod tests {
     }
 
     #[test]
+    fn attend_requires_the_callers_harness_metadata() {
+        let (s, _) = server();
+        call(&s, r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-mcp-client"}}}"#);
+        for name in ["attend_reply", "attend_send", "attend_peers", "attend_inbox"] {
+            let reply = call(&s, &json!({"id":2,"method":"tools/call","params":{
+                "name":name,"arguments":{"_meta":{"threadId":"forged"}}
+            }}).to_string());
+            assert_eq!(reply["result"]["isError"], true);
+            assert_eq!(reply["result"]["structuredContent"]["error"], "No registered Attend session for this call");
+        }
+    }
+
+    #[test]
     fn ways_status_returns_an_object() {
         let (s, _) = server();
         let r = call(&s, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ways_status","arguments":{}}}"#);
@@ -346,7 +359,7 @@ mod tests {
         assert_eq!(r["result"]["isError"], false);
         assert_eq!(sc["server"], "agent-ways");
         assert_eq!(sc["version"], VERSION);
-        assert_eq!(sc["modules"], json!(["ways"]));
+        assert_eq!(sc["modules"], json!(["ways", "attend"]));
         for key in ["session_id", "claude_pid", "channel_flag", "origin_path"] {
             assert!(sc["session"].get(key).is_some(), "session.{key} is reported");
         }

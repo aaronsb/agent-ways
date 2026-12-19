@@ -97,7 +97,14 @@ pub fn list(query: InboxQuery) -> InboxPage {
 /// snapshots of this listing. A caller that renders the senders again
 /// passes the same cache, so the listing reads each registry once.
 pub fn list_with(query: InboxQuery, instances: &SnapshotCache) -> InboxPage {
-    let me = current_session();
+    page(current_session(), query, instances)
+}
+
+pub fn list_as(me: Session, query: InboxQuery) -> InboxPage {
+    page(me, query, &SnapshotCache::new())
+}
+
+fn page(me: Session, query: InboxQuery, instances: &SnapshotCache) -> InboxPage {
     // An unresolved session's id is a `pid-` placeholder no sender carries,
     // so nothing is skipped as its own.
     let ids = attend_presence::enrollment::reading_ids(&me);

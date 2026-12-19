@@ -66,6 +66,14 @@ fn print_spec() -> Result<(), String> {
 
 fn main() {
     #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("discover")) {
+        if let Err(e) = harness_codex::wake::discover() {
+            eprintln!("discover: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("wake")) {
         if let Err(e) = harness_codex::wake::serve() {
             eprintln!("wake: {e}");

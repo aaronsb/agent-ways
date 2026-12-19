@@ -893,6 +893,7 @@ dependencies = [
  "activation-core",
  "harness-api",
  "hook-host",
+ "libc",
  "serde",
  "serde_json",
  "tungstenite",
@@ -2550,6 +2551,7 @@ dependencies = [
 name = "ways-mcp"
 version = "1.0.0"
 dependencies = [
+ "attend",
  "attend-presence",
  "harness-api",
  "harness-claude",

@@ -7,7 +7,6 @@
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
-import shlex
 import threading
 
 
@@ -49,8 +48,7 @@ class Provider(HTTPServer):
     def reply(self, turn, question, answer, *, replay=None):
         # Finish the next turn immediately. Only a blocking Stop can
         # cause another request carrying the freshly generated question.
-        command = shlex.join(["attend", "message", "reply", "--json", "--", answer])
-        self.script = [function("reply", "exec_command", {"cmd": command})]
+        self.script = [function("reply", "attend_reply", {"message": answer}, namespace="mcp__agent_ways")]
         self.awaiting = None if replay is not None else question
         if replay is None:
             self.script.insert(0, None)

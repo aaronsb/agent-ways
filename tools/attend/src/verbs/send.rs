@@ -224,7 +224,10 @@ impl std::error::Error for SendError {}
 /// process in a harness whose session cannot be bound is refused before
 /// anything is read or written, by the same resolution the send uses.
 pub fn send(req: &SendRequest) -> Result<Sent, SendError> {
-    let me = current_session();
+    send_as(current_session(), req)
+}
+
+pub fn send_as(me: Session, req: &SendRequest) -> Result<Sent, SendError> {
     refuse_unbound(&me)?;
     check(req)?;
     let dest = resolve(&me, req)?;
@@ -332,7 +335,7 @@ fn check_channel(me: &Session, name: &str) -> Result<(), SendError> {
         return Ok(());
     }
     if !finished.is_empty() {
-        return Err(SendError::RecipientFinished { sessions: finished_sessions(finished.into_iter().map(String::as_str)) });
+        return Err(SendError::RecipientFinished { sessions: finished_sessions(me, finished.into_iter().map(String::as_str)) });
     }
     let channels = r.all_groups().into_iter().map(|(name, members, pinned)| ChannelCount { name, members, pinned }).collect();
     Err(match members {
@@ -357,7 +360,7 @@ pub(crate) struct LiveSession {
 /// shows it, a session with no row by its nickname and short id. The short
 /// ids are told apart across the same set the peer list uses: the peers
 /// and, when it has no row, this session.
-fn live_sessions() -> Vec<LiveSession> {
+fn live_sessions(me: &Session) -> Vec<LiveSession> {
     let registry = attend_instances::Registry::new();
     let listed: Vec<(String, String, Option<String>)> = list_peers()
         .into_iter()
@@ -366,7 +369,6 @@ fn live_sessions() -> Vec<LiveSession> {
             (id, cwd, instance)
         })
         .collect();
-    let me = current_session();
     let me_rowless = (me.session_resolved && registry.lookup(&me.origin_path, &me.session_id).is_none())
         .then(|| (me.session_id.clone(), me.origin_path.clone()));
     let rowless = |dir: &str| -> Vec<&str> {
@@ -413,7 +415,7 @@ fn is_project_path(to: &str) -> bool {
 
 /// The finished sessions among `ids`, each named as `attend peer list`
 /// shows it.
-fn finished_sessions<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<FinishedSession> {
+fn finished_sessions<'a>(me: &Session, ids: impl IntoIterator<Item = &'a str>) -> Vec<FinishedSession> {
     let ids: Vec<(&str, u64)> = ids
         .into_iter()
         .filter_map(|id| {
@@ -424,7 +426,7 @@ fn finished_sessions<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<Finished
     if ids.is_empty() {
         return Vec::new();
     }
-    let sessions = live_sessions();
+    let sessions = live_sessions(me);
     ids.into_iter()
         .map(|(id, finished_at)| {
             let name = sessions
@@ -447,7 +449,7 @@ fn resolve_recipient(me: &Session, to: &str) -> Result<Dest, SendError> {
     }
     let dest = resolve_named(me, to)?;
     if let Dest::Sessions { ids, .. } = &dest {
-        let finished = finished_sessions(ids.iter().map(String::as_str));
+        let finished = finished_sessions(me, ids.iter().map(String::as_str));
         if !finished.is_empty() {
             return Err(SendError::RecipientFinished { sessions: finished });
         }
@@ -467,7 +469,7 @@ fn resolve_named(me: &Session, to: &str) -> Result<Dest, SendError> {
     if let Some(name) = crate::util::you_are(me).filter(|name| names_match(name, to) || me.session_id == to) {
         return Err(SendError::ToSelf { name });
     }
-    let sessions = live_sessions();
+    let sessions = live_sessions(me);
     let matched = match sessions_named(&sessions, to) {
         // A session id names that session, whatever else answers to it.
         Some((Named::Id, by_id)) => return Ok(Dest::Sessions { cwd: by_id[0].cwd.clone(), ids: vec![by_id[0].id.clone()] }),
@@ -534,7 +536,7 @@ fn resolve_project(me: &Session, path: &str) -> Result<Dest, SendError> {
         return Ok(Dest::Sessions { cwd: recorded.clone(), ids: waking.iter().map(|(id, ..)| id.clone()).collect() });
     }
     if !finished.is_empty() {
-        return Err(SendError::RecipientFinished { sessions: finished_sessions(finished.iter().map(|(id, ..)| id.as_str())) });
+        return Err(SendError::RecipientFinished { sessions: finished_sessions(me, finished.iter().map(|(id, ..)| id.as_str())) });
     }
     // The peer list leaves this session out, so its own project reads as
     // empty when no other session works there. Say that, rather than "no
@@ -599,13 +601,13 @@ pub(crate) fn resolve_session(me: &Session, to: &str) -> Result<(String, String,
     }
     match resolve_named(me, to)? {
         Dest::Sessions { cwd, ids } if ids.len() == 1 => {
-            let name = live_sessions().into_iter().find(|s| s.id == ids[0]).map_or_else(|| ids[0].clone(), |s| s.name);
+            let name = live_sessions(me).into_iter().find(|s| s.id == ids[0]).map_or_else(|| ids[0].clone(), |s| s.name);
             Ok((ids[0].clone(), name, cwd))
         }
         Dest::Sessions { ids, .. } => Err(SendError::AmbiguousRecipient { name: to.to_string(), candidates: ids }),
         _ => Err(SendError::NoRecipient {
             name: to.to_string(),
-            sessions: live_sessions().into_iter().map(|s| s.name).collect(),
+            sessions: live_sessions(me).into_iter().map(|s| s.name).collect(),
         }),
     }
 }
@@ -710,12 +712,16 @@ fn classify_reply_target(last_inbound: Option<String>) -> ReplyTarget {
 /// one is refused with [`SendError::SystemNotice`].
 #[cfg(feature = "sensor-peers")]
 pub fn reply(req: &SendRequest) -> Result<Replied, SendError> {
+    reply_as(current_session(), req)
+}
+
+#[cfg(feature = "sensor-peers")]
+pub fn reply_as(me: Session, req: &SendRequest) -> Result<Replied, SendError> {
     // An empty message is refused before anything is looked up, as `send`
     // refuses it, whatever this session has received.
     if req.message.is_empty() {
         return Err(SendError::EmptyMessage);
     }
-    let me = current_session();
     refuse_unbound(&me)?;
     let last = sensor_peers::last_inbound::read(&me.session_id);
     let (re, threading, recorded) = match &req.re {
@@ -862,7 +868,7 @@ fn parent_dest(
     };
     match (room, sender) {
         (Some(Said::Channel(channel)), sender) => channel_dest(&channel, sender.as_ref()),
-        (Some(_), Some(sender)) => sender_dest(sender),
+        (Some(_), Some(sender)) => sender_dest(me, sender),
         _ => Err(SendError::ParentRoomUnknown),
     }
 }
@@ -872,7 +878,7 @@ fn parent_dest(
 /// name. A session id that `/clear` replaced answers through the live
 /// session that took its slot.
 #[cfg(feature = "sensor-peers")]
-fn sender_dest(sender: Sender) -> Result<Dest, SendError> {
+fn sender_dest(me: &Session, sender: Sender) -> Result<Dest, SendError> {
     use agent_identity::signal::Kind;
     match sender.kind {
         Some(Kind::Human) if is_member_id(&sender.id) => Ok(Dest::Person(sender.id)),
@@ -881,13 +887,13 @@ fn sender_dest(sender: Sender) -> Result<Dest, SendError> {
         Some(Kind::Agent) => {
             let registry = attend_instances::Registry::new();
             let successor = sender.cwd.as_deref().and_then(|cwd| registry.successor(cwd, &sender.id));
-            let sessions = live_sessions();
+            let sessions = live_sessions(me);
             let live = [Some(&sender.id), successor.as_ref()]
                 .into_iter()
                 .flatten()
                 .find_map(|id| sessions.iter().find(|s| &s.id == id));
             if let Some(live) = live {
-                let finished = finished_sessions([live.id.as_str()]);
+                let finished = finished_sessions(me, [live.id.as_str()]);
                 if !finished.is_empty() {
                     return Err(SendError::RecipientFinished { sessions: finished });
                 }
@@ -993,7 +999,7 @@ mod bare_reply_tests {
     #[test]
     fn a_bare_reply_to_a_recorded_notice_says_how_to_answer_the_peer() {
         let sender = Sender { id: "git".into(), kind: Some(agent_identity::signal::Kind::System), cwd: None };
-        let err = sender_dest(sender).unwrap_err();
+        let err = sender_dest(&current_session(), sender).unwrap_err();
         assert!(matches!(err, SendError::BareReplyToNotice));
         assert_eq!(
             err.to_string(),

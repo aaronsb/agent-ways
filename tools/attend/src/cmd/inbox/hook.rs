@@ -153,7 +153,7 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
     candidates.sort_by_key(|(_, d)| if idle { !d.wakes } else { offers.attempts.contains_key(&d.id) });
     let mut pending: std::collections::HashSet<_> = scan.delivered.iter().map(|d| &d.key).collect();
     let mut text = format!("{SILENCE_FIRST}\n{MOD_DATA_NOTE}\nIgnore duplicate signal IDs.\n{MOD_OPEN}\n");
-    let end = format!("{MOD_CLOSE}\nUse attend message reply to answer the newest message.");
+    let end = format!("{MOD_CLOSE}\nTo answer, use the attend_reply MCP tool with message and optional re (signal ID).");
     let mut remaining = budget.saturating_sub(text.len() + end.len());
     let mut selected = Vec::new();
     for (index, d) in candidates {

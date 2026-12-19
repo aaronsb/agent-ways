@@ -14,7 +14,7 @@ import termios
 import threading
 import time
 
-from codex_turn import responses
+from codex_turn import function, responses
 
 
 def wait_for(read, timeout=12):
@@ -38,8 +38,7 @@ def terminal(fd, screen):
 
 
 def exercise(home, provider):
-    # No plugin trust edits. Feed the captured SessionStart by hand as in
-    # exercise-codex.sh, using the actual TUI thread in this private home.
+    # No plugin trust edits. Only Stop is replayed after autonomous startup.
     env = dict(HOME=str(home), PATH=os.environ["PATH"], CODEX_HOME=str(home / ".codex"),
                TERM="xterm-256color", LANG="C.UTF-8", USER="tester")
     cfg = home / ".codex"
@@ -57,6 +56,11 @@ base_url = "http://127.0.0.1:{provider.server_port}/v1"
 wire_api = "responses"
 request_max_retries = 0
 stream_max_retries = 0
+[mcp_servers.agent-ways]
+command = "{os.environ['WAYS_BINARIES']}/ways-mcp"
+[mcp_servers.agent-ways.tools.attend_reply]
+approval_mode = "approve"
+
 ''')
     provider.script = []
     provider.hold = threading.Event()
@@ -77,10 +81,22 @@ stream_max_retries = 0
     if pid == 0:
         os.chdir(project)
         termios.tcsetwinsize(0, (38, 110))
-        os.execvpe("codex", ["codex", "--no-alt-screen", "hello-fixture"], env)
+        os.execvpe("codex", ["codex", "--no-alt-screen"], env)
     screen = bytearray()
     threading.Thread(target=terminal, args=(fd, screen), daemon=True).start()
     try:
+        def peers():
+            return [p["session_id"] for p in attend("peer", "list", "--json")["peers"]
+                    if p["harness"] == "codex" and p["cwd"] == str(project)]
+        member, = wait_for(peers, 20)
+        run("attend", "message", "send", "--json", "--", "open-at-startup")
+        time.sleep(4)
+        assert not provider.inputs, "a broadcast started a turn"
+        provider.awaiting = "first-via-attend"
+        first = attend("message", "send", "--json", "--to", member, "--", provider.awaiting)
+        provider.script = [function("reply", "attend_reply", {"message": "first-response", "re": first["id"]},
+                                    namespace="mcp__agent_ways")]
+
         def first_turn():
             return provider.inputs and next((cfg / "sessions").rglob("rollout-*.jsonl"), None)
         rollout = wait_for(first_turn, 20)
@@ -91,19 +107,21 @@ stream_max_retries = 0
                         transcript_path=str(rollout), model="fixture", permission_mode="default", **fields)
             return run(str(Path(os.environ["WAYS_BINARIES"]) / "agent-ways-codex"), payload=json.dumps(data))
 
-        hook("SessionStart", source="startup")
+        assert "first-via-attend" in json.dumps(provider.inputs[0])
+        assert "open-at-startup" in json.dumps(provider.inputs[0])
 
-        def peers():
-            return [p["session_id"] for p in attend("peer", "list", "--json")["peers"]
-                    if p["harness"] == "codex" and p["cwd"] == str(project)]
-        member, = peers()
-        assert member != thread
-        # Registration happens inside the busy first turn. Nothing may
-        # interrupt it or redeliver an offer already made at Stop.
+        # Nothing may interrupt this turn or replay its Stop offer while idle.
         busy = attend("message", "send", "--json", "--to", member, "--", "busy-at-stop")
         time.sleep(4)
         assert "busy-at-stop" in hook("Stop", turn_id="first", stop_hook_active=False)
         provider.hold.set()
+        wait_for(lambda: any(i.get("call_id") == "reply" and i["type"] == "function_call_output"
+                             for items in provider.inputs for i in items))
+        reply = provider.result("reply")
+        assert reply["id"].startswith(member + "-") and reply["to"] == "tester" and reply["re"] == first["id"]
+        tray = home / ".local/state/attend/signals/_people/tester"
+        assert "first-response" in (tray / (reply["id"] + ".signal")).read_text()
+        print("Untouched terminal received its first turn and answered via MCP", flush=True)
         time.sleep(1)
         # Ordinary open chatter stays pending until an eligible DM arrives.
         run("attend", "message", "send", "--json", "--", "open-without-wake")
@@ -129,7 +147,7 @@ stream_max_retries = 0
         wait_for(lambda: member not in peers())
         print("Closed TUI left the roster", flush=True)
     except Exception:
-        print("Terminal tail", bytes(screen[-300:]).decode(errors="replace"))
+        print("Terminal tail", bytes(screen[-480:]).decode(errors="replace"))
         print("Inputs", [str(i)[-165:] for i in provider.inputs])
         print(run("ps", "-eo", "pid,ppid,comm"))
         raise

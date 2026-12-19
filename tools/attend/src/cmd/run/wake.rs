@@ -23,12 +23,11 @@ struct Schedule {
     quiet: Duration,
 }
 
-fn schedule(session: &SessionRef) -> Option<Schedule> {
+fn schedule(harness: harness_api::HarnessKind, dir: &Path) -> Option<Schedule> {
     use ways_core::settings;
-    if !session.harness.registered().scheduled_wake {
+    if !harness.registered().scheduled_wake {
         return None;
     }
-    let dir = Path::new(&session.origin);
     let root = settings::project_root(dir);
     let layers = settings::layers(root.as_deref().unwrap_or(dir));
     let keys = agent_settings::Registry::new(vec![&settings::SCHEMA]);
@@ -36,7 +35,7 @@ fn schedule(session: &SessionRef) -> Option<Schedule> {
         let bound = keys.lookup(name)?;
         agent_settings::load::resolve(bound.spec, &bound.bound, &layers).value
     };
-    let key = format!("harnesses.{}.extensions.attend", session.harness);
+    let key = format!("harnesses.{harness}.extensions.attend");
     if read(&format!("{key}.listening"))?.as_str()? != "active" {
         return None;
     }
@@ -49,28 +48,81 @@ fn schedule(session: &SessionRef) -> Option<Schedule> {
 }
 
 pub(crate) fn start(session: &SessionRef, generation: u64) -> Result<()> {
-    if schedule(session).is_none() {
+    if schedule(session.harness, Path::new(&session.origin)).is_none() {
         return Ok(());
     }
+    launch(session, generation, None)
+}
+
+/// An enabled MCP integration can see a terminal before the first hook.
+/// Only enroll a never-registered session, under the same lock as the hook.
+pub fn discover(harness: harness_api::HarnessKind) -> Result<()> {
+    use agent_settings::writer::Lock;
+    use attend_presence::registry::member_id;
+    let cwd = std::env::current_dir()?;
+    if schedule(harness, &cwd).is_none() {
+        return Ok(());
+    }
+    let host = harness.registered().host.ok_or("no adapter")?;
+    let path = std::env::current_exe()?.with_file_name(format!("{host}{}", std::env::consts::EXE_SUFFIX));
+    let output = Command::new(path).arg("discover").stdin(Stdio::null()).output()?;
+    if !output.status.success() {
+        return Err(io::Error::other("adapter discovery unavailable").into());
+    }
+    let Some(found) = serde_json::from_slice::<Option<harness_api::Discovery>>(&output.stdout)? else { return Ok(()) };
+    let registry = Registry::user();
+    let id = member_id(harness, &found.native_id)?;
+    let path = attend_presence::cache::state_dir().join(format!("{id}.offers"));
+    let _lock = Lock::acquire(&path)?;
+    if registry.read(id.as_str()).is_some() {
+        return Ok(());
+    }
+    let (record, generation) =
+        registry.register(harness, found.native_id.as_str(), cwd.to_str().ok_or("invalid cwd")?).map_err(|e| e.to_string())?;
+    let session = record.session();
+    let ident = attend_presence::session::identity_of(&harness_api::Resolution::Bound(session.clone()), std::process::id());
+    crate::util::enroll_as(&ident, enrollment::Source::Listen, None)?;
+    crate::verbs::session::registered(record, generation).map_err(|e| e.to_string())?;
+    launch(&session, generation, Some(found.attachment))
+}
+
+fn launch(session: &SessionRef, generation: u64, attachment: Option<String>) -> Result<()> {
     // The hook returns immediately. Keep no pipe to the short-lived hook,
     // and use the adapter's attachment as the lifetime of this host.
-    let mut cmd = Command::new(std::env::current_exe()?);
+    let mut cmd = Command::new(std::env::current_exe()?.with_file_name(format!("attend{}", std::env::consts::EXE_SUFFIX)));
+    // The MCP server is shared, so its environment cannot identify a
+    // sender. Only the dedicated host inherits the verified session.
+    for d in harness_api::DESCRIPTORS {
+        cmd.env_remove(d.session_var);
+    }
+    cmd.env(session.harness.registered().session_var, session.native_id.as_str());
+    let reap = attachment.is_some();
+    cmd.env_remove("ATTEND_WAKE_ATTACHMENT");
+    if let Some(token) = attachment {
+        cmd.env("ATTEND_WAKE_ATTACHMENT", token);
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    cmd.args([
-        "sensor",
-        "host",
-        "--session",
-        session.member_id.as_str(),
-        "--cwd",
-        &session.origin,
-        "--generation",
-        &generation.to_string(),
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .spawn()?;
+    let mut child = cmd
+        .args([
+            "sensor",
+            "host",
+            "--session",
+            session.member_id.as_str(),
+            "--cwd",
+            &session.origin,
+            "--generation",
+            &generation.to_string(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if reap {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
     Ok(())
 }
 
@@ -114,12 +166,13 @@ impl Driver {
         {
             return None;
         }
-        let schedule = schedule(&session)?;
+        let schedule = schedule(session.harness, Path::new(&session.origin))?;
         // A first hook can run while the app server is still bringing
         // up the thread. Retry a transport error, never an ambiguous TUI.
-        let first = invoke(&session, None, None).or_else(|_| {
+        let pin = std::env::var("ATTEND_WAKE_ATTACHMENT").ok();
+        let first = invoke(&session, pin.as_deref(), None).or_else(|_| {
             std::thread::sleep(Duration::from_secs(1));
-            invoke(&session, None, None)
+            invoke(&session, pin.as_deref(), None)
         });
         let attachment = match first.ok()? {
             WakeResult::Busy(t) | WakeResult::Idle(t) => t,

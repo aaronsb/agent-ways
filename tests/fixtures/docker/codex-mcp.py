@@ -143,7 +143,7 @@ def check():
             print("Codex delivered the direct message at Stop and finished after one continuation")
             return result
         # Only this control run drives the installed hook host directly.
-        # Codex itself still launches the reply shell and supplies its id.
+        # Codex still invokes the real MCP reply tool with its own thread ID.
         stop = json.loads((app / "tools/harness-codex/tests/fixtures/stop-initial.json").read_text())
         stop.update(session_id=thread, turn_id=str(uuid.uuid4()), cwd=str(project))
         offer = json.loads(subprocess.check_output(

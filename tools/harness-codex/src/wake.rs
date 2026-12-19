@@ -97,6 +97,81 @@ fn interactive(thread: &Value, id: &str) -> bool {
         && thread["canAcceptDirectInput"] == true
 }
 
+// Codex allocates a UUIDv7 before SessionStart. Compare its millisecond
+// timestamp to this terminal's birth, since loaded IDs outlive their TUIs.
+fn started(token: &str) -> Option<u64> {
+    let ticks = token.split_once(':')?.1.parse::<u64>().ok()?;
+    // SAFETY: sysconf takes only the numeric selector and borrows no data.
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    let uptime: f64 = fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+    let age = ((uptime * 1000.) as u64).saturating_sub(ticks.checked_mul(1000)?.checked_div(hz.try_into().ok()?)?);
+    (age < 60000).then_some(now.saturating_sub(age))
+}
+
+fn fresh(id: &str, start: u64) -> bool {
+    id.len() == 36
+        && id.get(14..15) == Some("7")
+        && id.get(..13).and_then(|s| u64::from_str_radix(&s.replace('-', ""), 16).ok()).is_some_and(|t| t >= start)
+}
+
+fn find(cwd: &Path, start: u64) -> Result<Option<harness_api::NativeId>> {
+    let mut client = Client::connect()?;
+    let loaded = client.rpc(2, "thread/loaded/list", json!({}))?;
+    if !loaded["nextCursor"].is_null() {
+        return Err("incomplete thread list".into());
+    }
+    let mut found = None;
+    for (i, id) in loaded["data"]
+        .as_array()
+        .ok_or("missing loaded threads")?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|id| fresh(id, start))
+        .enumerate()
+    {
+        let view = client.rpc(3 + i as u32, "thread/read", json!({"threadId":id,"includeTurns":false}))?;
+        let t = &view["thread"];
+        if !interactive(t, id) || t["cwd"].as_str().map(Path::new) != Some(cwd) {
+            continue;
+        }
+        if found.is_some()
+            || t["preview"] != ""
+            || t["status"]["type"] != "idle"
+            || t["sessionId"] != id
+            || !t["forkedFromId"].is_null()
+            || !t["parentThreadId"].is_null()
+            || !t["attachedToThreadId"].is_null()
+        {
+            return Err("no unique untouched thread".into());
+        }
+        found = Some(harness_api::NativeId::new(id)?);
+    }
+    Ok(found)
+}
+
+pub fn discover() -> Result<()> {
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let mut found = None;
+    if let Some(token) = attachment(&cwd, None) {
+        if let Some(start) = started(&token) {
+            // MCP initialization and the daemon publishing its thread race.
+            for _ in 0..20 {
+                std::thread::sleep(Duration::from_millis(200));
+                if attachment(&cwd, None).as_ref() != Some(&token) {
+                    break;
+                }
+                if let Some(native_id) = find(&cwd, start)? {
+                    found = Some(harness_api::Discovery { native_id, attachment: token });
+                    break;
+                }
+            }
+        }
+    }
+    serde_json::to_writer(io::stdout().lock(), &found)?;
+    Ok(())
+}
+
 fn check(req: WakeRequest) -> Result<WakeResult> {
     let cwd = Path::new(&req.session.origin);
     if req.session.harness != HarnessKind::Codex {
@@ -125,7 +200,8 @@ fn check(req: WakeRequest) -> Result<WakeResult> {
         }),
     )?;
     let turn = &reply["turn"];
-    if turn["id"].as_str().is_some_and(|id| !id.is_empty()) && matches!(turn["status"].as_str(), Some("inProgress" | "completed")) {
+    if turn["id"].as_str().is_some_and(|id| !id.is_empty()) && matches!(turn["status"].as_str(), Some("inProgress" | "completed"))
+    {
         return Ok(WakeResult::Submitted);
     }
     Err("no turn accepted".into())
@@ -140,6 +216,15 @@ pub fn serve() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn never_adopt_an_id_that_predates_the_terminal() {
+        let id = "01a28fe8-550f-7ad1-8bef-60b072cd1f61";
+        assert!(fresh(id, 0x01a28fe8550f));
+        assert!(!fresh(id, 0x01a28fe85510));
+        assert!(!fresh(&id.replace("-7ad1", "-4ad1"), 0));
+        assert!(!fresh("unknown", 0));
+    }
 
     #[test]
     fn only_the_loaded_interactive_user_thread() {

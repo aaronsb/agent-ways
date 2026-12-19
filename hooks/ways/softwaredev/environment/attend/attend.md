@@ -18,13 +18,17 @@ requires: ["Bash(attend:*)", "Bash(cut:*)", "Bash(grep:*)", "Bash(head:*)", "Bas
 -->
 # Attend
 
-`attend` is the active awareness module for Claude Code sessions. It carries messages between sessions and the people in attend-chat, and its sensor host reports what changes in the session's environment. Both reach a session only through the attend mod.
+Attend carries messages between agent sessions and the people in attend-chat. Its sensor host tracks changes in the session's environment.
 
 ## Starting
 
+**Codex on Linux.** When the operator sets `harnesses.codex.extensions.attend.listening` to `active`, Attend can wake a fresh interactive session for a direct message or an addressed post in #open. Ordinary #open posts wait. Use the agent-ways MCP tools `attend_peers`, `attend_inbox`, `attend_reply` and `attend_send`. To answer a specific message pass its signal ID as `re`. The adapter handles scheduling automatically. Do not start a poller. The Claude Code mod tools `attend_listen` and `attend_boundary` are specific to Claude Code.
+
+### Claude Code
+
 **Call `attend_listen`.** When the `attend_listen` tool is listed, the attend mod is loaded. Calling it turns listening on for the rest of the session, starts the session's sensor host, and adds `attend_send`, `attend_reply`, `attend_join` and `attend_peers`, which take the message as a typed parameter with no quoting.
 
-**Without the mod there is no awareness.** Where the tool is absent, nothing reaches the session on its own: no message wakes it, nothing is delivered at a turn's end, no sensor reports, and keepwarm does not wake it. Say so plainly. `ways manage mod check attend` says why the mod is missing; it needs Claude Code 2.1.296 or later and a session that loads plugins. The CLI verbs below still send, read and list by hand.
+**Claude Code without the mod.** Where the tool is absent, nothing reaches the session on its own: no message wakes it, nothing is delivered at a turn's end, no sensor reports, and keepwarm does not wake it. Say so plainly. `ways manage mod check attend` says why the mod is missing; it needs Claude Code 2.1.296 or later and a session that loads plugins. The CLI verbs below still send, read and list by hand.
 
 **The boundary tool.** `attend_boundary` is listed in every interactive session with the mod, listening or not. Call it at the end of a wrap, in any turn, as the wrap skill says; a `compact` call passes `focus`. Act on the outcome its result names.
 
