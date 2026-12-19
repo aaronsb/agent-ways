@@ -43,6 +43,8 @@ pub struct Descriptor {
     /// activation driver asks for its spec; `None` while the suite ships
     /// none, and then the harness joins no default target list.
     pub host: Option<&'static str>,
+    /// The host supports the wake protocol driven by Attend's sensor loop.
+    pub scheduled_wake: bool,
     /// The facility table: each facility's support in this harness. A
     /// function with one exhaustive match, so a new facility forces an
     /// answer from every harness at compile time.
@@ -119,6 +121,7 @@ const CLAUDE_CODE: Descriptor = Descriptor {
     home: Home { var: Some("CLAUDE_CONFIG_DIR"), var_subdir: None, default: Some(".claude") },
     version_args: &["--version"],
     host: Some("ways"),
+    scheduled_wake: false,
     facilities: capability::claude_code,
 };
 
@@ -132,6 +135,7 @@ const CODEX: Descriptor = Descriptor {
     home: Home { var: Some("CODEX_HOME"), var_subdir: None, default: Some(".codex") },
     version_args: &["--version"],
     host: Some("agent-ways-codex"),
+    scheduled_wake: cfg!(target_os = "linux"),
     facilities: capability::codex,
 };
 

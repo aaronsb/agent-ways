@@ -76,6 +76,8 @@ class Handler(BaseHTTPRequestHandler):
         provider = self.server
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         provider.inputs.append(body["input"])
+        if getattr(provider, "hold", None) is not None:
+            provider.hold.wait(timeout=15)
         n = len(provider.inputs)
         item = provider.script.pop(0) if provider.script else None
         # Never issue a reply on the reviewed path unless Codex actually

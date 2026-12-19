@@ -162,11 +162,11 @@ pub const ALIASES: &[agent_settings::Alias] =
 pub const HARNESSES: &[&str] = &["claude-code", "codex"];
 
 /// `harnesses.<kind>.extensions`: the extensions this build ships to the
-/// harness `bound` names. Claude Code's are the mods; no other harness has
-/// one in this build.
+/// harness `bound` names. Codex bundles Attend in the agent-ways plugin.
 fn shipped_extensions(bound: &[String]) -> Value {
     let names: Vec<&str> = match bound.first().map(String::as_str) {
         Some("claude-code") => MODS.iter().map(|(n, _)| *n).collect(),
+        Some("codex") => vec!["agent-ways"],
         _ => Vec::new(),
     };
     Value::String(if names.is_empty() { "none in this build".to_string() } else { names.join(", ") })
@@ -216,6 +216,39 @@ const BASE: KeySpec = KeySpec {
 };
 
 const PROB: Kind = Kind::Float { min: 0.0, max: 1.0 };
+
+const ATTEND_POLL_SECONDS: KeySpec = KeySpec {
+    name: "mods.attend.poll_seconds",
+    section: "mods",
+    path: &["mods", "attend", "poll_seconds"],
+    kind: Kind::Int { min: 1, max: 3600 },
+    default: DefaultValue::Yaml("5"),
+    doc: "Seconds between polls of attend while an active session is awake.",
+    long: "Each poll is one attend process: a drain while no turn runs, and the unread count for the status row.",
+    ..BASE
+};
+
+const ATTEND_SLOW_POLL_SECONDS: KeySpec = KeySpec {
+    name: "mods.attend.slow_poll_seconds",
+    section: "mods",
+    path: &["mods", "attend", "slow_poll_seconds"],
+    kind: Kind::Int { min: 1, max: 3600 },
+    default: DefaultValue::Yaml("60"),
+    doc: "Seconds between polls once an active session has been quiet.",
+    long: "After the quiet period the poll slows to this interval and returns to poll_seconds on the next delivery, send or turn. A store on a slow mounted directory can be given a longer one (ADR-406 item 12).",
+    ..BASE
+};
+
+const ATTEND_QUIET_MINUTES: KeySpec = KeySpec {
+    name: "mods.attend.quiet_minutes",
+    section: "mods",
+    path: &["mods", "attend", "quiet_minutes"],
+    kind: Kind::Int { min: 1, max: 1440 },
+    default: DefaultValue::Yaml("20"),
+    doc: "Minutes with no delivery, send or turn before the poll slows.",
+    long: "The session keeps listening; only the interval changes.",
+    ..BASE
+};
 
 const KEYS: &[KeySpec] = &[
     KeySpec {
@@ -444,36 +477,9 @@ const KEYS: &[KeySpec] = &[
         long: "Read per target, from the user file and the target's own file; a project cannot set it. false and a repair uninstall the mod and remove the agent-ways marketplace where no other mod of ours is installed or wanted, and the mod lists nothing where it is still loaded; /attend then says the mod is not loaded and how to enable it.",
         ..BASE
     },
-    KeySpec {
-        name: "mods.attend.poll_seconds",
-        section: "mods",
-        path: &["mods", "attend", "poll_seconds"],
-        kind: Kind::Int { min: 1, max: 3600 },
-        default: DefaultValue::Yaml("5"),
-        doc: "Seconds between polls of attend while an active session is awake.",
-        long: "Each poll is one attend process: a drain while no turn runs, and the unread count for the status row.",
-        ..BASE
-    },
-    KeySpec {
-        name: "mods.attend.slow_poll_seconds",
-        section: "mods",
-        path: &["mods", "attend", "slow_poll_seconds"],
-        kind: Kind::Int { min: 1, max: 3600 },
-        default: DefaultValue::Yaml("60"),
-        doc: "Seconds between polls once an active session has been quiet.",
-        long: "After the quiet period the poll slows to this interval and returns to poll_seconds on the next delivery, send or turn. A store on a slow mounted directory can be given a longer one (ADR-406 item 12).",
-        ..BASE
-    },
-    KeySpec {
-        name: "mods.attend.quiet_minutes",
-        section: "mods",
-        path: &["mods", "attend", "quiet_minutes"],
-        kind: Kind::Int { min: 1, max: 1440 },
-        default: DefaultValue::Yaml("20"),
-        doc: "Minutes with no delivery, send or turn before the poll slows.",
-        long: "The session keeps listening; only the interval changes.",
-        ..BASE
-    },
+    ATTEND_POLL_SECONDS,
+    ATTEND_SLOW_POLL_SECONDS,
+    ATTEND_QUIET_MINUTES,
     KeySpec {
         name: "mods.attend.preamble_every_turns",
         section: "mods",
@@ -917,8 +923,37 @@ const KEYS: &[KeySpec] = &[
         scope: Scope::Machine,
         computed: Some(shipped_extensions),
         doc: "The extensions agent-ways ships to this harness.",
-        long: "Shown, never set: what this build ships. Claude Code's extensions are the mods on this tab, and each one's settings read under either name: extensions.<name> in the claude-code entry here is mods.<name>, and where one file sets a key under both, the harnesses one wins. Codex has none in this build.",
+        long: "Claude Code's extensions are the mods. Codex bundles Attend in the agent-ways plugin.",
         ..BASE
+    },
+    KeySpec {
+        name: "harnesses.*.extensions.attend.listening",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions", "attend", "listening"],
+        kind: Kind::Choice(&["active", "dormant"]),
+        default: DefaultValue::Yaml("dormant"),
+        fail_closed: Some(closed_dormant),
+        doc: "Enable scheduled Attend delivery in interactive sessions.",
+        long: "Active lets eligible messages start a turn while the terminal is idle. Dormant leaves the harness's existing turn hooks alone. Set this per project and harness.",
+        ..BASE
+    },
+    KeySpec {
+        name: "harnesses.*.extensions.attend.poll_seconds",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions", "attend", "poll_seconds"],
+        ..ATTEND_POLL_SECONDS
+    },
+    KeySpec {
+        name: "harnesses.*.extensions.attend.slow_poll_seconds",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions", "attend", "slow_poll_seconds"],
+        ..ATTEND_SLOW_POLL_SECONDS
+    },
+    KeySpec {
+        name: "harnesses.*.extensions.attend.quiet_minutes",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions", "attend", "quiet_minutes"],
+        ..ATTEND_QUIET_MINUTES
     },
     KeySpec {
         name: "harnesses.*.extensions.*.install",
@@ -1433,7 +1468,11 @@ mod tests {
         assert_eq!(shown, ["harnesses.claude-code.extensions", "harnesses.codex.extensions"]);
         let mods: Vec<&str> = MODS.iter().map(|(n, _)| *n).collect();
         assert_eq!(resolved_name("harnesses.claude-code.extensions", &[]), Some(Value::from(mods.join(", "))));
-        assert_eq!(resolved_name("harnesses.codex.extensions", &[]), Some(Value::from("none in this build")));
+        assert_eq!(resolved_name("harnesses.codex.extensions", &[]), Some(Value::from("agent-ways")));
+        let active = layer("project", LayerScope::Project, "harnesses:\n  codex:\n    extensions:\n      attend:\n        listening: active\n");
+        assert!(active.findings.is_empty(), "{:?}", active.findings);
+        assert_eq!(resolved_name("harnesses.codex.extensions.attend.listening", std::slice::from_ref(&active)), Some(Value::from("active")));
+        assert_eq!(resolved_name("mods.attend.listening", &[active]), Some(Value::from("dormant")));
         // Another harness's extension switch checks and reads under the same key.
         let l = layer("user", LayerScope::User, "harnesses:\n  codex:\n    extensions:\n      agent-ways:\n        install: false\n");
         assert!(l.findings.is_empty(), "{:?}", l.findings);

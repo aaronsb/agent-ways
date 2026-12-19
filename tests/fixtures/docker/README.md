@@ -18,6 +18,10 @@ The branch flavor clones the checkout, so it tests the committed HEAD. Commit be
 
 The release-asset downloads go through `gh`, so the wrapper exports `GH_TOKEN` from `gh auth token` when it is unset.
 
+## Gen 2 scheduled delivery
+
+Run `tests/fixtures/docker/test-activation.sh --idle` with a complete standalone Linux Codex package on PATH. This uses the committed source and release binaries. A private terminal runs against a scripted Responses endpoint in the offline image. The fixture replays SessionStart and Stop with the terminal's real thread ID, without changing hook trust. It checks busy delivery, quiet broadcast traffic, a direct message waking one turn, deduplication and shutdown. The separate review run exercises native plugin hook dispatch.
+
 ## Gen 2 activation with both CLIs
 
 On a Linux host, run the following from the repository root with the standalone Codex executable on PATH. Use a cached tier 1 image with Claude Code new enough to install the Attend and images plugins. The example builds that image once.

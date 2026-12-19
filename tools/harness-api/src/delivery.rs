@@ -6,6 +6,27 @@
 
 use serde::{Deserialize, Serialize};
 
+/// An adapter checks its attachment and optionally submits one framed batch.
+/// Only the registered native id addresses the session. The opaque attachment
+/// pins the original interactive client across checks.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WakeRequest {
+    pub session: crate::SessionRef,
+    pub attachment: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WakeResult {
+    /// The interactive client or its loaded session is gone.
+    Gone,
+    Busy(String),
+    Idle(String),
+    /// The harness accepted a new turn containing this batch.
+    Submitted,
+}
+
 /// The delivery state of one message to one session. A message moves
 /// forward through the states in this order, and the order is the derived
 /// `Ord`.

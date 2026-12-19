@@ -24,6 +24,8 @@
 
 pub mod activation;
 pub mod tools;
+#[cfg(target_os = "linux")]
+pub mod wake;
 pub use tools::map_tools;
 
 use harness_api::{HookEvent, HookEventKind, HookOutput, IdError, NativeId, StartSource};

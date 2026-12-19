@@ -1,0 +1,160 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! One short-lived client of the local Codex TUI's app server. Never
+//! resume a thread or pick one from a directory. A closed TUI can leave a
+//! loaded, idle thread behind, so also fence on the original terminal.
+use harness_api::{HarnessKind, WakeRequest, WakeResult};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{self, Read};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use tungstenite::{Message, WebSocket};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn terminal(pid: &Path, cwd: &Path) -> Option<String> {
+    let stat = fs::read_to_string(pid.join("stat")).ok()?;
+    let (name, fields) = stat.rsplit_once(") ")?;
+    let fields: Vec<_> = fields.split_whitespace().collect();
+    // Linux stat 7 = controlling terminal, 22 = process start time.
+    if !name.ends_with(" (codex") || *fields.get(4)? == "0" || fs::read_link(pid.join("cwd")).ok()? != cwd {
+        return None;
+    }
+    Some(format!("{}:{}", pid.file_name()?.to_str()?, fields.get(19)?))
+}
+
+fn attachment(cwd: &Path, pinned: Option<&str>) -> Option<String> {
+    let cwd = cwd.canonicalize().ok()?;
+    if let Some(token) = pinned {
+        let pid = token.split_once(':')?.0.parse::<u32>().ok()?;
+        return terminal(&Path::new("/proc").join(pid.to_string()), &cwd).filter(|t| t == token);
+    }
+    // Process evidence is only a lifetime guard. If two clients might
+    // own the attachment, keep turn-boundary delivery alone.
+    let mut matches = fs::read_dir("/proc")
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().parse::<u32>().is_ok())
+        .filter_map(|e| terminal(&e.path(), &cwd));
+    let token = matches.next()?;
+    matches.next().is_none().then_some(token)
+}
+
+struct Client {
+    ws: WebSocket<UnixStream>,
+    deadline: Instant,
+}
+
+impl Client {
+    fn rpc(&mut self, id: u32, method: &str, params: Value) -> Result<Value> {
+        self.ws.send(Message::text(json!({"id":id,"method":method,"params":params}).to_string()))?;
+        loop {
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::Error::from(io::ErrorKind::TimedOut).into());
+            }
+            self.ws.get_mut().set_read_timeout(Some(left))?;
+            let Message::Text(data) = self.ws.read()? else { continue };
+            let msg: Value = serde_json::from_str(&data)?;
+            if msg["id"] == id && msg.get("method").is_none() {
+                return msg.get("result").cloned().ok_or_else(|| format!("{method} refused").into());
+            }
+        }
+    }
+
+    fn connect() -> Result<Self> {
+        let home = PathBuf::from(std::env::var_os("HOME").ok_or("no home")?);
+        let target = HarnessKind::Codex.registered().home_dir(&home, |k| std::env::var(k).ok()).ok_or("no target")?;
+        let socket = target.join("app-server-control/app-server-control.sock");
+        let stream = UnixStream::connect(socket)?;
+        let timeout = Duration::from_secs(2);
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+        let (ws, _) = tungstenite::client("ws://localhost/", stream)?;
+        let mut client = Self { ws, deadline: Instant::now() + timeout };
+        client.rpc(
+            1,
+            "initialize",
+            json!({
+                "clientInfo":{"name":"agent_ways_attend","version":env!("CARGO_PKG_VERSION")},
+                "capabilities":{"experimentalApi":true}
+            }),
+        )?;
+        client.ws.send(Message::text(r#"{"method":"initialized"}"#))?;
+        Ok(client)
+    }
+}
+
+fn interactive(thread: &Value, id: &str) -> bool {
+    thread["id"] == id
+        && thread["originator"] == "codex-tui"
+        && thread["ephemeral"] == false
+        && thread["threadSource"] == "user"
+        && thread["canAcceptDirectInput"] == true
+}
+
+fn check(req: WakeRequest) -> Result<WakeResult> {
+    let cwd = Path::new(&req.session.origin);
+    if req.session.harness != HarnessKind::Codex {
+        return Err("wrong harness".into());
+    }
+    let Some(token) = attachment(cwd, req.attachment.as_deref()) else { return Ok(WakeResult::Gone) };
+    let id = req.session.native_id.as_str();
+    let mut client = Client::connect()?;
+    let thread = client.rpc(2, "thread/read", json!({"threadId":id,"includeTurns":false}))?;
+    let thread = &thread["thread"];
+    if !interactive(thread, id) {
+        return Ok(WakeResult::Gone);
+    }
+    if thread["status"]["type"] != "idle" {
+        return Ok(WakeResult::Busy(token));
+    }
+    let Some(message) = req.message else { return Ok(WakeResult::Idle(token)) };
+    if req.attachment.is_none() || attachment(cwd, Some(&token)).is_none() {
+        return Ok(WakeResult::Gone);
+    }
+    let reply = client.rpc(
+        3,
+        "turn/start",
+        json!({
+            "threadId":id, "input":[{"type":"text","text":message}]
+        }),
+    )?;
+    let turn = &reply["turn"];
+    if turn["id"].as_str().is_some_and(|id| !id.is_empty()) && matches!(turn["status"].as_str(), Some("inProgress" | "completed")) {
+        return Ok(WakeResult::Submitted);
+    }
+    Err("no turn accepted".into())
+}
+
+pub fn serve() -> Result<()> {
+    let request = serde_json::from_reader(io::stdin().lock().take(128 * 1024))?;
+    serde_json::to_writer(io::stdout().lock(), &check(request)?)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_loaded_interactive_user_thread() {
+        let t = json!({"id":"one","originator":"codex-tui","ephemeral":false,"threadSource":"user","canAcceptDirectInput":true});
+        assert!(interactive(&t, "one"));
+        assert!(!interactive(&t, "two"));
+        for (key, value) in [
+            ("ephemeral", json!(true)),
+            ("originator", json!("exec")),
+            ("canAcceptDirectInput", Value::Null),
+            ("threadSource", json!("subAgent")),
+        ] {
+            let mut changed = t.clone();
+            changed[key] = value;
+            assert!(!interactive(&changed, "one"));
+        }
+    }
+}

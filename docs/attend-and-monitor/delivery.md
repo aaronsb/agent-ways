@@ -1,5 +1,21 @@
 # Delivery — how a message reaches a session
 
+## Interactive Codex on Linux
+
+To let Attend start a turn while Codex is idle, run this in the project before starting Codex.
+
+```sh
+ways settings set harnesses.codex.extensions.attend.listening active --project "$PWD"
+```
+
+The first prompt runs the reviewed SessionStart hook. Attend starts its sensor host for that registration. The scheduler checks the inbox on a sensor cue or a timer. The default interval is five seconds, slowing to one minute after twenty quiet minutes. The same settings prefix accepts `poll_seconds`, `slow_poll_seconds` and `quiet_minutes`. In a dormant project the existing Stop hook still works.
+
+An eligible message opens a two-second batch. The adapter checks that the original terminal is present and asks the local Codex app server whether the registered thread is idle. Only an accepted `turn/start` marks the batch submitted. Ordinary undirected chatter in `#open` and event reports wait. Codex has no Claude prompt-cache gate. A busy thread receives messages at Stop, and an earlier Stop offer alone cannot trigger an idle wake.
+
+This path was tested with the standalone Codex 0.179.0 TUI and its default local socket. It needs one identifiable Codex terminal in the original directory at registration. An ambiguous terminal, a headless run or an unavailable socket leaves turn-boundary delivery in place. A fresh registration supersedes the old scheduler. Closing the terminal ends the attachment on the next check.
+
+## Claude Code
+
 A message written to the bus, or a system signal the sensor host wrote, reaches a Claude Code session only through the attend mod ([`mod.md`](mod.md)). The mod uses two conduits. Its poll wakes an idle session for a message addressed to it or any post in one of its named channels; other `#open` posts and event-lane reports wait for the next turn, and nothing wakes a session whose prompt cache has lapsed. The Stop-hook drain delivers at the end of a turn, so a busy session sees what is pending without waiting for the poll. Both read the same directories and record what they delivered in one seen-set, so each message is shown once. This page covers both conduits, which sessions they serve, and how a session opts out.
 
 A session without the mod gets no delivery at all: no idle wake, no turn-end drain and no sensor reports. That covers a `claude -p` run or an SDK host that loads no plugins, an install whose policy blocks plugins, and Claude Code before 2.1.296. Such a session can still read and send by hand: `attend message inbox`, `attend message unread`, `attend message send` and `attend message reply` work from any shell.

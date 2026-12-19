@@ -9,7 +9,7 @@
 //! and stays here whole (ADR-172).
 
 mod hook;
-pub(crate) use hook::hook;
+pub(crate) use hook::{hook, wake};
 
 use agent_fmt::say;
 use attend_groups::Room;

@@ -425,6 +425,9 @@ pub(crate) enum SensorCmd {
 
 #[derive(Args)]
 pub(crate) struct HostArgs {
+    /// Run for an existing adapter attachment instead of registering a mod.
+    #[arg(long, hide = true, conflicts_with_all = ["moved_from", "parent"])]
+    pub(crate) generation: Option<u64>,
     /// The session the signals are addressed to
     #[arg(long)]
     pub(crate) session: String,

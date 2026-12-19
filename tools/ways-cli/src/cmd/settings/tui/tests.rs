@@ -1224,7 +1224,7 @@ fn the_mod_tab_has_a_node_per_mod_with_its_state_targets_settings_and_actions() 
     assert_eq!(harnesses.children[1].heading.as_deref(), Some("harnesses.codex"));
     let shipped = |h: &Node| h.children.iter().find(|n| n.name == "extensions").and_then(|n| n.setting.as_ref()).map(|s| s.value.clone());
     assert_eq!(shipped(&harnesses.children[0]).as_deref(), Some("attend, ways-judge, ways-theme, images"));
-    assert_eq!(shipped(&harnesses.children[1]).as_deref(), Some("none in this build"));
+    assert_eq!(shipped(&harnesses.children[1]).as_deref(), Some("agent-ways"));
     let attend = &tab.children[0];
     assert_eq!(attend.columns, Some((String::new(), "0.29.0  removed".to_string())));
     // A read-only row per enabled target, first, then the settings.
