@@ -89,7 +89,7 @@ pub fn list(json: bool) -> Result<()> {
     }
     if list.is_empty() {
         println!("no targets: agent-ways is installed and inactive.");
-        println!("  ways manage target plan <dir>   # what activating a Claude Code config dir would do");
+        println!("  ways manage target plan <dir>   # what activating a harness home would do");
         println!("  ways manage target add <dir> --commit   # activate it (default dir: ~/.claude)");
         return Ok(());
     }
@@ -120,8 +120,7 @@ fn resolve_dir(dir: &str) -> Result<(String, PathBuf)> {
     let expanded = Target::new(dir).dir();
     if !expanded.is_dir() {
         bail!(
-            "{} is not a directory. A target is a Claude Code config directory \
-             (the default is ~/.claude; a relocated one is what CLAUDE_CONFIG_DIR points at).",
+            "{} is not a directory. A target is a harness home such as ~/.claude or ~/.codex.",
             expanded.display()
         );
     }

@@ -208,7 +208,9 @@ pub fn run(json_output: bool) -> Result<()> {
             Some(p) => agent_fmt::say!(out, "  ways-agent: {}", p.display()),
             None => agent_fmt::say!(out, "  ways-agent: not found — the relevance gate is off until `ways manage update --commit` installs it"),
         }
-        for t in install_targets().0.iter().filter(|t| t.enabled) {
+        // The install summary above uses each target's activation plan.
+        // These two extra probes read Claude Code's registration files.
+        for t in install_targets().0.iter().filter(|t| t.is_active_claude_code()) {
             agent_fmt::say!(out, "  mcp:       {} in {}", mcp_registration(&t.dir()), t.path);
             for line in crate::cmd::mods::status_lines(&t.dir(), &t.config_path()) {
                 agent_fmt::say!(out, "  mod:       {line} in {}", t.path);
@@ -434,10 +436,13 @@ fn install_json() -> serde_json::Value {
         "explicit": explicit,
         "targets": targets.iter().map(|t| json!({
             "path": t.path,
+            "harness": t.harness_name(),
             "enabled": t.enabled,
             "observe": t.observes(),
             "state": crate::cmd::target::state(t),
-            "mcp_command": crate::cmd::mcp_register::status(&t.dir(), &harness_claude::projection_root()),
+            "mcp_command": if t.is_claude_code() {
+                crate::cmd::mcp_register::status(&t.dir(), &harness_claude::projection_root())
+            } else { None },
             "mods": if t.is_active_claude_code() { crate::cmd::mods::status_json(&t.dir(), &t.config_path()) } else { serde_json::Value::Null },
         })).collect::<Vec<_>>(),
     })

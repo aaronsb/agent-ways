@@ -66,6 +66,13 @@ root=$(cat "$home/.codex/market")/plugins/agent-ways
 jq -e --arg cmd "\"$app/bin/agent-ways-codex\"" '(.hooks|length)==5 and all(.hooks[][]; .hooks[0].command==$cmd)' "$root/hooks/hooks.json"
 jq -e --arg cmd "$app/bin/ways-mcp" '.mcpServers."agent-ways".command==$cmd' "$root/.mcp.json"
 fixture ways manage repair --commit
+# The Claude-specific MCP and mod probes would report false drift here.
+fixture ways status > "$home/status"
+if grep -E '^  (mcp|mod):' "$home/status"; then
+    echo 'Claude Code registration checks ran against a Codex-only target' >&2
+    exit 1
+fi
+fixture ways status --json | jq -e '.install.targets | length==1 and .[0].harness=="codex" and .[0].state=="active" and .[0].mods==null'
 fixture bash tests/fixtures/docker/exercise-codex.sh
 # A second target shares the skills link. Removing the first leaves it.
 mkdir "$home/profile"
