@@ -110,15 +110,26 @@ def check():
     pending = [h["eventName"] for h in ours if not h["enabled"] or h["trustStatus"] != expected]
     if pending:
         raise SystemExit(f"Expected {expected} plugin hooks before starting a turn. Check /hooks for {', '.join(pending)}")
-    if any(h["trustStatus"] != "untrusted" for h in hooks if h not in ours):
-        raise SystemExit("The fixture's echo USER hook must remain untrusted")
+    # The operator can approve the seeded user hook alongside the plugin.
+    # Its command is fixed and only plugin completions count as evidence.
+    other = [h for h in hooks if h not in ours]
+    assert [(h["source"], h["eventName"], h["command"]) for h in other] == [
+        ("user", "sessionStart", "echo USER")
+    ], other
+    if not reviewed and other[0]["trustStatus"] != "untrusted":
+        raise SystemExit("The seeded hook was already trusted before manual review")
+    print("Hook review state", expected, "for five plugin hooks, user hook", other[0]["trustStatus"])
     thread = request("thread/start", cwd=str(project), approvalPolicy="never", sandbox="read-only")["thread"]["id"]
     verify_turn(endpoint, lambda: turn(thread), events, reviewed)
     session = tool(thread, "ways_status")["session"]
     if reviewed:
         assert session["native_id"] == thread and session["origin_path"] == str(project), session
+        assert session["harness"] == "codex", session
         member = session["session_id"]
-        assert member and member in endpoint.output("listen") and member in endpoint.output("lookup")
+        listening = endpoint.result("listen")
+        assert member and listening["session_id"] == member and listening["listening"], listening
+        assert endpoint.result("lookup")["session"] == member
+        print("Native guidance received. Attend, the Codex shell and Ways MCP agree on member", member)
     else:
         assert session["session_id"] is None, session
         thread, member = replay()

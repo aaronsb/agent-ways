@@ -89,8 +89,8 @@ check_codex active
 if [[ ${1:-} == --review ]]; then
     mkdir -p "$HOME/review/.agents"
     echo 'Manual review in the disposable container. No login or prompt needed.'
-    echo 'Choose Review hooks or /hooks, inspect the five agent-ways plugin hooks,'
-    echo 'leave the echo USER fixture hook untrusted and exit with /quit.'
+    echo 'Choose Review hooks or /hooks and inspect the five agent-ways plugin hooks.'
+    echo 'The separate echo USER hook is optional. Exit with /quit after review.'
     (
         cd "$HOME/review"
         codex -c 'model_provider="fixture"' -c 'model="fixture"' \
@@ -111,6 +111,11 @@ ways manage target plan "$HOME/.codex" --json | jq -e 'all(.steps[]; .state == "
 ways manage repair --commit
 sha256sum -c claude.hash installed.hash
 check_codex active
+if [[ ${1:-} == --review ]]; then
+    echo 'Checking a fresh native exchange after repair'
+    timeout 90 python3 -Bu "$app/tests/fixtures/docker/codex-mcp.py" --reviewed
+    check_codex active
+fi
 ways manage target remove "$HOME/.codex" --commit
 sha256sum -c claude.hash
 check_codex withdrawn

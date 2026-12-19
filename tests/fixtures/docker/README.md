@@ -49,10 +49,10 @@ WAYS_BINARIES=tools/target/debug tests/fixtures/docker/test-activation.sh --revi
 ```
 
 1. At the Codex startup prompt choose **Review hooks** or open `/hooks`. The test needs no login.
-2. Inspect the five `agent-ways@agent-ways` hooks. Each should run the installed `agent-ways-codex` binary. Trust them only if satisfied. Leave the separate `echo USER` hook untrusted.
+2. Inspect the five `agent-ways@agent-ways` hooks. Each should run the installed `agent-ways-codex` binary. Trust them only if satisfied. The separate `echo USER` hook represents an existing user hook. Either review choice for that command is valid.
 3. Exit Codex with `/quit`. The fixture checks the review state before it starts a fresh thread.
 
-The new thread must receive Ways guidance and register through native hooks. MCP and the shell must report the same member. Claude Code sends a fresh message. Codex must receive it through exactly one Stop continuation before replying. The test compares hook approvals through repair, target removal and uninstall. Both model endpoints are scripted. The logged-in acceptance run in ADR-520 remains separate.
+The new thread must receive Ways guidance and register through native hooks. MCP and the shell must report the same member. Claude Code sends a fresh message. Codex must receive it through exactly one Stop continuation before replying. The test repeats the exchange in a fresh thread after repair and compares hook approvals through repair, target removal and uninstall. Both model endpoints are scripted. The logged-in acceptance run in ADR-520 remains separate.
 
 Run `bash tests/codex-mvp-test.sh` after the same build for the CI version. It uses a disposable home and a stub Codex program, with no Docker requirement.
 

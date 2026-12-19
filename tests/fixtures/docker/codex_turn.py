@@ -38,6 +38,14 @@ class Provider(HTTPServer):
                     return item["output"]
         raise AssertionError(f"Codex returned no result for {call}")
 
+    def result(self, call):
+        """Read a single JSON object after Codex's tool timing and exit status."""
+        output = self.output(call)
+        for line in output.splitlines():
+            if line.startswith("{"):
+                return json.loads(line)
+        raise AssertionError(output)
+
     def reply(self, turn, question, answer, *, replay=None):
         # Finish the next turn immediately. Only a blocking Stop can
         # cause another request carrying the freshly generated question.
@@ -57,11 +65,7 @@ class Provider(HTTPServer):
             assert len(requests) == 2, len(requests)
             reason = replay
         assert question in reason and "attend-peer-messages" in reason
-        result = self.output("reply")
-        for line in result.splitlines():
-            if line.startswith("{"):
-                return reason, json.loads(line)
-        raise AssertionError(result)
+        return reason, self.result("reply")
 
 
 class Handler(BaseHTTPRequestHandler):
