@@ -67,7 +67,9 @@ PY
     fi
 }
 
-bash scripts/install.sh </dev/null > "$HOME/install.log" 2>&1
+# The installer probes /dev/tty for optional judge setup. Reserve the
+# interactive terminal for the operator's Codex review.
+setsid --wait bash scripts/install.sh </dev/null > "$HOME/install.log" 2>&1
 cd "$HOME"
 claude --version
 codex --version
@@ -78,6 +80,7 @@ grep -F 'Open Codex and review the agent-ways hooks in /hooks.' install.log
 for event in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop; do
     grep -F "$event of agent-ways@agent-ways awaits review in /hooks" install.log
 done
+trap 'echo "Activation fixture failed at line $LINENO" >&2' ERR
 test -x "$app/bin/agent-ways-codex"
 touch "$HOME/.ways-test-home"
 bash "$app/tests/fixtures/docker/exercise-codex.sh"
