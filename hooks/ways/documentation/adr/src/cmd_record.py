@@ -315,7 +315,7 @@ def cmd_supersede(args):
         done = f"ADR-{new.number} supersedes ADR-{old.number}; ADR-{old.number} is superseded"
     code = _finish(edits, args.dry_run, done)
     if not args.dry_run and not section:
-        print("Run `adr index -y` to refresh INDEX.md.")
+        print_index_hint()
     return code
 
 # --- enact --------------------------------------------------------------------------

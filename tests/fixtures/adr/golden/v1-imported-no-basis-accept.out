@@ -1,0 +1,3 @@
+Refused: accepting ADR-114 would leave it with errors:
+  ❌ docs/architecture/system/ADR-114-open-concern.md: an accepted decision requires 'basis'
+[exit 1]

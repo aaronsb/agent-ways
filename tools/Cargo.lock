@@ -2435,7 +2435,7 @@ dependencies = [
 
 [[package]]
 name = "ways"
-version = "1.64.1"
+version = "1.65.0"
 dependencies = [
  "activation-core",
  "agent-fmt",

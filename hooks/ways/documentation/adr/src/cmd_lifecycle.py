@@ -92,10 +92,14 @@ def cmd_accept(args):
     if adr is None:
         return code
     trial, new = _trial(adr, 'accepted')
+    # A missing basis only warns on an imported record, so the record can
+    # keep its status; accepting it still needs a basis (ADR-304 §7, §11).
+    new += [(relative_path(trial.path), "an accepted decision requires 'basis'")
+            for i in trial.issues if i.code == 'imported-no-basis']
     if new:
         return _refuse(adr, 'accepting', new)
     concerns = [i for i in trial.issues if i.code == 'open-concern']
-    others = [i for i in trial.issues if i.severity == 'warning' and i.code != 'open-concern']
+    others = [i for i in trial.issues if i.severity == 'warning' and i.code not in ('open-concern', 'imported-no-basis')]
     if concerns:
         print(f"Open concerns on ADR-{adr.number} at acceptance (shown, not blocking):")
         for issue in concerns:
@@ -110,7 +114,7 @@ def cmd_accept(args):
         print(f"Error: ADR-{adr.number} not changed: {error}", file=sys.stderr)
         return 1
     print(f"Accepted ADR-{adr.number}: {adr.title}")
-    print(f"Run `adr index -y` to refresh INDEX.md.")
+    print_index_hint()
     return 0
 
 def _close(args, status: str):
@@ -136,7 +140,7 @@ def _close(args, status: str):
         print(f"Error: ADR-{adr.number} not changed: {error}", file=sys.stderr)
         return 1
     print(f"Marked ADR-{adr.number} {status}: {adr.title}")
-    print(f"Run `adr index -y` to refresh INDEX.md.")
+    print_index_hint()
     return 0
 
 def cmd_reject(args):
