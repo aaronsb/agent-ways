@@ -52,12 +52,13 @@ mkdir "$home/run"
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; rm -rf "$home"' EXIT
 fixture ways manage target plan "$home/.codex" --json |
-    jq -e 'any(.steps[]; .kind=="extension" and .state=="blocked")'
+    jq -e 'any(.steps[]; .kind=="extension" and .state=="blocked" and .review==null)'
 test ! -e "$home/writes"
 fixture ways manage target add "$home/.codex" --commit --force > "$home/plan"
 kill "$pid"
 wait "$pid" || true
 trap 'rm -rf "$home"' EXIT
+grep -Fq 'Open Codex and review the agent-ways hooks in /hooks.' "$home/plan"
 for event in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop; do
     grep -q "$event .* /hooks" "$home/plan"
 done

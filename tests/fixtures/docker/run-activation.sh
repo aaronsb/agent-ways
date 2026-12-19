@@ -43,7 +43,7 @@ with open(".codex/config.toml", "rb") as config:
 print(json.dumps(doc.get("hooks", {}).get("state", {}), sort_keys=True))
 PY
 }
-trust_snapshot > trust.json
+(cd "$HOME" && trust_snapshot > trust.json)
 
 check_codex() {
     sha256sum -c hooks.hash
@@ -74,7 +74,10 @@ codex --version
 ways manage detect
 ways manage target list --json | jq -e '[.targets[].harness] == ["claude-code","codex"] and all(.targets[]; .state == "active")'
 check_codex active
-grep -F '/hooks' install.log
+grep -F 'Open Codex and review the agent-ways hooks in /hooks.' install.log
+for event in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop; do
+    grep -F "$event of agent-ways@agent-ways awaits review in /hooks" install.log
+done
 test -x "$app/bin/agent-ways-codex"
 touch "$HOME/.ways-test-home"
 bash "$app/tests/fixtures/docker/exercise-codex.sh"
