@@ -1381,18 +1381,17 @@ enum TargetCommand {
     ///
     /// Every root it would link, merge, refuse or remove. Nothing is touched.
     Plan {
-        /// Claude Code config directory (e.g. ~/.claude, or what CLAUDE_CONFIG_DIR names)
+        /// Harness home such as ~/.claude or ~/.codex
         dir: String,
         #[arg(long)]
         json: bool,
     },
     /// Record a harness home as a target and activate agent-ways there
     ///
-    /// A Claude Code target is reconciled now, and the add stops on a
-    /// blocked plan unless --force. A target of a harness this build cannot
-    /// activate, codex in this build, is recorded and reported unsupported,
-    /// and nothing in its home changes. A listed target keeps its harness:
-    /// remove it first to add it under another.
+    /// With --commit, activate Claude Code or install the Codex plugin.
+    /// Close Codex before installation, then review its hooks in /hooks.
+    /// A target without an installed host is recorded as unsupported.
+    /// Remove a listed target before assigning it to another harness.
     Add {
         dir: String,
         /// The harness whose home this is: claude-code or codex. Default:
