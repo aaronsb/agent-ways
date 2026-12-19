@@ -89,6 +89,11 @@ approval_mode = "approve"
             return [p["session_id"] for p in attend("peer", "list", "--json")["peers"]
                     if p["harness"] == "codex" and p["cwd"] == str(project)]
         member, = wait_for(peers, 20)
+        # A roster observer sees the same terminal. It must not authorize
+        # an external attachment without the reviewed plugin in this home.
+        candidate, = json.loads(run("agent-ways-codex", "candidates"))
+        assert candidate["origin"] == str(project) and candidate["attachment"].startswith(f"{pid}:")
+        assert json.loads(run("agent-ways-codex", "discover", candidate["attachment"])) is None
         run("attend", "message", "send", "--json", "--", "open-at-startup")
         time.sleep(4)
         assert not provider.inputs, "a broadcast started a turn"

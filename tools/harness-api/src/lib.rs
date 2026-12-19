@@ -66,7 +66,7 @@ mod usage;
 
 pub use activation::{ActivationSpec, PROTOCOL_VERSION};
 pub use capability::{capabilities_json, Facility, Support, Unsupported};
-pub use delivery::{DeliveryState, Discovery, WakeRequest, WakeResult};
+pub use delivery::{Candidate, DeliveryState, Discovery, WakeRequest, WakeResult};
 pub use descriptor::{Descriptor, Home, McpBinding, DESCRIPTORS, REGISTRY};
 pub use discover::{resolve_first, Discover};
 pub use harness::{HarnessKind, UnknownHarness};

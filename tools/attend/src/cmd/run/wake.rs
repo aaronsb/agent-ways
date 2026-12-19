@@ -57,25 +57,63 @@ pub(crate) fn start(session: &SessionRef, generation: u64) -> Result<()> {
 /// An enabled MCP integration can see a terminal before the first hook.
 /// Only enroll a never-registered session, under the same lock as the hook.
 pub fn discover(harness: harness_api::HarnessKind) -> Result<()> {
+    probe(harness, &std::env::current_dir()?, None).map(|_| ())
+}
+
+fn adapter(harness: harness_api::HarnessKind) -> Result<std::path::PathBuf> {
+    let host = harness.registered().host.ok_or("no adapter")?;
+    Ok(std::env::current_exe()?.with_file_name(format!("{host}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// A harness daemon may cache the MCP inventory between launches. The live
+/// chat roster can ask adapters for new terminals even when no server starts.
+/// Keep this work off the UI thread and out of dry-run snapshots.
+pub fn watch_startups() {
+    for d in harness_api::DESCRIPTORS.iter().filter(|d| d.scheduled_wake) {
+        std::thread::spawn(move || {
+            let Ok(path) = adapter(d.harness) else { return };
+            let mut handled = std::collections::HashSet::<String>::new();
+            loop {
+                let candidates = Command::new(&path)
+                    .arg("candidates")
+                    .stdin(Stdio::null())
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| serde_json::from_slice::<Vec<harness_api::Candidate>>(&o.stdout).ok())
+                    .unwrap_or_default();
+                handled.retain(|token| candidates.iter().any(|c| &c.attachment == token));
+                for c in candidates {
+                    if !handled.contains(&c.attachment) && probe(d.harness, &c.origin, Some(&c.attachment)).unwrap_or(false) {
+                        handled.insert(c.attachment);
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+    }
+}
+
+fn probe(harness: harness_api::HarnessKind, cwd: &Path, pin: Option<&str>) -> Result<bool> {
     use agent_settings::writer::Lock;
     use attend_presence::registry::member_id;
-    let cwd = std::env::current_dir()?;
-    if schedule(harness, &cwd).is_none() {
-        return Ok(());
+    if !cwd.is_absolute() || schedule(harness, cwd).is_none() {
+        return Ok(true);
     }
-    let host = harness.registered().host.ok_or("no adapter")?;
-    let path = std::env::current_exe()?.with_file_name(format!("{host}{}", std::env::consts::EXE_SUFFIX));
-    let output = Command::new(path).arg("discover").stdin(Stdio::null()).output()?;
+    let output = Command::new(adapter(harness)?).current_dir(cwd).arg("discover").args(pin).stdin(Stdio::null()).output()?;
     if !output.status.success() {
         return Err(io::Error::other("adapter discovery unavailable").into());
     }
-    let Some(found) = serde_json::from_slice::<Option<harness_api::Discovery>>(&output.stdout)? else { return Ok(()) };
+    let Some(found) = serde_json::from_slice::<Option<harness_api::Discovery>>(&output.stdout)? else { return Ok(false) };
+    if pin.is_some_and(|token| found.attachment != token) {
+        return Ok(false);
+    }
     let registry = Registry::user();
     let id = member_id(harness, &found.native_id)?;
     let path = attend_presence::cache::state_dir().join(format!("{id}.offers"));
     let _lock = Lock::acquire(&path)?;
     if registry.read(id.as_str()).is_some() {
-        return Ok(());
+        return Ok(true);
     }
     let (record, generation) =
         registry.register(harness, found.native_id.as_str(), cwd.to_str().ok_or("invalid cwd")?).map_err(|e| e.to_string())?;
@@ -83,7 +121,8 @@ pub fn discover(harness: harness_api::HarnessKind) -> Result<()> {
     let ident = attend_presence::session::identity_of(&harness_api::Resolution::Bound(session.clone()), std::process::id());
     crate::util::enroll_as(&ident, enrollment::Source::Listen, None)?;
     crate::verbs::session::registered(record, generation).map_err(|e| e.to_string())?;
-    launch(&session, generation, Some(found.attachment))
+    launch(&session, generation, Some(found.attachment))?;
+    Ok(true)
 }
 
 fn launch(session: &SessionRef, generation: u64, attachment: Option<String>) -> Result<()> {
@@ -127,8 +166,7 @@ fn launch(session: &SessionRef, generation: u64, attachment: Option<String>) -> 
 }
 
 fn invoke(session: &SessionRef, attachment: Option<&str>, message: Option<&str>) -> Result<WakeResult> {
-    let host = session.harness.registered().host.ok_or("no wake host")?;
-    let path = std::env::current_exe()?.with_file_name(format!("{host}{}", std::env::consts::EXE_SUFFIX));
+    let path = adapter(session.harness)?;
     let request =
         WakeRequest { session: session.clone(), attachment: attachment.map(str::to_owned), message: message.map(str::to_owned) };
     let bytes = serde_json::to_vec(&request)?;

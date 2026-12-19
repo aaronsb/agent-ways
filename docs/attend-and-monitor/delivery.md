@@ -10,6 +10,8 @@ ways settings set harnesses.codex.extensions.attend.listening active --project "
 
 Launch `codex` in the project and leave the prompt empty. When the agent-ways MCP connection opens, the Codex adapter looks for a single new interactive thread created during the current terminal's lifetime. It excludes previously registered sessions, forks and ambiguous terminals. Attend registers the member and starts the sensor host. If discovery cannot establish that binding, the reviewed SessionStart hook can still register the session on its first turn.
 
+Leave `attend-chat` running when restarting Codex. The daemon can reuse its tool inventory without opening MCP again. The live chat roster checks for newly launched terminals every two seconds. This fallback requires the active project setting and verifies the local plugin's reviewed SessionStart and Stop hooks on the loaded thread. Discovery only considers terminals in their first minute. The chat and MCP paths share the same registration lock.
+
 Send a direct message or address the live member in `#open`. Peer messages arrive as data. The agent answers through the `attend_reply` MCP tool. It takes `message` and optionally the parent signal ID as `re`. Codex may ask for approval on the first call. The operator can approve that tool independently of `attend_send` or shell writes. The server derives the sender from each call's thread metadata. No agent polling loop is needed.
 
 The scheduler checks the inbox on a sensor cue or a timer. The default interval is five seconds, slowing to one minute after twenty quiet minutes. The same settings prefix accepts `poll_seconds`, `slow_poll_seconds` and `quiet_minutes`. In a dormant project the existing Stop hook still works.

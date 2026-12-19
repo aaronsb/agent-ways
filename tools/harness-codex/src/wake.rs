@@ -150,18 +150,57 @@ fn find(cwd: &Path, start: u64) -> Result<Option<harness_api::NativeId>> {
     Ok(found)
 }
 
+pub fn candidates() -> Result<()> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir("/proc")?.flatten() {
+        let pid = entry.path();
+        if fs::read_to_string(pid.join("comm")).as_deref().ok() != Some("codex\n") {
+            continue;
+        }
+        let Ok(origin) = fs::read_link(pid.join("cwd")) else { continue };
+        let Some(token) = terminal(&pid, &origin) else { continue };
+        if started(&token).is_some() {
+            found.push(harness_api::Candidate { origin, attachment: token });
+        }
+    }
+    serde_json::to_writer(io::stdout().lock(), &found)?;
+    Ok(())
+}
+
+// A roster probe does not itself prove plugin activation. Require the
+// running thread to have the operator-reviewed local integration.
+fn reviewed(id: &str) -> Result<bool> {
+    let hooks = Client::connect()?.rpc(2, "hooks/list", json!({"threadId":id}))?;
+    let exe = std::env::current_exe()?;
+    Ok(hooks["data"][0]["hooks"].as_array().is_some_and(|entries| {
+        ["sessionStart", "stop"].iter().all(|event| {
+            entries.iter().any(|h| {
+                h["pluginId"] == "agent-ways@agent-ways"
+                    && h["eventName"] == *event
+                    && h["enabled"] == true
+                    && h["trustStatus"] == "trusted"
+                    && h["command"].as_str().is_some_and(|command| Path::new(command.trim_matches('"')) == exe)
+            })
+        })
+    }))
+}
+
 pub fn discover() -> Result<()> {
+    let pin = std::env::args().nth(2);
     let cwd = std::env::current_dir()?.canonicalize()?;
     let mut found = None;
     if let Some(token) = attachment(&cwd, None) {
-        if let Some(start) = started(&token) {
+        if let Some(start) = started(&token).filter(|_| pin.as_ref().is_none_or(|p| p == &token)) {
             // MCP initialization and the daemon publishing its thread race.
-            for _ in 0..20 {
+            for _ in 0..if pin.is_some() { 1 } else { 20 } {
                 std::thread::sleep(Duration::from_millis(200));
                 if attachment(&cwd, None).as_ref() != Some(&token) {
                     break;
                 }
                 if let Some(native_id) = find(&cwd, start)? {
+                    if pin.is_some() && !reviewed(native_id.as_str())? {
+                        break;
+                    }
                     found = Some(harness_api::Discovery { native_id, attachment: token });
                     break;
                 }

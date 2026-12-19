@@ -6,6 +6,14 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Short-lived evidence of a newly launched terminal. A directory alone
+/// cannot identify a session. The adapter must confirm this exact attachment.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Candidate {
+    pub origin: std::path::PathBuf,
+    pub attachment: String,
+}
+
 /// A new, untouched interactive session identified by an adapter in the
 /// MCP server's startup directory. The host verifies the attachment again
 /// before delivery. No message, tool call or hook is implied.

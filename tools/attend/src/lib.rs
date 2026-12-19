@@ -35,7 +35,7 @@ mod scenes;
 mod sensors;
 mod util;
 pub mod verbs;
-pub use cmd::run::wake::discover;
+pub use cmd::run::wake::{discover, watch_startups};
 
 /// Seen-set/state persistence now lives in the shared `attend-state`
 /// crate (ADR-172): the drain verb, the sensor loop, and attend-chat's
