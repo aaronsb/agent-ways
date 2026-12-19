@@ -20,6 +20,8 @@ trap 'echo "Activation failed at line $LINENO" >&2; tail -60 "$HOME/install.log"
 # Use a snapshot so the run works from a linked worktree whose git
 # directory is outside the checkout. Keep the supplied binaries at setup.
 mkdir -p "$app" "$HOME/.claude" "$HOME/.codex"
+# A Debian login shell reads this after /etc/profile resets PATH.
+cp /etc/skel/.profile "$HOME/.profile"
 cd "$app"
 tar xf /fixture/source.tar
 git init -q
@@ -33,8 +35,19 @@ echo '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo USER
 printf '# keep me\n[mcp_servers.personal]\ncommand = "my-server"\n' > "$HOME/.codex/config.toml"
 sha256sum "$HOME/.codex/hooks.json" > "$HOME/hooks.hash"
 
+trust_snapshot() {
+    python3 - <<'PY'
+import json, tomllib
+with open(".codex/config.toml", "rb") as config:
+    doc = tomllib.load(config)
+print(json.dumps(doc.get("hooks", {}).get("state", {}), sort_keys=True))
+PY
+}
+trust_snapshot > trust.json
+
 check_codex() {
     sha256sum -c hooks.hash
+    trust_snapshot | cmp - trust.json
     grep -q '^# keep me' .codex/config.toml
     codex mcp list --json | jq -e 'any(.[]; .name == "personal" and .transport.command == "my-server")'
     if [[ $1 == active ]]; then
@@ -42,7 +55,14 @@ check_codex() {
         test -L .agents/skills
     else
         codex mcp list --json | jq -e 'map(.name) == ["personal"]'
-        ! grep -q 'agent-ways' .codex/config.toml || return 1
+        # User approvals may still name a plugin after its withdrawal.
+        python3 - <<'PY'
+import tomllib
+with open(".codex/config.toml", "rb") as config:
+    doc = tomllib.load(config)
+assert "agent-ways@agent-ways" not in doc.get("plugins", {})
+assert "agent-ways" not in doc.get("marketplaces", {})
+PY
         test ! -L .agents/skills
     fi
 }
@@ -59,6 +79,21 @@ test -x "$app/bin/agent-ways-codex"
 touch "$HOME/.ways-test-home"
 bash "$app/tests/fixtures/docker/exercise-codex.sh"
 timeout 90 python3 -B "$app/tests/fixtures/docker/codex-mcp.py"
+check_codex active
+if [[ ${1:-} == --review ]]; then
+    mkdir -p "$HOME/review/.agents"
+    echo 'Manual review in the disposable container. No login or prompt needed.'
+    echo 'Choose Review hooks or /hooks, inspect the five agent-ways plugin hooks,'
+    echo 'leave the echo USER fixture hook untrusted and exit with /quit.'
+    (
+        cd "$HOME/review"
+        codex -c 'model_provider="fixture"' -c 'model="fixture"' \
+            -c 'model_providers.fixture={name="Fixture",base_url="http://127.0.0.1:1/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}'
+    )
+    trust_snapshot > trust.json
+    timeout 90 python3 -Bu "$app/tests/fixtures/docker/codex-mcp.py" --reviewed
+    check_codex active
+fi
 test -L .claude/skills
 jq -e '.mcpServers.personal.command == "my-server" and (.mcpServers."agent-ways".command | endswith("/bin/ways-mcp"))' .claude.json
 jq -e '.hooks.UserPromptSubmit | length > 1' .claude/settings.json

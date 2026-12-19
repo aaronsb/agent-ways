@@ -35,8 +35,8 @@ def stream(model, step, command):
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
 
 
-def exchange(app, project, thread, member):
-    """Keep Claude running while replaying the Codex turn boundary and shell."""
+def exchange(project, member, respond):
+    """Keep Claude running until the Codex member has answered its message."""
     peers = json.loads(subprocess.check_output(["attend", "peer", "list", "--json"], cwd=project))
     name = next(p["name"] for p in peers["peers"] if p["session_id"] == member)
     sid = str(uuid.uuid4())
@@ -49,16 +49,10 @@ def exchange(app, project, thread, member):
     errors = []
 
     def reply():
-        stop = json.loads((app / "tools/harness-codex/tests/fixtures/stop-initial.json").read_text())
-        stop.update(session_id=thread, turn_id=str(uuid.uuid4()), cwd=str(project))
-        offer = json.loads(subprocess.check_output(
-            [app / "bin/agent-ways-codex"], input=json.dumps(stop), text=True, cwd=project))
-        assert offer["decision"] == "block" and question in offer["reason"], offer
-        sent = json.loads(subprocess.check_output(
-            ["attend", "message", "reply", "--json", "--", answer], cwd=project,
-            env=dict(os.environ, CODEX_THREAD_ID=thread)))
+        reason, sent = respond(question, answer)
+        assert question in reason
         assert sent["id"].startswith(member + "-") and sent["to"] == sid, sent
-        assert sent["re"].startswith(sid + "-") and sent["re"] in offer["reason"], sent
+        assert sent["re"].startswith(sid + "-") and sent["re"] in reason, sent
 
     class Messages(BaseHTTPRequestHandler):
         def do_POST(self):

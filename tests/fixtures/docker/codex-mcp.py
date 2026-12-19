@@ -5,34 +5,67 @@
 
 """Exercise the installed plugin through the real Codex app server offline."""
 
+import argparse
 import itertools
 import json
 import os
 from pathlib import Path
 import subprocess
+import uuid
 
 from claude_exchange import exchange
+from codex_turn import responses, verify_turn
 
 
 home = Path.home()
 app = home / ".local/share/agent-ways"
-project = home / "native-mcp"
-if not (home / ".ways-test-home").exists() or "CODEX_THREAD_ID" in os.environ:
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--reviewed", action="store_true", help="require operator-reviewed plugin hooks")
+reviewed = parser.parse_args().reviewed
+project = home / ("review" if reviewed else "native-mcp")
+if not (Path("/.dockerenv").exists() and (home / ".ways-test-home").exists()
+        and os.getuid() != 0 and "CODEX_THREAD_ID" not in os.environ
+        and set(os.listdir("/sys/class/net")) == {"lo"}):
     raise SystemExit("Run inside the disposable activation fixture")
-project.mkdir()
+project.mkdir(exist_ok=True)
 ids = itertools.count(1)
+events = []
+
+
+def messages():
+    for line in server.stdout:
+        msg = json.loads(line)
+        method = msg.get("method")
+        if method == "hook/completed":
+            run = msg["params"]["run"]
+            if run["source"] == "plugin":
+                events.append((run["eventName"], run["status"]))
+        if method and "id" in msg:
+            raise RuntimeError(f"Unexpected interactive request from Codex: {method}")
+        yield msg
+    raise RuntimeError("Codex closed the connection")
 
 
 def request(method, **params):
     seq = next(ids)
     print(json.dumps(dict(method=method, id=seq, params=params)), file=server.stdin, flush=True)
-    for line in server.stdout:
-        msg = json.loads(line)
+    for msg in messages():
         if msg.get("id") == seq:
             if "error" in msg:
                 raise RuntimeError(f"{method} failed: {msg['error']}")
             return msg["result"]
-    raise RuntimeError(f"Codex closed while waiting for {method}")
+
+
+def turn(thread):
+    # The process runs as tester inside the networkless Docker sandbox.
+    # Docker disallows the nested user namespaces bubblewrap would need.
+    started = request("turn/start", threadId=thread, input=[dict(type="text", text="fixture")],
+                      sandboxPolicy=dict(type="externalSandbox", networkAccess="restricted"))
+    for msg in messages():
+        if msg.get("method") == "turn/completed":
+            result = msg["params"]["turn"]
+            assert result["id"] == started["turn"]["id"] and result["status"] == "completed", result.get("error")
+            return
 
 
 def tool(thread, name, **arguments):
@@ -40,6 +73,28 @@ def tool(thread, name, **arguments):
                      tool=name, arguments=arguments)
     assert not result.get("isError"), result
     return result["structuredContent"]
+
+
+def replay():
+    """Bind two native threads with captured SessionStart events and verify isolation."""
+    start = json.loads((app / "tools/harness-codex/tests/fixtures/session-start.json").read_text())
+    members = {}
+    for _ in range(2):
+        thread = request("thread/start", cwd=str(project), approvalPolicy="never", sandbox="read-only")["thread"]["id"]
+        assert tool(thread, "ways_status")["session"]["session_id"] is None
+        start.update(session_id=thread, cwd=str(project))
+        subprocess.run([app / "bin/agent-ways-codex"], input=json.dumps(start),
+                       text=True, stdout=subprocess.DEVNULL, check=True)
+        session = tool(thread, "ways_status")["session"]
+        assert session["native_id"] == thread and session["harness"] == "codex", session
+        assert session["origin_path"] == str(project) and session["session_id"], session
+        members[thread] = session["session_id"]
+    assert len(set(members.values())) == 2, members
+    for thread, member in members.items():
+        read = tool(thread, "ways_read", id="fixture/probe")
+        assert read["session"] == member and "MVP lookup marker" in read["body"], read
+    print("Codex app server verified five pending hooks and two independent MCP sessions")
+    return thread, member
 
 
 def check():
@@ -51,33 +106,45 @@ def check():
     assert sorted(h["eventName"] for h in ours) == [
         "postToolUse", "preToolUse", "sessionStart", "stop", "userPromptSubmit"
     ], ours
-    assert all(h["trustStatus"] == "untrusted" for h in ours), ours
+    expected = "trusted" if reviewed else "untrusted"
+    pending = [h["eventName"] for h in ours if not h["enabled"] or h["trustStatus"] != expected]
+    if pending:
+        raise SystemExit(f"Expected {expected} plugin hooks before starting a turn. Check /hooks for {', '.join(pending)}")
+    if any(h["trustStatus"] != "untrusted" for h in hooks if h not in ours):
+        raise SystemExit("The fixture's echo USER hook must remain untrusted")
+    thread = request("thread/start", cwd=str(project), approvalPolicy="never", sandbox="read-only")["thread"]["id"]
+    verify_turn(endpoint, lambda: turn(thread), events, reviewed)
+    session = tool(thread, "ways_status")["session"]
+    if reviewed:
+        assert session["native_id"] == thread and session["origin_path"] == str(project), session
+        member = session["session_id"]
+        assert member and member in endpoint.output("listen") and member in endpoint.output("lookup")
+    else:
+        assert session["session_id"] is None, session
+        thread, member = replay()
 
-    start = json.loads((app / "tools/harness-codex/tests/fixtures/session-start.json").read_text())
-    members = {}
-    for _ in range(2):
-        thread = request("thread/start", cwd=str(project), sandbox="read-only")["thread"]["id"]
-        assert tool(thread, "ways_status")["session"]["session_id"] is None
-        # Only registration is replayed. Codex starts ways-mcp, supplies
-        # the client handshake and routes each call with its own metadata.
-        start.update(session_id=thread, cwd=str(project))
-        subprocess.run([app / "bin/agent-ways-codex"], input=json.dumps(start),
-                       text=True, stdout=subprocess.DEVNULL, check=True)
-        session = tool(thread, "ways_status")["session"]
-        assert session["native_id"] == thread and session["harness"] == "codex", session
-        assert session["origin_path"] == str(project) and session["session_id"], session
-        members[thread] = session["session_id"]
+    def respond(question, answer):
+        if reviewed:
+            before = len(events)
+            result = endpoint.reply(lambda: turn(thread), question, answer)
+            stops = [status for name, status in events[before:] if name == "stop"]
+            assert stops == ["blocked", "completed"], events[before:]
+            print("Codex delivered the direct message at Stop and finished after one continuation")
+            return result
+        # Only this control run drives the installed hook host directly.
+        # Codex itself still launches the reply shell and supplies its id.
+        stop = json.loads((app / "tools/harness-codex/tests/fixtures/stop-initial.json").read_text())
+        stop.update(session_id=thread, turn_id=str(uuid.uuid4()), cwd=str(project))
+        offer = json.loads(subprocess.check_output(
+            [app / "bin/agent-ways-codex"], input=json.dumps(stop), text=True, cwd=project))
+        assert offer["decision"] == "block" and question in offer["reason"], offer
+        return endpoint.reply(lambda: turn(thread), question, answer, replay=offer["reason"])
 
-    assert len(set(members.values())) == 2, members
-    for thread, member in members.items():
-        read = tool(thread, "ways_read", id="fixture/probe")
-        assert read["session"] == member and "MVP lookup marker" in read["body"], read
-    print("Codex app server verified five pending hooks and two independent MCP sessions")
-    exchange(app, project, thread, member)
+    exchange(project, member, respond)
 
 
-with subprocess.Popen(["codex", "app-server"], cwd=project, text=True,
-                      stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
+with responses() as endpoint, subprocess.Popen(
+        endpoint.command(), cwd=project, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
     try:
         check()
     finally:

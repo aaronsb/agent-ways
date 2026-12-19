@@ -12,6 +12,18 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
+terminal=()
+case "$*" in
+    "") ;;
+    --review)
+        if [[ ! -t 0 || ! -t 1 ]]; then
+            echo 'Run --review in a terminal to review the plugin hooks in Codex.' >&2
+            exit 2
+        fi
+        terminal=(-it)
+        ;;
+    *) echo "Usage: $0 [--review]" >&2; exit 2 ;;
+esac
 bins=${WAYS_BINARIES:-tools/target/release}
 codex=${CODEX_BIN:-$(command -v codex || true)}
 if [[ ! -x "$codex" || ! -f "$codex" ]]; then
@@ -30,7 +42,7 @@ cp tests/fixtures/docker/run-activation.sh "$stage/"
 # The image runs as tester, whose uid can differ from the builder's.
 chmod -R a+rX "$stage"
 image=${ACTIVATION_IMAGE:-agent-ways-fixture:tier1-native-2.1.306}
-docker run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+docker run "${terminal[@]}" --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --mount "type=bind,src=$stage,dst=/fixture,readonly" \
     --mount "type=bind,src=$(realpath "$codex"),dst=/usr/local/bin/codex,readonly" \
-    "$image" bash /fixture/run-activation.sh
+    "$image" bash /fixture/run-activation.sh "$@"
