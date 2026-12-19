@@ -109,6 +109,8 @@ approval_mode = "approve"
 
         assert "first-via-attend" in json.dumps(provider.inputs[0])
         assert "open-at-startup" in json.dumps(provider.inputs[0])
+        name = next(p["name"] for p in attend("peer", "list", "--json")["peers"] if p["session_id"] == member)
+        assert f"You are {name} on Attend." in json.dumps(provider.inputs[0])
 
         # Nothing may interrupt this turn or replay its Stop offer while idle.
         busy = attend("message", "send", "--json", "--to", member, "--", "busy-at-stop")

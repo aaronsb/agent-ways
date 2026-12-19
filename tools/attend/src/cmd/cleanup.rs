@@ -21,7 +21,9 @@
 //!     dead project are reaped, keyed by the sender cwd in the wire format.
 //!     A live recipient that has not yet read one is safe: a project leaves
 //!     `~/.claude/projects` only when the user deletes it, long after
-//!     delivery latency. A person tray itself is never reaped.
+//!     delivery latency. A person tray itself is never reaped. A human
+//!     author has no harness project, so project expiry cannot reap their
+//!     shared messages. Deletion marks still expire normally.
 //!
 //! A tray is named by `attend_presence::key::attend_key`: the project slug, `-`,
 //! and a hash of the path. The slug part is what liveness checks.
@@ -213,7 +215,8 @@ pub(crate) fn run_cleanup_in(
                     .ok()
                     .and_then(|c| {
                         agent_identity::parse_signal(agent_identity::wire_line(&c)).map(|sig| {
-                            !projects.iter().any(|p| claude_sessions::find_project_dir_in(p, sig.cwd).is_some())
+                            sig.sender_kind() != Some(agent_identity::signal::Kind::Human)
+                                && !projects.iter().any(|p| claude_sessions::find_project_dir_in(p, sig.cwd).is_some())
                                 && !kept(&attend_presence::key::attend_key(sig.cwd))
                         })
                     })
@@ -361,6 +364,7 @@ mod tests {
         for (name, line) in [
             ("live.signal", "claude:a|live|/srv/live|hi\n"),
             ("dead.signal", "claude:b|dead|/srv/dead|re:live|a reply\n"),
+            ("person.signal", "external:aaron@ssh|chat|/srv/chat|from_kind:human|from_id:aaron|to:b|test\n"),
             ("torn.signal", "claude:c|dead|/srv/dead"),
         ] {
             std::fs::write(open.join(name), line).unwrap();
@@ -369,6 +373,7 @@ mod tests {
         assert_eq!(stats.removed, 1);
         assert!(open.join("live.signal").exists());
         assert!(!open.join("dead.signal").exists());
+        assert!(open.join("person.signal").exists(), "attend-chat runs outside the agent projects");
         assert!(open.join("torn.signal").exists(), "a record that does not parse is left alone");
         std::fs::remove_dir_all(&root).ok();
     }
