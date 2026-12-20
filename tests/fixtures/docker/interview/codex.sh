@@ -27,6 +27,15 @@ exec_options=(--sandbox read-only --json -c model_reasoning_effort=low
               -c web_search=disabled --disable image_generation)
 simulate_prompt() {
     check_hooks pending >&2
+    # Exercise the nested provider rejection without a network request.
+    local denied='This organization cannot be used for Codex usage because it is enrolled in the monthly API Credits benefit.'
+    jq -nc --arg reason "$denied" '{type:"turn.failed",error:{message:({status:400,
+        error:{type:"invalid_request_error",message:$reason}} | tojson)}}' |
+        credits_block_codex >/dev/null
+    if jq -nc --arg reason "$denied" '{type:"item.completed",message:$reason}' | credits_block_codex >/dev/null; then
+        echo "Misclassified ordinary client output as a provider rejection" >&2
+        exit 1
+    fi
     # Validate the CLI trace format against the existing local Responses
     # simulator. This calls MCP with the plugin hooks still unreviewed.
     ways settings approvals --set ways_read approve >&2
@@ -98,6 +107,13 @@ finally:
     server.wait(timeout=6)
 PY
 }
+# Codex can wrap a provider error as a JSON string in the failed turn.
+# Match only failure events, never tool output or assistant prose.
+credits_block_codex() {
+    jq -es 'any(.[] | select(.type=="turn.failed" or .type=="error")
+        | (.error.message // .message // "");
+        test("cannot be used for Codex usage"; "i") and test("monthly API Credits benefit"; "i"))'
+}
 interview() {
     check_hooks pending
     echo "Review the five agent-ways hooks in /hooks, then /quit without sending a prompt."
@@ -116,8 +132,13 @@ interview() {
             --output-last-message "$HOME/answer" "$question" </dev/null > "$HOME/result.jsonl" 2> "$HOME/stderr"; then
             break
         fi
-        report_failure
         jq -c 'select(.type=="turn.completed") | .usage' "$HOME/result.jsonl"
+        if credits_block_codex < "$HOME/result.jsonl" >/dev/null; then
+            echo "OpenAI rejected Codex usage for this key's organization due to its monthly API Credits benefit." >&2
+            echo "Use a key from an organization with Codex access. Changing models cannot resolve this rejection." >&2
+            exit 1
+        fi
+        report_failure
         if [[ $attempt == 3 ]]; then exit 1; fi
         echo "Retrying can incur more API charges. Enter a model name to retry or press Enter to stop."
         read -rt 300 retry || exit 1

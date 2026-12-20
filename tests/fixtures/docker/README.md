@@ -66,7 +66,10 @@ make test-interview HARNESS=codex MODE=live INTERVIEW_KEY_FILE="$HOME/.config/ag
   `codex exec` in read-only mode with low reasoning effort, web search disabled and
   image generation disabled. It stops before the scripted turn if review is incomplete.
 - If the scripted Codex command fails, the runner reports recognized error categories
-  and any completed turn usage. Enter a model name to try the question again in
+  and any completed turn usage. If OpenAI reports that the organization's monthly
+  API Credits benefit blocks Codex, the runner stops. Use a key from an organization
+  that allows Codex. Listing models successfully does not test this permission.
+  For retryable errors, enter a model name to try the question again in
   the same container. Each attempt starts a new thread and checks its own answer
   and firing log. A blank line, five minutes without input or three total attempts
   ends the run. Each attempt may incur charges. The runner never retries a failed
