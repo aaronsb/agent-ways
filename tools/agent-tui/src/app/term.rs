@@ -654,6 +654,19 @@ impl App {
                 signals.take_up();
                 return Ok(self.end_unasked(sig, "stopped by a signal"));
             }
+            if let Some(command) = self.interactive.take() {
+                use ratatui::crossterm::{event::{DisableBracketedPaste, EnableBracketedPaste}, terminal};
+                execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste, Show,
+                    terminal::LeaveAlternateScreen)?;
+                captured = false;
+                terminal::disable_raw_mode()?;
+                let result = self.adapter.interactive(&command);
+                terminal::enable_raw_mode()?;
+                execute!(io::stdout(), terminal::EnterAlternateScreen, EnableBracketedPaste)?;
+                term.clear()?;
+                self.reload();
+                self.msg = result.err().unwrap_or_else(|| "Review finished · restart the agent to load changes".into());
+            }
             if self.mouse != captured {
                 if self.mouse {
                     execute!(io::stdout(), EnableButtonMouse)?;

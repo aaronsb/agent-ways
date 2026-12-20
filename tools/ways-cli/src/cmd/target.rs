@@ -227,7 +227,7 @@ pub fn plan(dir: &str, json: bool) -> Result<()> {
         None => Target::of(stored, harness_for(&canonical, None)?),
     };
     if !t.is_claude_code() {
-        return activation::print(&t, false, json);
+        return activation::print(&t, false, json).map(|_| ());
     }
     let plan = reconcile::plan_target(&canonical)?;
     // The title names the directory as given, as the `--commit` hint does;
@@ -348,8 +348,7 @@ pub fn add(dir: &str, harness: Option<&str>, force: bool, mode: Mode, json: bool
         Mode::Commit => format!("ways manage target add: {dir}"),
     };
     let blocked = if external {
-        activation::print(&target, force, json)?;
-        false
+        activation::print(&target, force, json)?
     } else {
         let plan = reconcile::plan_target(&canonical)?;
         print_plan(title, &plan, json)?;
@@ -357,10 +356,11 @@ pub fn add(dir: &str, harness: Option<&str>, force: bool, mode: Mode, json: bool
     };
     if mode == Mode::WhatIf {
         let force = if force { " --force" } else { "" };
-        whatif_footer(&format!("ways manage target add {}{force}", lifecycle::shell_word(dir)), json);
+        let flag = harness.map(|_| format!(" --harness {kind}")).unwrap_or_default();
+        whatif_footer(&format!("ways manage target add {}{flag}{force}", lifecycle::shell_word(dir)), json);
         return Ok(());
     }
-    if blocked && !force {
+    if blocked && (external || !force) {
         std::process::exit(EXIT_BLOCKED);
     }
     let _ = canonical;
@@ -447,6 +447,17 @@ fn set_enabled(dir: &str, enabled: bool, mode: Mode) -> Result<()> {
             ("disable", format!("record {} as disabled and withdraw from it", target.dir().display()))
         };
         return whatif(verb, dir, target, enabled, &record);
+    }
+    let mut check = recorded(dir)?;
+    check.enabled = enabled;
+    if enabled && !check.dir().is_dir() {
+        bail!("{} does not exist; a target must be a directory to enable", check.dir().display());
+    }
+    if !check.is_claude_code() && activation::available(&paths::data_root(), &paths::state_root(), &check) {
+        let plan = activation::preview(&check, false)?;
+        if activation::blocked(&plan) {
+            bail!("{}", activation::report(&plan).join("\n"));
+        }
     }
     let implicit = Config::load(&crate::util::project_dir()).targets();
     let mut chosen: Option<Target> = None;

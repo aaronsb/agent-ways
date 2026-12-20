@@ -1,34 +1,34 @@
 agent-tui frame 100x30
 | 1 ways    2 matching    3 gate    4 install    5 attend    6 sensors    7 mod    8 theme           |
 |┌ writes user — ~/proj ───────────────────────────────┐┌detail─────────────────────────────────────┐|
-|│▌▾ targets · target            state [a]             ││install.targets                            │|
-|│     (none recorded)           ~/.claude (default) [a││                                           │|
-|│ ▾ settings                    value                 ││The harness homes agent-ways is active in, │|
-|│     secret_path_deny          true                  ││each naming its harness.                   │|
-|│     manage_mode               whatif                ││                                           │|
-|│                                                     ││Changed by actions: `ways manage target    │|
-|│                                                     ││add|enable|disable|remove <dir> --commit`. │|
-|│               ┌plan: report──────────────────────────────────────────────────────┐first repair   │|
-|│               │ $ ways manage target plan ~/work-claude                          │ey that does   │|
-|│               │                                                                  │               │|
-|│               │ ways manage target plan: ~/work-claude                           │               │|
-|│               │                                                                  │               │|
-|│               │ ── Roots ─────────────────────────────────────────────────────── │               │|
-|│               │   + skills                        link    absent                 │               │|
-|│               │                                                                  │               │|
-|│               │ ── settings.json ─────────────────────────────────────────────── │ig directories,│|
-|│               │   · the source ships none; nothing merged                        │               │|
-|│               └──────────────────────────────────────────────────────────────────┘               │|
-|│                                                     ││    ways manage target add '<arg>' --commit│|
-|│                                                     ││  p plan                                   │|
-|│                                                     ││    ways manage target plan '<arg>'        │|
-|│                                                     ││                                           │|
-|│                                                     ││                                           │|
+|│ ▾ targets · agent home        Ways + Attend [a]     ││Claude Code                                │|
+|│     Claude Code · ~/.claude   available [a]         ││                                           │|
+|│▌    Claude Code · ~/work-claude available [a]       ││Claude Code · found under ~                │|
+|│ ▾ settings                    value                 ││~/work-claude                              │|
+|│     secret_path_deny          true                  ││claude is missing from PATH. Check the     │|
+|│     manage_mode               whatif                ││installation before applying.              │|
+|│ ┌preview: report───────────────────────────────────────────────────────────────────────────────┐ │|
+|│ │ $ ways manage target add ~/work-claude --harness claude-code --what-if                       │o│|
+|│ │                                                                                              │ │|
+|│ │ ways manage target add: what-if for ~/work-claude                                            │ │|
+|│ │                                                                                              │ │|
+|│ │ ── Roots ───────────────────────────────────────────────────────                             │ │|
+|│ │   + skills                        link    absent                                             │ │|
+|│ │                                                                                              │ │|
+|│ │ ── settings.json ───────────────────────────────────────────────                             │ │|
+|│ │   · the source ships none; nothing merged                                                    │ │|
+|│ │                                                                                              │ │|
+|│ │ · Nothing changed. Run `ways manage target add ~/work-claude --harness claude-code --commit` │ │|
+|│ │ to apply.                                                                                    │ │|
+|│ └──────────────────────────────────────────────────────────────────────────────────────────────┘ │|
+|│                                                     ││  p preview                                │|
+|│                                                     ││    ways manage target add ~/work-claude   │|
+|│                                                     ││--harness claude-code --what-if            │|
 |│                                                     ││                                           │|
 |│                                                     ││                                           │|
 |│                                                     ││                                           │|
 |└─────────────────────────────────────────────────────┘└───────────────────────────────────────────┘|
-| report   ↑↓ PgUp PgDn scroll · Esc Enter q close  plan: ok                                         |
+| report   ↑↓ PgUp PgDn scroll · Esc Enter q close  preview: ok                                      |
 styles
   0   0-7   White Blue -
   0  10-21  White Blue -
@@ -44,27 +44,29 @@ styles
   1  56-61  LightBlue - BOLD|DIM
   1  62-99  - - DIM
   2   0-0   - - DIM
-  2   1-1   Cyan - BOLD|REVERSED
-  2   2-10  - - BOLD|REVERSED
-  2  11-19  - - BOLD|DIM|REVERSED
-  2  20-31  - - BOLD|REVERSED
-  2  32-36  - - BOLD|DIM|REVERSED
-  2  37-40  - - BOLD|DIM|ITALIC|REVERSED
-  2  41-53  - - BOLD|REVERSED
+  2   2-10  - - BOLD
+  2  11-23  - - DIM
+  2  32-44  - - DIM
+  2  45-48  - - DIM|ITALIC
   2  54-55  - - DIM
-  2  56-70  - - BOLD
+  2  56-66  - - BOLD
   2  99-99  - - DIM
   3   0-0   - - DIM
-  3  32-50  - - DIM
-  3  51-53  - - DIM|ITALIC
+  3  32-40  - - DIM
+  3  41-44  - - DIM|ITALIC
   3  54-55  - - DIM
   3  99-99  - - DIM
   4   0-0   - - DIM
-  4   2-11  - - BOLD
-  4  32-36  - - DIM
+  4   1-1   Cyan - BOLD|REVERSED
+  4   2-33  - - BOLD|REVERSED
+  4  34-42  - - BOLD|DIM|REVERSED
+  4  43-46  - - BOLD|DIM|ITALIC|REVERSED
+  4  47-53  - - BOLD|REVERSED
   4  54-55  - - DIM
   4  99-99  - - DIM
   5   0-0   - - DIM
+  5   2-11  - - BOLD
+  5  32-36  - - DIM
   5  54-55  - - DIM
   5  99-99  - - DIM
   6   0-0   - - DIM
@@ -74,67 +76,71 @@ styles
   7  54-55  - - DIM
   7  99-99  - - DIM
   8   0-0   - - DIM
-  8  54-55  - - DIM
+  8   2-2   LightBlue - -
+  8   3-17  LightBlue - BOLD
+  8  18-97  LightBlue - -
   8  99-99  - - DIM
   9   0-0   - - DIM
-  9  16-16  LightBlue - -
-  9  17-28  LightBlue - BOLD
-  9  29-83  LightBlue - -
+  9   2-2   LightBlue - -
+  9   4-73  - - DIM|ITALIC
+  9  97-97  LightBlue - -
   9  99-99  - - DIM
  10   0-0   - - DIM
- 10  16-16  LightBlue - -
- 10  18-56  - - DIM|ITALIC
- 10  83-83  LightBlue - -
+ 10   2-2   LightBlue - -
+ 10  97-97  LightBlue - -
  10  99-99  - - DIM
  11   0-0   - - DIM
- 11  16-16  LightBlue - -
- 11  83-83  LightBlue - -
+ 11   2-2   LightBlue - -
+ 11  97-97  LightBlue - -
  11  99-99  - - DIM
  12   0-0   - - DIM
- 12  16-16  LightBlue - -
- 12  83-83  LightBlue - -
+ 12   2-2   LightBlue - -
+ 12  97-97  LightBlue - -
  12  99-99  - - DIM
  13   0-0   - - DIM
- 13  16-16  LightBlue - -
- 13  83-83  LightBlue - -
+ 13   2-2   LightBlue - -
+ 13  97-97  LightBlue - -
  13  99-99  - - DIM
  14   0-0   - - DIM
- 14  16-16  LightBlue - -
- 14  83-83  LightBlue - -
+ 14   2-2   LightBlue - -
+ 14  97-97  LightBlue - -
  14  99-99  - - DIM
  15   0-0   - - DIM
- 15  16-16  LightBlue - -
- 15  83-83  LightBlue - -
+ 15   2-2   LightBlue - -
+ 15  97-97  LightBlue - -
  15  99-99  - - DIM
  16   0-0   - - DIM
- 16  16-16  LightBlue - -
- 16  83-83  LightBlue - -
+ 16   2-2   LightBlue - -
+ 16  97-97  LightBlue - -
  16  99-99  - - DIM
  17   0-0   - - DIM
- 17  16-16  LightBlue - -
- 17  83-83  LightBlue - -
- 17  84-99  - - DIM
+ 17   2-2   LightBlue - -
+ 17  97-97  LightBlue - -
+ 17  99-99  - - DIM
  18   0-0   - - DIM
- 18  16-16  LightBlue - -
- 18  83-83  LightBlue - -
+ 18   2-2   LightBlue - -
+ 18  97-97  LightBlue - -
  18  99-99  - - DIM
  19   0-0   - - DIM
- 19  16-83  LightBlue - -
+ 19   2-2   LightBlue - -
+ 19  97-97  LightBlue - -
  19  99-99  - - DIM
  20   0-0   - - DIM
- 20  54-99  - - DIM
+ 20   2-2   LightBlue - -
+ 20  97-97  LightBlue - -
+ 20  99-99  - - DIM
  21   0-0   - - DIM
- 21  54-55  - - DIM
- 21  56-59  Cyan - -
+ 21   2-97  LightBlue - -
  21  99-99  - - DIM
  22   0-0   - - DIM
- 22  54-90  - - DIM
+ 22  54-55  - - DIM
+ 22  56-59  Cyan - -
  22  99-99  - - DIM
  23   0-0   - - DIM
- 23  54-55  - - DIM
+ 23  54-95  - - DIM
  23  99-99  - - DIM
  24   0-0   - - DIM
- 24  54-55  - - DIM
+ 24  54-86  - - DIM
  24  99-99  - - DIM
  25   0-0   - - DIM
  25  54-55  - - DIM

@@ -110,7 +110,7 @@ mod tests {
             user_ways: home.join(".config/agent-ways/ways"),
             themes: None,
             xdg_config: home.join(".config"),
-            claude_config_dir: None,
+            discovery: Default::default(),
             claude: home.join(".claude"),
             judge: || None,
             mods: Vec::new,

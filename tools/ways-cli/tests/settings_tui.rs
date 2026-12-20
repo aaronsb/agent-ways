@@ -94,7 +94,10 @@ impl Fx {
         let mut c = Command::new(bin);
         let home = self.home();
         c.args(args).current_dir(home.join("proj")).env_clear();
-        c.env("PATH", "/usr/bin:/bin")
+        // The install inventory also looks on PATH. Do not pick up
+        // harness programs installed on the developer or CI machine.
+        let path = if args.starts_with(&["settings", "install"]) { home.join("bin") } else { PathBuf::from("/usr/bin:/bin") };
+        c.env("PATH", path)
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("XDG_DATA_HOME", home.join(".local/share"))
@@ -828,10 +831,10 @@ exit 1
     std::os::unix::fs::PermissionsExt::set_mode(&mut std::fs::metadata(&runner).unwrap().permissions(), 0o755);
     #[cfg(unix)]
     std::fs::set_permissions(&runner, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    // install: the targets row's menu, add, a directory, confirmed, review,
+    // install: choose the detected home, confirm, review,
     // apply. (Plan only reads: it runs at once and is never queued.)
     let (out, err, code) = fx.run_with(
-        &["settings", "install", "--depth", "16", "--snap", "240x30", "--keys", "a down enter text:/tmp/x enter y w a"],
+        &["settings", "install", "--depth", "16", "--snap", "240x30", "--keys", "down i y w a"],
         &[("WAYS_SETTINGS_RUNNER", &runner)],
     );
     assert_eq!(code, 0, "{err}");
@@ -1004,8 +1007,12 @@ fn golden_frames() {
     let planned = Fx::new();
     planned.file(".local/share/agent-ways/skills/wrap/SKILL.md", "---\nx\n");
     planned.file("work-claude/settings.json", "{}\n");
-    g.check_text("install-plan-report", &planned.snap("install", "p text:~/work-claude enter", "100x30", "16"));
-    g.check_text("install-plan-error", &fx.snap("install", "p text:~/elsewhere enter", "100x30", "16"));
+    g.check_text("install-plan-report", &planned.snap("install", "down down p", "100x30", "16"));
+    let absent = Fx::new();
+    absent.file("runner.sh", "#!/bin/sh\necho 'target home disappeared' >&2\nexit 1\n");
+    executable(&absent.path("runner.sh"));
+    let script = absent.path("runner.sh");
+    g.check_text("install-plan-error", &absent.snap_with("install", "down p", "100x30", "16", &[("WAYS_SETTINGS_RUNNER", &script)]));
     // A queued command that fails in an apply: the error over review, with
     // what it printed, through a stand-in for the binary.
     let failing = Fx::new();
@@ -1013,7 +1020,7 @@ fn golden_frames() {
     executable(&failing.path("runner.sh"));
     let env = [("WAYS_SETTINGS_RUNNER", failing.path("runner.sh"))];
     let env: Vec<(&str, &Path)> = env.iter().map(|(k, v)| (*k, v.as_path())).collect();
-    g.check_text("install-apply-error", &failing.snap_with("install", "a down enter text:/tmp/x enter y w a", "100x30", "16", &env));
+    g.check_text("install-apply-error", &failing.snap_with("install", "down i y w a", "100x30", "16", &env));
     g.finish();
 }
 
@@ -1121,4 +1128,43 @@ fn a_broken_or_aliased_home_never_redirects_an_approval() {
         assert_ne!(rc, 0, "{other}");
         assert_eq!(fx.read(".codex/config.toml").unwrap(), CODEX);
     }
+}
+
+#[test]
+fn enrollment_refreshes_permissions_and_listening_without_reopening() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "targets: []\n");
+    fx.file(".codex/config.toml", "model = 'example'\n");
+    fx.file("plugin.toml", CODEX);
+    // Only simulate the native install, with no Codex credentials or process.
+    fx.file(
+        "runner.sh",
+        r#"#!/bin/sh
+set -eu
+test "$*" = 'manage target add ~/.codex --harness codex --commit'
+printf 'targets:\n  - path: ~/.codex\n    harness: codex\n' > "$HOME/.config/agent-ways/config.yaml"
+/bin/cp "$HOME/plugin.toml" "$HOME/.codex/config.toml"
+"#,
+    );
+    executable(&fx.path("runner.sh"));
+    let runner = fx.path("runner.sh");
+    let frame = |keys| glyphs(&fx.snap_with("install", keys, "126x36", "16", &[("WAYS_SETTINGS_RUNNER", &runner)]));
+    let first = frame("");
+    assert!(first.contains("Codex · ~/.codex") && first.contains("available") && !first.contains("8 approvals"), "{first}");
+    let last = frame("down down i y w a 8");
+    assert!(last.contains("8 approvals") && last.contains("Codex · ~/.codex") && last.contains("attend_reply"), "{last}");
+    let ready = frame("down");
+    assert!(ready.contains("installed") && ready.contains("R review permissions") && ready.contains("Attend · dormant"), "{ready}");
+}
+
+#[test]
+fn manually_entered_profiles_keep_their_harness_through_confirmation() {
+    let fx = Fx::new();
+    fx.file("profiles/second/config.toml", "model='example'");
+    let keys = "M text:~/profiles/second enter right right enter";
+    let pending = fx.drive("install", keys);
+    assert!(pending.contains("--harness codex --commit") && pending.contains("profiles/second"), "{pending}");
+    assert!(fx.read(".config/agent-ways/config.yaml").is_none());
+    let unknown = glyphs(&fx.snap("install", "M text:~/proj enter", "120x32", "16"));
+    assert!(unknown.contains("unrecognized home"), "{unknown}");
 }

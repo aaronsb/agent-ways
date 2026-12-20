@@ -51,7 +51,7 @@ fn roots(fx: &Fixture) -> Vec<Node> {
         user_ways: fx.root.join(".config/agent-ways/ways"),
         themes: None,
         xdg_config: fx.root.join(".config"),
-        claude_config_dir: None,
+        discovery: Default::default(),
         claude: fx.root.join(".claude"),
         judge: || None,
         mods: Vec::new,
@@ -160,10 +160,10 @@ fn the_footer_names_the_selection_s_actions_and_their_keys_run_them() {
     let mut app = app(&fx);
     press(&mut app, &[KeyCode::Char('4')]);
     let last = frame(&mut app, 100, 30).last().cloned().unwrap();
-    assert!(last.contains("t activate · A add · p plan"), "{last}");
-    press(&mut app, &[KeyCode::Char('p')]);
-    assert!(text(&mut app).contains("directory"), "p asks for plan's directory");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Char('t')]);
+    assert!(last.contains("t set up agents · M manual path · s search home"), "{last}");
+    press(&mut app, &[KeyCode::Char('M')]);
+    assert!(text(&mut app).contains("path ▏"));
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc, KeyCode::Char('t')]);
     assert_eq!(flow(&app).key, "install.targets");
 }
 
@@ -172,8 +172,8 @@ fn the_install_tab_launches_the_activation_flow_from_its_menu() {
     let fx = Fixture::home();
     let mut app = activate(&fx);
     let t = text(&mut app);
-    assert!(t.contains("activate agent-ways in Claude instances") && t.contains("1 pick · 2 preview · 3 confirm"), "{t}");
-    for want in ["~/.claude-work", "available", "~/.claude ", "active", "Other…", "Next (Enter)", "Cancel (q)"] {
+    assert!(t.contains("Install Ways + Attend in agent homes") && t.contains("1 pick · 2 preview · 3 confirm"), "{t}");
+    for want in ["~/.claude-work", "available", "~/.claude ", "enabled", "Other…", "Next (Enter)", "Cancel (q)"] {
         assert!(t.contains(want), "{want} missing:\n{t}");
     }
     assert!(!t.contains("Back (Esc)"), "no Back on the first step");
@@ -255,7 +255,7 @@ fn a_finished_flow_queues_on_its_tab_and_the_review_applies_it() {
     assert!(app.flow().is_none());
     let q = app.queued();
     assert_eq!(q.len(), 1);
-    assert_eq!(q[0].command, format!("ways manage target add {} --commit", arg(&fx.root.join(".claude-work"))));
+    assert_eq!(q[0].command, format!("ways manage target add {} --harness claude-code --commit", arg(&fx.root.join(".claude-work"))));
     assert!(q[0].confirm && q[0].key == "install.targets");
     assert_eq!((app.pending_in(3), app.pending_in(0)), (1, 0), "it counts on the install tab only");
     press(&mut app, &[KeyCode::Char('w')]);
@@ -266,7 +266,7 @@ fn a_finished_flow_queues_on_its_tab_and_the_review_applies_it() {
     assert!(t.contains("asks") && t.contains("yes: it is"), "{t}");
     press(&mut app, &[KeyCode::Char('a')]);
     agent_tui::testkit::finish_apply(&mut app);
-    assert_eq!(*ran.borrow(), [format!("ways manage target add {} --commit", arg(&fx.root.join(".claude-work")))]);
+    assert_eq!(*ran.borrow(), [format!("ways manage target add {} --harness claude-code --commit", arg(&fx.root.join(".claude-work")))]);
     assert_eq!(app.pending(), 0);
 }
 
@@ -275,7 +275,7 @@ fn a_disabled_recorded_target_is_enabled_not_added() {
     let fx = Fixture::home();
     let off = fx.dir("elsewhere/.claude-off");
     let mut env = fx.env();
-    env.targets = vec![(off.display().to_string(), false)];
+    env.targets = vec![crate::config::Target {enabled: false, ..crate::config::Target::new(off.display().to_string())}];
     let (mut app, _) = app_with(&fx, env);
     press(&mut app, &[KeyCode::Char('4'), KeyCode::Char('a'), KeyCode::Enter]);
     assert!(text(&mut app).contains("disabled"));
@@ -475,7 +475,7 @@ fn a_switch_for_a_way_no_root_holds_is_listed_as_not_found() {
         user_ways: fx.root.join(".config/agent-ways/ways"),
         themes: None,
         xdg_config: fx.root.join(".config"),
-        claude_config_dir: None,
+        discovery: Default::default(),
         claude: fx.root.join(".claude"),
         judge: || None,
         mods: Vec::new,
@@ -501,7 +501,7 @@ fn ctx_of(fx: &Fixture) -> Ctx {
         user_ways: fx.root.join(".config/agent-ways/ways"),
         themes: None,
         xdg_config: fx.root.join(".config"),
-        claude_config_dir: None,
+        discovery: Default::default(),
         claude: fx.root.join(".claude"),
         judge: || None,
         mods: Vec::new,
@@ -942,7 +942,7 @@ fn a_pattern_switch_shows_its_ways_off_and_is_not_listed_as_not_found() {
         user_ways: fx.root.join(".config/agent-ways/ways"),
         themes: None,
         xdg_config: fx.root.join(".config"),
-        claude_config_dir: None,
+        discovery: Default::default(),
         claude: fx.root.join(".claude"),
         judge: || None,
         mods: Vec::new,
@@ -1214,10 +1214,10 @@ fn the_mod_tab_has_a_node_per_mod_with_its_state_targets_settings_and_actions() 
     let fx = Fixture::home();
     let tab = mod_tab(&fx, mod_states);
     let names: Vec<&str> = tab.children.iter().map(|n| n.name.as_str()).collect();
-    assert_eq!(names, ["attend", "ways-judge", "ways-theme", "images", "harnesses"]);
-    // The harnesses section after the mods: a group per registered harness,
+    assert_eq!(names, ["attend", "harnesses", "ways-judge", "ways-theme", "images"]);
+    // The harnesses section after Attend: a group per registered harness,
     // drawn from the schema with no code per harness.
-    let harnesses = tab.children.last().unwrap();
+    let harnesses = &tab.children[1];
     assert_eq!(harnesses.children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["claude-code", "codex"]);
     // Headed by their own names, not the tab's, and open.
     assert_eq!((harnesses.heading.as_deref(), harnesses.open), (Some("harnesses"), true));
@@ -1225,6 +1225,10 @@ fn the_mod_tab_has_a_node_per_mod_with_its_state_targets_settings_and_actions() 
     let shipped = |h: &Node| h.children.iter().find(|n| n.name == "extensions").and_then(|n| n.setting.as_ref()).map(|s| s.value.clone());
     assert_eq!(shipped(&harnesses.children[0]).as_deref(), Some("attend, ways-judge, ways-theme, images"));
     assert_eq!(shipped(&harnesses.children[1]).as_deref(), Some("agent-ways"));
+    if cfg!(target_os = "linux") {
+        let codex = &harnesses.children[1];
+        assert!(nodes(codex).iter().any(|n| n.name == "listening" && n.setting.as_ref().is_some_and(|v| v.value == "dormant")));
+    }
     let attend = &tab.children[0];
     assert_eq!(attend.columns, Some((String::new(), "0.29.0  removed".to_string())));
     // A read-only row per enabled target, first, then the settings.
@@ -1252,7 +1256,7 @@ fn the_mod_tab_has_a_node_per_mod_with_its_state_targets_settings_and_actions() 
 
     // ways-judge under claude-code: no uninstall, and no install while it
     // is wanted; the user config's install follows the engine.
-    let judge = &tab.children[1];
+    let judge = &tab.children[2];
     assert_eq!(judge.columns, Some((String::new(), "1.43.0  pending".to_string())));
     assert_eq!(judge.children[0].setting.as_ref().unwrap().value, "pending · 2.1.300 < 2.1.304");
     assert_eq!(labels(judge), ["check", "repair"]);
@@ -1273,7 +1277,7 @@ fn repair_reads_update_for_an_older_copy_and_the_judge_install_names_the_engine(
     assert!(attend.actions[3].doc.contains("older than the shipped 0.29.0"), "{}", attend.actions[3].doc);
     // Under a key engine ways-judge can be installed (the engine choice)
     // and uninstalled.
-    let judge = &tab.children[1];
+    let judge = &tab.children[2];
     assert_eq!(labels(judge), ["check", "install", "uninstall", "repair"]);
     let install = &judge.actions[1];
     assert!(install.doc.contains("Sets gate.engine to claude-code") && install.touches.contains("gate.engine in agent.yaml"), "{}", install.doc);
@@ -1296,9 +1300,9 @@ fn a_critical_mod_that_does_not_run_says_why_on_its_rows() {
         attend.finding.as_deref(),
         Some("attend is critical and not installed in ~/.claude-work. Fix: the install action, `ways manage mod install attend --commit`, installs it.")
     );
-    let judge = &tab.children[1];
+    let judge = &tab.children[2];
     assert!(judge.children[0].finding.as_deref().is_some_and(|f| f.starts_with("ways-judge is critical and pending here. Fix: upgrade Claude Code")), "{:?}", judge.children[0].finding);
-    let theme = &tab.children[2];
+    let theme = &tab.children[3];
     assert!(theme.finding.is_none() && theme.children[0].finding.is_none());
 }
 
@@ -1514,4 +1518,26 @@ fn each_mods_rows_have_their_own_keys_and_an_edit_survives_a_reload() {
     let p = path_of(&app.roots, 0, "install");
     assert_eq!(agent_tui::tree::get(&app.roots, &p).setting.as_ref().unwrap().value, "false", "the pending edit is kept");
     assert_eq!(app.pending(), 1);
+}
+
+#[test]
+fn a_completed_search_reaches_the_tree_on_the_next_watch() {
+    let fx = Fixture::home();
+    fx.file("profiles/hidden/config.toml", "");
+    fx.dir("profiles/hidden/sessions");
+    let ways = Ways::new(ctx_of(&fx));
+    let mut app = App::new("test", ways.roots()).adapter(ways).on_tab(3);
+    assert!(!text(&mut app).contains("profiles/hidden"));
+    press(&mut app, &[KeyCode::Char('s')]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        app.watch();
+        if app.message().contains("Search complete") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{}", text(&mut app));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(frame(&mut app, 148, 40).join("\n").contains("Codex · ~/profiles/hidden"));
+    assert_eq!(app.pending(), 0);
 }

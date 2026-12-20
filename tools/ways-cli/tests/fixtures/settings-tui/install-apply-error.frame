@@ -1,23 +1,23 @@
 agent-tui frame 100x30
 | 1 ways    2 matching    3 gate    4 install  ●1 ↺    5 attend    6 sensors    7 mod    8 theme     |
 |┌ writes user — ~/proj — review ──────────────────────┐┌detail─────────────────────────────────────┐|
-|│   ▾ queued  ●1                                      ││$ ways manage target add /tmp/x --commit   │|
-|│▌✗     1. $ ways mana… target add /tmp/x --commit  ▲ ││                                           │|
-|│                                                     ││Records the directory as a target and      │|
-|│                                                     ││projects agent-ways into it.               │|
+|│   ▾ queued  ●1                                      ││$ ways manage target add ~/.claude         │|
+|│▌✗     1. $ ways mana…arness claude-code --commit  ▲ ││--harness claude-code --commit             │|
 |│                                                     ││                                           │|
-|│                                                     ││queued by install.targets                  │|
+|│                                                     ││Enroll this agent home in Ways and Attend. │|
+|│                                                     ││                                           │|
+|│                                                     ││queued by install.targets.Claude Code · ~/.│|
+|│                                                     ││          claude                           │|
 |│                                                     ││asks      yes: it is destructive or reconci│|
 |│                                                     ││          les                              │|
-|│                                                     ││touches   the directory given              │|
-|│                 ┌add: error────────────────────────────────────────────────────┐                 │|
-|│                 │ $ ways manage target add /tmp/x --commit                     │target add /tmp/x│|
-|│                 │                                                              │                 │|
-|│                 │ target add: ~/x is not a Claude config directory             │dd: ~/x is not a │|
-|│                 │ adding ~/x as a target                                       │rectory          │|
-|│                 │                                                              │                 │|
-|│                 │ exit 2                                                       │                 │|
-|│                 └──────────────────────────────────────────────────────────────┘                 │|
+|│              ┌install: error─────────────────────────────────────────────────────┐               │|
+|│              │ $ ways manage target add ~/.claude --harness claude-code --commit │               │|
+|│              │                                                                   │rget add ~/.cla│|
+|│              │ target add: ~/x is not a Claude config directory                  │de-code --commi│|
+|│              │ adding ~/x as a target                                            │               │|
+|│              │                                                                   │: ~/x is not a │|
+|│              │ exit 2                                                            │ctory          │|
+|│              └───────────────────────────────────────────────────────────────────┘               │|
 |│                                                     ││                                           │|
 |│                                                     ││                                           │|
 |│                                                     ││                                           │|
@@ -48,7 +48,7 @@ styles
   2   4-11  - - BOLD
   2  12-15  LightRed - -
   2  54-55  - - DIM
-  2  56-95  LightRed - BOLD
+  2  56-89  LightRed - BOLD
   2  99-99  - - DIM
   3   0-0   - - DIM
   3   1-1   Cyan - BOLD|REVERSED
@@ -58,6 +58,7 @@ styles
   3  50-52  Yellow - BOLD|REVERSED
   3  53-53  - - BOLD|REVERSED
   3  54-55  - - DIM
+  3  56-85  LightRed - BOLD
   3  99-99  - - DIM
   4   0-0   - - DIM
   4  54-55  - - DIM
@@ -72,50 +73,50 @@ styles
   7  54-65  - - DIM
   7  99-99  - - DIM
   8   0-0   - - DIM
-  8  54-65  - - DIM
-  8  66-98  Yellow - BOLD
+  8  54-55  - - DIM
   8  99-99  - - DIM
   9   0-0   - - DIM
-  9  54-55  - - DIM
-  9  66-68  Yellow - BOLD
+  9  54-65  - - DIM
+  9  66-98  Yellow - BOLD
   9  99-99  - - DIM
  10   0-0   - - DIM
- 10  54-65  - - DIM
+ 10  54-55  - - DIM
+ 10  66-68  Yellow - BOLD
  10  99-99  - - DIM
  11   0-0   - - DIM
- 11  18-18  Red - -
- 11  19-28  Red - BOLD
- 11  29-81  Red - -
+ 11  15-15  Red - -
+ 11  16-29  Red - BOLD
+ 11  30-83  Red - -
  11  99-99  - - DIM
  12   0-0   - - DIM
- 12  18-18  Red - -
- 12  20-59  - - DIM|ITALIC
- 12  81-98  Red - -
+ 12  15-15  Red - -
+ 12  17-81  - - DIM|ITALIC
+ 12  83-83  Red - -
  12  99-99  - - DIM
  13   0-0   - - DIM
- 13  18-18  Red - -
- 13  81-81  Red - -
+ 13  15-15  Red - -
+ 13  83-98  Red - -
  13  99-99  - - DIM
  14   0-0   - - DIM
- 14  18-18  Red - -
- 14  81-81  Red - -
- 14  82-98  Red - BOLD
+ 14  15-15  Red - -
+ 14  83-98  Red - -
  14  99-99  - - DIM
  15   0-0   - - DIM
- 15  18-18  Red - -
- 15  81-81  Red - -
- 15  82-88  Red - BOLD
+ 15  15-15  Red - -
+ 15  83-83  Red - -
  15  99-99  - - DIM
  16   0-0   - - DIM
- 16  18-18  Red - -
- 16  81-81  Red - -
+ 16  15-15  Red - -
+ 16  83-83  Red - -
+ 16  84-98  Red - BOLD
  16  99-99  - - DIM
  17   0-0   - - DIM
- 17  18-18  Red - -
- 17  81-81  Red - -
+ 17  15-15  Red - -
+ 17  83-83  Red - -
+ 17  84-88  Red - BOLD
  17  99-99  - - DIM
  18   0-0   - - DIM
- 18  18-81  Red - -
+ 18  15-83  Red - -
  18  99-99  - - DIM
  19   0-0   - - DIM
  19  54-55  - - DIM

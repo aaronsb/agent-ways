@@ -1,34 +1,34 @@
 agent-tui frame 100x30
 | 1 ways    2 matching    3 gate    4 install    5 attend    6 sensors    7 mod    8 theme           |
 |┌ writes user — ~/proj ───────────────────────────────┐┌detail─────────────────────────────────────┐|
-|│▌▾ targets · target            state [a]             ││install.targets                            │|
-|│     (none recorded)           ~/.claude (default) [a││                                           │|
-|│ ▾ settings                    value                 ││The harness homes agent-ways is active in, │|
-|│     secret_path_deny          true                  ││each naming its harness.                   │|
-|│     manage_mode               whatif                ││                                           │|
-|│                                                     ││Changed by actions: `ways manage target    │|
-|│                                                     ││add|enable|disable|remove <dir> --commit`. │|
-|│                                                     ││When the key is absent, the first repair   │|
-|│                                                     ││writes the default list. A key that does   │|
-|│                                                     ││not parse stops the repair.                │|
+|│▌▾ targets · agent home        Ways + Attend [a]     ││Agent setup                                │|
+|│     Claude Code · ~/.claude   available [a]         ││                                           │|
+|│ ▾ settings                    value                 ││Select an agent below to install Ways +    │|
+|│     secret_path_deny          true                  ││Attend or manage its permissions. Each     │|
+|│     manage_mode               whatif                ││configuration home is separate.            │|
+|│                                                     ││                                           │|
+|│                                                     ││t selects multiple homes. Use M to check a │|
+|│                                                     ││path, or s to search your home in the      │|
+|│                                                     ││background.                                │|
+|│                                                     ││                                           │|
+|│                                                     ││w reviews queued changes. In review, a     │|
+|│                                                     ││applies them.                              │|
 |│                                                     ││                                           │|
 |│                                                     ││1 entry, 0 changed                         │|
 |│                                                     ││                                           │|
 |│                                                     ││actions                                    │|
-|│                                                     ││  t activate                               │|
-|│                                                     ││    guided: pick Claude config directories,│|
-|│                                                     ││preview the plan                           │|
-|│                                                     ││  A add (asks first)                       │|
-|│                                                     ││    ways manage target add '<arg>' --commit│|
-|│                                                     ││  p plan                                   │|
-|│                                                     ││    ways manage target plan '<arg>'        │|
-|│                                                     ││                                           │|
-|│                                                     ││                                           │|
-|│                                                     ││                                           │|
+|│                                                     ││  t set up agents                          │|
+|│                                                     ││    Select agent homes and preview         │|
+|│                                                     ││enrollment                                 │|
+|│                                                     ││  M manual path                            │|
+|│                                                     ││    Check a configuration directory        │|
+|│                                                     ││  s search home (view)                     │|
+|│                                                     ││    Search home and XDG configuration      │|
+|│                                                     ││directories recursively                    │|
 |│                                                     ││                                           │|
 |│                                                     ││                                           │|
 |└─────────────────────────────────────────────────────┘└───────────────────────────────────────────┘|
-| browse  0 changed │ 0 queued │ mouse on (m) │ t activate · A add · p plan                          |
+| browse  0 changed │ 0 queued │ mouse on (m) │ t set up agents · M manual path · s search home      |
 styles
   0   0-7   White Blue -
   0  10-21  White Blue -
@@ -46,17 +46,17 @@ styles
   2   0-0   - - DIM
   2   1-1   Cyan - BOLD|REVERSED
   2   2-10  - - BOLD|REVERSED
-  2  11-19  - - BOLD|DIM|REVERSED
-  2  20-31  - - BOLD|REVERSED
-  2  32-36  - - BOLD|DIM|REVERSED
-  2  37-40  - - BOLD|DIM|ITALIC|REVERSED
-  2  41-53  - - BOLD|REVERSED
+  2  11-23  - - BOLD|DIM|REVERSED
+  2  24-31  - - BOLD|REVERSED
+  2  32-44  - - BOLD|DIM|REVERSED
+  2  45-48  - - BOLD|DIM|ITALIC|REVERSED
+  2  49-53  - - BOLD|REVERSED
   2  54-55  - - DIM
-  2  56-70  - - BOLD
+  2  56-66  - - BOLD
   2  99-99  - - DIM
   3   0-0   - - DIM
-  3  32-50  - - DIM
-  3  51-53  - - DIM|ITALIC
+  3  32-40  - - DIM
+  3  41-44  - - DIM|ITALIC
   3  54-55  - - DIM
   3  99-99  - - DIM
   4   0-0   - - DIM
@@ -89,29 +89,30 @@ styles
  12  54-55  - - DIM
  12  99-99  - - DIM
  13   0-0   - - DIM
- 13  54-73  - - DIM
+ 13  54-55  - - DIM
  13  99-99  - - DIM
  14   0-0   - - DIM
  14  54-55  - - DIM
  14  99-99  - - DIM
  15   0-0   - - DIM
- 15  54-62  - - DIM
+ 15  54-73  - - DIM
  15  99-99  - - DIM
  16   0-0   - - DIM
  16  54-55  - - DIM
- 16  56-59  Cyan - -
  16  99-99  - - DIM
  17   0-0   - - DIM
- 17  54-99  - - DIM
+ 17  54-62  - - DIM
+ 17  99-99  - - DIM
  18   0-0   - - DIM
- 18  54-71  - - DIM
+ 18  54-55  - - DIM
+ 18  56-59  Cyan - -
  18  99-99  - - DIM
  19   0-0   - - DIM
- 19  54-55  - - DIM
- 19  56-59  Cyan - -
+ 19  54-89  - - DIM
  19  99-99  - - DIM
  20   0-0   - - DIM
- 20  54-99  - - DIM
+ 20  54-65  - - DIM
+ 20  99-99  - - DIM
  21   0-0   - - DIM
  21  54-55  - - DIM
  21  56-59  Cyan - -
@@ -121,12 +122,13 @@ styles
  22  99-99  - - DIM
  23   0-0   - - DIM
  23  54-55  - - DIM
+ 23  56-59  Cyan - -
  23  99-99  - - DIM
  24   0-0   - - DIM
- 24  54-55  - - DIM
+ 24  54-92  - - DIM
  24  99-99  - - DIM
  25   0-0   - - DIM
- 25  54-55  - - DIM
+ 25  54-78  - - DIM
  25  99-99  - - DIM
  26   0-0   - - DIM
  26  54-55  - - DIM
@@ -143,8 +145,8 @@ styles
  29  32-43  - - DIM|ITALIC
  29  44-46  - - DIM
  29  47-48  Cyan - -
- 29  49-59  - - DIM|ITALIC
- 29  60-61  Cyan - -
- 29  62-67  - - DIM|ITALIC
- 29  68-69  Cyan - -
- 29  70-73  - - DIM|ITALIC
+ 29  49-64  - - DIM|ITALIC
+ 29  65-66  Cyan - -
+ 29  67-80  - - DIM|ITALIC
+ 29  81-82  Cyan - -
+ 29  83-93  - - DIM|ITALIC

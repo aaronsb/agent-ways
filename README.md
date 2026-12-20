@@ -177,7 +177,7 @@ A fresh install takes these steps.
 - Configures `~/.claude` and, when it finds the Codex CLI or `~/.codex`, installs the local plugin for `~/.codex`. An existing target list controls which homes get configured.
 - Offers MCP tool choices per home and checks for a relevance-judge key.
 
-Run `ways manage target list` to see which homes are active. For Codex, inspect the plugin commands with `ways manage approvals --harness codex --review-hooks`. Trust only the commands you approve. Restart the harness after changing approvals. See [per-home settings](docs/install-guide.md#review-each-harness-home) for additional profiles.
+Open `ways manage` to [discover agents, enroll homes, and review permissions](docs/install-guide.md#set-up-agents-in-ways-manage). Run `ways manage target list` to see which homes are active. For Codex, inspect the plugin commands with `ways manage approvals --harness codex --review-hooks`. Trust only the commands you approve. Restart the harness after changing approvals. See [per-home settings](docs/install-guide.md#review-each-harness-home) for additional profiles.
 
 Your existing `~/.claude` (sessions, credentials, your own `settings.json` values, `projects/`) is preserved. If one of the projected root paths is already a real directory of yours, reconcile stops and names the directory without deleting it. The [install guide](docs/install-guide.md) covers that case, forks and previous installs. Restart Claude Code to load the hooks.
 

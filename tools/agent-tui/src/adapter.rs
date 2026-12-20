@@ -61,6 +61,11 @@ impl Job for Ended {
 }
 
 pub trait Adapter {
+    /// Called only from the real terminal loop with normal line input.
+    fn interactive(&mut self, _command: &str) -> Result<(), String> {
+        Err("Interactive review unavailable".into())
+    }
+
     /// Check text typed for the setting stored at `store`, returning the
     /// value as the tree shows it. `None` leaves the check to the setting's
     /// kind.
@@ -88,6 +93,10 @@ pub trait Adapter {
     fn reload(&mut self) -> Option<Vec<Node>> {
         None
     }
+
+    /// Collect completed background work before comparing the tree stamp.
+    /// A stamp taken just after building a view must not consume new work.
+    fn poll_background(&mut self) {}
 
     /// A value that changes when a file the tree was read from changes, so
     /// the shell knows to reload. `None` turns the watch off.

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, Target as HomeTarget};
 
-pub const HELP: &str = "Approvals apply to future sessions across projects in this harness home. Approve allows a tool, prompt asks, inherit removes the exact choice. Some harnesses also support auto and writes. Deny rules and managed policy still apply. Restart the harness after changes. Use ways manage approvals --review to review hooks separately.";
+pub const HELP: &str = "Approvals apply to future sessions across projects in this harness home. Approve allows a tool, prompt asks, inherit removes the exact choice. Some harnesses also support auto and writes. Deny rules and managed policy still apply. Restart the harness after changes. Select a home and press R to review its hooks and tools.";
 const PREFIX: &str = "approvals.";
 
 #[derive(clap::Args)]
@@ -62,7 +62,7 @@ pub struct Args {
 pub(super) struct Target {
     pub path: PathBuf,
     policy: ToolPolicy,
-    kind: HarnessKind,
+    pub(super) kind: HarnessKind,
     dir: PathBuf,
 }
 
@@ -89,6 +89,20 @@ impl Target {
             return Err(format!("{} is no longer enabled", self.dir.display()));
         }
         Ok(())
+    }
+
+    pub(super) fn home_target(&self) -> HomeTarget {
+        HomeTarget::of(self.dir.display().to_string(), self.kind)
+    }
+
+    pub(super) fn matches(&self, kind: HarnessKind, path: &Path) -> bool {
+        self.kind == kind && activation_core::same_path(&self.dir, path)
+    }
+
+    pub(super) fn review_action(&self) -> Action {
+        Action::new("review permissions", format!("ways manage approvals {} --review", self.selector()))
+            .arg(agent_tui::tree::Arg::Interactive).key('R')
+            .doc("Review native hooks and inherited tool permissions for this home. Press Enter to skip a choice.")
     }
 
     fn selector(&self) -> String {
@@ -276,7 +290,7 @@ impl Target {
                     .reads()
                     .reports()
                     .doc(format!(
-                        "Check native trust. Review on a terminal with ways manage approvals {} --review-hooks",
+                        "Inspect hook trust. Press R for review or run ways manage approvals {} --review-hooks",
                         self.selector()
                     )),
             );
@@ -287,6 +301,7 @@ impl Target {
                 .touches(shown);
             tab.actions.push(action);
         }
+        tab.actions.push(self.review_action());
         tab
     }
 

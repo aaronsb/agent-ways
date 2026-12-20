@@ -276,6 +276,9 @@ pub enum Arg {
     /// A change of what the tree shows, named for the adapter
     /// ([`crate::Adapter::view`]). Nothing is queued; the tree reloads.
     View(String),
+    /// Hand the terminal to the adapter for a user-driven review. Headless
+    /// key scripts cannot run it, and it is never part of a batch apply.
+    Interactive,
 }
 
 /// Something a node can do that is not a value change: a named command line.
@@ -365,7 +368,7 @@ impl Action {
             Arg::None => self.command.clone(),
             Arg::Text(_) => self.command.replace("{}", &quote(text)),
             Arg::Secret => format!("{} < <stdin>", self.command),
-            Arg::Flow(_) | Arg::View(_) => self.command.clone(),
+            Arg::Flow(_) | Arg::View(_) | Arg::Interactive => self.command.clone(),
         }
     }
 }

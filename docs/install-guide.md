@@ -42,6 +42,19 @@ The plan lists every projected root as linked, to link, to relink, or refused, a
 
 Each target can carry its own configuration set, a `config.yaml` under `$XDG_CONFIG_HOME/agent-ways/targets/<key>/` with the same keys as the user config, layered over it for sessions under that directory. Two profiles on one machine can run different languages or disabled domains.
 
+### Set up agents in Ways Manage
+
+Close the agents you want to configure, then run `ways manage`. **4 Install** lists recorded and detected Claude Code and Codex homes. Each row shows the configuration directory and its status.
+
+1. Select an available home. Press `p` for a preview or `i` to install Ways and Attend. Confirm with `y`. To set up several homes, select the targets heading and press `t`.
+2. Press `w` to review the queue and `a` to apply it. If a running agent blocks installation, close it and retry. A home marked **needs repair** offers `r` to retry setup.
+3. On the installed row, press `R` to review permissions for that home. Choose which hooks and tools to allow. Press Enter to skip. The Approvals tab also lets you change individual tools.
+4. To let eligible messages start billable turns while idle, press `L` and review the change. This sets the user default across that harness's homes. Individual projects can override it. Restart the agent to load your choices.
+
+The targets heading offers `M` to check a configuration directory and `s` to search your home and XDG configuration directory recursively. Press `s` again to stop. The search skips Git internals and directory symlinks. It checks for multiple signs of a user profile to avoid mistaking project settings for an installation. Use manual entry for a sparse profile or a path outside those roots.
+
+Press `D` on an installed home to disable it. Use `i` to re-enable it. These actions go through the same review queue. **7 Mod** shows how many homes have each integration and the available Attend settings.
+
 ### Review each harness home
 
 One CLI can use several configuration directories. Each is a separate target. Run `ways manage target list` to find them. A user approval applies to future invocations in that home across projects. Selecting a different `CLAUDE_CONFIG_DIR` or `CODEX_HOME` selects that home's decisions. Enabling one home leaves the others alone. Disabling a target withdraws Ways and keeps the user's permissions for that home.
@@ -105,7 +118,7 @@ Check the checksum result and preview. Close Claude Code, Codex and attend-chat,
 
 The upgrader selects the newest stable Ways 2.x tag on the installed origin, checks that the old commit is in its history on main, and downloads the exact component versions it names. All eight packages must pass checksum and version checks on your platform before anything switches. If a platform asset is late, retry later. The previous checkout and private settings backup stay beside the app in `agent-ways-v1.*`. Treat the backup as sensitive. Untracked files in the old checkout stay there. A failed activation attempts to restore 1.x. A power loss during the directory switch can require manual recovery from that backup.
 
-Claude Code keeps its targets. The upgrader leaves Codex inactive even when its CLI is installed. To add it later, close Codex, run `ways manage target add --commit --harness codex "${CODEX_HOME:-$HOME/.codex}"`, review its plugin hooks and tools with `ways manage approvals --target "${CODEX_HOME:-$HOME/.codex}" --review`.
+Claude Code keeps its targets. The upgrader leaves Codex inactive even when its CLI is installed. To add it later, [use the Install tab](#set-up-agents-in-ways-manage). For command-line setup, close Codex, run `ways manage target add --commit --harness codex "${CODEX_HOME:-$HOME/.codex}"`, review its plugin hooks and tools with `ways manage approvals --target "${CODEX_HOME:-$HOME/.codex}" --review`.
 
 **For each existing project** run the following from its root. Review the preview before applying it.
 

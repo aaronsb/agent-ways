@@ -252,6 +252,7 @@ pub struct App {
     hits: Hits,
     /// Does the writes and commands an apply asks for, and supplies flows,
     /// help and the theme choice.
+    interactive: Option<String>,
     adapter: Box<dyn Adapter>,
     /// The adapter's file stamp when the tree was last read.
     stamp: Option<u64>,
@@ -324,6 +325,7 @@ impl App {
             shape: theme::Shape::PLAIN,
             waypoints: "theme".into(),
             hits: Hits::default(),
+            interactive: None,
             adapter: Box::new(Unwired),
             stamp: None,
             reading: None,

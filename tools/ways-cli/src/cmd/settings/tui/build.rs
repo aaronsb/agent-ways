@@ -380,6 +380,16 @@ impl Ways {
             keys.extend(self.reg.concrete(a, layers));
         }
         keys.retain(|b| tab.holds(&b.name()));
+        if tab.name == "mod" {
+            // Give a newly enrolled harness its listening control even
+            // before any overrides have been written.
+            for d in harness_api::REGISTRY.iter().filter(|d| d.scheduled_wake) {
+                let key = format!("harnesses.{}.extensions.attend.listening", d.harness);
+                if !keys.iter().any(|b| b.name() == key) {
+                    keys.extend(self.reg.lookup(&key));
+                }
+            }
+        }
         if tab.name == "ways" {
             if let Some(b) = self.reg.lookup("ways.project.x") {
                 // The ways a file names and the ways of the corpus, as one
@@ -582,6 +592,28 @@ impl Ways {
         if tab.name == "mod" {
             let (states, read) = self.mod_states();
             super::mods::nodes(&mut root, &states, &read, &self.ctx.home);
+            // Keep other harnesses visible beside the Attend mod, before
+            // the long list of Claude-specific theme settings.
+            if let Some(i) = root.children.iter().position(|n| n.name == "harnesses") {
+                let mut group = root.children.remove(i);
+                group.columns = Some(("agent".into(), "Ways + Attend".into()));
+                group.doc = "Use 4 install to enroll a home or review permissions. Claude Code uses the Attend mod above. Other harnesses bundle Attend with Ways.".into();
+                for agent in &mut group.children {
+                    let Ok(kind) = agent.name.parse::<harness_api::HarnessKind>() else {continue};
+                    let count = self.approvals.iter().filter(|t| t.kind == kind).count();
+                    let status = match count {
+                        0 => "see 4 install".to_string(),
+                        1 => "1 installed home".to_string(),
+                        n => format!("{n} installed homes"),
+                    };
+                    agent.columns = Some((String::new(),status));
+                    for extensions in agent.children.iter_mut().filter(|n| n.name == "extensions") {
+                        extensions.open = true;
+                    }
+                    agent.doc = format!("{} · {}\n\nUse 4 install to manage individual homes and permissions.",kind.registered().name,agent.doc);
+                }
+                root.children.insert(1,group);
+            }
         }
         if tab.name == "gate" {
             // Last, so the settings keep their rows.
@@ -726,69 +758,106 @@ impl Ways {
         out
     }
 
-    /// `install.targets` as a group: a row per recorded target with its
-    /// enable, disable and remove, and the group's activate, add and plan.
-    /// With none recorded, a row says how to start.
+    /// One inventory for the rows and picker. Setup actions always name
+    /// the harness. Approval and paid wakeups are separate choices.
     fn targets(&self, b: &Bound, layers: &[Layer]) -> Node {
-        let r = resolve(b.spec, &b.bound, layers);
-        let (layer, _) = layer_label(&r, layers);
-        let mut rows: Vec<Node> = r
-            .value
-            .as_ref()
-            .and_then(Value::as_sequence)
-            .map(|seq| {
-                seq.iter()
-                    .filter_map(|t| {
-                        let path = t.get("path")?.as_str()?.to_string();
-                        let on = t.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-                        let cmd = |verb: &str| format!("ways manage target {verb} {} --commit", quote(&path));
-                        let toggle = if on {
-                            Action::new("disable", cmd("disable")).confirm().doc("Stops projecting into this directory and withdraws what was projected.").touches(path.clone())
-                        } else {
-                            Action::new("enable", cmd("enable")).doc("Projects agent-ways into this directory again.").touches(path.clone())
-                        };
-                        let remove = Action::new("remove", cmd("remove")).confirm().doc("Forgets this directory and withdraws what was projected into it.").touches(path.clone());
-                        Some(
-                            Node::leaf(
-                                path.clone(),
-                                "A Claude Code config directory agent-ways projects into (ADR-184). Enabling, disabling and removing reconcile, so they are actions.",
-                                Setting::new(TKind::ReadOnly, if on { "enabled" } else { "disabled" }, layer.clone()),
-                            )
-                            .with_actions(vec![toggle, remove]),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let none = rows.is_empty();
-        if none {
-            rows.push(
-                Node::leaf(
-                    "(none recorded)",
-                    "No target is recorded, so the default ~/.claude applies. Its activate action guides activating agent-ways in a Claude instance.",
-                    Setting::new(TKind::ReadOnly, "~/.claude (default)", "default"),
-                )
-                .with_actions(vec![activate()]),
-            );
+        let env = self.env(layers);
+        let mut rows = Vec::new();
+        let user: Vec<_> = layers.iter().filter(|l| l.scope == agent_settings::LayerScope::User).cloned().collect();
+        for row in super::homes::inventory(&env) {
+            rows.push(self.home_row(row, &env, &user));
         }
-        let mut g = Node::group("targets", format!("{}\n\n{}", b.spec.doc, b.spec.long), rows).with_actions(vec![
-            activate(),
-            Action::new("add", "ways manage target add {} --commit")
-                .arg(Arg::Text("directory".into()))
-                .confirm()
-                .doc("Records the directory as a target and projects agent-ways into it.")
-                .touches("the directory given"),
-            Action::new("plan", "ways manage target plan {}")
-                .arg(Arg::Text("directory".into()))
-                .reads()
-                .reports()
-                .doc("Previews what adding the directory would write, and shows what `ways manage target plan` prints. Writes nothing."),
-        ]);
-        g.open = none;
+        let searching = self.search.borrow().running();
+        let search = Action::new(if searching { "stop search" } else { "search home" }, "Search home and XDG configuration directories recursively")
+            .key('s')
+            .arg(Arg::View("search-homes".into()));
+        if rows.is_empty() {
+            rows.push(Node::leaf(
+                "No homes found",
+                "Launch a supported agent once, search your home, or enter a configuration directory.",
+                Setting::new(TKind::ReadOnly, "", "discovery"),
+            ));
+        }
+        let mut g = Node::group("targets", "Select an agent below to install Ways + Attend or manage its permissions. Each configuration home is separate.\n\nt selects multiple homes. Use M to check a path, or s to search your home in the background.\n\nw reviews queued changes. In review, a applies them.", rows)
+            .headed("Agent setup").opened().columns(("agent home","Ways + Attend"))
+            .with_actions(vec![activate(), Action::new("manual path","Check a configuration directory").arg(Arg::Flow("manual".into())).key('M'),search]);
         if let Some(f) = finding_for(layers, b.spec.file, b.spec.section, &b.path()) {
             g = g.with_finding(tilde_text(&f.to_string(), &self.ctx.home));
         }
         g
+    }
+
+    fn home_row(&self, row: super::homes::Home, env: &super::flows::Env, user: &[Layer]) -> Node {
+        let mut actions = Vec::new();
+        let name = row.name();
+        let path = row.dir.strip_prefix(&env.home).ok().map(|p| Path::new("~").join(p)).unwrap_or_else(|| row.dir.clone()).display().to_string();
+        let arg = quote(&path);
+        let mut doc = format!("{name} · {}\n{}\n", row.source, tilde(&row.dir, &env.home));
+        let mut status = row.issue.unwrap_or("available").to_string();
+        let change = |label: &str, command: String, why: &str| Action::new(label, command).confirm().doc(why).touches(&path);
+        if let Some(kind) = row.kind {
+            let d = kind.registered();
+            let program = env.discovery.programs.iter().find(|(k, _)| *k == kind);
+            if let Some((_, exe)) = program {
+                doc.push_str(&format!("Program · {}\n", tilde(exe, &env.home)));
+            } else {
+                doc.push_str(&format!("{} is missing from PATH. Check the installation before applying.\n", d.program));
+            }
+            if row.issue.is_none() {
+                let preview = format!("ways manage target add {arg} --harness {kind}");
+                if row.enabled == Some(true) {
+                    if let Some(target) = self.approvals.iter().find(|t| t.matches(kind, &row.dir)) {
+                        status = "installed".into();
+                        actions.push(target.review_action());
+                        doc.push_str("\nR reviews hooks and tools. D disables this home. Restart the agent after changes.\n");
+                    } else {
+                        status = "needs repair".into();
+                        doc.push_str("\nEnabled, but registration could not be verified. Close the agent and repair this home.\n");
+                    }
+                    actions.push(
+                        change("disable", format!("ways manage target disable {arg} --commit"), "Withdraw Ways and Attend and keep this home on the list.")
+                            .key('D'),
+                    );
+                    actions.push(change("repair", format!("{preview} --commit"), "Reapply the integration for this home."));
+                } else {
+                    let (label, cmd) = if row.enabled == Some(false) {
+                        status = "disabled".into();
+                        ("enable", format!("ways manage target enable {arg} --commit"))
+                    } else {
+                        ("install", format!("{preview} --commit"))
+                    };
+                    actions.push(change(label, cmd, "Enroll this agent home in Ways and Attend.").key('i'));
+                    doc.push_str("\nClose the agent. Press i to enroll and y to confirm. Press w to review, then a to apply. Return here and press R to review permissions.\n");
+                }
+                actions.push(Action::new("preview", format!("{preview} --what-if")).reads().reports().key('p').doc("Show what installation would change."));
+                if row.enabled == Some(true) {
+                    let key = if kind == harness_api::HarnessKind::ClaudeCode {
+                        "mods.attend.listening".to_string()
+                    } else {
+                        format!("harnesses.{kind}.extensions.attend.listening")
+                    };
+                    if let Some(Value::String(mode)) = self.value(&key, user) {
+                        let (label, next) = if mode == "active" { ("pause listening", "dormant") } else { ("start listening", "active") };
+                        doc.push_str(&format!("\nAttend · {mode} for your {name} homes. L changes this user default. Projects may override it. Active listening can start billable turns."));
+                        actions.push(
+                            Action::new(label, format!("ways settings set {key} {next}"))
+                                .key('L')
+                                .confirm()
+                                .doc(format!("Set Attend to {next} across your {name} homes. Active listening can start billable turns."))
+                                .touches("user settings"),
+                        );
+                    }
+                }
+            } else if !row.dir.is_dir() {
+                doc.push_str("\nLaunch the agent once to initialize its home, then search again.");
+            } else {
+                doc.push_str("\nCheck this directory before enrolling. Use a separate configuration home for each harness.");
+            }
+        }
+        if row.enabled.is_some() {
+            actions.push(change("remove", format!("ways manage target remove {arg} --commit"), "Withdraw the integration and forget the recorded home."));
+        }
+        Node::leaf(row.label(&env.home), doc, Setting::new(TKind::ReadOnly, status, row.source)).headed(name).with_actions(actions)
     }
 
     /// The findings of the files a tab's keys live in, as rows: those of the
@@ -851,5 +920,5 @@ impl Ways {
 }
 
 fn activate() -> Action {
-    Action::new("activate", "guided: pick Claude config directories, preview the plan").arg(Arg::Flow("activate".into()))
+    Action::new("set up agents", "Select agent homes and preview enrollment").key('t').arg(Arg::Flow("activate".into()))
 }

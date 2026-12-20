@@ -39,6 +39,10 @@ pub struct Descriptor {
     pub package: &'static str,
     /// Where the harness keeps its configuration.
     pub home: Home,
+    /// Distinctive entries in a user home, in addition to the settings file.
+    /// Discovery checks names and types only, never reads credentials.
+    pub home_files: &'static [&'static str],
+    pub home_dirs: &'static [&'static str],
     /// The arguments that make the program print its version.
     pub version_args: &'static [&'static str],
     /// The hook host the suite ships for this harness, which the
@@ -189,6 +193,8 @@ const CLAUDE_CODE: Descriptor = Descriptor {
         modes: &["approve", "prompt"],
     }),
     program: "claude",
+    home_files: &[".credentials.json"],
+    home_dirs: &["projects"],
     package: "@anthropic-ai/claude-code",
     home: Home { var: Some("CLAUDE_CONFIG_DIR"), var_subdir: None, default: Some(".claude") },
     version_args: &["--version"],
@@ -214,6 +220,8 @@ const CODEX: Descriptor = Descriptor {
         modes: &["approve", "prompt", "auto", "writes"],
     }),
     program: "codex",
+    home_files: &["auth.json"],
+    home_dirs: &["sessions"],
     package: "@openai/codex",
     home: Home { var: Some("CODEX_HOME"), var_subdir: None, default: Some(".codex") },
     version_args: &["--version"],
