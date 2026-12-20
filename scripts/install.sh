@@ -509,9 +509,28 @@ if [[ "$CLOBBER" == "true" ]]; then
   echo ""
 fi
 
+# A 1.x binary must never reconcile 2.x hook templates (#1521).
+check_generation() {
+  local binary="$APP_DIR/bin/ways"
+  [[ -x "$binary" ]] || return 0
+  if [[ "$("$binary" --version 2>/dev/null)" == "ways 1."* ]]; then
+    mark fail "Found a 1.x Ways binary. Stopped before writing 2.x hooks."
+    echo "  For a fresh install, wait for the 2.x packages or build the suite from source."
+    echo "  To upgrade an existing install, close agents and use the standalone upgrader."
+    if [[ -n "${AGENT_WAYS_BOOTSTRAPPED:-}" ]]; then
+      echo "  Download upgrade-1-to-2 from the Ways 2.x release and run python3 upgrade-1-to-2"
+    else
+      printf '  python3 "%s/scripts/upgrade-1-to-2"\n' "$SRC"
+    fi
+    echo "  Review the plan, then repeat with --apply."
+    exit 1
+  fi
+}
+
 # --- Already installed (native XDG)? Update in place. ---
 
 if is_agent_ways_repo "$APP_DIR"; then
+  check_generation
   section "Pull"
   mark info "already installed: the app at ${APP_DIR} updates in place"
   git -C "$APP_DIR" pull --ff-only 2>&1 | indent || {
@@ -527,6 +546,7 @@ if is_agent_ways_repo "$APP_DIR"; then
   else
     mark warn "the build had issues; ways falls back to pattern and keyword matching"
   fi
+  check_generation
   link_stage
   section "Reproject"
   if [[ -x "$APP_DIR/bin/ways" ]]; then
@@ -596,6 +616,7 @@ else
 fi
 
 # Bootstrap the binaries onto PATH so 'ways' is callable.
+check_generation
 link_stage
 
 section "Reproject"

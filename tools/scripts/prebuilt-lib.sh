@@ -265,6 +265,10 @@ prebuilt_install() (
     fi
     echo "Checksum verified: ${actual:0:12}..." >&2
   else
+    if [[ "${WAYS_REQUIRE_CHECKSUM:-}" == 1 ]]; then
+      echo "error: no checksums.txt in ${tag}, refusing unverified ${bin_name}" >&2
+      exit 1
+    fi
     echo "WARNING: no checksums.txt in ${tag} — skipping verification" >&2
   fi
 
