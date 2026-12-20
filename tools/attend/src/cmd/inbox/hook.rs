@@ -4,7 +4,10 @@
 
 //! The hook transport reaches offered at most. A later turn can retry a
 //! signal once. A repeated Stop of the same turn never spends that retry.
-//! The original inbox remains readable after both attempts (ADR-420 item 5).
+//! The original inbox remains readable after both attempts.
+//!
+//! References:
+//! - ADR-420 item 5
 
 use super::{mod_line, scan_pending, signals_base, MOD_CLOSE, MOD_DATA_NOTE, MOD_OPEN, SILENCE_FIRST};
 use agent_settings::writer::{write_atomic, Lock};

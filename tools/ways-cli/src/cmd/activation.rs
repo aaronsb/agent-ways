@@ -3,7 +3,10 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! External adapters return a versioned declaration. Only the shared
-//! activation driver interprets and applies it (ADR-520 item 3).
+//! activation driver interprets and applies it.
+//!
+//! References:
+//! - ADR-520 item 3
 
 use crate::config::{Config, Target};
 use crate::paths;

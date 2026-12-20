@@ -3,12 +3,18 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! What the server can learn about the session it runs in, derived on every
-//! call (ADR-187 item 5).
+//! call.
+//!
+//! References:
+//! - ADR-187 item 5
 
 use serde_json::{json, Value};
 
 /// The launch flag that loads development channels, and the value naming this
-/// server (ADR-402). The flag takes one or more values, space-separated.
+/// server. The flag takes one or more values, space-separated.
+///
+/// References:
+/// - ADR-402: the development channel flag selects this server.
 const CHANNEL_FLAG: &str = "--dangerously-load-development-channels";
 const CHANNEL_NAME: &str = "server:agent-ways";
 
@@ -58,9 +64,12 @@ pub struct Identity {
     pub project: Option<String>,
 }
 
-/// Who this server serves, derived by process ancestry on every call (ADR-171,
-/// ADR-187 item 5). `None` when no ancestor is a Claude Code session, as under
-/// a bare shell: the tools then act without a session and say so.
+/// Who this server serves, derived by process ancestry on every call.
+/// Without a Claude Code ancestor the tools run without a session.
+///
+/// References:
+/// - ADR-171: use the session identity of the calling process.
+/// - ADR-187 item 5
 pub fn identity() -> Option<Identity> {
     // The config directory this process runs under, then `~/.claude` (#1469).
     let records: Vec<_> = claude_sessions::sessions_dirs().iter().flat_map(|d| claude_sessions::read_session_records(d)).collect();

@@ -34,7 +34,7 @@ pub const RETIRED_ROOTS: &[&str] = &[
 
 /// The permission strings agent-ways owns in `permissions.allow`.
 ///
-/// This is the framework's operational baseline (ADR-169): the *core binaries*
+/// This is the framework's operational baseline: the *core binaries*
 /// agent-ways ships and needs the agent to invoke directly, plus `Edit(~/.claude/**)`.
 /// It is deliberately **minimal** — adjacent or optional tooling (mermaid, the ADR
 /// CLI, knowledge-graph / thinking-strategies MCP servers, etc.) is user-scoped and
@@ -44,6 +44,9 @@ pub const RETIRED_ROOTS: &[&str] = &[
 /// `Edit(~/.claude/**)` covers the Write and NotebookEdit tools too (a single
 /// `Edit(path)` rule governs all three per the Claude Code tools reference) and also
 /// grants Read, so no separate `Write(~/.claude/**)` entry is needed — it was inert.
+///
+/// References:
+/// - ADR-169: only the operational permissions belong to the framework.
 pub const WAYS_PERMS: &[&str] = &[
     "Bash(ways:*)",
     "Bash(attend:*)",
@@ -52,7 +55,7 @@ pub const WAYS_PERMS: &[&str] = &[
     "Edit(~/.claude/**)",
 ];
 
-/// The framework-default secret-path `permissions.deny` baseline (ADR-152).
+/// The framework-default secret-path `permissions.deny` baseline.
 /// Set-unioned into `permissions.deny` unless `config.secret_path_deny` is false.
 /// A hard block on the agent's file tools reaching credential material — narrow
 /// and high-confidence (paths with essentially no legitimate agent read target).
@@ -60,6 +63,9 @@ pub const WAYS_PERMS: &[&str] = &[
 /// is out of scope (see the ADR). No separate `Write(...)` entries: an
 /// `Edit(path)` deny also governs the Write and NotebookEdit tools, so
 /// `Edit(~/.ssh/**)` already blocks writes.
+///
+/// References:
+/// - ADR-152: deny reads of known secret paths by default.
 pub const WAYS_DENY: &[&str] = &[
     "Read(~/.ssh/**)",
     "Edit(~/.ssh/**)",
@@ -73,7 +79,10 @@ pub const WAYS_DENY: &[&str] = &[
 ];
 
 /// The Claude Code theme the ways-theme mod keeps current: one custom theme
-/// file, `themes/ways.json`, whose colours follow `theme.active` (ADR-514).
+/// file, `themes/ways.json`, whose colours follow `theme.active`.
+///
+/// References:
+/// - ADR-514: ways-theme writes the active custom theme.
 pub const WAYS_THEME: &str = "custom:ways";
 
 /// That file before the mod first writes it, and whenever no agent-ways theme

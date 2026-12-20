@@ -235,7 +235,7 @@ const ATTEND_SLOW_POLL_SECONDS: KeySpec = KeySpec {
     kind: Kind::Int { min: 1, max: 3600 },
     default: DefaultValue::Yaml("60"),
     doc: "Seconds between polls once an active session has been quiet.",
-    long: "After the quiet period the poll slows to this interval and returns to poll_seconds on the next delivery, send or turn. A store on a slow mounted directory can be given a longer one (ADR-406 item 12).",
+    long: "After the quiet period the poll slows to this interval and returns to poll_seconds on the next delivery, send or turn. Use a longer interval for a slow mounted directory.",
     ..BASE
 };
 

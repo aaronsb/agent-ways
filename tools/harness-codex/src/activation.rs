@@ -3,7 +3,10 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! Codex's local plugin supplies hooks and MCP. Its CLI owns config.toml
-//! and the operator reviews each hook in /hooks (ADR-520 item 3).
+//! and the operator reviews each hook through Ways or /hooks.
+//!
+//! References:
+//! - ADR-520 item 3
 
 use harness_api::activation::*;
 use harness_api::HarnessKind;

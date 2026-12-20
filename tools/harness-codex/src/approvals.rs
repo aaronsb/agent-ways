@@ -4,7 +4,10 @@
 
 //! User-initiated review only. Use Codex's own hook inventory and config
 //! service as its TUI does. No hooks.state file edits or computed hashes.
-//! ADR-520 §4. Codex 0.179.0: codex-rs/tui/src/hooks_rpc.rs.
+//! See codex-rs/tui/src/hooks_rpc.rs in Codex 0.179.0.
+//!
+//! References:
+//! - ADR-520 item 4
 
 use crate::activation::EVENTS;
 use serde_json::{json, Value};

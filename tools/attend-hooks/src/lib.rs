@@ -4,7 +4,10 @@
 
 //! A thin host asks the installed Attend process for one contribution.
 //! It keeps the pipe open until hook-host has flushed the response. EOF
-//! without an acknowledgement leaves the batch pending (ADR-420 item 5).
+//! without an acknowledgement leaves the batch pending.
+//!
+//! References:
+//! - ADR-420 item 5
 
 use harness_api::{HarnessKind, HookEvent, HookEventKind, HookOutput};
 use hook_host::{Deadline, Part};
