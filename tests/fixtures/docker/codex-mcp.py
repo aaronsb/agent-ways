@@ -9,6 +9,8 @@ import argparse
 import itertools
 import json
 import os
+import shutil
+import sys
 from pathlib import Path
 import subprocess
 import uuid
@@ -153,6 +155,12 @@ def check():
     exchange(project, member, respond)
 
 
+# Keep Codex's diagnostics intact. Its startup check precedes the explicit
+# externalSandbox policy in turn(), so explain the expected limitation here.
+if not shutil.which("bwrap"):
+    print("Fixture image is missing bwrap. Rebuild the tier 1 Docker image.", file=sys.stderr)
+print("Scripted turns use networkless Docker. A Codex startup error about nested "
+      "Bubblewrap user namespaces is expected here.", file=sys.stderr)
 with responses() as endpoint, subprocess.Popen(
         endpoint.command(), cwd=project, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
     try:

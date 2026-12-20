@@ -160,7 +160,7 @@ The Docker run starts the real Codex app server and scripts a turn with a loopba
 
 The same run drives Claude Code with scripted responses from a loopback Messages endpoint. Claude Code receives Ways guidance, turns on the mod's Stop delivery through the CLI and sends a direct message by name. The default test replays Codex Stop. Codex invokes the plugin's `attend_reply` MCP tool and supplies the thread ID. The test checks the sender and parent IDs and observes the reply in Claude Code's next request.
 
-The unprivileged, networkless Docker container provides the sandbox for scripted Codex turns. Nested Bubblewrap namespaces are unavailable in this fixture. The test uses Debian's default login profile so Codex finds the installed commands on PATH.
+The unprivileged, networkless Docker container provides the sandbox for scripted Codex turns. Codex checks for `bwrap` at startup, so the image installs Debian's `bubblewrap` package. The app server can still log an error about creating user namespaces before the first turn. That diagnostic is expected here because Docker blocks nested namespaces and the scripted turns explicitly use `externalSandbox`. This fixture does not verify the native Linux sandbox. If Codex reports that it cannot find Bubblewrap on PATH, rebuild the cached image with the command above. The test uses Debian's default login profile so Codex finds the installed commands on PATH.
 
 ### Review the hooks and exercise native delivery
 
