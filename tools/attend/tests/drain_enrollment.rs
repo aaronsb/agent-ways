@@ -42,7 +42,7 @@ fn fixture(tag: &str) -> PathBuf {
     attend_groups::Groups::new(&signals, "").create("side", None).unwrap();
     let trays = [
         ("_broadcast".to_string(), "open-msg"),
-        (claude_sessions::attend_key(ORIGIN), "project-msg"),
+        (attend_presence::key::attend_key(ORIGIN), "project-msg"),
         ("@side".to_string(), "channel-msg"),
     ];
     for (tray, body) in trays {
@@ -61,8 +61,13 @@ fn cache(home: &Path) -> PathBuf {
     home.join(".cache").join("attend")
 }
 
+/// attend's durable root, where the message store and the seen-sets live.
+fn durable(home: &Path) -> PathBuf {
+    home.join("state").join("attend")
+}
+
 fn signals(home: &Path) -> PathBuf {
-    cache(home).join("signals")
+    durable(home).join("signals")
 }
 
 fn attend(home: &Path, args: &[&str]) -> Output {
@@ -70,6 +75,7 @@ fn attend(home: &Path, args: &[&str]) -> Output {
         .args(args)
         .env("HOME", home)
         .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env_remove("CLAUDE_SESSION_ID")
@@ -89,7 +95,7 @@ fn heartbeat(home: &Path, tag: &str) -> PathBuf {
 }
 
 fn state_file(home: &Path, tag: &str) -> PathBuf {
-    cache(home).join("state").join(format!("{}.state", session(tag)))
+    durable(home).join("state").join(format!("{}.state", session(tag)))
 }
 
 #[test]

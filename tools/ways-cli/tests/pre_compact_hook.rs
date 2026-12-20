@@ -9,7 +9,8 @@
 //!
 //! References:
 //! - ADR-417 item 3: a PreCompact hook steers each compaction with the wrap's handoff.
-//!   Amended 2026-12-10: the handoff lives in the session's project directory.
+//! - ADR-519 item 1 (amended 2026-12-15): the handoff is the session's
+//!   own, in the state folder keyed by attend's project key.
 
 #![cfg(unix)]
 
@@ -58,15 +59,15 @@ fn attend_bin(dir: &Path, id: &str) -> PathBuf {
     bin
 }
 
-fn hook(stdin: Option<&str>, path_first: Option<&Path>) -> Output {
-    hook_in(None, stdin, path_first)
+fn hook(state: &Path, stdin: Option<&str>, path_first: Option<&Path>) -> Output {
+    hook_in(state, None, stdin, path_first)
 }
 
 /// [`hook`], with `CLAUDE_PROJECT_DIR` set to `project` where given and
-/// unset otherwise.
-fn hook_in(project: Option<&Path>, stdin: Option<&str>, path_first: Option<&Path>) -> Output {
+/// unset otherwise, and `XDG_STATE_HOME` at `state`.
+fn hook_in(state: &Path, project: Option<&Path>, stdin: Option<&str>, path_first: Option<&Path>) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
-    cmd.args(["hook", "pre-compact"]).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(["hook", "pre-compact"]).env("XDG_STATE_HOME", state).stdout(Stdio::piped()).stderr(Stdio::piped());
     match project {
         Some(dir) => cmd.env("CLAUDE_PROJECT_DIR", dir),
         None => cmd.env_remove("CLAUDE_PROJECT_DIR"),
@@ -87,53 +88,63 @@ fn payload(cwd: &Path, custom: &str) -> String {
     serde_json::json!({ "session_id": "s", "trigger": "manual", "custom_instructions": custom, "cwd": cwd }).to_string()
 }
 
+/// The session's handoff in the project at `root`, under the state folder
+/// `state` (`XDG_STATE_HOME`).
+fn write_handoff(state: &Path, root: &Path, session: &str, text: &str) {
+    let path = ways_core::handoff::path_in(&state.join("agent-ways/handoffs"), root, session).unwrap();
+    ways_core::handoff::ensure_dir(&path).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
 #[test]
 fn a_fresh_handoff_is_printed_as_instructions() {
     let d = scratch("fresh");
     let root = repo(&d.0);
-    std::fs::create_dir_all(root.join(".claude")).unwrap();
-    std::fs::write(root.join(".claude/handoff.wrap.md"), format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — one.\n")).unwrap();
+    let state = d.0.join("state");
+    write_handoff(&state, &root, "s", &format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — one.\n"));
     let bin = attend_bin(&d.0, ID);
-    let out = hook(Some(&payload(&root, "")), Some(&bin));
+    let out = hook(&state, Some(&payload(&root, "")), Some(&bin));
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.starts_with(&format!("{LEAD}\n\n2026-01-01 abcdef12 wrap={ID}")), "{text}");
 }
 
-/// A session started in a subdirectory of the repository is given the
-/// handoff in the directory `CLAUDE_PROJECT_DIR` names, though the
-/// payload's cwd has moved below it and the repository root holds another
-/// session's handoff.
+/// A session started in a subdirectory of the repository is given its own
+/// handoff in the project's folder of the state folder, though the payload's cwd has moved
+/// below `CLAUDE_PROJECT_DIR` and another session's handoff sits beside
+/// it; a gen1 `.claude/handoff.wrap.md` is never read.
 #[test]
-fn the_handoff_in_the_project_directory_is_printed() {
+fn the_sessions_own_handoff_is_printed() {
     let d = scratch("subdir");
     let root = repo(&d.0);
-    std::fs::create_dir_all(root.join(".claude")).unwrap();
-    std::fs::write(root.join(".claude/handoff.wrap.md"), "2026-01-01 abcdef12 wrap=20261126T2100Z-00000000\nTASKS — the root's.\n").unwrap();
+    let state = d.0.join("state");
+    write_handoff(&state, &root, "other", &format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — the other session's.\n"));
+    write_handoff(&state, &root, "s", &format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — this session's.\n"));
     let sub = root.join("engineering");
     std::fs::create_dir_all(sub.join(".claude")).unwrap();
     std::fs::create_dir_all(sub.join("src")).unwrap();
-    std::fs::write(sub.join(".claude/handoff.wrap.md"), format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — engineering's.\n")).unwrap();
+    std::fs::write(sub.join(".claude/handoff.wrap.md"), format!("2026-01-01 abcdef12 wrap={ID}\nTASKS — gen1's.\n")).unwrap();
     let bin = attend_bin(&d.0, ID);
-    let out = hook_in(Some(&sub), Some(&payload(&sub.join("src"), "")), Some(&bin));
+    let out = hook_in(&state, Some(&sub), Some(&payload(&sub.join("src"), "")), Some(&bin));
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.starts_with(&format!("{LEAD}\n\n2026-01-01 abcdef12 wrap={ID}\nTASKS — engineering's.")), "{text}");
+    assert!(text.starts_with(&format!("{LEAD}\n\n2026-01-01 abcdef12 wrap={ID}\nTASKS — this session's.")), "{text}");
 }
 
 #[test]
 fn a_compaction_with_instructions_gets_nothing() {
     let d = scratch("custom");
     let root = repo(&d.0);
-    let out = hook(Some(&payload(&root, "focus on the parser")), None);
+    let out = hook(&d.0.join("state"), Some(&payload(&root, "focus on the parser")), None);
     assert!(out.status.success());
     assert!(out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stdout));
 }
 
 #[test]
 fn bad_or_absent_input_exits_zero_with_the_outline() {
+    let d = scratch("bad");
     for input in [Some("{not json"), Some(""), None] {
-        let out = hook(input, None);
+        let out = hook(&d.0.join("state"), input, None);
         assert!(out.status.success(), "{input:?}: {}", String::from_utf8_lossy(&out.stderr));
         assert!(String::from_utf8_lossy(&out.stdout).starts_with(OUTLINE_START), "{input:?}");
     }

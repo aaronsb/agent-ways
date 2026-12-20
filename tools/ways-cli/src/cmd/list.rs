@@ -268,7 +268,7 @@ struct MetricEntry {
 /// The newest metric per (agent, way). Rows written before the field existed
 /// carry no `agent_id` and read as main's.
 fn load_metrics(session_id: &str) -> HashMap<(String, String), MetricEntry> {
-    let path = format!("{}/{session_id}/metrics.jsonl", crate::session::sessions_root());
+    let path = crate::session::session_dir(session_id).join("metrics.jsonl");
     let content = match std::fs::read_to_string(&path) {
         Ok(c) => c,
         Err(_) => return HashMap::new(),

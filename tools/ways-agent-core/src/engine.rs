@@ -107,9 +107,10 @@ pub fn resolve_session(
 /// directory.
 pub const RESOLUTION_FILE: &str = "resolution.json";
 
-/// The root of every session's judge state, one directory per session id:
-/// `$XDG_STATE_HOME/agent-ways/judge`. It outlives the session's runtime
-/// directory, since a session holds its engine for its whole life.
+/// The root of every session's judge state, one directory per session,
+/// named by its member id: `$XDG_STATE_HOME/agent-ways/judge`. It outlives
+/// the session's runtime directory, since a session holds its engine for
+/// its whole life.
 pub fn judge_state_root() -> PathBuf {
     ways_core::paths::state_root().join("judge")
 }

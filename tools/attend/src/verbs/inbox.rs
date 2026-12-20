@@ -50,6 +50,10 @@ pub struct Message {
     pub re: Option<String>,
     /// `agent`, `human` or `system`; `null` for a sender no attend writes.
     pub from_kind: Option<&'static str>,
+    /// The sender's id, with `from_kind`: the line's typed `from_id` tag,
+    /// or for a line without the tags the id `from` names; `null` where
+    /// `from_kind` is.
+    pub from_id: Option<String>,
     /// Who it is for, as its `to` tag says: `*`, `#<channel>`, or session
     /// and member ids; `null` on a record written before the tag.
     pub to: Option<String>,
@@ -93,7 +97,14 @@ pub fn list(query: InboxQuery) -> InboxPage {
 /// snapshots of this listing. A caller that renders the senders again
 /// passes the same cache, so the listing reads each registry once.
 pub fn list_with(query: InboxQuery, instances: &SnapshotCache) -> InboxPage {
-    let me = current_session();
+    page(current_session(), query, instances)
+}
+
+pub fn list_as(me: Session, query: InboxQuery) -> InboxPage {
+    page(me, query, &SnapshotCache::new())
+}
+
+fn page(me: Session, query: InboxQuery, instances: &SnapshotCache) -> InboxPage {
     // An unresolved session's id is a `pid-` placeholder no sender carries,
     // so nothing is skipped as its own.
     let ids = attend_presence::enrollment::reading_ids(&me);
@@ -135,21 +146,25 @@ pub fn list_with(query: InboxQuery, instances: &SnapshotCache) -> InboxPage {
             if dir.room.is_tray() && !sig.tray_reads(&ids) {
                 continue;
             }
+            // One reading of the sender feeds every field that names it,
+            // so `from_kind` and `from_id` agree by construction.
+            let typed = sig.sender();
             messages.push(Message {
                 id: path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string(),
                 scope,
-                sender: render_sender(sig.sender().as_ref(), &sig.from, sig.cwd, &agent_theme::Painter::plain(), instances),
+                sender: render_sender(typed.as_ref(), &sig.from, sig.cwd, &agent_theme::Painter::plain(), instances),
                 from: sig.from.to_string(),
                 source: sig.cwd.to_string(),
                 message: sig.message.to_string(),
                 re: sig.reply_to.map(str::to_string),
-                from_kind: sig.sender_kind().map(agent_identity::signal::Kind::as_str),
+                from_kind: typed.as_ref().map(|s| s.kind.as_str()),
+                from_id: typed.as_ref().map(|s| s.id.clone()),
                 to: sig.to.map(str::to_string),
                 lane: sig.on_lane().as_str(),
                 expires: sig.expires,
                 ts: mtime_secs(mtime),
                 mtime,
-                typed_sender: sig.sender(),
+                typed_sender: typed,
             });
         }
     }
@@ -253,21 +268,23 @@ pub fn read(id: &str) -> Result<Message, ReadError> {
             Room::Project => "project",
             Room::Channel(_) => "channel",
         };
+        let typed = sig.sender();
         return Ok(Message {
             id: id.to_string(),
             scope,
-            sender: render_sender(sig.sender().as_ref(), &sig.from, sig.cwd, &agent_theme::Painter::plain(), &SnapshotCache::new()),
+            sender: render_sender(typed.as_ref(), &sig.from, sig.cwd, &agent_theme::Painter::plain(), &SnapshotCache::new()),
             from: sig.from.to_string(),
             source: sig.cwd.to_string(),
             message: sig.message.to_string(),
             re: sig.reply_to.map(str::to_string),
-            from_kind: sig.sender_kind().map(agent_identity::signal::Kind::as_str),
+            from_kind: typed.as_ref().map(|s| s.kind.as_str()),
+            from_id: typed.as_ref().map(|s| s.id.clone()),
             to: sig.to.map(str::to_string),
             lane: sig.on_lane().as_str(),
             expires: sig.expires,
             ts: mtime_secs(mtime),
             mtime,
-            typed_sender: sig.sender(),
+            typed_sender: typed,
         });
     }
     Err(ReadError::NotFound)

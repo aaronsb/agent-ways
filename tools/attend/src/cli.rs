@@ -30,7 +30,7 @@ pub(crate) struct Cli {
     pub(crate) command: Option<Commands>,
 }
 
-/// The eight top-level commands. The one-release aliases of the old flat
+/// The nine top-level commands. The one-release aliases of the old flat
 /// verbs were removed by issue #982, and `run` by #1316: awareness reaches
 /// a session only through the attend mod.
 #[derive(Subcommand)]
@@ -78,6 +78,12 @@ pub(crate) enum Commands {
 
         #[command(subcommand)]
         sub: Option<PeerCmd>,
+    },
+
+    /// Register and end a session of any agent harness in attend's registry
+    Session {
+        #[command(subcommand)]
+        sub: SessionCmd,
     },
 
     /// Keep the prompt cache warm across idle stretches (ADR-182; default: status)
@@ -269,6 +275,68 @@ pub(crate) enum ChannelCmd {
     Scenes,
 }
 
+/// Subcommands for `attend session`.
+///
+/// References:
+/// - ADR-420 items 2 to 4: the registry, member ids, generations.
+#[derive(Subcommand)]
+pub(crate) enum SessionCmd {
+    /// The hook host's request and acknowledgement protocol.
+    #[command(hide = true)]
+    Hook,
+    /// Give a session a member id and a name, and take a new connection generation
+    ///
+    /// A Claude Code session's member id is its session id; a session of any
+    /// other harness gets a version-5 UUID over the harness and its native
+    /// id, so a resume gets the same id. attend records the binding with the
+    /// origin `--cwd` names, fixed at the first registration, touches the
+    /// session's heartbeat, and takes a name in the origin's instance
+    /// registry, so a second live session there gets the next suffix. Run it
+    /// from the harness's session-start hook. Prints the member id, the name
+    /// and the generation.
+    Register(SessionRegisterArgs),
+    /// End a registered session's attachment
+    ///
+    /// Without `--generation` the current attachment ends. With it, an end
+    /// for an older attachment is ignored, so a late exit cannot end a
+    /// session that was resumed since.
+    End(SessionEndArgs),
+}
+
+/// What `attend session register` registers.
+#[derive(Args)]
+pub(crate) struct SessionRegisterArgs {
+    /// The harness: `claude-code` or `codex`
+    #[arg(long)]
+    pub(crate) harness: String,
+    /// The harness's own id for the session (Codex: the thread id)
+    #[arg(long)]
+    pub(crate) session: String,
+    /// The session's working directory, an absolute path; its origin
+    #[arg(long)]
+    pub(crate) cwd: String,
+    /// Print the result as one JSON document
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+/// What `attend session end` ends.
+#[derive(Args)]
+pub(crate) struct SessionEndArgs {
+    /// The harness: `claude-code` or `codex`
+    #[arg(long)]
+    pub(crate) harness: String,
+    /// The harness's own id for the session
+    #[arg(long)]
+    pub(crate) session: String,
+    /// The generation `attend session register` gave the attachment that ends
+    #[arg(long)]
+    pub(crate) generation: Option<u64>,
+    /// Print the result as one JSON document
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
 /// Subcommands for `attend peer`. With no subcommand, defaults to `list`.
 #[derive(Subcommand)]
 pub(crate) enum PeerCmd {
@@ -310,7 +378,7 @@ pub(crate) struct ResolveArgs {
 ///
 /// Each sensor is a YAML file (ADR-403): shipped with attend, under
 /// `$XDG_CONFIG_HOME/attend/sensors/`, or in a project's
-/// `.claude/attend/sensors/`, layered by name.
+/// `.agents/attend/sensors/`, layered by name.
 #[derive(Subcommand)]
 pub(crate) enum SensorCmd {
     /// List every sensor the files declare, with its kind, origin, file, source and state
@@ -357,6 +425,9 @@ pub(crate) enum SensorCmd {
 
 #[derive(Args)]
 pub(crate) struct HostArgs {
+    /// Run for an existing adapter attachment instead of registering a mod.
+    #[arg(long, hide = true, conflicts_with_all = ["moved_from", "parent"])]
+    pub(crate) generation: Option<u64>,
     /// The session the signals are addressed to
     #[arg(long)]
     pub(crate) session: String,
@@ -876,8 +947,8 @@ pub enum KeepwarmCmd {
     /// than max_relays resumes since the operator's prompt, and no
     /// --operator-turn. A doubt with relay on stops the relay until the
     /// operator's next prompt. Recording the same wrap again replaces its
-    /// record. Refused, changing nothing, when .claude/handoff.wrap.md in
-    /// the session's project directory is missing or its first line does
+    /// record. Refused, changing nothing, when the session's handoff,
+    /// as `ways handoff path` names it, is missing or its first line does
     /// not carry wrap=<ID>
     Judged {
         /// The boundary wrap's id, as the handoff's first line carries it
@@ -910,10 +981,9 @@ pub enum KeepwarmCmd {
         #[arg(long)]
         focus: Option<String>,
         /// The handoff file to check and build from, as the attend mod
-        /// reads it: .claude/handoff.wrap.md in the directory the session
-        /// started in. Without it, .claude/handoff.wrap.md in the
-        /// directory the session record names, which for a session in a
-        /// managed worktree is the main checkout
+        /// reads it: the path `ways handoff path` prints for the directory
+        /// the session started in. Without it, the session's handoff keyed
+        /// by the project of the directory the session record names
         #[arg(long, value_name = "PATH")]
         handoff_file: Option<std::path::PathBuf>,
         /// Print one JSON object, every field present: recorded; armed;
@@ -950,7 +1020,7 @@ pub enum KeepwarmCmd {
     },
     /// Print the id of this session's last recorded wrap, or nothing and
     /// exit 1 when none is recorded. `ways hook pre-compact` reads it to
-    /// tell whether .claude/handoff.wrap.md is fresh
+    /// tell whether the session's handoff is fresh
     WrapId {
         /// Record ID as this session's last wrap instead: the wrap skill
         /// names each wrap's id this way, so a handoff-mode wrap, which
@@ -998,12 +1068,17 @@ pub struct KeepwarmStatusArgs {
 #[derive(Args, Clone, Debug, Default)]
 pub struct KeepwarmBriefArgs {
     /// The handoff whose first line, <date> <short HEAD> wrap=<ID>, names
-    /// the head the commits and merges are counted from (default
-    /// .claude/handoff.wrap.md in the directory the session record names).
-    /// When the file sits in a .claude directory, git is measured in that
-    /// directory's parent, the session's project directory
+    /// the head the commits and merges are counted from (default the
+    /// session's handoff, as `ways handoff path` names it for the
+    /// directory git is measured in)
     #[arg(long, value_name = "PATH")]
     pub handoff: Option<std::path::PathBuf>,
+    /// The directory the session started in, where git is measured: the
+    /// status, and the commits and merges since the wrap, limited to it
+    /// (default the directory the session record names, which for a
+    /// session in a managed worktree is the main checkout)
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<std::path::PathBuf>,
 }
 
 #[derive(Args, Clone, Debug, Default)]
@@ -1060,9 +1135,9 @@ pub struct KeepwarmCheckArgs {
     #[arg(long, requires = "policy", value_name = "COUNTS", value_parser = sensor_keepwarm::policy::armed::Given::parse)]
     pub pending: Option<sensor_keepwarm::policy::armed::Given>,
     /// The handoff file a relay wrap's compaction is built from, as the
-    /// attend mod reads it: .claude/handoff.wrap.md in the directory the
-    /// session started in. Without it, .claude/handoff.wrap.md in the
-    /// directory the session record names
+    /// attend mod reads it: the path `ways handoff path` prints for the
+    /// directory the session started in. Without it, the session's
+    /// handoff in the project of the directory the session record names
     #[arg(long, requires = "policy", value_name = "PATH")]
     pub handoff_file: Option<std::path::PathBuf>,
 }
@@ -1171,13 +1246,17 @@ mod tests {
         }
     }
 
-    /// `attend` has the eight groups and nothing else: the old flat verbs'
-    /// aliases were removed by #982, and `run` by #1316.
+    /// `attend` has the nine groups and nothing else: the old flat verbs'
+    /// aliases were removed by #982, and `run` by #1316. `session` holds
+    /// the registry's verbs.
+    ///
+    /// References:
+    /// - ADR-420 item 4: attend's registry.
     #[test]
-    fn help_lists_the_eight_commands() {
+    fn help_lists_the_nine_commands() {
         let cli = Cli::command();
         let shown: Vec<&str> = cli.get_subcommands().filter(|c| !c.is_hide_set()).map(|c| c.get_name()).collect();
-        assert_eq!(shown, ["listen", "message", "channel", "peer", "keepwarm", "chat", "sensor", "config"]);
+        assert_eq!(shown, ["listen", "message", "channel", "peer", "session", "keepwarm", "chat", "sensor", "config"]);
     }
 
     /// The help states the limits the code applies.

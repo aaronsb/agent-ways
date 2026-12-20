@@ -7,12 +7,19 @@
 //! too), and the ids the caller reads as. `delete` and `tombstone` both ask
 //! here (ADR-404 D3e).
 
-/// The ids the caller reads as: a Claude Code session's id and the ids it
-/// had before each `/clear`, or outside a session the member id of the
-/// person at the terminal.
+/// The ids the caller reads as: a session's id and the ids it had before
+/// each `/clear`, or, in no harness, the member id of the person at the
+/// terminal. A process in a harness whose session cannot be bound reads as
+/// no one, so a delete or a tombstone never acts on the person's ids for
+/// it.
+///
+/// References:
+/// - ADR-420 item 2, Discover: only "no harness" acts as the person.
 pub(crate) fn caller_ids() -> Vec<String> {
     let me = crate::util::current_session();
-    if me.resolved() {
+    if me.refusal().is_some() {
+        Vec::new()
+    } else if me.resolved() {
         attend_presence::enrollment::reading_ids(&me)
     } else {
         person_ids()

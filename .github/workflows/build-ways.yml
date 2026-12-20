@@ -6,22 +6,31 @@ on:
     tags: ['ways-v*']
     paths:
       - 'tools/ways-cli/**'
+      - 'tools/activation-core/**'
       - 'tools/agent-fmt/**'
       - 'tools/agent-identity/**'
       - 'tools/agent-settings/**'
       - 'tools/agent-theme/**'
       - 'tools/agent-tui/**'
       - 'tools/attend-config/**'
+      - 'tools/attend-presence/**'
       - 'tools/claude-sessions/**'
       - 'tools/command-describer/**'
       - 'tools/harness-api/**'
+      - 'tools/harness-claude/**'
+      - 'tools/harness-codex/**'
+      - 'tools/hook-host/**'
+      - 'tools/host-process/**'
+      - 'tools/judge-core/**'
       - 'tools/sensor-spec/**'
       - 'tools/sensor-trait/**'
       - 'tools/tui-harness/**'
       - 'tools/ways-agent-core/**'
       - 'tools/ways-core/**'
+      - 'tools/ways-hooks/**'
       - 'attend/sensors/**'
       - 'hooks/memory-seed/**'
+      - 'scripts/upgrade-1-to-2'
       - 'tools/Cargo.toml'
       - 'tools/Cargo.lock'
       - '.github/workflows/build-ways.yml'
@@ -29,22 +38,31 @@ on:
   pull_request:
     paths:
       - 'tools/ways-cli/**'
+      - 'tools/activation-core/**'
       - 'tools/agent-fmt/**'
       - 'tools/agent-identity/**'
       - 'tools/agent-settings/**'
       - 'tools/agent-theme/**'
       - 'tools/agent-tui/**'
       - 'tools/attend-config/**'
+      - 'tools/attend-presence/**'
       - 'tools/claude-sessions/**'
       - 'tools/command-describer/**'
       - 'tools/harness-api/**'
+      - 'tools/harness-claude/**'
+      - 'tools/harness-codex/**'
+      - 'tools/hook-host/**'
+      - 'tools/host-process/**'
+      - 'tools/judge-core/**'
       - 'tools/sensor-spec/**'
       - 'tools/sensor-trait/**'
       - 'tools/tui-harness/**'
       - 'tools/ways-agent-core/**'
       - 'tools/ways-core/**'
+      - 'tools/ways-hooks/**'
       - 'attend/sensors/**'
       - 'hooks/memory-seed/**'
+      - 'scripts/upgrade-1-to-2'
       - 'tools/Cargo.toml'
       - 'tools/Cargo.lock'
       - '.github/workflows/build-ways.yml'
@@ -73,5 +91,8 @@ jobs:
       release-notes: |-
         Pre-built ways CLI binaries for linux-x86_64 and linux-aarch64; the macOS binaries (darwin-x86_64, darwin-arm64) attach when their builds complete.
 
-        Install: `bash tools/scripts/download-prebuilt.sh ways`
-        Or build from source: `make ways`
+        **Already on 1.x?** Download `upgrade-1-to-2` and `checksums.txt` from this release. Verify the checksum and run `python3 upgrade-1-to-2` to preview. Close agents and repeat with `--apply`. The 1.x updater can leave a mix of old and new components after a partial download.
+
+        [Upgrade and migrate each project](https://github.com/aaronsb/agent-ways/blob/main/docs/install-guide.md#scenario-a-previous-agent-ways-install). Project files now live under `.agents/`. Old Attend history and session handoffs stay in 1.x storage.
+
+        For a fresh installation, follow the [install guide](https://github.com/aaronsb/agent-ways/blob/main/docs/install-guide.md).

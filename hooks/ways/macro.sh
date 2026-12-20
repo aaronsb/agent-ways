@@ -11,7 +11,8 @@
 # Its stdout is prepended to the way content before injection.
 # Keep macros fast (no network, no heavy computation).
 
-WAYS_DIR="${HOME}/.claude/hooks/ways"
+# The shipped ways root: this macro sits at its top.
+WAYS_DIR="${BASH_SOURCE[0]%/*}"
 
 # ── Skills context cost ────────────────────────────────────────
 # Skills front-load instructions into early context (ROPE position 0-N).
@@ -66,16 +67,65 @@ way_ids "$WAYS_DIR" | awk -F/ '
 
 echo ""
 echo "A count is the number of ways nested under that way. Ways fire on their own triggers; \`ways_search\` and \`ways_read\` look one up by id, such as \`softwaredev/code\`."
-echo "Project-local ways: \`\$PROJECT/.claude/ways/{domain}/{way}/{way}.md\` override global."
+echo "Project-local ways: \`\$PROJECT/.agents/ways/{domain}/{way}/{way}.md\` override global."
+
+# ── Project files left in .claude/ ─────────────────────────────
+# A transition notice for the move of a project's files from .claude/ to
+# .agents/. A later release removes it once projects have moved their files.
+#
+# The binaries read none of these paths: gen2 has no .claude/ fallback. This
+# macro only checks whether they exist, to tell the user about files gen2
+# now ignores; it reads none of them as configuration. A session start runs
+# `ways init`, which creates .agents/ in any git project before this macro
+# runs, so the test is what remains in .claude/, not whether .agents/ is
+# missing. A .claude/ways/ that holds only gen1's _template.md has nothing
+# to move.
+#
+# References:
+# - ADR-519 item 1: gen2 reads a project's files only from .agents/, and
+#   the base guidance names the migration script for some releases.
+
+source "${BASH_SOURCE[0]%/*}/project-root.sh"
+
+PROJECT_DIR="$CLAUDE_PROJECT_DIR"
+ROOT=""
+[[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != "$HOME" && -d "$PROJECT_DIR" ]] && ROOT=$(project_root "$PROJECT_DIR")
+
+if [[ -n "$ROOT" && "$ROOT" != "$HOME" ]]; then
+  left=()
+  if [[ -d "$ROOT/.claude/ways" ]]; then
+    n=$(find "$ROOT/.claude/ways" ! -type d ! -path "$ROOT/.claude/ways/_template.md" 2>/dev/null | wc -l | tr -d ' ')
+    [[ "$n" -eq 1 ]] && left+=("\`.claude/ways/\` (1 file)")
+    [[ "$n" -gt 1 ]] && left+=("\`.claude/ways/\` (${n} files)")
+  fi
+  for f in ways.yaml attend.yaml attend/sensors no-agents-migration no-doc-tooling no-adr-tooling; do
+    [[ -e "$ROOT/.claude/$f" ]] && left+=("\`.claude/$f\`")
+  done
+
+  if [[ ${#left[@]} -gt 0 ]]; then
+    echo ""
+    echo "## Project Files Left in .claude/"
+    echo ""
+    echo "This version of agent-ways reads a project's ways, settings, sensor specs and opt-out markers only from \`.agents/\`. It ignores these files in \`$ROOT/.claude/\`:"
+    echo ""
+    for f in "${left[@]}"; do echo "- $f"; done
+    echo ""
+    echo "Tell the user that agent-ways ignores these files until they move. To move them, the user runs this from the project's root, \`$ROOT\`, not from the agent-ways app directory:"
+    echo ""
+    echo '    "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/scripts/migrate-to-agents"'
+    echo ""
+    echo "The script previews the moves and changes nothing. Run it again with \`--apply\` to move the files. A \`skip ... already exists\` line names a file that \`.agents/\` already holds in another form: the user merges the two by hand, or runs it with \`--apply --force\`, which replaces the file in \`.agents/\` and keeps it as \`<name>.replaced-<timestamp>\`."
+  fi
+fi
 
 # ── AGENTS.md migration notice ─────────────────────────────────
 # AGENTS.md front-loads all instructions at once. Ways decompose guidance
 # into targeted fragments that surface on a spaced cadence when relevant.
+# The decline marker sits in the project root's .agents/, never in a
+# subdirectory, which a new .agents/ would make a project root of its own.
 
-PROJECT_DIR="$CLAUDE_PROJECT_DIR"
-
-if [[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != "$HOME" && -d "$PROJECT_DIR" \
-      && ! -f "$PROJECT_DIR/.claude/no-agents-migration" ]]; then
+if [[ -n "$ROOT" && "$ROOT" != "$HOME" \
+      && ! -f "$ROOT/.agents/no-agents-migration" ]]; then
   agents_files=()
   while IFS= read -r f; do
     agents_files+=("$f")
@@ -98,8 +148,8 @@ if [[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != "$HOME" && -d "$PROJECT_DIR" \
     echo "performance as context grows. Ways surface on a spaced cadence, only when relevant."
     echo ""
     echo "**Read the AGENTS.md file(s) above**, then ask the user:"
-    echo "1. **Migrate** — decompose into project-scoped ways (\`.claude/ways/\`)"
+    echo "1. **Migrate** — decompose into project-scoped ways (\`.agents/ways/\`)"
     echo "2. **Keep** — leave untouched (may duplicate/conflict with ways)"
-    echo "3. **Decline** — create \`.claude/no-agents-migration\` to suppress this notice"
+    echo "3. **Decline** — create \`$ROOT/.agents/no-agents-migration\` to suppress this notice"
   fi
 fi

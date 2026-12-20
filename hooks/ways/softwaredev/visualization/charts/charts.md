@@ -11,7 +11,7 @@ refire: 0.15
 
 ## chart-tool
 
-Render ANSI terminal charts by piping JSON to `~/.claude/hooks/ways/softwaredev/visualization/charts/chart-tool`.
+Render ANSI terminal charts by piping JSON to `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/visualization/charts/chart-tool`.
 
 ### Chart Types
 
@@ -29,7 +29,7 @@ Render ANSI terminal charts by piping JSON to `~/.claude/hooks/ways/softwaredev/
 Pipe JSON via stdin:
 
 ```bash
-echo '{"type":"hbar","data":{"GET":120,"POST":45},"title":"Requests"}' | ~/.claude/hooks/ways/softwaredev/visualization/charts/chart-tool
+echo '{"type":"hbar","data":{"GET":120,"POST":45},"title":"Requests"}' | "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/visualization/charts/chart-tool"
 ```
 
 ### JSON Schema

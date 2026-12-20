@@ -2,18 +2,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! `attend peer whoami` and `attend peer status` name the cache root they use.
+//! `attend peer whoami` and `attend peer status` name both roots they use.
 //!
-//! Two processes with different `XDG_CACHE_HOME` read different trees and
-//! see neither each other nor an error, so the root has to be visible.
+//! Presence lives under the cache root and messages under the state root.
+//! Two processes with different `XDG_CACHE_HOME` see neither each other
+//! nor an error. Two that share the cache but not `XDG_STATE_HOME` list
+//! each other as live while messages land where the other never reads.
+//! Either split shows only when both roots are visible.
 
+use std::path::Path;
 use std::process::Command;
 
-fn stdout_of(args: &[&str], cache: &std::path::Path, home: &std::path::Path) -> String {
+fn stdout_of(args: &[&str], cache: &Path, state: &Path, home: &Path) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_attend"))
         .args(args)
         .env("HOME", home)
         .env("XDG_CACHE_HOME", cache)
+        .env("XDG_STATE_HOME", state)
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env_remove("CLAUDE_SESSION_ID")
         .output()
@@ -23,17 +28,27 @@ fn stdout_of(args: &[&str], cache: &std::path::Path, home: &std::path::Path) -> 
 }
 
 #[test]
-fn whoami_and_status_print_the_cache_root() {
+fn whoami_and_status_print_the_cache_and_state_roots() {
     let home = std::env::temp_dir().join(format!("attend-cache-root-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     // Long, as a TMPDIR or a deep home makes it: the row must not be cut.
     let cache = home.join(format!("elsewhere-cache-{}", "deep".repeat(30)));
-    let root = cache.join("attend").to_string_lossy().into_owned();
+    let state = home.join(format!("elsewhere-state-{}", "deep".repeat(30)));
+    let cache_root = format!("cache: {}", cache.join("attend").display());
+    let state_root = format!("state: {}", state.join("attend").display());
 
-    let whoami = stdout_of(&["peer", "whoami"], &cache, &home);
-    assert!(whoami.contains(&root), "whoami does not name {root}: {whoami}");
-    let status = stdout_of(&["peer", "status"], &cache, &home);
-    assert!(status.contains(&root), "status does not name {root}: {status}");
+    let whoami = stdout_of(&["peer", "whoami"], &cache, &state, &home);
+    assert!(whoami.contains(&cache_root), "whoami does not print {cache_root}: {whoami}");
+    assert!(whoami.contains(&state_root), "whoami does not print {state_root}: {whoami}");
+    let status = stdout_of(&["peer", "status"], &cache, &state, &home);
+    assert!(status.contains(&cache_root), "status does not print {cache_root}: {status}");
+    assert!(status.contains(&state_root), "status does not print {state_root}: {status}");
+
+    let json = stdout_of(&["peer", "status", "--json"], &cache, &state, &home);
+    let v: serde_json::Value = serde_json::from_str(&json).expect("status --json parses");
+    let field = |k: &str| v[k].as_str().map(str::to_owned);
+    assert_eq!(field("cache"), Some(cache.join("attend").to_string_lossy().into_owned()), "{json}");
+    assert_eq!(field("state"), Some(state.join("attend").to_string_lossy().into_owned()), "{json}");
     std::fs::remove_dir_all(&home).ok();
 }

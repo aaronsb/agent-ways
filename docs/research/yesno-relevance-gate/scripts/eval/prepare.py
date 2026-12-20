@@ -15,7 +15,7 @@ from pathlib import Path
 
 P = Path(__file__).resolve().parent
 DATA = P.parent / "data"
-ROOT = Path(os.path.expanduser("~/.claude/hooks/ways"))
+ROOT = Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")) / "agent-ways" / "hooks" / "ways"
 
 DRAFTS = {
     "softwaredev": "Guidance for building software: code craft, delivery, environment, architecture and data.",

@@ -52,9 +52,14 @@ CURRENT=$(sed -nE 's/^TOOL_VERSION = "([^"]+)"$/\1/p' "$TOOL" | head -1)
 echo "Not a git repo, declined, not installed"
 out=$(mkdir -p "$WORK/plain" && run_macro "$WORK/plain")
 check "outside git: silent" lacks "ADR" "$out"
-mkdir -p "$WORK/declined/.claude" && git -C "$WORK/declined" init -q && touch "$WORK/declined/.claude/no-adr-tooling"
+mkdir -p "$WORK/declined/.agents" "$WORK/declined/sub" && git -C "$WORK/declined" init -q && touch "$WORK/declined/.agents/no-adr-tooling"
 out=$(run_macro "$WORK/declined")
 check "declined: says so" contains "ADR tooling declined" "$out"
+out=$(run_macro "$WORK/declined/sub")
+check "declined: the marker at the root holds in a subdirectory" contains "ADR tooling declined" "$out"
+mkdir -p "$WORK/legacy-marker/.claude" && git -C "$WORK/legacy-marker" init -q && touch "$WORK/legacy-marker/.claude/no-adr-tooling"
+out=$(run_macro "$WORK/legacy-marker")
+check "a marker left in .claude/ declines nothing" lacks "ADR tooling declined" "$out"
 check "declined: still gets the v0 format" contains "Record format (adr/v0)" "$out"
 mkdir -p "$WORK/bare" && git -C "$WORK/bare" init -q
 out=$(run_macro "$WORK/bare")

@@ -29,7 +29,8 @@ REPO = Path(__file__).resolve().parents[2]
 WAYS = REPO / "hooks" / "ways"
 _XDG = Path(os.environ.get("XDG_CACHE_HOME", ""))  # empty or relative counts as unset
 CACHE = (_XDG if _XDG.is_absolute() else Path.home() / ".cache") / "agent-ways" / "user"
-EMBED = Path.home() / ".claude" / "bin" / "way-embed"
+_DATA = Path(os.environ.get("XDG_DATA_HOME", ""))  # empty or relative counts as unset
+EMBED = (_DATA if _DATA.is_absolute() else Path.home() / ".local" / "share") / "agent-ways" / "bin" / "way-embed"
 MODEL = CACHE / "minilm-l6-v2.gguf"
 OUT = Path(os.environ.get("OUT", "/tmp/content-corpus-out"))
 

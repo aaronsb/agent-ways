@@ -8,7 +8,7 @@
 # tests/routing-golden.tsv holds prompts a user would plausibly type, each with
 # the one way that should win. This scores every row against a corpus built from
 # hooks/ways in this checkout, so it measures the ways in the working tree rather
-# than whatever is projected into ~/.claude.
+# than the installed app copy.
 #
 # Two checks:
 #   1. top-1 equals expected_way for at least TOP1_MIN of the targeted rows
@@ -33,7 +33,7 @@ CACHE_BASE="${XDG_CACHE_HOME:-$HOME/.cache}"
 CORPUS_DIR="$CACHE_BASE/agent-ways/user"
 
 EMBED=""
-for c in "$CORPUS_DIR/way-embed" "$HOME/.claude/bin/way-embed" \
+for c in "$CORPUS_DIR/way-embed" \
          "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/bin/way-embed"; do
   [[ -x "$c" ]] && { EMBED="$c"; break; }
 done

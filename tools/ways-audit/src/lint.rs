@@ -11,13 +11,15 @@ use agent_theme::{paint, Role, Style};
 const BOLD: Style = Style::new().bold();
 const WARN: Style = Style::new().role(Role::Warn).bold();
 
-/// The directories a relative policy URI may resolve under, in order: the app
-/// (where the shipped `governance/` lives since ADR-142), the `~/.claude`
-/// projection, then the project whose ways are being linted, if any. The
-/// working directory is never a base, so the result does not depend on where
-/// lint runs.
+/// The directories a relative policy URI may resolve under, in order: the app,
+/// where the shipped `governance/` lives, then the project whose ways are
+/// being linted, if any. The working directory is never a base, so the result
+/// does not depend on where lint runs.
+///
+/// References:
+/// - ADR-519 item 1: agent-ways keeps nothing of its own in `~/.claude`.
 pub fn uri_bases(project_root: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
-    let mut bases = vec![ways_core::paths::data_root(), ways_core::paths::projection_root()];
+    let mut bases = vec![ways_core::paths::data_root()];
     bases.extend(project_root.map(std::path::Path::to_path_buf));
     bases
 }

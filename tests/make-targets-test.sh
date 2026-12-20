@@ -35,7 +35,7 @@ for b in $bins; do
     get=$(make -s -n -C "$ROOT" "$b" 2>&1)
     check "make $b downloads $b first" "yes" "$(has "$get" "tools/scripts/download-prebuilt.sh $b;")"
     check "make $b falls back to cargo -p $b" "yes" "$(has "$get" "cargo build --release --manifest-path tools/Cargo.toml -p $b ")"
-    check "make $b links bin/$b" "yes" "$(has "$get" "tools/target/release/$b\" bin/$b")"
+    check "make $b links bin/$b" "yes" "$(has "$get" "tools/target/release/$b\" \"bin/$b.tmp\" && mv -f \"bin/$b.tmp\" \"bin/$b\"")"
     re=$(make -s -n -C "$ROOT" "$b-rebuild" 2>&1)
     check "make $b-rebuild builds with cargo -p $b" "yes" "$(has "$re" "cargo build --release --manifest-path tools/Cargo.toml -p $b")"
     check "make $b-rebuild skips the download" "no" "$(has "$re" "download-prebuilt")"
@@ -92,32 +92,28 @@ expected=$(printf '%s\n' $bins | sort | tr '\n' ' ')
 check "make link links every suite binary" "$expected" "$(ls "$WORK/make-bin" | sort | tr '\n' ' ')"
 check "install.sh links every suite binary" "$expected" "$(ls "$WORK/install-bin" | sort | tr '\n' ' ')"
 
-# dev-install builds every suite binary in one cargo call.
-dev=$(make -s -n -C "$ROOT" dev-install 2>&1)
+# dev-install builds every suite binary in one cargo call, then swaps the
+# builds into the installed app's bin/ (tests/make-link-test.sh runs the swap).
+dev=$(HOME="$WORK/home" XDG_BIN_HOME="$WORK/home/.local/bin" make -s -n -C "$ROOT" dev-install APP_DIR="$WORK/devapp" 2>&1)
 check "dev-install builds every suite binary" "yes" \
     "$(has "$dev" "cargo build --release --manifest-path tools/Cargo.toml$(printf -- ' -p %s' $bins)")"
+check "dev-install swaps the builds into the app" "yes" "$(has "$dev" "_dev_swap")"
 
-# dev-restore points existing links at the app and leaves real files alone.
-# The links start out pointing at a dev checkout.
-DEVB="$WORK/dev-xdg" DEVC="$WORK/dev-claude"
-mkdir -p "$DEVB" "$DEVC"
-for b in $bins; do ln -s "$WORK/checkout/bin/$b" "$DEVB/$b"; done
-ln -s "$WORK/checkout/bin/ways" "$DEVC/ways"
-printf 'mine\n' > "$DEVC/attend"
-make -s -C "$ROOT" dev-restore APP_DIR="$APP" XDG_BIN="$DEVB" CLAUDE_BIN="$DEVC" >/dev/null 2>&1
+# The swap and the restore cover every suite binary and nothing else.
+DEVAPP="$WORK/devapp" DEVCO="$WORK/devco"
+mkdir -p "$DEVAPP/bin" "$DEVCO/bin"
+for b in $bins way-embed; do printf 'app\n' > "$DEVAPP/bin/$b"; printf 'dev\n' > "$DEVCO/bin/$b"; done
+HOME="$WORK/home" XDG_BIN_HOME="$WORK/home/.local/bin" make -s -C "$DEVCO" -f "$ROOT/Makefile" _dev_swap APP_DIR="$DEVAPP" >/dev/null 2>&1
+check "the swap succeeds" "0" "$?"
+check "the swap links each suite binary" "$(echo $bins)" \
+    "$(for b in $bins; do [[ $(readlink "$DEVAPP/bin/$b") == "$DEVCO/bin/$b" ]] && printf '%s ' "$b"; done | xargs)"
+check "the swap leaves way-embed" "app" "$(cat "$DEVAPP/bin/way-embed")"
+HOME="$WORK/home" XDG_BIN_HOME="$WORK/home/.local/bin" make -s -C "$DEVCO" -f "$ROOT/Makefile" dev-restore APP_DIR="$DEVAPP" >/dev/null 2>&1
 check "dev-restore succeeds" "0" "$?"
-for b in $bins; do
-    check "dev-restore points $b at the app" "$APP/bin/$b" "$(readlink "$DEVB/$b")"
-done
-check "dev-restore repoints a projected link" "$APP/bin/ways" "$(readlink "$DEVC/ways")"
-check "dev-restore leaves a real file" "mine" "$(cat "$DEVC/attend")"
-check "dev-restore adds no link that was absent" "no" "$([[ -e $DEVC/ways-audit || -L $DEVC/ways-audit ]] && echo yes || echo no)"
-make -s -C "$ROOT" dev-restore APP_DIR="$WORK/no-app" XDG_BIN="$DEVB" CLAUDE_BIN="$DEVC" >/dev/null 2>&1
+check "dev-restore restores each suite binary" "$(echo $bins)" \
+    "$(for b in $bins; do [[ ! -L $DEVAPP/bin/$b && $(cat "$DEVAPP/bin/$b") == app ]] && printf '%s ' "$b"; done | xargs)"
+HOME="$WORK/home" XDG_BIN_HOME="$WORK/home/.local/bin" make -s -C "$ROOT" dev-restore APP_DIR="$WORK/no-app" >/dev/null 2>&1
 check "dev-restore refuses a missing app" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"
-mkdir -p "$WORK/empty-xdg" "$WORK/empty-claude"
-none=$(make -s -C "$ROOT" dev-restore APP_DIR="$APP" XDG_BIN="$WORK/empty-xdg" CLAUDE_BIN="$WORK/empty-claude" 2>&1)
-check "dev-restore fails when it repoints nothing" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"
-check "and says so" "yes" "$(has "$none" "no link repointed")"
 
 # purge-attend-state refuses while an `attend sensor host` is live. Its pgrep must not
 # match its own recipe, whose command line holds the pattern. The fake pgrep
@@ -141,17 +137,36 @@ done
 exit \$found
 PGREP
 chmod +x "$WORK/purgebin/pgrep"
-purge() { PATH="$WORK/purgebin:$PATH" XDG_CACHE_HOME="$WORK/purge-cache" make -s -C "$ROOT" purge-attend-state >/dev/null 2>&1; }
-mkdir -p "$WORK/purge-cache/attend/signals"
+purge() { PATH="$WORK/purgebin:$PATH" XDG_CACHE_HOME="$WORK/purge-cache" XDG_STATE_HOME="$WORK/purge-state" make -s -C "$ROOT" purge-attend-state >/dev/null 2>&1; }
+exists() { [[ -e $1 ]] && echo yes || echo no; }
+mkdir -p "$WORK/purge-cache/attend/heartbeat" "$WORK/purge-state/attend/signals" "$WORK/purge-state/attend/state" "$WORK/purge-state/attend/members"
 purge
 check "purge-attend-state proceeds with no sensor host" "0" "$?"
-check "and wipes the attend cache" "no" "$([[ -e $WORK/purge-cache/attend ]] && echo yes || echo no)"
-mkdir -p "$WORK/purge-cache/attend/signals"
+check "and wipes the attend cache" "no" "$(exists "$WORK/purge-cache/attend")"
+check "and wipes the message store" "no" "$(exists "$WORK/purge-state/attend/signals")"
+check "and wipes the seen-sets" "no" "$(exists "$WORK/purge-state/attend/state")"
+check "and keeps the member registry" "yes" "$(exists "$WORK/purge-state/attend/members")"
+# XDG roots with a space resolve whole. A split on the space would land on
+# the decoys at the first word, which must survive.
+SPC="$WORK/c space/cache" SPS="$WORK/s space/state"
+mkdir -p "$SPC/attend/heartbeat" "$SPS/attend/signals" "$SPS/attend/state" "$SPS/attend/members" \
+    "$WORK/c/attend/heartbeat" "$WORK/s/attend/signals" "$WORK/s/attend/state"
+PATH="$WORK/purgebin:$PATH" XDG_CACHE_HOME="$SPC" XDG_STATE_HOME="$SPS" make -s -C "$ROOT" purge-attend-state >/dev/null 2>&1
+check "purge-attend-state proceeds with spaced XDG roots" "0" "$?"
+check "and wipes the spaced attend cache" "no" "$(exists "$SPC/attend")"
+check "and wipes the spaced message store" "no" "$(exists "$SPS/attend/signals")"
+check "and wipes the spaced seen-sets" "no" "$(exists "$SPS/attend/state")"
+check "and keeps the spaced member registry" "yes" "$(exists "$SPS/attend/members")"
+check "and leaves the cache decoy at the split path" "yes" "$(exists "$WORK/c/attend/heartbeat")"
+check "and leaves the message-store decoy at the split path" "yes" "$(exists "$WORK/s/attend/signals")"
+check "and leaves the seen-set decoy at the split path" "yes" "$(exists "$WORK/s/attend/state")"
+mkdir -p "$WORK/purge-cache/attend/heartbeat" "$WORK/purge-state/attend/signals"
 (exec -a "attend sensor host" sleep 30) &
 live=$!
 purge
 check "purge-attend-state refuses while a sensor host is live" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"
-check "and keeps the attend cache" "yes" "$([[ -e $WORK/purge-cache/attend ]] && echo yes || echo no)"
+check "and keeps the attend cache" "yes" "$(exists "$WORK/purge-cache/attend")"
+check "and keeps the message store" "yes" "$(exists "$WORK/purge-state/attend/signals")"
 kill "$live" 2>/dev/null
 wait "$live" 2>/dev/null
 

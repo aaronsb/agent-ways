@@ -206,12 +206,17 @@ impl Fixture {
         self.home.join(".cache").join("attend")
     }
 
+    /// attend's durable root: the message store and the seen-sets.
+    pub fn durable(&self) -> PathBuf {
+        self.home.join("state").join("attend")
+    }
+
     pub fn signals(&self) -> PathBuf {
-        self.cache().join("signals")
+        self.durable().join("signals")
     }
 
     pub fn project_tray(&self) -> String {
-        claude_sessions::attend_key(&self.origin)
+        attend_presence::key::attend_key(&self.origin)
     }
 
     pub fn heartbeat(&self, sid: &str) -> PathBuf {
@@ -219,7 +224,7 @@ impl Fixture {
     }
 
     pub fn state_file(&self, sid: &str) -> PathBuf {
-        self.cache().join("state").join(format!("{sid}.state"))
+        self.durable().join("state").join(format!("{sid}.state"))
     }
 
     pub fn marker(&self, sid: &str) -> PathBuf {
@@ -262,6 +267,9 @@ impl Fixture {
             .env_remove(attend_presence::session::SENSOR_HOST_VAR)
             .current_dir(&self.origin)
             .stdin(Stdio::null());
+        for d in harness_api::DESCRIPTORS {
+            c.env_remove(d.session_var);
+        }
         c
     }
 
@@ -480,7 +488,7 @@ impl Peer {
     }
 
     pub fn tray(&self, f: &Fixture) -> PathBuf {
-        f.signals().join(claude_sessions::attend_key(&self.cwd))
+        f.signals().join(attend_presence::key::attend_key(&self.cwd))
     }
 }
 

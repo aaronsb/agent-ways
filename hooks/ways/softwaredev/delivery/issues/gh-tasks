@@ -162,7 +162,7 @@ store_dir() { printf '%s/tasks/%s' "$CONFIG_DIR" "$(list_id)"; }
 # The installed binary, as the hooks use; PATH only when it is absent.
 # WAYS_BIN names another build (the tests). A missing binary leaves the root
 # empty, so commands that keep no state still run.
-WAYS_BIN="${WAYS_BIN:-$HOME/.claude/bin/ways}"
+WAYS_BIN="${WAYS_BIN:-${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/bin/ways}"
 [[ -x "$WAYS_BIN" ]] || WAYS_BIN="$(command -v ways || true)"
 SESSIONS_ROOT=$([[ -n "$WAYS_BIN" ]] && "$WAYS_BIN" sessions-root 2>/dev/null) || SESSIONS_ROOT=""
 state_dir() {

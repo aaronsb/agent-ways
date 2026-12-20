@@ -1,0 +1,33 @@
+{
+  "dest": "$HOME/.claude",
+  "roots": [
+    {
+      "rel": "skills",
+      "state": "linked",
+      "detail": "already ours"
+    },
+    {
+      "rel": "agents",
+      "state": "linked",
+      "detail": "already ours"
+    },
+    {
+      "rel": "commands",
+      "state": "linked",
+      "detail": "already ours"
+    }
+  ],
+  "retired": [],
+  "settings": {
+    "hooks_added": [],
+    "hooks_replaced": [],
+    "hooks_refreshed": [],
+    "hooks_removed": [],
+    "user_hooks_kept": 2,
+    "perms_added": [],
+    "deny_added": [],
+    "theme": null,
+    "unchanged": false
+  },
+  "blocked": false
+}

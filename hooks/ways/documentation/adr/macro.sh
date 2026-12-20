@@ -7,7 +7,7 @@
 # ADR way macro — the record guidance that fits this project.
 #
 # Tooling states:
-#   declined  → .claude/no-adr-tooling exists → one-liner, stop nagging
+#   declined  → .agents/no-adr-tooling exists at the project root → one-liner, stop nagging
 #   installed → docs/scripts/adr (or similar) found → guidance for its contract
 #   available → neither → suggest installation
 #
@@ -20,7 +20,10 @@
 # ADR_UNIVERSAL_TOOL overrides the installed template's path (tests).
 
 PROJECT_DIR="$CLAUDE_PROJECT_DIR"
-UNIVERSAL="${ADR_UNIVERSAL_TOOL:-${HOME}/.claude/hooks/ways/documentation/adr/adr-tool}"
+# The decline sentinel sits in the project root's .agents/.
+source "${BASH_SOURCE[0]%/*}/../../project-root.sh"
+ROOT=$(project_root "$PROJECT_DIR")
+UNIVERSAL="${ADR_UNIVERSAL_TOOL:-${BASH_SOURCE[0]%/*}/adr-tool}"
 
 # Capture is shape-restricted: a stamp that isn't a plain version string is
 # treated as unversioned rather than echoed into disclosed context (ADR-177).
@@ -179,8 +182,8 @@ print_v1_guide() {
 git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree &>/dev/null || exit 0
 
 # State 1: Declined
-if [[ -f "$PROJECT_DIR/.claude/no-adr-tooling" ]]; then
-  echo "ADR tooling declined for this project. Remove \`.claude/no-adr-tooling\` to enable."
+if [[ -f "$ROOT/.agents/no-adr-tooling" ]]; then
+  echo "ADR tooling declined for this project. Remove \`$ROOT/.agents/no-adr-tooling\` to enable."
   echo ""
   print_v0_format
   exit 0
@@ -294,6 +297,6 @@ echo "- Index generation"
 echo ""
 echo "To vendor it, use the \`adr\` skill — it carries the install steps and \`adr.yaml\` setup. Or run \`/project-init\` to scaffold it alongside the rest of the repo."
 echo ""
-echo "To decline permanently: \`mkdir -p .claude && touch .claude/no-adr-tooling\`"
+echo "To decline permanently: \`mkdir -p '$ROOT/.agents' && touch '$ROOT/.agents/no-adr-tooling'\`"
 echo ""
 print_v0_format

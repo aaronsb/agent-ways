@@ -32,7 +32,7 @@ fn added_by_aaron(f: &Fixture) -> attend_membership::Added {
 fn bus(f: &Fixture) -> attend_membership::Bus {
     attend_membership::Bus {
         signals: f.signals(),
-        state: f.cache().join("state"),
+        state: f.durable().join("state"),
         enrolled: f.cache().join("enrolled"),
         instances: f.cache().join("instances"),
         heartbeats: f.cache().join("heartbeat"),

@@ -67,7 +67,7 @@ pub fn find_incomplete(manifest: &Value) -> Vec<String> {
 pub fn detect_project_ways() -> Option<String> {
     let project_dir = ways_core::util::project_root()?;
 
-    let project_ways = std::path::PathBuf::from(&project_dir).join(".claude/ways");
+    let project_ways = ways_core::paths::project_ways_dir(std::path::Path::new(&project_dir));
     if project_ways.is_dir() {
         Some(project_ways.to_string_lossy().to_string())
     } else {

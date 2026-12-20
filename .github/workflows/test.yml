@@ -69,6 +69,10 @@ jobs:
         run: cargo test --manifest-path tools/Cargo.toml -p attend --no-default-features
       - name: attend with only the keepwarm sensor
         run: cargo test --manifest-path tools/Cargo.toml -p attend --no-default-features --features sensor-keepwarm
+      - name: Codex activation, guidance, Attend and MCP in an isolated home
+        run: |
+          cargo build --locked --manifest-path tools/Cargo.toml -p ways -p ways-mcp -p attend -p agent-ways-codex
+          bash tests/codex-mvp-test.sh
       - name: hook tests
         run: make test-hooks
 

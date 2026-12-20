@@ -25,14 +25,18 @@ pub fn run(
     scope: String,
     global: bool,
 ) -> Result<()> {
-    // Resolve the ways root: the project's `.claude/ways/`, or the operator's
-    // own root (ADR-143). Never the shipped ways under `~/.claude/hooks/ways`:
-    // that is a projection of the app, and `ways manage update` replaces it.
+    // Resolve the ways root: the project's `.agents/ways/`, or the operator's
+    // own root. Never the shipped ways in the app: `ways manage update`
+    // replaces them.
+    //
+    // References:
+    // - ADR-143: the operator's own ways root, beside the project's and the
+    //   shipped ones.
     let ways_root = if global {
         crate::paths::user_ways_root()
     } else {
         match crate::util::detect_project_dir() {
-            Some(proj) => PathBuf::from(proj).join(".claude/ways"),
+            Some(proj) => crate::paths::project_ways_dir(Path::new(&proj)),
             None => crate::paths::user_ways_root(),
         }
     };
@@ -141,7 +145,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("ways-template-core-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let core = base.join("core/a/w");
-        let user = base.join("proj/.claude/ways/a/w");
+        let user = base.join("proj/.agents/ways/a/w");
         std::fs::create_dir_all(&core).unwrap();
         std::fs::create_dir_all(&user).unwrap();
         std::fs::write(base.join("core/frontmatter-schema.yaml"), "").unwrap();

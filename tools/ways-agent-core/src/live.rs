@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use claude_sessions::{read_session_records, ClaudeDir, SessionRecord};
+use claude_sessions::{read_session_records, SessionRecord};
 
 use crate::engine::{self, GateReading, Resolution, SessionEngine, HOST_FILE, OFF};
 use crate::profile::{self, Profile, Provider};
@@ -50,21 +50,8 @@ impl LiveSession {
 }
 
 /// The sessions directories a session record can be in, as attend finds
-/// them: the config directory this process runs under (`CLAUDE_CONFIG_DIR`),
-/// then `~/.claude`.
-pub fn sessions_dirs() -> Vec<PathBuf> {
-    sessions_dirs_for(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref().map(Path::new), &claude_sessions::home_dir())
-}
-
-/// [`sessions_dirs`] for a given `CLAUDE_CONFIG_DIR` and home.
-pub fn sessions_dirs_for(config_dir: Option<&Path>, home: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Some(d) = config_dir.filter(|d| !d.as_os_str().is_empty()) {
-        out.push(ClaudeDir::at(d).sessions_dir());
-    }
-    push_new(&mut out, ClaudeDir::at(home.join(".claude")).sessions_dir());
-    out
-}
+/// them: one function for every reader (#1469).
+pub use claude_sessions::{sessions_dirs, sessions_dirs_for};
 
 /// Adds `dir` to `dirs` unless it is there already.
 pub fn push_new(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
@@ -432,7 +419,7 @@ mod tests {
     }
 
     fn rec(started_at_ms: Option<u64>, proc_start: Option<u64>) -> SessionRecord {
-        SessionRecord { pid: 1, session_id: "s".into(), cwd: None, started_at_ms, proc_start, path: PathBuf::new() }
+        SessionRecord { pid: 1, session_id: "s".into(), cwd: None, started_at_ms, proc_start, pid_domain: None, path: PathBuf::new() }
     }
 
     #[test]
@@ -461,14 +448,6 @@ mod tests {
         // Nothing to compare: the pid answering is enough.
         assert!(same_process(&rec(None, None), None, Some(at)));
         assert!(same_process(&rec(Some(at), None), None, None));
-    }
-
-    #[test]
-    fn sessions_dirs_put_the_config_dir_first_and_list_each_once() {
-        let home = Path::new("/h");
-        assert_eq!(sessions_dirs_for(None, home), [PathBuf::from("/h/.claude/sessions")]);
-        assert_eq!(sessions_dirs_for(Some(Path::new("/c")), home), [PathBuf::from("/c/sessions"), PathBuf::from("/h/.claude/sessions")]);
-        assert_eq!(sessions_dirs_for(Some(Path::new("/h/.claude")), home), [PathBuf::from("/h/.claude/sessions")]);
     }
 
     #[test]

@@ -126,7 +126,7 @@ If INDEX.md is missing or stale (doesn't list all current ADRs), flag it.
 
 The doc catalog (`doc`/`doclint`) treats prose docs + ADRs as one typed graph
 (ADR-302), sharing `adr.yaml`'s domains. It is optional, so absence is not a
-failure — a repo may legitimately decline it (`.claude/no-doc-tooling`).
+failure — a repo may legitimately decline it (`.agents/no-doc-tooling` at the project root).
 
 ```bash
 # Installed?
@@ -138,7 +138,7 @@ docs/scripts/doc coverage 2>/dev/null
 ```
 
 - Pass: installed and `doc lint` is clean (no dangling edges, cycles, or
-  id/mode disagreement); or legitimately declined via `.claude/no-doc-tooling`
+  id/mode disagreement); or legitimately declined via `.agents/no-doc-tooling`
 - Warn: not installed and not declined (the catalog tooling is *available* —
   offer to copy it in); or coverage shows a domain with ADRs but zero docs
 - Fail: installed but `doc lint` reports errors
@@ -147,7 +147,7 @@ docs/scripts/doc coverage 2>/dev/null
 
 ### 2. GitHub Repo Health
 
-Reuse the logic from the repo health macro (`~/.claude/hooks/ways/softwaredev/delivery/github/macro.sh`). Check all 12 items:
+Reuse the logic from the repo health macro (`${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/delivery/github/macro.sh`). Check all 12 items:
 
 | Check | How |
 |-------|-----|
@@ -223,12 +223,12 @@ Compare top-level directories against CODEOWNERS patterns. Flag directories with
 
 **Check: Do project-local ways exist?**
 ```bash
-find .claude/ways -name "*.md" ! -name "*.check.md" 2>/dev/null
+find .agents/ways -name "*.md" ! -name "*.check.md" 2>/dev/null
 ```
 
 - Pass: ways directory exists with way files
-- Warn: `.claude/ways/` exists but empty (or only template)
-- N/A: no `.claude/` directory
+- Warn: `.agents/ways/` exists but empty (or only template)
+- N/A: no `.agents/` directory
 
 **Check: Do ways align with ADR domains?**
 
@@ -243,7 +243,7 @@ This is informational, not a hard failure — not every domain needs a way.
 
 **Check: Way frontmatter valid?**
 
-From the project root, run `ways author lint .claude/ways` (add `--check` for a non-zero exit on errors). It checks:
+From the project root, run `ways author lint .agents/ways` (add `--check` for a non-zero exit on errors). It checks:
 - Required fields present
 - Valid regex in `pattern:` fields
 - Unknown or misspelled fields and invalid values

@@ -4,102 +4,52 @@
 
 //! The projection manifest (ADR-144 §1).
 //!
-//! The manifest is the *desired state* of `~/.claude`: the list of entries the
-//! reconciler materializes (as symlinks by default, copies on fallback). Each
-//! entry is one relative path that exists identically under the source
-//! (`$XDG_DATA/agent-ways`) and the projection (`~/.claude`).
+//! The manifest is the *desired state* of the links agent-ways keeps in a
+//! Claude Code config directory: the list of entries the reconciler
+//! materializes as symlinks. Each entry is one relative path that exists
+//! identically under the source (`$XDG_DATA/agent-ways`) and the target
+//! (`~/.claude`).
 //!
 //! **Derivation (the ADR-144 correction).** The *projection surface* — which
-//! subtrees belong in `~/.claude` at all — is a defined allowlist; docs, tools,
-//! governance, scripts and the rest of the app stay in `$XDG_DATA`. But the
-//! *contents* of those subtrees come from `git ls-files`, not a filesystem walk.
-//! That is what makes the manifest do double duty as the app-vs-user
-//! disentangler: a file sitting in `hooks/ways/` that git does **not** track is,
-//! by construction, the user's — so it is never in the manifest, never
-//! projected, and never pruned. The old `find`-based enumeration could not tell
-//! those apart; `git ls-files` is the authoritative "what agent-ways ships."
+//! subtrees belong in `~/.claude` at all — is a defined allowlist: the skills,
+//! agents and commands Claude Code reads from there. The shipped ways, the hook
+//! scripts and the binaries stay in the app, where the engine and the hook
+//! commands find them. The *contents* of the projected subtrees come
+//! from `git ls-files`, not a filesystem walk. That is what makes the manifest
+//! do double duty as the app-vs-user disentangler: a file sitting in `skills/`
+//! that git does **not** track is, by construction, the user's — so it is never
+//! in the manifest, never projected, and never pruned.
 //!
-//! Binaries are the one non-git class: they are built artifacts (`bin/` is
-//! gitignored), so they are enumerated by an explicit allowlist of names that
-//! exist at the source.
+//! References:
+//! - ADR-519 item 1: `~/.claude` holds only what Claude Code itself manages.
 
 use crate::paths;
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
-/// Subtrees projected wholesale; contents enumerated via `git ls-files`.
-const PROJECTED_TREES: &[&str] = &["skills", "agents", "commands", "hooks/ways"];
+pub use harness_claude::activation::RETIRED_ROOTS;
+use harness_claude::activation::PROJECTED_TREES;
 
-/// Individual top-level hook files settings.json references (git-tracked).
-const PROJECTED_FILES: &[&str] = &["hooks/check-config-updates.sh"];
-
-/// Built binaries (NOT git-tracked) projected from `bin/`.
-const PROJECTED_BINS: &[&str] = &["ways", "ways-mcp", "ways-agent", "attend", "attend-chat", "way-embed"];
-
-/// The granularity at which the reconciler *materializes* the projection.
+/// One materialization unit: a whole subtree linked as one directory link,
+/// so a `git pull` in the app appears live underneath it, the zero-step
+/// update. Coarser than the per-file [`ManifestEntry`] list: the manifest is
+/// the *membership* truth (the app-vs-user split), these are the *link
+/// units*.
 ///
-/// Symlink mode links these roots (a `git pull` then appears live underneath an
-/// already-linked tree — ADR-142 §2's zero-step update); copy mode copies them
-/// and prunes per-file using the manifest. This is intentionally coarser than
-/// the per-file [`ManifestEntry`] list: the manifest is the *membership* truth
-/// (for the app-vs-user split and copy-mode pruning), these are the *link units*.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RootKind {
-    /// A whole subtree linked/copied as one unit (`skills`, `hooks/ways`, …).
-    Tree,
-    /// A single git-tracked file (`hooks/check-config-updates.sh`).
-    File,
-    /// A built binary under `bin/`.
-    Binary,
-}
-
-/// One materialization unit (see [`RootKind`]).
+/// References:
+/// - ADR-142 §2: the zero-step update.
 #[derive(Debug, Clone)]
 pub struct ProjectionRoot {
     /// Path relative to both source and projection roots.
     pub rel: String,
-    pub kind: RootKind,
 }
 
-/// The projection roots that exist at `source_root` — the symlink/copy units the
+/// The projection roots that exist at `source_root` — the link units the
 /// reconciler operates on. Filters the allowlist to what's actually present.
 pub fn projection_roots(source_root: &Path) -> Vec<ProjectionRoot> {
-    let mut roots = Vec::new();
-    for t in PROJECTED_TREES {
-        if source_root.join(t).is_dir() {
-            roots.push(ProjectionRoot { rel: (*t).to_string(), kind: RootKind::Tree });
-        }
-    }
-    for f in PROJECTED_FILES {
-        if source_root.join(f).is_file() {
-            roots.push(ProjectionRoot { rel: (*f).to_string(), kind: RootKind::File });
-        }
-    }
-    for b in PROJECTED_BINS {
-        let rel = format!("bin/{b}");
-        if source_root.join(&rel).exists() {
-            roots.push(ProjectionRoot { rel, kind: RootKind::Binary });
-        }
-    }
-    roots
-}
-
-/// How an entry is sourced — which decides how it's kept current.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntryClass {
-    /// Git-tracked source; authoritative membership is `git ls-files`.
-    Tracked,
-    /// Built artifact; membership is the binary allowlist + existence.
-    Binary,
-}
-
-impl EntryClass {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            EntryClass::Tracked => "tracked",
-            EntryClass::Binary => "binary",
-        }
-    }
+    harness_claude::activation::projected_trees(source_root)
+        .map(|t| ProjectionRoot { rel: t.to_string() })
+        .collect()
 }
 
 /// One projection entry: a path that exists identically under the source root
@@ -108,25 +58,23 @@ impl EntryClass {
 pub struct ManifestEntry {
     /// Path relative to both `$XDG_DATA/agent-ways` and `~/.claude`.
     pub rel: String,
-    pub class: EntryClass,
 }
 
 /// Derive the desired-state manifest from a source checkout.
 ///
 /// `source_root` is `$XDG_DATA/agent-ways` in production; tests and the dev
-/// worktree pass their own root. Requires the source to be a git checkout for
-/// the tracked class (the ADR-144 assumption); errors clearly if it is not.
+/// worktree pass their own root. Requires the source to be a git checkout;
+/// errors clearly if it is not.
+///
+/// References:
+/// - ADR-144: the manifest reconciler, whose source is a git checkout.
 pub fn build_manifest(source_root: &Path) -> Result<Vec<ManifestEntry>> {
-    let mut entries: Vec<ManifestEntry> = Vec::new();
-
-    // --- tracked: git ls-files over the projection allowlist ---
     // `-z` (NUL-delimited) so paths with spaces/newlines survive intact.
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(source_root)
         .args(["ls-files", "-z", "--"])
         .args(PROJECTED_TREES)
-        .args(PROJECTED_FILES)
         .output()
         .with_context(|| format!("running git ls-files in {}", source_root.display()))?;
 
@@ -138,20 +86,11 @@ pub fn build_manifest(source_root: &Path) -> Result<Vec<ManifestEntry>> {
         );
     }
 
-    for rel in String::from_utf8_lossy(&out.stdout)
+    let mut entries: Vec<ManifestEntry> = String::from_utf8_lossy(&out.stdout)
         .split('\0')
         .filter(|s| !s.is_empty())
-    {
-        entries.push(ManifestEntry { rel: rel.to_string(), class: EntryClass::Tracked });
-    }
-
-    // --- binary: allowlist that exists on disk ---
-    for b in PROJECTED_BINS {
-        let rel = format!("bin/{b}");
-        if source_root.join(&rel).exists() {
-            entries.push(ManifestEntry { rel, class: EntryClass::Binary });
-        }
-    }
+        .map(|rel| ManifestEntry { rel: rel.to_string() })
+        .collect();
 
     // Stable order: the manifest is diffed against the prior one and against the
     // live tree, so a deterministic sort keeps those comparisons clean.
@@ -162,7 +101,7 @@ pub fn build_manifest(source_root: &Path) -> Result<Vec<ManifestEntry>> {
 /// `ways manifest` — print the desired-state manifest for inspection.
 pub fn run(json_output: bool, source: Option<String>) -> Result<()> {
     let source_root: PathBuf = source.map(PathBuf::from).unwrap_or_else(paths::data_root);
-    let projection_root = paths::projection_root();
+    let projection_root = harness_claude::projection_root();
     let entries = build_manifest(&source_root)?;
 
     if json_output {
@@ -171,7 +110,6 @@ pub fn run(json_output: bool, source: Option<String>) -> Result<()> {
             .map(|e| {
                 serde_json::json!({
                     "rel": e.rel,
-                    "class": e.class.as_str(),
                     "source": source_root.join(&e.rel).to_string_lossy(),
                     "dest": projection_root.join(&e.rel).to_string_lossy(),
                 })
@@ -188,7 +126,7 @@ pub fn run(json_output: bool, source: Option<String>) -> Result<()> {
         );
     } else {
         for e in &entries {
-            println!("{:<8} {}", e.class.as_str(), e.rel);
+            println!("{}", e.rel);
         }
         eprintln!(
             "\n{} entries from {} → {}",
@@ -220,11 +158,10 @@ mod tests {
     fn manifest_is_nonempty_and_allowlisted() {
         let m = build_manifest(&repo_root()).expect("build manifest");
         assert!(!m.is_empty(), "manifest should not be empty");
-        // Every tracked entry must fall under an allowlisted prefix — never a
-        // stray app-internal path like docs/ or tools/.
-        for e in m.iter().filter(|e| e.class == EntryClass::Tracked) {
-            let ok = PROJECTED_TREES.iter().any(|t| e.rel.starts_with(&format!("{t}/")))
-                || PROJECTED_FILES.contains(&e.rel.as_str());
+        // Every entry must fall under an allowlisted prefix — never a stray
+        // app-internal path like docs/ or tools/.
+        for e in &m {
+            let ok = PROJECTED_TREES.iter().any(|t| e.rel.starts_with(&format!("{t}/")));
             assert!(ok, "entry escaped the projection allowlist: {}", e.rel);
         }
     }
@@ -232,9 +169,10 @@ mod tests {
     #[test]
     fn manifest_excludes_app_internal_trees() {
         let m = build_manifest(&repo_root()).expect("build manifest");
-        // docs/, tools/, governance/, scripts/ are app-internal — they stay in
-        // $XDG_DATA and must never appear as projection entries.
-        for forbidden in ["docs/", "tools/", "governance/", "scripts/", ".github/"] {
+        // docs/, tools/, governance/, scripts/, the shipped ways and the hook
+        // scripts are app-internal — they stay in $XDG_DATA and must never
+        // appear as projection entries.
+        for forbidden in ["docs/", "tools/", "governance/", "scripts/", ".github/", "hooks/", "bin/"] {
             assert!(
                 !m.iter().any(|e| e.rel.starts_with(forbidden)),
                 "app-internal path leaked into manifest: {forbidden}"
@@ -243,13 +181,13 @@ mod tests {
     }
 
     #[test]
-    fn manifest_includes_way_content() {
+    fn manifest_includes_skill_content() {
         let m = build_manifest(&repo_root()).expect("build manifest");
-        // The whole point: way files under hooks/ways are git-derived, so at
-        // least one must show up without being hardcoded anywhere.
+        // Skill files under skills/ are git-derived, so at least one must show
+        // up without being hardcoded anywhere.
         assert!(
-            m.iter().any(|e| e.rel.starts_with("hooks/ways/") && e.rel.ends_with(".md")),
-            "expected at least one hooks/ways way file in the manifest"
+            m.iter().any(|e| e.rel.starts_with("skills/") && e.rel.ends_with("SKILL.md")),
+            "expected at least one skill file in the manifest"
         );
     }
 

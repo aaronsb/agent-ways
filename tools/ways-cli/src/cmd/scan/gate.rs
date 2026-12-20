@@ -41,46 +41,24 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-use ways_agent_core::cost::{CostSource, JudgeCall, Usage};
+use ways_agent_core::cost::JudgeCall;
 use ways_agent_core::engine;
-use ways_agent_core::judge::{self, way_text, Candidate, Role, Turn};
+use ways_agent_core::judge::{way_text, Candidate, Role, Turn};
 use ways_agent_core::profile::{self, Mode, Profile, Provider, Settings, UserLayer};
-use ways_agent_core::protocol::{JudgeAnswer, JudgeJob, JudgeRequest, Judged, Reply, Request, Verdict};
+use ways_agent_core::protocol::{JudgeRequest, Judged, Reply, Request};
 
 use crate::clock::{Clock, SystemClock};
-use crate::session::judge_jobs::{Store, Waited};
+use crate::judge_engine::{self, test_ms, ApiEngine, JobEngine, MIN_JOB, READ_GRACE};
+use crate::session::judge_jobs::Store;
 
-
-/// Grace beyond the engine's deadline for the hook's read, so the agent's own
-/// fallback reply arrives before the hook gives up. The agent waits for a
-/// provider slot inside its deadline; starting an agent (up to 1.5 s, in the
-/// client) comes before the read, so a cold start can take about
-/// `timeout_ms` plus 3 s.
-const READ_GRACE: Duration = Duration::from_millis(1500);
-
-/// The least budget a Claude Code job is written with. `$.model.complete`
-/// refuses a `timeoutMs` of 0, and a call given less than this cannot answer.
-const MIN_JOB: Duration = Duration::from_millis(50);
-
-/// How long a written job waits for a host to claim it. A host that is up
-/// claims within milliseconds of the scan writing it (ADR-709 measured 22 ms
-/// end to end); past this the host is taken to be gone, and the prompt
-/// fails open now instead of waiting out the whole budget.
-const CLAIM_WINDOW: Duration = Duration::from_millis(500);
-
-/// Test seam: when these are set, a handoff's claim window and the lane's
-/// judge budget are what they say, not what the constants above and the
-/// profile say. A test that runs the hook as a process sets both well
-/// past any pause a loaded runner can inflict on its judge host, so the
-/// scenario does not race the claim window or the answer deadline. The
-/// scenarios that test those timings do not set them. A real session sets
-/// neither (matches `WAYS_TEST_HELD_DEADLINE`).
-const TEST_CLAIM_WINDOW_MS: &str = "WAYS_TEST_JUDGE_CLAIM_WINDOW_MS";
+/// Test seam: when set, the lane's judge budget is what it says, not what
+/// the profile says. A test that runs the hook as a process sets it, and
+/// the handoff's claim-window seam, well past any pause a loaded runner
+/// can inflict on its judge host, so the scenario does not race the claim
+/// window or the answer deadline. The scenarios that test those timings
+/// do not set them. A real session sets neither (matches
+/// `WAYS_TEST_HELD_DEADLINE`).
 const TEST_BUDGET_MS: &str = "WAYS_TEST_JUDGE_BUDGET_MS";
-
-fn test_ms(var: &str) -> Option<Duration> {
-    std::env::var(var).ok().and_then(|v| v.parse().ok()).map(Duration::from_millis)
-}
 
 /// The longest a PreToolUse lane waits on the judge, starting the agent
 /// included. Those hooks are bounded at 10 s (settings.json); the rest of a
@@ -325,14 +303,19 @@ pub(super) fn apply(pending: &[Pending<'_>], turns: Vec<Turn>, wait: Duration, l
 /// and the agent call injected, so a test can show which configurations
 /// never reach a provider.
 ///
-/// The session's engine is resolved at its first judge request and held
-/// (ADR-708 §2). A key engine goes to the ways agent, named in the request;
-/// `claude-code` goes to the session's judge host as a job ([`handoff`]),
+/// The session's engine is resolved at its first judge request and held,
+/// and its provider picks the judge engine
+/// ([`judge_engine::for_provider`]). A key engine goes to the ways agent
+/// ([`ApiEngine`]), named in the request; `claude-code` goes to the
+/// session's judge host as a job ([`JobEngine`]),
 /// except at [`UNHOSTED_HOOK`], where a session held on it, or configured
 /// for it with nothing held, passes as with the gate off before it
 /// resolves ([`unhosted_at_session_start`]); none fails open with the resolution's `engine_unavailable` reason. No
 /// request reaches both. A store of `None`, a session id that names no
 /// directory, can have no host, so it never resolves to `claude-code`.
+///
+/// References:
+/// - ADR-708 §2: one engine per session, resolved at its first request.
 #[allow(clippy::too_many_arguments)]
 fn apply_from(
     path: &std::path::Path,
@@ -398,18 +381,17 @@ fn apply_from(
     // Code kills the hook takes the lane's whole output with it.
     let mut budget = Budget::for_lane(&settings.profile, log.lane);
     budget.timeout = test_ms(TEST_BUDGET_MS).unwrap_or_else(|| budget.timeout.min(budget_within(wait)));
-    match (settings.profile.provider, store) {
-        (Provider::ClaudeCode, Some(store)) => {
-            run_on(&SystemClock, begun, budget, pending, turns, &settings, log, JUDGED, |req, b| handoff(store, &settings, req, b))
-        }
-        // `resolve(false)` never names claude-code, so this is a bug; it
-        // fails open like any other failure.
-        (Provider::ClaudeCode, None) => before_call("internal: a claude-code session with no judge store"),
-        _ => run_on(&SystemClock, begun, budget, pending, turns, &settings, log, JUDGED, |mut req, b| {
-            req.engine = Some(settings.engine.clone());
-            call(req, b + READ_GRACE)
-        }),
+    // `resolve(false)` never names claude-code, so this is a bug; it fails
+    // open like any other failure.
+    if settings.profile.provider == Provider::ClaudeCode && store.is_none() {
+        return before_call(judge_engine::NO_STORE);
     }
+    let api = ApiEngine::new(|request, wait| match request {
+        Request::Judge(req) => call(req, wait),
+        _ => Err("internal: the gate sends only relevance requests".to_string()),
+    });
+    let mut engine = judge_engine::for_provider(settings.profile.provider, api, JobEngine::new(store));
+    run_on(&SystemClock, begun, budget, pending, turns, &settings, log, JUDGED, |req, b| engine.relevance(&settings, req, b))
 }
 
 /// How a lane's candidates go to the judge: the deadline of a scan's one
@@ -530,88 +512,6 @@ fn settings(
             eprintln!("[ways] settings: {}", reason.strip_prefix(&format!("{}: ", engine::CONFIG)).unwrap_or(&reason));
             Err(reason)
         }
-    }
-}
-
-/// Judges `req` through the session's Claude Code host (ADR-708 §5): writes
-/// the JSON-only request as a job whose `timeout_ms` is `budget`, what the
-/// gate's loop left of the lane's deadline for this request, waits for the
-/// host's answer until that budget plus [`READ_GRACE`] runs out, and parses
-/// it with [`judge::parse_reply`]. Every failure comes back as a fallback
-/// reply, carrying a call when the host took the job and so may have spent
-/// one: `deadline: unclaimed` when no host claims the job within the claim
-/// window ([`CLAIM_WINDOW`]), `deadline` on silence after a claim,
-/// `invalid_reply: …` on a reply that does not parse, `model_error: …` when
-/// the model call failed.
-fn handoff(store: &Store, settings: &Settings, req: JudgeRequest, budget: Duration) -> Result<Reply, String> {
-    let claim_window = test_ms(TEST_CLAIM_WINDOW_MS).unwrap_or(CLAIM_WINDOW);
-    handoff_on(&SystemClock, claim_window, store, settings, req, budget)
-}
-
-/// [`handoff`] with its clock and claim window given.
-fn handoff_on(clock: &dyn Clock, claim_window: Duration, store: &Store, settings: &Settings, req: JudgeRequest, budget: Duration) -> Result<Reply, String> {
-    let p = &settings.profile;
-    if budget < MIN_JOB {
-        return Ok(Reply::Fallback { reason: "deadline: before call".into(), latency_ms: 0, call: None });
-    }
-    let n = req.candidates.len();
-    let turns = judge::render_turns(&req.turns, judge::window(p.turns, req.min_turns), p.max_turn_chars);
-    let job = JudgeJob {
-        model: p.model.clone(),
-        system: judge::SYSTEM.to_string(),
-        prompt: judge::render_json_prompt(&judge::render_prompt(&turns, &req.candidates)),
-        max_tokens: judge::max_tokens(n),
-        timeout_ms: budget.as_millis() as u64,
-        effort: p.effort,
-    };
-    let id = store.write_job(&job).map_err(|e| format!("job: {e}"))?;
-    let written = clock.now();
-    let waited = store.wait_answer_on(clock, &id, written + claim_window, written + budget + READ_GRACE);
-    store.finish(&id);
-    let latency_ms = clock.now().saturating_duration_since(written).as_millis() as u64;
-    // The spend is the account's usage, with no price. A call that reported
-    // tokens is an account call. One with no usage, or a usage block of zeros
-    // (an aborted call sends one), is of unknown cost.
-    //
-    // References:
-    // - ADR-708 §10: account calls carry tokens and no price.
-    let call = |usage: Option<Usage>| JudgeCall {
-        engine: settings.engine.clone(),
-        provider: p.provider,
-        model: p.model.clone(),
-        candidates: n,
-        cost_source: if usage.as_ref().is_some_and(|u| u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens > 0) {
-            CostSource::Account
-        } else {
-            CostSource::Unknown
-        },
-        usage,
-        cost_usd: None,
-    };
-    let JudgeAnswer { text, usage, reason } = match waited {
-        Waited::Answered(a) => a,
-        Waited::Unclaimed => return Ok(Reply::Fallback { reason: "deadline: unclaimed".into(), latency_ms, call: None }),
-        Waited::Silent { taken } => {
-            return Ok(Reply::Fallback { reason: "deadline".into(), latency_ms, call: taken.then(|| Box::new(call(None))) })
-        }
-    };
-    // A reason is a failed call whatever text came with it.
-    let (Some(text), None) = (text, &reason) else {
-        let reason = format!("model_error: {}", reason.as_deref().unwrap_or("no text"));
-        return Ok(Reply::Fallback { reason, latency_ms, call: Some(Box::new(call(usage))) });
-    };
-    match judge::parse_reply(&text, n) {
-        Ok(p_yes) => Ok(Reply::Judged(Judged {
-            engine: settings.engine.clone(),
-            provider: p.provider,
-            model: p.model.clone(),
-            mode: settings.mode,
-            threshold: p.threshold,
-            verdicts: req.candidates.iter().zip(p_yes).map(|(c, p_yes)| Verdict { id: c.id.clone(), p_yes, critique: None }).collect(),
-            latency_ms,
-            call: Some(call(usage)),
-        })),
-        Err(e) => Ok(Reply::Fallback { reason: e.reason(), latency_ms, call: Some(Box::new(call(usage))) }),
     }
 }
 
@@ -953,7 +853,10 @@ fn fallback(reason: &str, candidates: usize, log: &LogContext<'_>, elapsed_ms: &
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::judge_engine::{handoff, handoff_on, CLAIM_WINDOW};
     use crate::session::judge_jobs::Taken;
+    use ways_agent_core::cost::Usage;
+    use ways_agent_core::protocol::{JudgeAnswer, Verdict};
     use std::collections::HashSet;
 
     fn settings(mode: Mode) -> Settings {
@@ -971,14 +874,14 @@ mod tests {
             std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into()),
         )
         .join("../../settings.json");
-        let Ok(raw) = std::fs::read_to_string(&repo_settings) else { return }; // not a source checkout
-        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        if !repo_settings.exists() { return } // not a source checkout
+        let hooks = crate::cmd::settings_merge::shipped_templates(&repo_settings).unwrap();
         let wait = Duration::from_millis(profile::MAX_TIMEOUT_MS) + ways_agent_core::client::START_WAIT + READ_GRACE;
         let mut seen = HashSet::new();
-        for entries in v["hooks"].as_object().unwrap().values() {
+        for entries in hooks.as_object().unwrap().values() {
             for cmd in entries.as_array().unwrap().iter().flat_map(|e| e["hooks"].as_array().unwrap()) {
                 let command = cmd["command"].as_str().unwrap_or("");
-                let Some(script) = ["check-prompt.sh", "check-queued.sh"].into_iter().find(|s| command.ends_with(s)) else { continue };
+                let Some(script) = ["{bin}/ways hook prompt", "{bin}/ways hook queued"].into_iter().find(|s| command == *s) else { continue };
                 seen.insert(script);
                 let bound = Duration::from_secs(cmd["timeout"].as_u64().unwrap_or(600));
                 assert!(bound > wait, "{script}: a {bound:?} bound cannot hold a {wait:?} judge wait");

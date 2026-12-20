@@ -7,7 +7,7 @@
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 pub const SERVER_NAME: &str = "agent-ways";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -39,6 +39,7 @@ pub struct ToolResult {
 /// What a tool call may consult beyond its arguments.
 pub struct Context<'a> {
     pub modules: &'a [&'static str],
+    pub session: harness_api::Resolution,
 }
 
 /// The queue to the stdout writer. A module receives one at start and pushes
@@ -76,7 +77,7 @@ pub trait Module: Send + Sync {
     /// is initialized would be lost.
     /// It runs on the thread that reads requests, so it must return promptly:
     /// long-running work belongs on a thread the module spawns.
-    fn start(&self, _outbox: Outbox) {}
+    fn start(&self, _outbox: Outbox, _client: Option<crate::session::Client>) {}
 }
 
 pub struct Server {
@@ -85,6 +86,7 @@ pub struct Server {
     routes: HashMap<&'static str, usize>,
     outbox: Outbox,
     started: Once,
+    client: OnceLock<Option<crate::session::Client>>,
 }
 
 impl Server {
@@ -100,7 +102,7 @@ impl Server {
             }
         }
         let names = modules.iter().map(|m| m.name()).collect();
-        Self { modules, names, routes, outbox, started: Once::new() }
+        Self { modules, names, routes, outbox, started: Once::new(), client: OnceLock::new() }
     }
 
     /// One line in, at most one line out. Notifications and responses get no reply.
@@ -135,13 +137,14 @@ impl Server {
         if method == "notifications/initialized" {
             self.started.call_once(|| {
                 for m in &self.modules {
-                    m.start(self.outbox.clone());
+                    m.start(self.outbox.clone(), self.client.get().copied().flatten());
                 }
             });
         }
     }
 
     fn initialize(&self, params: &Value) -> Value {
+        self.client.get_or_init(|| crate::session::client(params));
         let requested = params.get("protocolVersion").and_then(Value::as_str);
         let protocol = requested.filter(|v| SUPPORTED_PROTOCOLS.contains(v)).unwrap_or(SUPPORTED_PROTOCOLS[0]);
         let instructions: Vec<&str> = self.modules.iter().map(|m| m.instructions()).collect();
@@ -172,7 +175,8 @@ impl Server {
             return error(id, -32602, &format!("unknown tool: {name}"));
         };
         let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-        let result = self.modules[i].call(name, &args, &Context { modules: &self.names });
+        let session = crate::session::resolve(self.client.get().copied().flatten(), &params["_meta"]);
+        let result = self.modules[i].call(name, &args, &Context { modules: &self.names, session });
         let content = Value::Object(result.content);
         ok(
             id,
@@ -313,7 +317,7 @@ mod tests {
         fn call(&self, _: &str, _: &Value, _: &Context) -> ToolResult {
             unreachable!()
         }
-        fn start(&self, outbox: Outbox) {
+        fn start(&self, outbox: Outbox, _: Option<crate::session::Client>) {
             outbox.push("hello", &[("kind", "test")]);
         }
     }
@@ -335,6 +339,29 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_choices_cover_exactly_the_shipped_tools() {
+        let (s, _) = server();
+        let mut names: Vec<_> = s.routes.keys().copied().collect();
+        let mut editable: Vec<_> = harness_api::MCP_TOOLS.iter().map(|(name, _)| *name).collect();
+        names.sort_unstable();
+        editable.sort_unstable();
+        assert_eq!(editable, names);
+    }
+
+    #[test]
+    fn attend_requires_the_callers_harness_metadata() {
+        let (s, _) = server();
+        call(&s, r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-mcp-client"}}}"#);
+        for name in ["attend_reply", "attend_send", "attend_peers", "attend_inbox"] {
+            let reply = call(&s, &json!({"id":2,"method":"tools/call","params":{
+                "name":name,"arguments":{"_meta":{"threadId":"forged"}}
+            }}).to_string());
+            assert_eq!(reply["result"]["isError"], true);
+            assert_eq!(reply["result"]["structuredContent"]["error"], "No registered Attend session for this call");
+        }
+    }
+
+    #[test]
     fn ways_status_returns_an_object() {
         let (s, _) = server();
         let r = call(&s, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ways_status","arguments":{}}}"#);
@@ -342,7 +369,7 @@ mod tests {
         assert_eq!(r["result"]["isError"], false);
         assert_eq!(sc["server"], "agent-ways");
         assert_eq!(sc["version"], VERSION);
-        assert_eq!(sc["modules"], json!(["ways"]));
+        assert_eq!(sc["modules"], json!(["ways", "attend"]));
         for key in ["session_id", "claude_pid", "channel_flag", "origin_path"] {
             assert!(sc["session"].get(key).is_some(), "session.{key} is reported");
         }

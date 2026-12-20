@@ -102,7 +102,7 @@ Tests: a `commands:` regex runs against each operative segment, so an anchored p
 ```
 Turn 1: edit ".env" → expect environment/config
 Turn 2: edit "src/api/routes.ts" → nothing (no files: pattern)
-Turn 3: edit ".claude/ways/custom/custom.md" → expect knowledge/authoring
+Turn 3: edit ".agents/ways/custom/custom.md" → expect knowledge/authoring
 ```
 
 Tests: `files:` regex matching, project path filtering.

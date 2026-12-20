@@ -2,13 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! Agent-specific configuration readers.
-//!
-//! Each supported agent gets its own module. The trait provides a uniform
-//! interface so ways can query agent config without knowing which agent
-//! is active.
+//! Shared language resolution. Each host supplies its own settings reader.
 
-pub mod claude_code;
 pub mod system;
 
 /// Trait for reading agent-specific configuration.
@@ -16,6 +11,11 @@ pub trait AgentConfig {
     /// The agent's configured output language (e.g., "japanese", "en", "ja").
     /// Returns None if the agent has no language preference set.
     fn language(&self) -> Option<String>;
+
+    /// Enabled plugin ids visible to a macro in this project.
+    fn enabled_plugins(&self, _project: &std::path::Path) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Resolve output language with cascade:
@@ -25,16 +25,15 @@ pub trait AgentConfig {
 ///   4. "en" fallback
 ///
 /// config::global() — future migration: ctx.config.language
-pub fn resolve_language() -> String {
+pub fn resolve_language(agent: Option<&dyn AgentConfig>) -> String {
     // 1. Config (layered: user → project)
     let cfg_lang = &crate::config::global().language;
     if cfg_lang != "auto" {
         return normalize_language(cfg_lang);
     }
 
-    // 2. Agent config (currently only Claude Code)
-    let agent = claude_code::ClaudeCode;
-    if let Some(lang) = agent.language() {
+    // 2. The active harness, if it supplies a reader.
+    if let Some(lang) = agent.and_then(AgentConfig::language) {
         return normalize_language(&lang);
     }
 

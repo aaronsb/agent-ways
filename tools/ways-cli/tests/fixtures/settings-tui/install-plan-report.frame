@@ -3,18 +3,18 @@ agent-tui frame 100x30
 |┌ writes user — ~/proj ───────────────────────────────┐┌detail─────────────────────────────────────┐|
 |│▌▾ targets · target            state [a]             ││install.targets                            │|
 |│     (none recorded)           ~/.claude (default) [a││                                           │|
-|│ ▾ settings                    value                 ││The Claude Code config directories         │|
-|│     secret_path_deny          true                  ││agent-ways is active in.                   │|
+|│ ▾ settings                    value                 ││The harness homes agent-ways is active in, │|
+|│     secret_path_deny          true                  ││each naming its harness.                   │|
 |│     manage_mode               whatif                ││                                           │|
-|│                                                     ││Changed by actions, since each change      │|
-|│                                                     ││reconciles: `ways manage target            │|
-|│               ┌plan: report──────────────────────────────────────────────────────┐ir> --commit`  │|
-|│               │ $ ways manage target plan ~/work-claude                          │default        │|
+|│                                                     ││Changed by actions: `ways manage target    │|
+|│                                                     ││add|enable|disable|remove <dir> --commit`. │|
+|│               ┌plan: report──────────────────────────────────────────────────────┐first repair   │|
+|│               │ $ ways manage target plan ~/work-claude                          │ey that does   │|
 |│               │                                                                  │               │|
 |│               │ ways manage target plan: ~/work-claude                           │               │|
 |│               │                                                                  │               │|
 |│               │ ── Roots ─────────────────────────────────────────────────────── │               │|
-|│               │   + hooks/ways                    link    absent                 │               │|
+|│               │   + skills                        link    absent                 │               │|
 |│               │                                                                  │               │|
 |│               │ ── settings.json ─────────────────────────────────────────────── │ig directories,│|
 |│               │   · the source ships none; nothing merged                        │               │|

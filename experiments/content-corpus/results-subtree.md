@@ -120,4 +120,4 @@ OUT=/tmp/subtree-out python3 experiments/content-corpus/run.py <(ways author gol
 OUT=/tmp/subtree-out python3 experiments/content-corpus/subtree.py <(ways author golden --tsv) tests/routing-golden.tsv
 ```
 
-`run.py` needs `bin/ways` (`make ways`) and `~/.claude/bin/way-embed` with the MiniLM model in the agent-ways cache.
+`run.py` needs `bin/ways` (`make ways`) and the app's `$XDG_DATA_HOME/agent-ways/bin/way-embed` with the MiniLM model in the agent-ways cache.

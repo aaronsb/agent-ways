@@ -1,6 +1,6 @@
 [package]
 name = "attend"
-version = "1.3.1"
+version = "2.0.0"
 edition = "2021"
 description = "Active awareness module — adaptive sensing and disclosure for Claude Code sessions"
 license = "AGPL-3.0-or-later"
@@ -16,6 +16,7 @@ sensor-processes = ["dep:sensor-processes"]
 sensor-keepwarm = []
 
 [dependencies]
+attend-hooks = { path = "../attend-hooks" }
 agent-fmt = { path = "../agent-fmt" }
 agent-identity = { path = "../agent-identity" }
 agent-theme = { path = "../agent-theme" }
@@ -36,6 +37,10 @@ attend-groups = { path = "../attend-groups" }
 # The add, as every surface makes it (ADR-404 D1).
 attend-membership = { path = "../attend-membership" }
 attend-presence = { path = "../attend-presence" }
+# Resolutions, member ids and harness kinds (ADR-420).
+harness-api = { path = "../harness-api" }
+# Claude Code's resolver; this binary's composition root asks it first.
+harness-claude = { path = "../harness-claude" }
 attend-instances = { path = "../attend-instances" }
 claude-sessions = { path = "../claude-sessions" }
 attend-state = { path = "../attend-state" }

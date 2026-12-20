@@ -27,7 +27,7 @@ impl Module for Ways {
     fn tools(&self) -> Vec<Tool> {
         let mut tools = vec![Tool {
             name: "ways_status",
-            description: "Report the agent-ways server: its version, the Claude Code session it serves, \
+            description: "Report the agent-ways server: its version, the session it serves, \
                           whether that session was launched naming this server under \
                           --dangerously-load-development-channels (channel_flag; null when the launch \
                           command cannot be read), and the live modules. Read-only.",
@@ -39,12 +39,12 @@ impl Module for Ways {
 
     fn call(&self, tool: &str, args: &Value, ctx: &Context) -> ToolResult {
         if lookup::handles(tool) {
-            return lookup::Lookup::current().call(tool, args);
+            return lookup::Lookup::current(session::identity(&ctx.session)).call(tool, args);
         }
         let content = json!({
             "server": SERVER_NAME,
             "version": VERSION,
-            "session": session::describe(),
+            "session": session::describe(&ctx.session),
             "modules": ctx.modules,
         });
         let Value::Object(content) = content else { unreachable!("a json! object") };

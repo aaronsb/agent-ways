@@ -754,6 +754,9 @@ pub(super) fn source_targets(app: &Path) -> Vec<&'static str> {
         let at = targets.iter().position(|t| *t == "attend-rebuild").unwrap_or(targets.len());
         targets.insert(at, "ways-agent-rebuild");
     }
+    if has_make_target(app, "agent-ways-codex-rebuild") {
+        targets.push("agent-ways-codex-rebuild");
+    }
     targets
 }
 
@@ -781,10 +784,9 @@ pub(super) fn build_from_source(app: &Path) -> Result<()> {
     ) {
         Ok(()) => {
             // The engine's paths::way_embed() resolves the cache copy
-            // ($XDG_CACHE/agent-ways/user/way-embed) BEFORE the projected
-            // ~/.claude/bin symlink. A prior release install leaves a cache copy
-            // that would shadow this fresh source build — which lands in bin/ and
-            // is relinked into ~/.claude/bin, not the cache — so the ref's
+            // ($XDG_CACHE/agent-ways/user/way-embed) BEFORE the app's bin/
+            // copy. A prior release install leaves a cache copy that would
+            // shadow this fresh source build, which lands in bin/, so the ref's
             // way-embed would build but never actually run. Remove the shadowing
             // copy; it is regenerable cache (a later `ways manage update` re-downloads it).
             let cached = crate::paths::corpus_dir().join(exe("way-embed"));
@@ -804,16 +806,18 @@ pub(super) fn build_from_source(app: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Refresh one component binary safely: rename the existing binary aside (so the
-/// download/build target re-acquires it instead of early-returning "already
-/// installed"), run the target, and on failure move the old binary back — never
-/// leaving the slot empty.
+/// Refresh one component binary safely: keep a copy of the existing binary,
+/// run the target with `WAYS_REFRESH=1` (so it re-acquires the binary instead
+/// of early-returning "already installed"), and on failure rename the copy
+/// back. On Unix the binary stays in place throughout: the download and the build
+/// each rename the new one over it, so a hook that runs it meanwhile finds
+/// the old one or the new one, never nothing.
 fn refresh_component(app: &Path, name: &str, make_args: &[&str], make_dir: &Path) -> Result<()> {
     let bin = app.join("bin").join(exe(name));
     let backup = app.join("bin").join(format!("{}.pre-update", exe(name)));
 
-    // Recover from an interrupted prior run: if the slot is empty but a backup is
-    // left over, restore it before we start — never leave the good copy orphaned.
+    // Recover from an interrupted run of an older updater, which moved the
+    // binary aside: restore the good copy before we start.
     if !bin.exists() && backup.exists() {
         std::fs::rename(&backup, &bin)
             .with_context(|| format!("restoring an orphaned backup {}", backup.display()))?;
@@ -821,15 +825,14 @@ fn refresh_component(app: &Path, name: &str, make_args: &[&str], make_dir: &Path
 
     let had = bin.exists();
     if had {
-        std::fs::rename(&bin, &backup)
-            .with_context(|| format!("renaming {} aside", bin.display()))?;
+        keep_copy(&bin, &backup)?;
     }
 
-    let built = run_make(make_dir, make_args) && bin.exists();
+    let built = run_make_fresh(make_dir, make_args) && bin.exists();
 
     if built {
         if had {
-            let _ = std::fs::remove_file(&backup); // safe even if it's this running inode
+            let _ = std::fs::remove_file(&backup);
         }
         Ok(())
     } else {
@@ -839,6 +842,23 @@ fn refresh_component(app: &Path, name: &str, make_args: &[&str], make_dir: &Path
         }
         bail!("`make {}` did not produce a working {name} binary — reverted", make_args.join(" "));
     }
+}
+
+/// Keep a copy of `bin` at `backup`, leaving `bin` where it is: a symlink as
+/// a symlink to the same place, a file as a copy of its bytes. A copy rather
+/// than a hard link, so a target that writes the new binary into the old
+/// file cannot change the backup too. On Windows, where a running binary
+/// cannot be replaced but can be renamed, `bin` is renamed to `backup`.
+fn keep_copy(bin: &Path, backup: &Path) -> Result<()> {
+    let _ = std::fs::remove_file(backup);
+    if cfg!(windows) {
+        return std::fs::rename(bin, backup).with_context(|| format!("renaming {} aside", bin.display()));
+    }
+    #[cfg(unix)]
+    if let Ok(target) = std::fs::read_link(bin) {
+        return std::os::unix::fs::symlink(&target, backup).with_context(|| format!("keeping {} as {}", bin.display(), backup.display()));
+    }
+    std::fs::copy(bin, backup).map(|_| ()).with_context(|| format!("keeping {} as {}", bin.display(), backup.display()))
 }
 
 /// Refresh a stale suite binary whose source this pull did not change. The
@@ -902,15 +922,16 @@ fn refresh_ways(app: &Path, has_toolchain: bool) -> Result<()> {
             .with_context(|| format!("restoring an orphaned backup {}", backup.display()))?;
     }
 
+    // The binary stays in place, as in `refresh_component`: every hook runs
+    // it, so it is never missing while one starts.
     let source = source_describe(app);
     let had = bin.exists();
     if had {
-        std::fs::rename(&bin, &backup)
-            .with_context(|| format!("renaming {} aside", bin.display()))?;
+        keep_copy(&bin, &backup)?;
     }
 
     // Download-first (build fallback lives inside the Makefile `ways` target).
-    let installed = run_make(app, &["ways"]) && bin.exists();
+    let installed = run_make_fresh(app, &["ways"]) && bin.exists();
     if !installed {
         if had {
             std::fs::rename(&backup, &bin)?;
@@ -1032,6 +1053,12 @@ fn has_make_target(dir: &Path, target: &str) -> bool {
 /// shows under `--verbose` or when it fails.
 fn run_make(dir: &Path, args: &[&str]) -> bool {
     lifecycle::run_quiet_ok(Command::new("make").args(args).current_dir(dir))
+}
+
+/// `run_make` with `WAYS_REFRESH=1`: a suite binary's target and the download
+/// script re-acquire a binary that is already installed.
+fn run_make_fresh(dir: &Path, args: &[&str]) -> bool {
+    lifecycle::run_quiet_ok(Command::new("make").args(args).env("WAYS_REFRESH", "1").current_dir(dir))
 }
 
 /// The pulled source's `git describe`, or None. KEEP IN LOCKSTEP with the flag
@@ -1301,6 +1328,32 @@ mod tests {
         assert!(bin.exists(), "original binary must be restored");
         assert_eq!(std::fs::read_to_string(&bin).unwrap(), "OLD-BINARY", "and be the same file");
         assert!(!app.join("bin").join(format!("{}.pre-update", exe("ways"))).exists(), "backup consumed by the revert");
+        let _ = std::fs::remove_dir_all(&app);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refresh_never_leaves_the_binary_missing() {
+        // Every hook runs a binary in bin/, so the refresh keeps it in place
+        // while the target runs, and the target renames the new one over it.
+        let app = tmp();
+        std::fs::create_dir_all(app.join("bin")).unwrap();
+        std::fs::write(app.join("bin/ways-agent"), "OLD").unwrap();
+        std::fs::write(
+            app.join("Makefile"),
+            "ways-agent:\n\t@if [ -e bin/ways-agent ]; then echo present; else echo missing; fi > seen\n\t@echo \"$$WAYS_REFRESH\" >> seen\n\t@printf NEW > bin/.next && mv -f bin/.next bin/ways-agent\n",
+        )
+        .unwrap();
+        refresh_component(&app, "ways-agent", &["ways-agent"], &app).unwrap();
+        assert_eq!(std::fs::read_to_string(app.join("seen")).unwrap(), "present\n1\n", "the binary was missing while the target ran");
+        assert_eq!(std::fs::read_to_string(app.join("bin/ways-agent")).unwrap(), "NEW");
+        assert!(!app.join("bin/ways-agent.pre-update").exists(), "the kept copy goes after a refresh");
+
+        // A failed target keeps the binary too, and the copy is renamed back.
+        std::fs::write(app.join("Makefile"), "ways-agent:\n\t@if [ -e bin/ways-agent ]; then echo present; else echo missing; fi > seen\n\t@false\n").unwrap();
+        refresh_component(&app, "ways-agent", &["ways-agent"], &app).unwrap_err();
+        assert_eq!(std::fs::read_to_string(app.join("seen")).unwrap(), "present\n");
+        assert_eq!(std::fs::read_to_string(app.join("bin/ways-agent")).unwrap(), "NEW");
         let _ = std::fs::remove_dir_all(&app);
     }
 

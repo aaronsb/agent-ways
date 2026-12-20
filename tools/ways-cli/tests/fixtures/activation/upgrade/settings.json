@@ -1,0 +1,52 @@
+{
+  "theme": "light",
+  "permissions": {
+    "allow": [
+      "Bash(personal:*)",
+      "Bash(ways:*)",
+      "Bash(attend:*)",
+      "Bash(attend-chat:*)",
+      "Bash(way-embed:*)",
+      "Edit(~/.claude/**)"
+    ],
+    "deny": [
+      "Read(~/.ssh/**)",
+      "Edit(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.kube/config)",
+      "Read(~/.netrc)",
+      "Read(./.env)",
+      "Read(./.env.local)"
+    ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "personal-before"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "personal-after"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/share/agent-ways/bin/ways\" hook prompt"
+          }
+        ]
+      }
+    ]
+  }
+}

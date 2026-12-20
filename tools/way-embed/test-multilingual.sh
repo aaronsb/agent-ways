@@ -16,7 +16,7 @@ set -euo pipefail
 _C="${XDG_CACHE_HOME:-$HOME/.cache}"
 XDG_WAY="$_C/agent-ways/user"
 EMBED="${XDG_WAY}/way-embed"
-[[ ! -x "$EMBED" ]] && EMBED="${HOME}/.claude/bin/way-embed"
+[[ ! -x "$EMBED" ]] && EMBED="${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/bin/way-embed"
 EN_MODEL="${XDG_WAY}/minilm-l6-v2.gguf"
 MULTI_MODEL="${XDG_WAY}/multilingual-minilm-l12-v2-q8.gguf"
 

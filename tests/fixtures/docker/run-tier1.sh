@@ -8,8 +8,8 @@
 #   CLAUDE_VERSION  expected `claude --version`; `latest` skips the exact match
 #   GH_TOKEN        for the release-asset downloads
 #
-# Mounts: /src (the checkout, branch flavor), /binaries (ways, ways-audit,
-# attend, attend-chat built for the same commit), /fixture (this directory).
+# Mounts: /src (branch checkout), /binaries (suite built for the same
+# commit), /fixture (this directory).
 
 set -uo pipefail
 
@@ -106,7 +106,8 @@ if [[ -z "${GH_TOKEN:-}" ]]; then
 fi
 if [[ "$FLAVOR" == "branch" ]]; then
   assert "checkout mounted at /src" test -f /src/hooks/check-config-updates.sh
-  for b in ways ways-audit attend attend-chat; do
+  mapfile -t suite < <(awk '/^[a-z]/ {print $1}' /src/tools/suite-bins)
+  for b in "${suite[@]}"; do
     assert "binary mounted: $b" test -x "/binaries/$b"
   done
 fi
@@ -133,7 +134,9 @@ case "$FLAVOR" in
     # to hooks or scripts are not under test until they are committed.
     git clone -q /src "$APP_DIR"
     mkdir -p "$APP_DIR/bin"
-    cp /binaries/ways /binaries/ways-audit /binaries/attend /binaries/attend-chat "$APP_DIR/bin/"
+    for name in "${suite[@]}"; do
+      cp "/binaries/$name" "$APP_DIR/bin/" || exit 1
+    done
     chmod +x "$APP_DIR"/bin/*
     # The installer takes the working directory as the source when run bare.
     (cd "$APP_DIR" && bash scripts/install.sh < /dev/null) > "$HOME/install.out" 2>&1
@@ -179,8 +182,8 @@ assert_eq "skills resolves into the app" "$APP_DIR/skills" "$(readlink -f "$DEST
 BACKUP=$(ls -d "$DEST"/skills.ways-backup-* 2>/dev/null | head -1)
 assert "user skills moved aside, not deleted" test -n "$BACKUP" -a -f "$BACKUP/my-skill/SKILL.md"
 [[ -n "$BACKUP" ]] && assert_eq "user skill intact in the backup" "$SEED_SKILL_HASH" "$(file_hash "$BACKUP/my-skill/SKILL.md")"
-assert "hooks/ways linked" test -L "$DEST/hooks/ways"
-assert "bin/ways linked" test -x "$DEST/bin/ways"
+assert "the shipped ways stay in the app" test ! -e "$DEST/hooks/ways"
+assert "no binary is linked into ~/.claude" test ! -e "$DEST/bin/ways"
 
 # --- 4. settings.json shape ------------------------------------------------
 
@@ -200,9 +203,9 @@ done
 assert "our SessionStart hooks present" \
   jq -e '[.hooks.SessionStart[].hooks[].command] | any(contains("/hooks/ways/check-setup.sh"))' "$DEST/settings.json"
 assert "our UserPromptSubmit hook present" \
-  jq -e '[.hooks.UserPromptSubmit[].hooks[].command] | any(contains("/hooks/ways/check-prompt.sh"))' "$DEST/settings.json"
+  jq -e --arg c "\"$APP_DIR/bin/ways\" hook prompt" '[.hooks.UserPromptSubmit[].hooks[].command] | index($c) != null' "$DEST/settings.json"
 assert "our PreToolUse Bash hook present" \
-  jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] | any(contains("/hooks/ways/check-bash-pre.sh"))' "$DEST/settings.json"
+  jq -e --arg c "\"$APP_DIR/bin/ways\" hook command" '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] | index($c) != null' "$DEST/settings.json"
 assert "permissions merged" jq -e '.permissions.allow | index("Bash(ways:*)") != null' "$DEST/settings.json"
 
 # --- 5. target recorded ----------------------------------------------------

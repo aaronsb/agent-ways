@@ -1,0 +1,20 @@
+[package]
+name = "harness-conformance"
+version = "0.1.0"
+edition = "2021"
+description = "Built and never shipped: the conformance suite every harness's activation runs, the dependency test that keeps adapters out of the core, and the literal test that keeps harness names out of its sources"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "harness_conformance"
+path = "src/lib.rs"
+
+[[bin]]
+name = "conformance-stub"
+path = "src/bin/conformance-stub.rs"
+
+[dependencies]
+activation-core = { path = "../activation-core" }
+harness-api = { path = "../harness-api" }
+serde_json = { version = "1", features = ["preserve_order"] }

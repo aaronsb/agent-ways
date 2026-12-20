@@ -80,9 +80,9 @@ pub(super) fn choice_note(name: &str, kind: Kind, layers: &[Layer], bound: &[Str
 pub(super) fn file_label(file: &str) -> &'static str {
     match file {
         f if f == ways_agent_core::settings::FILE => "agent.yaml",
-        f if f == attend_config::FILE => "attend/config.yaml (or a project's .claude/attend.yaml)",
-        f if f == attend_config::schema::SENSOR_FILE => "attend/sensors/<name>.yaml, one file per sensor (or a project's .claude/attend/sensors/)",
-        _ => "config.yaml (or a project's .claude/ways.yaml)",
+        f if f == attend_config::FILE => "attend/config.yaml (or a project's .agents/attend.yaml)",
+        f if f == attend_config::schema::SENSOR_FILE => "attend/sensors/<name>.yaml, one file per sensor (or a project's .agents/attend/sensors/)",
+        _ => "config.yaml (or a project's .agents/ways.yaml)",
     }
 }
 
@@ -365,8 +365,22 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
                 if !in_entry(&entries, sec, &key) {
                     continue; // another entry of a per-entry section
                 }
-                let at = agent_settings::yaml_edit::value_at(&raw, &key).cloned();
+                // The check reads a key under its second name as the key:
+                // the spec is found by the name it reads as, and the repair
+                // edits the name the file writes it under.
+                //
+                // References:
+                // - ADR-520 item 4: a mod's key reads under both names.
                 let spec = reg.lookup_path(file, &key);
+                let key = match file == ways_core::settings::FILE {
+                    true => ways_core::settings::ALIASES
+                        .iter()
+                        .find_map(|a| a.new_form(&key))
+                        .filter(|n| agent_settings::yaml_edit::value_at(&raw, n).is_some())
+                        .unwrap_or(key),
+                    false => key,
+                };
+                let at = agent_settings::yaml_edit::value_at(&raw, &key).cloned();
                 match (spec, at) {
                     // A key this file may not hold is ignored here anyway:
                     // removing it is the repair, whatever its kind.
@@ -405,17 +419,12 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
             ));
         }
         touched(scope, path, false);
-        for (m, c) in &carried {
+        for (_, c) in &carried {
             for d in &c.dropped {
                 eprintln!("{}", d.line(path));
             }
-            if c.comments_dropped {
-                eprintln!(
-                    "dropped the comments inside {} in {}: the file already has a {} section, so the values moved one by one",
-                    m.old_name(),
-                    path.display(),
-                    m.merge_target()
-                );
+            for (old, into) in &c.comments_dropped {
+                eprintln!("dropped the comments inside {old} in {}: the file already has a {into} section, so the values moved one by one", path.display());
             }
         }
         // Check again: what fix could not repair is reported, with its command.

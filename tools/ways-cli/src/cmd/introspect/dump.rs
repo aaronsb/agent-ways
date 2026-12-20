@@ -213,7 +213,7 @@ pub fn run_list_json(project: Option<&str>, all: bool) -> Result<()> {
     sessions.sort_by(|a, b| b.ts.cmp(&a.ts)); // newest first
     // `last_write` and `live`: one stat of each transcript, as the screen's
     // first pass makes (#780).
-    sessions::find_transcripts(&mut sessions, &ways_core::paths::claude_dir());
+    sessions::find_transcripts(&mut sessions, &harness_claude::claude_dir());
     sessions::mark_live(&mut sessions, &super::live::stat_file, (super::live::system_clock())());
     let out = serde_json::json!({
         "scope": scope,
@@ -241,7 +241,7 @@ fn build_dump(content: &str, session_id: &str, matched: bool) -> Option<SessionD
 
     let near_misses = build_near_misses(content, session_id, &frames);
     let summary = build_summary(content, session_id, &frames, near_misses.len());
-    let transcript = ways_core::paths::claude_dir().find_transcript(Some(&project), session_id);
+    let transcript = harness_claude::claude_dir().find_transcript(Some(&project), session_id);
     let agents = Agents::read(&events, transcript.as_deref());
     let dump_frames = frames.iter().map(|f| to_dump_frame(f, &agents)).collect();
 

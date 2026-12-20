@@ -15,7 +15,7 @@ usage: gate_bench.py [--concurrency N] [--repeat R] [--project DIR]
 import argparse, json, os, statistics, subprocess, time, uuid
 from concurrent.futures import ThreadPoolExecutor
 
-WAYS = os.path.expanduser("~/.claude/bin/ways")
+WAYS = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "agent-ways", "bin", "ways")
 EVENTS = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
                       "agent-ways", "events.jsonl")
 

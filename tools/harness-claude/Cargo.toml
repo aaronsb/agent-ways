@@ -1,0 +1,23 @@
+[package]
+name = "harness-claude"
+version = "0.1.0"
+edition = "2021"
+description = "Claude Code's adapter: resolves a process to its Claude Code session through the session records"
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "harness_claude"
+path = "src/lib.rs"
+
+[dependencies]
+agent-fmt = { path = "../agent-fmt" }
+anyhow = "1"
+# The record walk, the process inspection and the identity tuple, until
+# they move here (ADR-420 increment 3).
+attend-presence = { path = "../attend-presence" }
+claude-sessions = { path = "../claude-sessions" }
+harness-api = { path = "../harness-api" }
+# The fill and the window resolver Claude Code's Usage feeds, the prompt
+# turn introspection joins, and the projection root (ADR-420 increment 7).
+ways-core = { path = "../ways-core" }
+serde_json = "1"

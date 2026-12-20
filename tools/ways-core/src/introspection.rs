@@ -51,6 +51,20 @@ use std::path::PathBuf;
 
 // ── Model ─────────────────────────────────────────────────────
 
+/// One prompt injection resolved to the user message it augmented: the
+/// injection's timestamp, for matching to a turn's fires, and the user
+/// message's id in the transcript. A harness adapter reads these from its
+/// transcript; a harness without one gives none, and the join stays
+/// heuristic.
+///
+/// References:
+/// - ADR-153 §3: the transcript key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PromptTurn {
+    pub ts: String,
+    pub user_uuid: String,
+}
+
 /// How confident the join between a fired way and its turn is (ADR-153 §2).
 /// `Keyed` = a foreign key (a transcript uuid) ties them; `Heuristic` = only a
 /// time/token-bucket proximity guess. Never present `Heuristic` as if `Keyed`.
@@ -386,12 +400,13 @@ impl SessionIntrospection {
     /// Convenience: build for a session from the live event log (the increment-1
     /// union reader) and the project-aware way corpus (so a fired way resolves to
     /// the criteria that actually fired, honoring ADR-143 override precedence),
-    /// then upgrade the join with the session transcript when it's present.
-    pub fn from_session(session_id: &str, project: &str, window_k: u64) -> Self {
+    /// then upgrade the join with `prompt_turns`, the injections the harness's
+    /// adapter read from the session transcript; empty when there is none.
+    pub fn from_session(session_id: &str, project: &str, window_k: u64, prompt_turns: &[PromptTurn]) -> Self {
         let events = crate::firing::load_events_for_session(session_id);
         let criteria = project_criteria_map(project);
         let mut s = Self::build(&events, session_id, project, window_k, &criteria);
-        s.join_transcript(&crate::transcript::prompt_turns(project, session_id));
+        s.join_transcript(prompt_turns);
         s
     }
 
@@ -399,11 +414,11 @@ impl SessionIntrospection {
     /// nearest `UserPromptSubmit` injection, flipping matched turns
     /// `Heuristic`→`Keyed` (ADR-153 §3). The turn→injection match is the one
     /// heuristic step (session + sub-second timestamp — the fire happens *inside*
-    /// the hook); the injection→message link the [`crate::transcript`] reader
+    /// the hook); the injection→message link the adapter's transcript reader
     /// already followed is keyed. Turns with no injection within tolerance keep
     /// their `Heuristic` label. Passing an empty slice (absent transcript) is a
     /// no-op — the model stays honestly heuristic.
-    pub fn join_transcript(&mut self, prompt_turns: &[crate::transcript::PromptTurn]) {
+    pub fn join_transcript(&mut self, prompt_turns: &[PromptTurn]) {
         for turn in &mut self.turns {
             if let Some(pt) = nearest_prompt_turn(&turn.ts, prompt_turns) {
                 turn.transcript_uuid = Some(pt.user_uuid.clone());
@@ -433,10 +448,10 @@ const JOIN_TOLERANCE_SECS: u64 = 8;
 /// unambiguous foreign key — never a coin-flip between two candidate messages.
 fn nearest_prompt_turn<'a>(
     turn_ts: &str,
-    prompt_turns: &'a [crate::transcript::PromptTurn],
-) -> Option<&'a crate::transcript::PromptTurn> {
+    prompt_turns: &'a [PromptTurn],
+) -> Option<&'a PromptTurn> {
     let turn_secs = parse_utc_iso(turn_ts)?;
-    let in_tolerance: Vec<(&crate::transcript::PromptTurn, u64)> = prompt_turns
+    let in_tolerance: Vec<(&PromptTurn, u64)> = prompt_turns
         .iter()
         .filter_map(|pt| Some((pt, parse_utc_iso(&pt.ts)?.abs_diff(turn_secs))))
         .filter(|(_, diff)| *diff <= JOIN_TOLERANCE_SECS)
@@ -719,7 +734,7 @@ pub fn default_criteria_map() -> CriteriaMap {
 /// The full ADR-143 corpus for a given project: project ways shadow user, user
 /// shadows core — so a fired way resolves to the criteria that actually fired.
 /// An empty `project` (unknown project) resolves user+core only — never a
-/// *relative* `.claude/ways` that would fold in whatever repo the CWD happens to
+/// *relative* `.agents/ways` that would fold in whatever repo the CWD happens to
 /// be inside.
 pub fn project_criteria_map(project: &str) -> CriteriaMap {
     if project.is_empty() {
@@ -935,7 +950,6 @@ scope: subagent
 
     #[test]
     fn join_transcript_keys_matching_turns_only() {
-        use crate::transcript::PromptTurn;
         // Two turns, 5 min apart (distinct epochs).
         let events = vec![
             json!({"event":"way_fired","session":"s1","ts":"2026-01-01T00:00:00Z","way":"d/a","trigger":"keyword"}),
@@ -967,7 +981,6 @@ scope: subagent
 
     #[test]
     fn join_leaves_ambiguous_turns_heuristic() {
-        use crate::transcript::PromptTurn;
         let events = vec![
             json!({"event":"way_fired","session":"s1","ts":"2026-01-01T00:00:00Z","way":"d/a","trigger":"keyword"}),
         ];

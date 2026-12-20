@@ -35,6 +35,7 @@ mod scenes;
 mod sensors;
 mod util;
 pub mod verbs;
+pub use cmd::run::wake::{discover, watch_startups};
 
 /// Seen-set/state persistence now lives in the shared `attend-state`
 /// crate (ADR-172): the drain verb, the sensor loop, and attend-chat's
@@ -47,7 +48,7 @@ use attend_config as config;
 
 use cli::{
     ChannelCmd, ChannelGroup, ChannelListArgs, Cli, Commands, ConfigCmd, InboxArgs, JsonArgs, KeepwarmCmd, ListenCmd,
-    MessageCmd, PeerCmd, ReplyArgs, SendArgs, SensorCmd,
+    MessageCmd, PeerCmd, ReplyArgs, SendArgs, SensorCmd, SessionCmd,
 };
 use sensors::Focus;
 
@@ -56,6 +57,13 @@ use sensors::Focus;
 pub fn cli_command() -> clap::Command {
     use clap::CommandFactory;
     cli::with_limits(Cli::command())
+}
+
+/// Install the adapters the `attend` binary links, as its composition root
+/// does before any verb runs. A program that calls the verbs in process,
+/// such as a test, calls this first.
+pub fn install_adapters() {
+    util::install_adapters();
 }
 
 /// The `attend` binary: parse argv and run the verb it names. Exits the
@@ -86,9 +94,23 @@ pub fn cli_main() {
         None => return,
     };
 
+    util::install_adapters();
     if acts_as_session(&command) {
         refuse_a_sensor_command();
+        if !binds_itself(&command) {
+            // Every `--json` flag is a plain switch, so its spelling on the
+            // command line says whether the verb answers in JSON.
+            refuse_an_unbound_harness(argv.iter().skip(1).any(|a| a == "--json"));
+        }
     }
+    if matches!(command, Commands::Session { sub: SessionCmd::Hook }) {
+        if let Err(e) = cmd::inbox::hook() {
+            eprintln!("attend session hook: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    util::register_own();
 
     match command {
         // #1316 grace: remove after the next release.
@@ -122,6 +144,9 @@ pub fn cli_main() {
             Some(PeerCmd::Status(a)) => cmd::status::cmd_status(a.json),
             Some(PeerCmd::Resolve(a)) => cmd::peers::cmd_resolve(&a.target, a.json),
         },
+        Commands::Session { sub: SessionCmd::Hook } => unreachable!(),
+        Commands::Session { sub: SessionCmd::Register(a) } => cmd::session::cmd_register(a),
+        Commands::Session { sub: SessionCmd::End(a) } => cmd::session::cmd_end(a),
         #[cfg(feature = "sensor-keepwarm")]
         Commands::Keepwarm { sub } => cmd::keepwarm::cmd_keepwarm(sub.unwrap_or(KeepwarmCmd::Status(cli::KeepwarmStatusArgs::default()))),
         // A build without the sensor cannot judge. `check` is polled by a
@@ -186,6 +211,38 @@ fn acts_as_session(command: &Commands) -> bool {
 // #1316 grace: remove after the next release.
 const RUN_REMOVED: &str =
     "attend run was removed: awareness comes through the attend mod; call attend_listen, or run `ways manage mod check attend` if it is not listed";
+
+/// Whether `command` settles who this process is itself, so the gate in
+/// [`cli_main`] leaves it alone: `session register` and `session end` bind
+/// and end a session by the ids they are given, and `message send` and
+/// `reply` refuse an unbound process in their verbs, with the same
+/// resolution they send by.
+fn binds_itself(command: &Commands) -> bool {
+    matches!(command, Commands::Session { .. } | Commands::Message { sub: Some(MessageCmd::Send(_) | MessageCmd::Reply(_)), .. })
+}
+
+/// Exit with status 3 when this process runs in an identified harness
+/// whose session cannot be bound, such as a Codex shell whose thread has
+/// not registered: it is an agent, and acting as the person at the machine
+/// would put its words and its channel changes in the operator's name.
+/// Nothing is written. `verbs::send::actor` refuses the same process
+/// again wherever a verb acts, so a session that ends between this check
+/// and the verb is refused there. With `--json`, the refusal is also the
+/// one document on stdout.
+///
+/// References:
+/// - ADR-420 item 2, Discover: only "no harness" acts as the person.
+/// - ADR-185: a refusal is the one JSON document on stdout.
+fn refuse_an_unbound_harness(json: bool) {
+    let me = util::current_session();
+    let Some(why) = me.refusal() else { return };
+    if json {
+        let harness = me.harness.map(|h| h.to_string());
+        cmd::print_json_error(&serde_json::json!({ "kind": "unbound_session", "harness": harness }), why);
+    }
+    eprintln!("attend: {why}");
+    std::process::exit(agent_settings::exit::REJECTED);
+}
 
 fn send(a: SendArgs) {
     cmd::send::reject_flag_like("message send", cmd::send::SEND_FLAGS, &a.message, a.json);

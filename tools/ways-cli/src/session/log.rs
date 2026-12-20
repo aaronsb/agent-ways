@@ -14,7 +14,11 @@
 
 use ways_core::event_archive::{Stream, DECISIONS, EVENTS};
 
+mod identity;
 mod turns;
+
+pub use identity::{hook_harness, record_hook_harness as record_hook_markers, recorded_harness, set_hook_harness};
+pub(crate) use identity::resolve_in as resolve_session_in;
 
 /// Append one JSONL record as a single `write` on an `O_APPEND` handle.
 ///
@@ -117,7 +121,12 @@ fn publish_failed_prefix(stream: Stream) -> String {
     format!("{}.publish-failed-", stream.stem())
 }
 
-/// Log an event to the telemetry log ($XDG_STATE/agent-ways/events.jsonl — see paths::events_log).
+/// Log an event to the telemetry log ($XDG_STATE/agent-ways/events.jsonl — see
+/// paths::events_log). A row about a session also carries `harness` and
+/// `member_id` ([`identity`]).
+///
+/// References:
+/// - ADR-519 item 4: each row carries `harness` and `member_id`.
 pub fn log_event(fields: &[(&str, &str)]) {
     log_event_with(fields, &[]);
 }
@@ -133,12 +142,17 @@ pub fn log_event_with(fields: &[(&str, &str)], extra: &[(&str, serde_json::Value
 
 /// Append one decision record to the decision log
 /// ($XDG_STATE/agent-ways/decisions.jsonl, see paths::decisions_log), as one
-/// line (ADR-701 §2). The record carries its own `ts`.
+/// line. The record carries its own `ts`; `harness` and `member_id` are
+/// added as for an event ([`identity`]).
 ///
 /// The first record a process writes each day runs the stream's daily pass
 /// before it is appended: the live file keeps `ways.decision_retention_turns`
 /// turns and its archives expire under `ways.event_retention_days`. The event
 /// log's size cap and age bound do not apply to this stream.
+///
+/// References:
+/// - ADR-701 §2: the decision log, one record per line.
+/// - ADR-519 item 4: each record carries `harness` and `member_id`.
 pub fn log_decision(record: &serde_json::Value) {
     let now = agent_fmt::when::now_secs();
     let trim = rotation_due_today(DECISIONS, now).then(|| retention(DECISIONS, crate::config::global()));
@@ -153,7 +167,11 @@ fn log_decision_to(dir: &std::path::Path, now: u64, trim: Option<(u32, LiveBound
     if let Some((archive_days, bound)) = trim {
         rotate_if_due(dir, DECISIONS, now, archive_days, bound);
     }
-    if let Ok(line) = serde_json::to_string(record) {
+    let mut record = record.clone();
+    if let serde_json::Value::Object(row) = &mut record {
+        identity::stamp(row);
+    }
+    if let Ok(line) = serde_json::to_string(&record) {
         append_jsonl_line(&dir.join(DECISIONS.live_name()), &line);
     }
 }
@@ -184,6 +202,7 @@ fn log_event_to(dir: &std::path::Path, stream: Stream, now: u64, rotate: Option<
     for (k, v) in extra {
         obj.insert(k.to_string(), v.clone());
     }
+    identity::stamp(&mut obj);
 
     if let Ok(line) = serde_json::to_string(&serde_json::Value::Object(obj)) {
         append_jsonl_line(&live, &line);

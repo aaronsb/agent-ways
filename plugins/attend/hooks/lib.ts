@@ -19,7 +19,7 @@ export const ATTEND = 'attend'
  *  scripts/release.sh bump moves both. The beat sends it to attend, which
  *  tells the operator when the session runs an older mod than the installed
  *  one. */
-export const MOD_VERSION = '1.3.1'
+export const MOD_VERSION = '2.0.0'
 export const WAYS = 'ways'
 
 // ── argv ─────────────────────────────────────────────────────────────────
@@ -282,7 +282,7 @@ export function isOpenChannel(to: string): boolean {
 }
 
 /** The resolved `mods.attend` entry, through the ways config layers: the
- *  user file, the target's file, then the project's `.claude/ways.yaml`. */
+ *  user file, the target's file, then the project's `.agents/ways.yaml`. */
 export function configArgv(project: string): string[] {
   return [WAYS, 'settings', 'list', 'mods.attend', '--json', '--effective', '--project', project]
 }

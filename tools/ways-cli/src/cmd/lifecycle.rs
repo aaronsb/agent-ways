@@ -413,11 +413,13 @@ pub fn checkout_of(path: &Path) -> Option<PathBuf> {
 }
 
 /// Whether the link at `link` points into a git checkout that is none of
-/// `own`: the app the verb projects and the installed app.
+/// `own`: the app the verb projects and the installed app. Only the link's
+/// own target counts, so a link to the app's `bin/<name>` is the app's
+/// whatever that file links to in turn.
 pub fn dev_link(link: &Path, own: &[&Path]) -> Option<DevLink> {
     let to = std::fs::read_link(link).ok()?;
     let to = if to.is_absolute() { to } else { link.parent()?.join(to) };
-    let to_c = canon(&to);
+    let to_c = canon(to.parent()?).join(to.file_name()?);
     if own.iter().any(|o| to_c.starts_with(canon(o))) {
         return None;
     }
@@ -442,24 +444,13 @@ pub fn dev_links(own: &[&Path], bins: &[String], dirs: &[PathBuf]) -> Vec<DevLin
     out
 }
 
-/// The links an update moves: the suite in `$XDG_BIN` (through `make
-/// relink`, which does not link way-embed there), and the suite and
-/// way-embed in each enabled target's `bin/` (through the repair).
+/// The dev links an update meets: the suite in `$XDG_BIN`, which `make
+/// relink` points back at the app, and the suite in the app's own `bin/`,
+/// where `make dev-install` swaps in links to a checkout's build and a
+/// binary refresh puts a release back.
 pub fn update_dev_links(app: &Path) -> Vec<DevLink> {
     let data = crate::paths::data_root();
-    let own = [app, data.as_path()];
-    let mut out = dev_links(&own, &suite_bins(app), &[xdg_bin()]);
-    for d in dev_links(&own, &linked_bins(app), &target_bin_dirs()) {
-        if !out.iter().any(|o| o.link == d.link) {
-            out.push(d);
-        }
-    }
-    out
-}
-
-/// Each enabled target's `bin/`: the links a repair projects.
-pub fn target_bin_dirs() -> Vec<PathBuf> {
-    crate::config::global().targets().into_iter().filter(|t| t.enabled).map(|t| t.dir().join("bin")).collect()
+    dev_links(&[app, data.as_path()], &suite_bins(app), &[xdg_bin(), app.join("bin")])
 }
 
 /// The suite binaries `tools/suite-bins` in `app` lists.
@@ -470,13 +461,6 @@ pub fn suite_bins(app: &Path) -> Vec<String> {
         .filter(|l| l.starts_with(|c: char| c.is_ascii_lowercase()))
         .filter_map(|l| l.split_whitespace().next().map(str::to_string))
         .collect()
-}
-
-/// The suite and way-embed: every binary a target's `bin/` links.
-pub fn linked_bins(app: &Path) -> Vec<String> {
-    let mut bins = suite_bins(app);
-    bins.push("way-embed".to_string());
-    bins
 }
 
 /// `n` and the noun, singular or plural: `1 link`, `2 links`.
@@ -618,6 +602,14 @@ mod tests {
         assert!(dev_links(&[&app, &dev], &["attend".into()], std::slice::from_ref(&bins)).is_empty(), "a link into an own app is not a dev link");
         assert_eq!(found[0].link, bins.join("attend"));
         assert_eq!(std::fs::canonicalize(&found[0].checkout).unwrap(), std::fs::canonicalize(&*dev).unwrap());
+        // The app's own bin/ways swapped for a link to the dev build, as
+        // `make dev-install` leaves it: that link is a dev link, and a PATH
+        // link to it is still the app's.
+        std::fs::write(dev.join("bin/ways"), "").unwrap();
+        std::fs::remove_file(app.join("bin/ways")).unwrap();
+        std::os::unix::fs::symlink(dev.join("bin/ways"), app.join("bin/ways")).unwrap();
+        let swapped = dev_links(&[&app], &["ways".into()], &[bins.to_path_buf(), app.join("bin")]);
+        assert_eq!(swapped.iter().map(|d| d.link.clone()).collect::<Vec<_>>(), vec![app.join("bin/ways")]);
     }
 
     /// A binary whose write handle is still open, as one just installed can

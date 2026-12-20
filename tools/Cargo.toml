@@ -3,6 +3,15 @@ members = [
     "agent-fmt",
     "agent-identity",
     "harness-api",
+    "host-process",
+    "activation-core",
+    "harness-conformance",
+    "hook-host",
+    "harness-codex",
+    "agent-ways-codex",
+    "ways-hooks",
+    "attend-hooks",
+    "harness-claude",
     "sensor-trait",
     "sensor-spec",
     "ways-core",
@@ -29,6 +38,7 @@ members = [
     "tui-harness",
     "command-describer",
     "judge-bench",
+    "judge-core",
 ]
 resolver = "2"
 

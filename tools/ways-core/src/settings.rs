@@ -3,7 +3,7 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! The ways settings schema (ADR-503 §1): every key of `config.yaml`, of a
-//! target's `config.yaml` and of a project's `.claude/ways.yaml`, with its
+//! target's `config.yaml` and of a project's `.agents/ways.yaml`, with its
 //! type, range, default, scope and help. [`crate::config::Config`] loads
 //! through it, and `ways settings` composes it with the other components'.
 
@@ -41,7 +41,7 @@ const SECTIONS: &[SectionSpec] = &[
         top: &["enabled"],
         per_entry: false, units: &[], entry: None, repair: None,
         columns: None,
-        doc: "Whether ways run at all; false in a project's .claude/ways.yaml switches them off there.",
+        doc: "Whether ways run at all; false in a project's .agents/ways.yaml switches them off there.",
     },
     SectionSpec {
         name: "ways.subagents",
@@ -116,7 +116,7 @@ const SECTIONS: &[SectionSpec] = &[
         top: &["ways"],
         per_entry: true, units: &[], entry: None, repair: None,
         columns: Some(("way", "enabled")),
-        doc: "Per-way switches for one project (ADR-131), in its .claude/ways.yaml. Each entry falls back alone.",
+        doc: "Per-way switches for one project, in its .agents/ways.yaml. Each entry falls back alone.",
     },
     // Not in HOOK_SECTIONS: the attend mod reads its entry through `ways
     // settings list mods.attend`, and reconcile reads each mod's `install`
@@ -129,10 +129,48 @@ const SECTIONS: &[SectionSpec] = &[
         columns: None,
         doc: "The Claude Code mods agent-ways ships, one entry per mod (ADR-512): whether repair installs each one, and its other settings.",
     },
+    // Not in HOOK_SECTIONS: no hook reads it. One entry per harness, each
+    // falling back alone; one set of keys for every harness.
+    //
+    // References:
+    // - ADR-520 item 4: `harnesses.<kind>`, one schema for every kind.
+    SectionSpec {
+        name: "harnesses",
+        file: FILE,
+        top: &["harnesses"],
+        per_entry: true, units: &[], entry: None, repair: None,
+        columns: None,
+        doc: "Settings per harness, one entry per harness, with the same keys for every harness: the extensions agent-ways ships it. Claude Code's are the mods, so extensions.<name> in its claude-code entry reads as mods.<name>.",
+    },
     // Not in HOOK_SECTIONS: no hook path reads a theme (ADR-504 §11). Declared
     // in agent-theme, so attend reads the same keys (one source).
     agent_theme::settings::SECTION,
 ];
+
+/// The subtrees of the config file read under two names:
+/// `harnesses.claude-code.extensions.<name>` is `mods.<name>`, and where a
+/// file sets a leaf under both, the `harnesses` one wins.
+///
+/// References:
+/// - ADR-520 item 4: `mods.<name>` is read as
+///   `harnesses.claude-code.extensions.<name>`.
+pub const ALIASES: &[agent_settings::Alias] =
+    &[agent_settings::Alias { path: &["harnesses", "claude-code", "extensions"], reads_as: &["mods"] }];
+
+/// The harnesses the `harnesses` section lists with no file setting them:
+/// every row of the harness registry, by its stored name.
+pub const HARNESSES: &[&str] = &["claude-code", "codex"];
+
+/// `harnesses.<kind>.extensions`: the extensions this build ships to the
+/// harness `bound` names. Codex bundles Attend in the agent-ways plugin.
+fn shipped_extensions(bound: &[String]) -> Value {
+    let names: Vec<&str> = match bound.first().map(String::as_str) {
+        Some("claude-code") => MODS.iter().map(|(n, _)| *n).collect(),
+        Some("codex") => vec!["agent-ways"],
+        _ => Vec::new(),
+    };
+    Value::String(if names.is_empty() { "none in this build".to_string() } else { names.join(", ") })
+}
 
 const RETIRED: &[(&str, &str)] = &[
     ("attend_mod", ATTEND_MOD_RETIRED),
@@ -179,6 +217,39 @@ const BASE: KeySpec = KeySpec {
 
 const PROB: Kind = Kind::Float { min: 0.0, max: 1.0 };
 
+const ATTEND_POLL_SECONDS: KeySpec = KeySpec {
+    name: "mods.attend.poll_seconds",
+    section: "mods",
+    path: &["mods", "attend", "poll_seconds"],
+    kind: Kind::Int { min: 1, max: 3600 },
+    default: DefaultValue::Yaml("5"),
+    doc: "Seconds between polls of attend while an active session is awake.",
+    long: "Each poll is one attend process: a drain while no turn runs, and the unread count for the status row.",
+    ..BASE
+};
+
+const ATTEND_SLOW_POLL_SECONDS: KeySpec = KeySpec {
+    name: "mods.attend.slow_poll_seconds",
+    section: "mods",
+    path: &["mods", "attend", "slow_poll_seconds"],
+    kind: Kind::Int { min: 1, max: 3600 },
+    default: DefaultValue::Yaml("60"),
+    doc: "Seconds between polls once an active session has been quiet.",
+    long: "After the quiet period the poll slows to this interval and returns to poll_seconds on the next delivery, send or turn. Use a longer interval for a slow mounted directory.",
+    ..BASE
+};
+
+const ATTEND_QUIET_MINUTES: KeySpec = KeySpec {
+    name: "mods.attend.quiet_minutes",
+    section: "mods",
+    path: &["mods", "attend", "quiet_minutes"],
+    kind: Kind::Int { min: 1, max: 1440 },
+    default: DefaultValue::Yaml("20"),
+    doc: "Minutes with no delivery, send or turn before the poll slows.",
+    long: "The session keeps listening; only the interval changes.",
+    ..BASE
+};
+
 const KEYS: &[KeySpec] = &[
     KeySpec {
         name: "ways.enabled",
@@ -188,7 +259,7 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Bool,
         default: DefaultValue::Yaml("true"),
         doc: "Whether hooks inject ways at all.",
-        long: "Set false in a project's .claude/ways.yaml to switch ways off for that project: hooks inject nothing there (ADR-184).",
+        long: "Set false in a project's .agents/ways.yaml to switch ways off for that project: hooks inject nothing there.",
         ..BASE
     },
     KeySpec {
@@ -199,7 +270,7 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Bool,
         default: DefaultValue::Yaml("true"),
         doc: "Whether subagents and teammates get ways.",
-        long: "Set false in a project's .claude/ways.yaml to inject nothing into the agents that project's sessions dispatch; the main agent keeps its ways. `ways session subagents off` does the same for one session (#768).",
+        long: "Set false in a project's .agents/ways.yaml to inject nothing into the agents that project's sessions dispatch; the main agent keeps its ways. `ways session subagents off` does the same for one session (#768).",
         ..BASE
     },
     KeySpec {
@@ -365,8 +436,8 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::ReadOnly,
         scope: Scope::User,
         check: Some(check_targets),
-        doc: "The Claude Code config directories agent-ways is active in.",
-        long: "Changed by actions, since each change reconciles: `ways manage target add|enable|disable|remove <dir> --commit` (ADR-184). Absent means the default ~/.claude, enabled.",
+        doc: "The harness homes agent-ways is active in, each naming its harness.",
+        long: "Changed by actions: `ways manage target add|enable|disable|remove <dir> --commit`. When the key is absent, the first repair writes the default list. A key that does not parse stops the repair.",
         ..BASE
     },
     agent_theme::settings::ACTIVE,
@@ -380,7 +451,7 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Choice(&["active", "dormant"]),
         default: DefaultValue::Yaml("dormant"),
         doc: "How a Claude Code session starts: active (listening over attend) or dormant.",
-        long: "dormant is plain Claude Code: the attend mod lists only attend_listen, polls nothing and draws nothing, and a session listens only once the user asks for attend. active listens from session start until Claude Code exits. Set it in a project's .claude/ways.yaml for the projects where several agents work together; the project wins over a target's and the user's file (ADR-406).",
+        long: "dormant is plain Claude Code: the attend mod lists only attend_listen, polls nothing and draws nothing, and a session listens only once the user asks for attend. active listens from session start until Claude Code exits. Set it in a project's .agents/ways.yaml for the projects where several agents work together; the project wins over a target's and the user's file.",
         ..BASE
     },
     KeySpec {
@@ -406,36 +477,9 @@ const KEYS: &[KeySpec] = &[
         long: "Read per target, from the user file and the target's own file; a project cannot set it. false and a repair uninstall the mod and remove the agent-ways marketplace where no other mod of ours is installed or wanted, and the mod lists nothing where it is still loaded; /attend then says the mod is not loaded and how to enable it.",
         ..BASE
     },
-    KeySpec {
-        name: "mods.attend.poll_seconds",
-        section: "mods",
-        path: &["mods", "attend", "poll_seconds"],
-        kind: Kind::Int { min: 1, max: 3600 },
-        default: DefaultValue::Yaml("5"),
-        doc: "Seconds between polls of attend while an active session is awake.",
-        long: "Each poll is one attend process: a drain while no turn runs, and the unread count for the status row.",
-        ..BASE
-    },
-    KeySpec {
-        name: "mods.attend.slow_poll_seconds",
-        section: "mods",
-        path: &["mods", "attend", "slow_poll_seconds"],
-        kind: Kind::Int { min: 1, max: 3600 },
-        default: DefaultValue::Yaml("60"),
-        doc: "Seconds between polls once an active session has been quiet.",
-        long: "After the quiet period the poll slows to this interval and returns to poll_seconds on the next delivery, send or turn. A store on a slow mounted directory can be given a longer one (ADR-406 item 12).",
-        ..BASE
-    },
-    KeySpec {
-        name: "mods.attend.quiet_minutes",
-        section: "mods",
-        path: &["mods", "attend", "quiet_minutes"],
-        kind: Kind::Int { min: 1, max: 1440 },
-        default: DefaultValue::Yaml("20"),
-        doc: "Minutes with no delivery, send or turn before the poll slows.",
-        long: "The session keeps listening; only the interval changes.",
-        ..BASE
-    },
+    ATTEND_POLL_SECONDS,
+    ATTEND_SLOW_POLL_SECONDS,
+    ATTEND_QUIET_MINUTES,
     KeySpec {
         name: "mods.attend.preamble_every_turns",
         section: "mods",
@@ -608,7 +652,7 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Choice(&["on", "off"]),
         default: DefaultValue::Yaml("off"),
         doc: "What follows a wrap: off ends it with a /compact line for the operator; on compacts and resumes the work.",
-        long: "off is handoff mode, wrap as it was: the wrap ends with a /compact <focus> line, and the idle path's wrap is followed by after_wrap. on is relay mode: from relay_at_pct the session drains and wraps at its next boundary, and at hard_at_pct the attend mod asks for a wrap mid-work. After a wrap the mod compacts the conversation with the wrap's handoff and submits a turn that reads .claude/handoff.wrap.md and starts its DO NEXT, up to max_relays times since the operator's last prompt. The agent stops the relay in its wrap's closing marker when no work is left, a decision only the operator can make is next, or its doubt is high, and the handoff then goes to the operator over attend. Relay starts turns nobody watches and spends tokens, so it is off unless set. It is its own setting, not Claude Code's autocompact switch; the project's value wins over the user's.",
+        long: "off is handoff mode, wrap as it was: the wrap ends with a /compact <focus> line, and the idle path's wrap is followed by after_wrap. on is relay mode: from relay_at_pct the session drains and wraps at its next boundary, and at hard_at_pct the attend mod asks for a wrap mid-work. After a wrap the mod compacts the conversation with the wrap's handoff and submits a turn that reads the session's handoff, the file `ways handoff path` names, and starts its DO NEXT, up to max_relays times since the operator's last prompt. The agent stops the relay in its wrap's closing marker when no work is left, a decision only the operator can make is next, or its doubt is high, and the handoff then goes to the operator over attend. Relay starts turns nobody watches and spends tokens, so it is off unless set. It is its own setting, not Claude Code's autocompact switch; the project's value wins over the user's.",
         ..BASE
     },
     KeySpec {
@@ -871,6 +915,57 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
+        name: "harnesses.*.extensions",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions"],
+        kind: Kind::ReadOnly,
+        instances: HARNESSES,
+        scope: Scope::Machine,
+        computed: Some(shipped_extensions),
+        doc: "The extensions agent-ways ships to this harness.",
+        long: "Claude Code's extensions are the mods. Codex bundles Attend in the agent-ways plugin.",
+        ..BASE
+    },
+    KeySpec {
+        name: "harnesses.*.extensions.attend.listening",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions", "attend", "listening"],
+        kind: Kind::Choice(&["active", "dormant"]),
+        default: DefaultValue::Yaml("dormant"),
+        fail_closed: Some(closed_dormant),
+        doc: "Enable scheduled Attend delivery in interactive sessions.",
+        long: "Active lets eligible messages start a turn while the terminal is idle. Dormant leaves the harness's existing turn hooks alone. Set this per project and harness.",
+        ..BASE
+    },
+    KeySpec {
+        name: "harnesses.*.extensions.attend.poll_seconds",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions", "attend", "poll_seconds"],
+        ..ATTEND_POLL_SECONDS
+    },
+    KeySpec {
+        name: "harnesses.*.extensions.attend.slow_poll_seconds",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions", "attend", "slow_poll_seconds"],
+        ..ATTEND_SLOW_POLL_SECONDS
+    },
+    KeySpec {
+        name: "harnesses.*.extensions.attend.quiet_minutes",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions", "attend", "quiet_minutes"],
+        ..ATTEND_QUIET_MINUTES
+    },
+    KeySpec {
+        name: "harnesses.*.extensions.*.install",
+        section: "harnesses",
+        path: &["harnesses", "*", "extensions", "*", "install"],
+        kind: Kind::Bool,
+        scope: Scope::Machine,
+        doc: "Whether `ways manage repair` installs this extension in the harness's targets.",
+        long: "One key for every harness. For claude-code it is mods.<name>.install under its other name. Read per target, from the user file and the target's own file; a project cannot set it.",
+        ..BASE
+    },
+    KeySpec {
         name: "install.manage_mode",
         section: "install.manage_mode",
         path: &["manage_mode"],
@@ -938,8 +1033,8 @@ fn languages(_layers: &[Layer], _: &[String]) -> Result<Vec<String>, String> {
 /// of the user, shipped and projected ways roots that hold a way, as the
 /// engine counts one (a frontmatter fence; a file- or state-triggered way has
 /// no `description:`), and those of
-/// each project the layers carry (`<project>/.claude/ways.yaml` names its
-/// `.claude/ways/`), since the engine honours a project's own domain there.
+/// each project the layers carry (`<project>/.agents/ways.yaml` names its
+/// `.agents/ways/`), since the engine honours a project's own domain there.
 /// So the rule is the layers': a write to a project's file, and a write
 /// from inside that project, see its domains; from another directory they
 /// do not, and a stored item always stays settable.
@@ -1110,13 +1205,13 @@ fn check_targets(v: &Value) -> Result<(), String> {
 
 pub static SCHEMA: Schema = Schema {
     component: "ways",
-    files: &[FileSpec { id: FILE, retired: RETIRED, explain: None }],
+    files: &[FileSpec { id: FILE, retired: RETIRED, explain: None, aliases: ALIASES }],
     sections: SECTIONS,
     keys: KEYS,
 };
 
 /// Keys of both scopes that the settings screens write to the project's
-/// `.claude/ways.yaml`, not the user file: how a project's sessions start
+/// `.agents/ways.yaml`, not the user file: how a project's sessions start
 /// is decided per project, and so is the continuity policy. `ways settings
 /// set` still writes the user file unless `--project` is given.
 ///
@@ -1204,7 +1299,10 @@ fn mod_entry_ignored_in(name: &str, files: &[(Layer, String)]) -> Option<agent_s
             return Some(f.clone());
         }
         let doc = agent_settings::load::parse_text(text, None).ok();
-        let Some(raw) = doc.as_ref().and_then(|d| agent_settings::yaml_edit::value_at(d, &key)) else { continue };
+        // The key under its harnesses name wins where the file sets both.
+        let aliased = ALIASES.iter().find_map(|a| a.new_form(&key)).unwrap_or_else(|| key.to_vec());
+        let raw = doc.as_ref().and_then(|d| agent_settings::yaml_edit::value_at(d, &aliased).or_else(|| agent_settings::yaml_edit::value_at(d, &key)));
+        let Some(raw) = raw else { continue };
         if *raw == Value::Bool(false) {
             return None;
         }
@@ -1263,33 +1361,29 @@ fn manage_mode_commit_in(layers: &[Layer]) -> bool {
     agent_settings::load::resolve(spec, &[], layers).value.and_then(|v| v.as_str().map(|s| s == "commit")).unwrap_or(false)
 }
 
-/// The project overlay file of a project directory.
+/// The project overlay file of a project directory: `<project>/.agents/ways.yaml`.
+///
+/// References:
+/// - ADR-519 item 1: a project's agent-ways files live under `.agents/`.
 pub fn project_file(project_dir: &Path) -> PathBuf {
-    project_dir.join(".claude").join("ways.yaml")
+    crate::paths::project_agents_dir(project_dir).join("ways.yaml")
 }
 
 /// The text a new project overlay starts with.
 pub const PROJECT_HEADER: &str = "# Project-scope ways overlay — see ADR-115, ADR-131\n";
 
-/// The project root settings resolve `start` to: the nearest ancestor that
-/// is a project root with the overlays as markers too
-/// ([`crate::util::is_project_root`]), and only when none is, the nearest
-/// git checkout, so a fresh repository takes its first project write. An
-/// outer project wins over a nested checkout. The home directory is never a
-/// project: its `.claude/` is the user's.
+/// The project root settings resolve `start` to
+/// ([`crate::util::project_root_of`]): the nearest ancestor holding a
+/// `.agents/`, else the nearest git checkout, so a fresh repository takes its
+/// first project write. An outer project wins over a nested checkout. The
+/// home directory is never a project.
 pub fn project_root(start: &Path) -> Option<PathBuf> {
-    let home = claude_sessions::home_dir();
-    let candidates = || start.ancestors().filter(|d| !is_home(d, &home));
-    candidates()
-        .find(|d| crate::util::is_project_root(d, crate::util::SETTINGS_OVERLAYS))
-        .or_else(|| candidates().find(|d| d.join(".git").exists()))
-        .map(Path::to_path_buf)
+    crate::util::project_root_of(start)
 }
 
 /// Whether `dir` is the home directory `home`, which is never a project.
 pub fn is_home(dir: &Path, home: &Path) -> bool {
-    let canon = |q: &Path| std::fs::canonicalize(q).unwrap_or_else(|_| q.to_path_buf());
-    canon(dir) == canon(home)
+    crate::util::is_home(dir, home)
 }
 
 /// A `theme` setting (`active`, `shape`) as the layers resolve it for
@@ -1309,9 +1403,8 @@ pub fn layers(project_dir: &Path) -> Vec<Layer> {
     let targets: Option<Vec<crate::config::Target>> =
         user_layer.get(&["targets".into()]).and_then(|v| serde_yaml::from_value(v.clone()).ok());
     out.push(user_layer);
-    let current = crate::paths::current_config_dir();
     let list = targets.unwrap_or_else(|| crate::config::Config::default().targets());
-    if let Some(t) = list.iter().find(|t| t.matches_dir(&current)) {
+    if let Some(t) = crate::config::current_target(&list) {
         let path = t.config_path();
         if path.is_file() {
             out.push(Layer::read(&SCHEMA, "target", FILE, LayerScope::Target, &path));
@@ -1327,6 +1420,65 @@ mod tests {
 
     fn layer(name: &str, scope: LayerScope, text: &str) -> Layer {
         Layer::from_text(&SCHEMA, name, FILE, scope, None, text)
+    }
+
+    /// The value `name` resolves to through `layers`, a pattern key bound.
+    fn resolved_name(name: &str, layers: &[Layer]) -> Option<Value> {
+        let reg = agent_settings::Registry::new(vec![&SCHEMA]);
+        let b = reg.lookup(name).unwrap_or_else(|| panic!("{name} is a key"));
+        agent_settings::load::resolve(b.spec, &b.bound, layers).value
+    }
+
+    #[test]
+    fn a_mod_and_its_claude_code_extension_read_the_same_and_the_new_key_wins() {
+        let old = layer("user", LayerScope::User, "mods:\n  attend:\n    listening: active\n    install: false\n");
+        let new = layer("user", LayerScope::User, "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n        install: false\n");
+        for l in [&old, &new] {
+            assert!(l.findings.is_empty(), "{:?}", l.findings);
+            let ls = std::slice::from_ref(l);
+            assert_eq!(resolved_name("mods.attend.listening", ls), Some(Value::from("active")));
+            assert_eq!(resolved_name("mods.attend.install", ls), Some(Value::Bool(false)));
+            assert_eq!(resolved_name("harnesses.claude-code.extensions.attend.install", ls), Some(Value::Bool(false)));
+            assert!(!mod_install_in("attend", ls));
+        }
+        // Both in one file: the harnesses name wins, leaf by leaf.
+        let both = layer(
+            "user",
+            LayerScope::User,
+            "mods:\n  attend:\n    listening: active\n    keepwarm: 'off'\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: dormant\n",
+        );
+        let ls = std::slice::from_ref(&both);
+        assert_eq!(resolved_name("mods.attend.listening", ls), Some(Value::from("dormant")));
+        assert_eq!(resolved_name("mods.attend.keepwarm", ls), Some(Value::from("off")), "a leaf only the old name sets still reads");
+        // Across layers the higher file wins, whichever name each uses.
+        let user = layer("user", LayerScope::User, "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: dormant\n");
+        let project = layer("project", LayerScope::Project, "mods:\n  attend:\n    listening: active\n");
+        assert_eq!(resolved_name("mods.attend.listening", &[user, project]), Some(Value::from("active")));
+        // A bad value under the new name falls its mod's entry back, as under the old.
+        let bad = layer("user", LayerScope::User, "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: loud\n");
+        assert!(bad.findings.iter().any(|f| f.unit.as_deref() == Some("mods.attend")), "{:?}", bad.findings);
+    }
+
+    #[test]
+    fn the_harnesses_section_lists_every_registered_harness_with_one_set_of_keys() {
+        let names: Vec<&str> = harness_api::REGISTRY.iter().map(|d| d.harness.as_str()).collect();
+        assert_eq!(HARNESSES, names.as_slice());
+        let reg = agent_settings::Registry::new(vec![&SCHEMA]);
+        let shown: Vec<String> = reg.concrete("harnesses", &[]).iter().map(|b| b.name()).collect();
+        assert_eq!(shown, ["harnesses.claude-code.extensions", "harnesses.codex.extensions"]);
+        let mods: Vec<&str> = MODS.iter().map(|(n, _)| *n).collect();
+        assert_eq!(resolved_name("harnesses.claude-code.extensions", &[]), Some(Value::from(mods.join(", "))));
+        assert_eq!(resolved_name("harnesses.codex.extensions", &[]), Some(Value::from("agent-ways")));
+        let active = layer("project", LayerScope::Project, "harnesses:\n  codex:\n    extensions:\n      attend:\n        listening: active\n");
+        assert!(active.findings.is_empty(), "{:?}", active.findings);
+        assert_eq!(resolved_name("harnesses.codex.extensions.attend.listening", std::slice::from_ref(&active)), Some(Value::from("active")));
+        assert_eq!(resolved_name("mods.attend.listening", &[active]), Some(Value::from("dormant")));
+        // Another harness's extension switch checks and reads under the same key.
+        let l = layer("user", LayerScope::User, "harnesses:\n  codex:\n    extensions:\n      agent-ways:\n        install: false\n");
+        assert!(l.findings.is_empty(), "{:?}", l.findings);
+        assert_eq!(resolved_name("harnesses.codex.extensions.agent-ways.install", std::slice::from_ref(&l)), Some(Value::Bool(false)));
+        let bad = layer("user", LayerScope::User, "harnesses:\n  codex:\n    extensions:\n      agent-ways:\n        install: maybe\n");
+        assert!(bad.findings.iter().any(|f| f.unit.as_deref() == Some("harnesses.codex")), "{:?}", bad.findings);
     }
 
     fn resolved(name: &str, layers: &[Layer]) -> Option<Value> {

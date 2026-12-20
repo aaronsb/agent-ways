@@ -15,8 +15,9 @@
 //! prints one line on stdout, `signal <id>`, which the mod takes as a cue
 //! to poll at once. Logs go to stderr.
 //!
-//! It has no message poller, no wake gate, no banner and no rekey: the
-//! mod's drain delivers what it writes, the mod spawns a new host after a
+//! For a scheduled adapter, the same loop cues its wake check instead of
+//! writing to a mod. Otherwise the mod's drain delivers what it writes, and
+//! the mod spawns a new host after a
 //! `/clear`, and it does not run the keepwarm sensor. The
 //! peers sensor reports presence alone. With `--moved-from` the stores and
 //! the session memory of the id the session had before `/clear` carry
@@ -84,6 +85,7 @@ fn end_on_signals() {
 /// logged and not written.
 struct Signals {
     writer: Writer,
+    cue: bool,
     /// A cue met a closed stdout: the mod stopped reading, and the host
     /// exits once the tick that wrote it has checkpointed.
     closed: bool,
@@ -106,6 +108,7 @@ impl Sink for Signals {
                     .iter()
                     .map(|(line, lapse)| match self.writer.write(&d.sensor, lane, *lapse, line) {
                         Ok(id) => {
+                            self.cue = true;
                             emit::log(&format!("{}: wrote {id}: {line}", d.sensor));
                             if let Err(e) = writeln!(out, "signal {id}") {
                                 self.closed |= e.kind() == std::io::ErrorKind::BrokenPipe;
@@ -162,6 +165,14 @@ pub(crate) fn cmd_host(a: &HostArgs) {
         let moved = sensors::hosted::move_stores(old, &session);
         emit::log(&format!("moved {moved} sensor store(s) from {old}"));
     }
+    let mut scheduled = match a.generation {
+        Some(generation) => match super::wake::Driver::open(&session, generation, &focus.working_dir) {
+            Some(driver) => Some(driver),
+            None => return,
+        },
+        None => None,
+    };
+    let mut attachment = if scheduled.is_none() { attach(&session, &focus.working_dir, moved_from) } else { None };
     let registry = attend_instances::Registry::new();
     let mut instance_held = register(&registry, &focus.working_dir, &session, moved_from);
 
@@ -176,7 +187,9 @@ pub(crate) fn cmd_host(a: &HostArgs) {
     // builds that run under it. A host whose parent is gone has been
     // adopted, so its own parent would be init, which every build runs
     // under, and is not used.
-    let root = a.parent.or_else(|| attend_presence::process::claude_ancestor(std::process::id()));
+    let root = if scheduled.is_some() { Some(std::process::id()) } else {
+        a.parent.or_else(|| attend_presence::process::claude_ancestor(std::process::id()))
+    };
     if root.is_none() {
         emit::log("no Claude Code found above the host; the processes sensor reports every build the user runs");
     }
@@ -214,7 +227,7 @@ pub(crate) fn cmd_host(a: &HostArgs) {
     let mut last_checkpoint = Instant::now();
     let mut last_instance_touch = Instant::now();
     let mut last_cleanup: Option<Instant> = None;
-    let mut sink = Signals { writer, closed: false };
+    let mut sink = Signals { writer, closed: false, cue: false };
 
     let self_exe = std::env::current_exe().ok();
     let mut exe_mtime = self_exe.as_ref().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
@@ -223,7 +236,7 @@ pub(crate) fn cmd_host(a: &HostArgs) {
     let mut last_reload_check = Instant::now();
 
     loop {
-        if parent_id() != parent || is_gone(a.parent) {
+        if scheduled.is_none() && (parent_id() != parent || is_gone(a.parent)) {
             emit::log("the process that started the sensor host is gone; it exits");
             return;
         }
@@ -264,6 +277,7 @@ pub(crate) fn cmd_host(a: &HostArgs) {
             state_store: &state_store,
             instance_registry: &registry,
             instance_held: &mut instance_held,
+            attachment: &mut attachment,
             focus: &focus,
             heartbeat_id: &session,
             cfg: &cfg,
@@ -272,6 +286,11 @@ pub(crate) fn cmd_host(a: &HostArgs) {
         if sink.closed {
             emit::log("stdout is closed, so no one reads the cues; the sensor host exits");
             return;
+        }
+        if let Some(driver) = &mut scheduled {
+            if !driver.tick(std::mem::take(&mut sink.cue)) {
+                return;
+            }
         }
     }
 }
@@ -290,6 +309,59 @@ fn parent_id() -> u32 {
 /// parent's id alone answers.
 fn is_gone(parent: Option<u32>) -> bool {
     parent.is_some_and(|pid| !attend_presence::process::is_running(pid))
+}
+
+/// Register session `session` in attend's registry as a new attachment of
+/// its Claude Code session, end the attachment of the id it had before
+/// `/clear`, which moved on, and register the other Claude Code sessions
+/// already running, so the roster holds them after an upgrade. Returns the
+/// generation the host renews every minute ([`renew`]); `None` when the
+/// registry cannot hold the id.
+///
+/// References:
+/// - ADR-420 item 2, Lifecycle: a registration takes a generation, and a
+///   renewal from an older one renews nothing.
+/// - ADR-420 item 4: reconciliation on sensor-host start.
+fn attach(session: &str, cwd: &str, moved_from: Option<&str>) -> Option<u64> {
+    use attend_presence::registry::Registry;
+    use harness_api::HarnessKind;
+    if let Some(old) = moved_from {
+        let _ = Registry::user().end(HarnessKind::ClaudeCode, old, None);
+    }
+    let process = harness_claude::ClaudeSessions::user().process_of(session);
+    let attached = Registry::user().register_in(HarnessKind::ClaudeCode, session, cwd, process.as_deref());
+    attend_presence::presence::reconcile();
+    match attached {
+        Ok((_, generation)) => {
+            emit::log(&format!("registered as attachment {generation}"));
+            Some(generation)
+        }
+        Err(e) => {
+            emit::log(&format!("not registered with attend ({e})"));
+            None
+        }
+    }
+}
+
+/// Renew this host's attachment, so its session stays live while it
+/// idles. A later attachment owns the session once it registers, and this
+/// host renews nothing more; an attachment something ended is registered
+/// again, since the host's session still runs.
+pub(super) fn renew(session: &str, cwd: &str, attachment: &mut Option<u64>) {
+    use attend_presence::registry::{Registry, Renew};
+    use harness_api::HarnessKind;
+    let Some(generation) = *attachment else { return };
+    match Registry::user().renew(HarnessKind::ClaudeCode, session, generation) {
+        Ok(Renew::Renewed) | Err(_) => {}
+        Ok(Renew::Superseded { current }) => {
+            emit::log(&format!("attachment {current} registered since; this host renews no more"));
+            *attachment = None;
+        }
+        Ok(Renew::Ended) => {
+            let process = harness_claude::ClaudeSessions::user().process_of(session);
+            *attachment = Registry::user().register_in(HarnessKind::ClaudeCode, session, cwd, process.as_deref()).ok().map(|(_, g)| g);
+        }
+    }
 }
 
 /// Take or keep session `session`'s instance slot in `cwd`: the bare name

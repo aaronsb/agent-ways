@@ -3,20 +3,20 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! Where a machine's ways live (ADR-143): the shipped corpus, the user's own
-//! root, and each project's `.claude/ways/`. `ways corpus` embeds what this
+//! root, and each project's `.agents/ways/`. `ways corpus` embeds what this
 //! finds and the settings screens list it, so the two never disagree about
 //! which ways a project has.
 
 use std::path::{Path, PathBuf};
 
-/// A project's own ways: `<project>/.claude/ways/`, when it exists. The
+/// A project's own ways: `<project>/.agents/ways/`, when it exists. The
 /// project is the invocation's root; nothing above it is searched.
 pub fn project_ways(project: &Path) -> Option<PathBuf> {
-    Some(project.join(".claude/ways")).filter(|p| p.is_dir())
+    Some(ways_core::paths::project_ways_dir(project)).filter(|p| p.is_dir())
 }
 
 /// The ways of a project Claude Code knows, found from a session's working
-/// directory: the nearest `.claude/ways/` at or above it, below the home
+/// directory: the nearest `.agents/ways/` at or above it, below the home
 /// directory. A session may have started in a subdirectory.
 pub fn session_project_ways(dir: &Path) -> Option<PathBuf> {
     let home = crate::util::home_dir();
@@ -36,7 +36,7 @@ pub fn session_project_ways(dir: &Path) -> Option<PathBuf> {
 /// (resolving probes the filesystem, and an unreachable mount stalls there),
 /// and what was skipped and why.
 pub fn known_project_ways(progress: &dyn Fn(&str)) -> Vec<(String, PathBuf)> {
-    known_project_ways_in(&ways_core::paths::transcripts_root(), progress)
+    known_project_ways_in(&harness_claude::transcripts_root(), progress)
 }
 
 /// [`known_project_ways`] under the transcripts directory `root`.
@@ -87,11 +87,13 @@ mod tests {
     fn a_session_s_ways_are_found_at_or_above_it_and_a_project_s_at_its_root() {
         let base = std::env::temp_dir().join(format!("ways-roots-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(base.join("proj/.claude/ways/a")).unwrap();
+        std::fs::create_dir_all(base.join("proj/.agents/ways/a")).unwrap();
         std::fs::create_dir_all(base.join("proj/src/deep")).unwrap();
-        assert_eq!(project_ways(&base.join("proj")), Some(base.join("proj/.claude/ways")));
+        assert_eq!(project_ways(&base.join("proj")), Some(base.join("proj/.agents/ways")));
         assert_eq!(project_ways(&base.join("proj/src")), None, "a project's root is not searched above");
-        assert_eq!(session_project_ways(&base.join("proj/src/deep")), Some(base.join("proj/.claude/ways")));
+        assert_eq!(session_project_ways(&base.join("proj/src/deep")), Some(base.join("proj/.agents/ways")));
+        std::fs::create_dir_all(base.join("old/.claude/ways/a")).unwrap();
+        assert_eq!(project_ways(&base.join("old")), None, "gen2 reads no .claude/ways");
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

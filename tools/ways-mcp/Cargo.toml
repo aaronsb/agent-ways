@@ -1,6 +1,6 @@
 [package]
 name = "ways-mcp"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
 description = "The agent-ways MCP server: one stdio server hosting attend, keepalive and later modules (ADR-501)"
 license = "AGPL-3.0-or-later"
@@ -10,6 +10,8 @@ name = "ways-mcp"
 path = "src/main.rs"
 
 [dependencies]
+attend = { path = "../attend" }
 attend-presence = { path = "../attend-presence" }
-claude-sessions = { path = "../claude-sessions" }
+harness-api = { path = "../harness-api" }
+harness-claude = { path = "../harness-claude" }
 serde_json = "1"

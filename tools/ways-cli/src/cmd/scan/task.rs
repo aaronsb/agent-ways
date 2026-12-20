@@ -195,7 +195,7 @@ pub fn task(
 /// blocked every match. SubagentStart claims the oldest stash, so a dispatch
 /// that left none would hand its subagent the next dispatch's ways and scan id.
 fn write_stash(kept: &[Hit<String>], scan_id: &str, session_id: &str, is_teammate: bool, team: Option<&str>) -> Result<()> {
-    let stash_dir = format!("{}/{session_id}/subagent-stash", session::sessions_root());
+    let stash_dir = session::session_dir(session_id).join("subagent-stash");
     std::fs::create_dir_all(&stash_dir)?;
     let ways: Vec<&str> = kept.iter().map(|h| h.id.as_str()).collect();
     let channels: Vec<&str> = kept.iter().map(|h| h.payload.as_str()).collect();
@@ -212,7 +212,7 @@ fn write_stash(kept: &[Hit<String>], scan_id: &str, session_id: &str, is_teammat
         .as_nanos();
     // Published whole: SubagentStart may claim the stash the moment it
     // appears, and the writer's temporary name does not end in `.json`.
-    let stash_file = format!("{stash_dir}/{timestamp}.json");
-    agent_settings::writer::write_atomic(std::path::Path::new(&stash_file), stash.to_string())?;
+    let stash_file = stash_dir.join(format!("{timestamp}.json"));
+    agent_settings::writer::write_atomic(&stash_file, stash.to_string())?;
     Ok(())
 }

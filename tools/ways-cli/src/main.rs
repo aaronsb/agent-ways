@@ -16,6 +16,7 @@ pub use ways_core::{agents, config, frontmatter, paths, scanner, util};
 mod clock;
 mod cmd;
 mod hook_deadline;
+mod judge_engine;
 pub mod session;
 #[cfg(test)]
 mod test_dir;
@@ -56,7 +57,7 @@ enum Commands {
         /// Open the screens on this tab
         #[arg(value_parser = clap::builder::PossibleValuesParser::new(cmd::settings::tui::tab_names()))]
         tab: Option<String>,
-        /// The project whose .claude/ways.yaml the screens read and write
+        /// The project whose .agents/ways.yaml the screens read and write
         #[arg(long)]
         project: Option<PathBuf>,
         /// Test only: feed this key and mouse script (`click:COL,ROW`, `wheel:up@COL,ROW`) to the screens, headless; repeatable. It cannot type into a masked entry
@@ -112,6 +113,22 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Wrap handoffs: this session's path, and a project's list
+    ///
+    /// Each session keeps its handoff at
+    /// $XDG_STATE_HOME/agent-ways/handoffs/<project key>/<member id>.md.
+    // Plumbing for the wrap, start and supervise skills and the attend mod,
+    // so hidden from the eleven commands `ways --help` lists.
+    //
+    // References:
+    // - ADR-519 item 1 (amended 2026-12-15): one handoff per session in the
+    //   state folder, keyed by attend's project key.
+    // - ADR-507: the commands `ways --help` lists.
+    #[command(arg_required_else_help = true, hide = true)]
+    Handoff {
+        #[command(subcommand)]
+        action: HandoffCommand,
+    },
     /// Write and check ways
     #[command(arg_required_else_help = true)]
     Author {
@@ -124,9 +141,9 @@ enum Commands {
         #[command(subcommand)]
         action: TuneCommand,
     },
-    /// Set up .claude/ways/ in a project (ADR-128)
+    /// Set up .agents/ in a project
     ///
-    /// Writes the project's .claude/ways/ structure and the MEMORY.md seed.
+    /// Writes the project's .agents/ways/, .agents/ways.yaml and .agents/.gitignore, and the MEMORY.md seed.
     Init {
         /// Project directory (default: CLAUDE_PROJECT_DIR or cwd)
         #[arg(long)]
@@ -134,7 +151,7 @@ enum Commands {
     },
     /// Rebuild the matching corpus
     Corpus {
-        /// Ways root directory (default: ~/.claude/hooks/ways, or $XDG_DATA_HOME/agent-ways/hooks/ways before the projection exists)
+        /// Ways root directory (default: $XDG_DATA_HOME/agent-ways/hooks/ways)
         #[arg(long)]
         ways_dir: Option<String>,
         /// Output directory for corpus artifacts (default: canonical XDG cache).
@@ -160,8 +177,8 @@ enum Commands {
     /// Update, repair, reinstall or remove agent-ways (ADR-509)
     ///
     /// The install's lifecycle: update, repair, uninstall, reinstall, the
-    /// config directories agent-ways is active in, and the Claude Code mods
-    /// it ships. Run bare on a terminal, it
+    /// harness homes agent-ways is active in, and the Claude Code mods it
+    /// ships. Run bare on a terminal, it
     /// opens the settings screens on their install tab; in a pipe, it prints
     /// this help.
     Manage {
@@ -172,6 +189,17 @@ enum Commands {
     /// (ADR-509 §4): the same code as `ways manage repair`, with no notice.
     #[command(hide = true)]
     Reconcile(RepairArgs),
+    /// The fixed name the installer's clobber mode runs on the installed
+    /// app's binary before it removes the app: withdraw from every target
+    /// in the list, leaving none active and the list as it is. A target
+    /// whose harness this build cannot activate is reported and left as it
+    /// is.
+    #[command(hide = true)]
+    Withdraw {
+        /// Suppress the summary line (still prints any changes)
+        #[arg(long)]
+        quiet: bool,
+    },
     /// The fixed name an updater runs on the newly installed binary after it
     /// reprojects: one line per settings section a rename moved
     /// that a file still holds, with the command that moves it. Prints
@@ -179,8 +207,8 @@ enum Commands {
     #[command(hide = true)]
     RetiredSettings,
     /// Serve one Claude Code hook: read its JSON payload on stdin and print
-    /// what the hook returns (ADR-504 §11). The scripts under hooks/ways call
-    /// this and nothing else.
+    /// what the hook returns. settings.json names this command for each
+    /// event; it always exits 0 for a Claude Code event.
     #[command(hide = true)]
     Hook {
         #[arg(value_enum)]
@@ -237,6 +265,13 @@ enum Commands {
     /// every telemetry writer and reader resolves.
     #[command(hide = true)]
     EventsLogPath,
+    /// What each harness offers, as agent-ways declares it.
+    /// `docs/scripts/features check` reads the JSON form.
+    #[command(hide = true)]
+    Harness {
+        #[command(subcommand)]
+        what: HarnessCommand,
+    },
     /// Check the relevance judge's keys and, on a terminal, offer to add one.
     /// `ways manage update` runs this; the installer calls it.
     #[command(hide = true)]
@@ -247,6 +282,61 @@ enum Commands {
     Judge {
         #[command(subcommand)]
         command: cmd::judge_jobs::JudgeCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum HandoffCommand {
+    /// Print this session's handoff path:
+    /// $XDG_STATE_HOME/agent-ways/handoffs/<project key>/<member id>.md
+    ///
+    /// The session is --member or --session, else the one the tool shell names,
+    /// the innermost harness first (CODEX_THREAD_ID, then CLAUDE_CODE_SESSION_ID).
+    /// The member id is a Claude Code session's id, and for another harness the
+    /// id attend derives from the harness and the session id. The project key
+    /// is attend's key of the project root of the directory the session started
+    /// in: --project, else CLAUDE_PROJECT_DIR, else a Claude Code session's
+    /// first transcript cwd, else the working directory. The root is the main
+    /// checkout for a managed worktree, then the nearest directory holding
+    /// .agents/, else .git, never home; outside a project, the directory
+    /// itself. Nothing is written into the project. Exits 1 when no session can
+    /// be found.
+    Path {
+        /// The session id: Claude Code's session id, or another harness's own id
+        #[arg(long, conflicts_with = "member")]
+        session: Option<String>,
+        /// The session's member id, as attend names a session (`attend peer list`)
+        #[arg(long)]
+        member: Option<String>,
+        /// The session's harness: claude-code or codex (default: the one whose
+        /// tool shell names --session, else claude-code)
+        #[arg(long)]
+        harness: Option<harness_api::HarnessKind>,
+        /// The directory the session started in (default: CLAUDE_PROJECT_DIR,
+        /// else a Claude Code session's first transcript cwd, else the working
+        /// directory)
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Create the handoff's folder, readable by the user alone
+        #[arg(long)]
+        ensure: bool,
+    },
+    /// List a project's handoffs, newest first, whichever harness wrote them
+    ///
+    /// One line each: when it last changed, the member id, the harness where
+    /// attend's member record or the ways runtime folder names it, the wrap id
+    /// on its first line, and the path. The tool shell's own session's is marked.
+    /// The project is the one `ways handoff path` keys by.
+    List {
+        /// A directory in the project (default: CLAUDE_PROJECT_DIR, else a Claude
+        /// Code session's first transcript cwd, else the working directory)
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Print one JSON object: project, key, dir, and handoffs, each with
+        /// member, harness (left out when unknown), wrap_id, modified (Unix
+        /// seconds), path and current
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -537,7 +627,7 @@ enum AuthorCommand {
         /// Show Jaccard similarity between siblings
         #[arg(long)]
         jaccard: bool,
-        /// Ways root directory (default: ~/.claude/hooks/ways)
+        /// Ways root directory (default: $XDG_DATA_HOME/agent-ways/hooks/ways)
         #[arg(long)]
         ways_dir: Option<String>,
     },
@@ -565,7 +655,7 @@ enum AuthorCommand {
     },
     /// Export ways as a JSONL graph of nodes and edges
     Graph {
-        /// Ways root directory (default: ~/.claude/hooks/ways)
+        /// Ways root directory (default: $XDG_DATA_HOME/agent-ways/hooks/ways)
         #[arg(long)]
         ways_dir: Option<String>,
         /// Output file (default: stdout)
@@ -628,7 +718,7 @@ enum TuneCommand {
     ///
     /// Flags locale stubs to re-author.
     Locale {
-        /// Ways root directory (default: ~/.claude/hooks/ways)
+        /// Ways root directory (default: $XDG_DATA_HOME/agent-ways/hooks/ways)
         #[arg(long)]
         ways_dir: Option<String>,
         /// Filter to ways matching this substring (e.g., "security", "ea/")
@@ -838,10 +928,9 @@ enum ScanCommand {
         /// Hook event that invoked this scan (recorded as the envelope's
         /// `hookEventName`; the `hookSpecificOutput` shape itself is
         /// canonical for every event). When omitted, falls back to
-        /// `SessionStart` and emits a stderr trace — `check-state.sh` already
-        /// applies the same fallback via jq, so a missing value here means
-        /// neither layer received `hook_event_name` and the recorded event
-        /// name may be wrong for the actual invoking event.
+        /// `SessionStart` and emits a stderr trace, so a missing value here
+        /// means the caller received no `hook_event_name` and the recorded
+        /// event name may be wrong for the actual invoking event.
         #[arg(long)]
         hook_event: Option<String>,
     },
@@ -892,6 +981,8 @@ enum ShowCommand {
 
 #[derive(Subcommand)]
 enum SettingsCommand {
+    /// Review hooks and MCP permissions by harness home
+    Approvals(cmd::settings::approvals::Args),
     /// Print a key's value in effect
     Get {
         key: String,
@@ -901,7 +992,7 @@ enum SettingsCommand {
         /// Read this file alone instead of the live layers
         #[arg(long)]
         file: Option<PathBuf>,
-        /// The project whose .claude/ways.yaml is layered (default: CLAUDE_PROJECT_DIR, else the working directory)
+        /// The project whose .agents/ways.yaml is layered (default: CLAUDE_PROJECT_DIR, else the working directory)
         #[arg(long)]
         project: Option<PathBuf>,
     },
@@ -910,7 +1001,7 @@ enum SettingsCommand {
         key: String,
         #[arg(allow_hyphen_values = true)]
         value: String,
-        /// Write the project's .claude/ways.yaml instead of the user file
+        /// Write the project's .agents/ways.yaml instead of the user file
         #[arg(long)]
         project: Option<PathBuf>,
     },
@@ -965,7 +1056,7 @@ enum SettingsCommand {
     /// Rewrite one section of a file from canonical
     Fix {
         section: String,
-        /// Fix the project's .claude/ways.yaml instead of the user file
+        /// Fix the project's .agents/ways.yaml instead of the user file
         #[arg(long, conflicts_with = "target")]
         project: Option<PathBuf>,
         /// Fix a target's own config instead of the user file
@@ -977,7 +1068,7 @@ enum SettingsCommand {
     /// One line per item: family, name, origin, kind, state and path
     /// (ADR-516). Origin is builtin for what agent-ways ships, user for what
     /// sits in your config folder and project for what sits in the
-    /// project's .claude/ folder.
+    /// project's .agents/ folder.
     Items {
         /// theme, mod, sensor, way or profile
         family: Option<String>,
@@ -998,7 +1089,7 @@ enum SettingsCommand {
     Theme {
         #[command(subcommand)]
         action: Option<ThemeCommand>,
-        /// The project whose .claude/ways.yaml the screens read and write
+        /// The project whose .agents/ways.yaml the screens read and write
         #[arg(long)]
         project: Option<PathBuf>,
         /// Test only: as `ways settings --keys`
@@ -1072,6 +1163,8 @@ enum ThemeCommand {
 
 #[derive(Subcommand)]
 enum ManageCommand {
+    /// Review hooks and MCP permissions for one or more harness homes
+    Approvals(cmd::settings::approvals::Args),
     /// What an update would change; with --commit, pull, refresh, reproject
     ///
     /// Without --commit, fetch and report what the update would change:
@@ -1107,7 +1200,18 @@ enum ManageCommand {
         #[arg(long, hide = true)]
         purge: bool,
     },
-    /// Claude Code config directories agent-ways is active in (ADR-184)
+    /// Which harnesses this host has: program, version, home and target
+    ///
+    /// For each harness agent-ways knows: whether its program is on PATH and
+    /// at which version, whether its home exists, whether a target records
+    /// that home, and, where this build has no activation for the harness,
+    /// that it has none. Reads only; changes nothing.
+    Detect {
+        /// One JSON array, an object per harness
+        #[arg(long)]
+        json: bool,
+    },
+    /// The harness homes agent-ways is active in: Claude Code config directories, and other harnesses' homes
     ///
     /// Run bare on a terminal, it opens the settings screens on their install
     /// tab; in a pipe, it prints this help.
@@ -1142,6 +1246,16 @@ enum ManageCommand {
         /// End of the range
         #[arg(long, value_name = "REV", default_value = "HEAD")]
         to: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum HarnessCommand {
+    /// Every harness's facility table: each facility's support and reason
+    Capabilities {
+        /// The tables as JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1232,7 +1346,8 @@ struct RepairArgs {
     /// Source checkout (default: $XDG_DATA/agent-ways)
     #[arg(long)]
     source: Option<String>,
-    /// Projection target (default: ~/.claude)
+    /// One directory to converge alone, outside the target list (default:
+    /// every target in the list)
     #[arg(long)]
     dest: Option<String>,
     /// Materialization: symlink (default) or copy
@@ -1270,16 +1385,24 @@ enum TargetCommand {
     ///
     /// Every root it would link, merge, refuse or remove. Nothing is touched.
     Plan {
-        /// Claude Code config directory (e.g. ~/.claude, or what CLAUDE_CONFIG_DIR names)
+        /// Harness home such as ~/.claude or ~/.codex
         dir: String,
         #[arg(long)]
         json: bool,
     },
-    /// Record a config directory as a target and reconcile into it
+    /// Record a harness home as a target and activate agent-ways there
     ///
-    /// Stops on a blocked plan unless --force.
+    /// With --commit, activate Claude Code or install the Codex plugin.
+    /// Close Codex before installation, then review its hooks in /hooks.
+    /// A target without an installed host is recorded as unsupported.
+    /// Remove a listed target before assigning it to another harness.
     Add {
         dir: String,
+        /// The harness whose home this is: claude-code or codex. Default:
+        /// the harness whose default home the directory is (~/.claude for
+        /// claude-code, ~/.codex for codex), else claude-code
+        #[arg(long)]
+        harness: Option<String>,
         /// Move real paths at projection roots aside and proceed past a blocked plan
         #[arg(long)]
         force: bool,
@@ -1333,6 +1456,46 @@ fn main() -> Result<()> {
     match worker.join() {
         Ok(result) => result,
         Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// `ways hook <event>`, which settings.json names directly. Claude Code reads
+/// exit 2 from a prompt or Stop hook as "block", and these hooks guide and
+/// never block, so a Claude Code event ends 0 whatever fails: an unknown
+/// event, a parse error, an error the event returns, or a panic. The error
+/// goes to stderr. `inject` and `commit` answer another harness's host,
+/// which reads their status, so their own errors exit 1. Git skips its
+/// optional locks in every child, so a hook never races a foreground commit
+/// for `.git/index.lock`.
+fn hook(args: Vec<std::ffi::OsString>) -> ! {
+    std::env::set_var("GIT_OPTIONAL_LOCKS", "0");
+    let event = match Cli::try_parse_from(args) {
+        Ok(Cli { command: Some(Commands::Hook { event }) }) => event,
+        Ok(_) => std::process::exit(0),
+        Err(e) => {
+            let _ = e.print();
+            std::process::exit(0);
+        }
+    };
+    let neutral = matches!(event, cmd::hook::HookEvent::Inject | cmd::hook::HookEvent::Commit);
+    if !neutral {
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            report(info);
+            std::process::exit(0);
+        }));
+    }
+    // A debug build panics here on request, so a test can see a panic end 0.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("WAYS_HOOK_TEST_PANIC").is_some() {
+        panic!("WAYS_HOOK_TEST_PANIC is set");
+    }
+    match cmd::hook::run(event) {
+        Ok(()) => std::process::exit(0),
+        Err(e) => {
+            eprintln!("ways hook: {e:#}");
+            std::process::exit(if neutral { 1 } else { 0 });
+        }
     }
 }
 
@@ -1397,7 +1560,7 @@ fn target(action: Option<TargetCommand>) -> Result<()> {
     match action {
         TargetCommand::List { json } => cmd::target::list(json),
         TargetCommand::Plan { dir, json } => cmd::target::plan(&dir, json),
-        TargetCommand::Add { dir, force, apply, json } => cmd::target::add(&dir, force, apply.mode(true), json),
+        TargetCommand::Add { dir, harness, force, apply, json } => cmd::target::add(&dir, harness.as_deref(), force, apply.mode(true), json),
         TargetCommand::Enable { dir, apply } => cmd::target::enable(&dir, apply.mode(true)),
         TargetCommand::Disable { dir, apply } => cmd::target::disable(&dir, apply.mode(true)),
         TargetCommand::Remove { dir, apply } => cmd::target::remove(&dir, apply.mode(true)),
@@ -1434,6 +1597,9 @@ fn run() -> Result<()> {
         }
     };
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).and_then(|a| a.to_str()) == Some("hook") {
+        hook(args);
+    }
     if args.len() == 2 && matches!(args[1].to_str(), Some("--help" | "-h" | "help")) {
         help().get_matches_from(args);
         unreachable!("clap prints the help and exits");
@@ -1451,9 +1617,14 @@ fn run() -> Result<()> {
     match command {
         Commands::Context { project, session, json } => cmd::context::run(project.as_deref(), session.as_deref(), json),
         Commands::Corpus { ways_dir, output, quiet, verbose, if_stale } => cmd::corpus::run(ways_dir, output, quiet, verbose, if_stale),
+        Commands::Handoff { action: HandoffCommand::Path { session, member, harness, project, ensure } } => {
+            cmd::handoff::run_path(cmd::handoff::PathArgs { session, member, harness, project, ensure })
+        }
+        Commands::Handoff { action: HandoffCommand::List { project, json } } => cmd::handoff::run_list(cmd::handoff::ListArgs { project, json }),
         Commands::Init { project } => cmd::init::run(project.as_deref()),
         Commands::Manifest { source, json } => cmd::manifest::run(json, source),
         Commands::Reconcile(args) => repair(args, true),
+        Commands::Withdraw { quiet } => cmd::reconcile::withdraw_all(quiet),
         Commands::RetiredSettings => {
             for h in cmd::settings::retired::files_holding(None) {
                 println!("{}", h.moved_line());
@@ -1466,6 +1637,15 @@ fn run() -> Result<()> {
             // environment, before the config is first read.
             if let Some(p) = project {
                 std::env::set_var("CLAUDE_PROJECT_DIR", p);
+            }
+            // A lookup runs in a fresh process. Use the harness the hook
+            // recorded for this member, without deriving a second member id.
+            let member = match &what {
+                LookupCommand::Search { session, .. } | LookupCommand::Read { session, .. }
+                | LookupCommand::Neighbors { session, .. } => session.as_deref(),
+            };
+            if let Some(harness) = member.and_then(session::recorded_harness) {
+                session::set_hook_harness(harness, None);
             }
             cmd::lookup::emit(match what {
                 LookupCommand::Search { query, session, top } => {
@@ -1572,6 +1752,7 @@ fn run() -> Result<()> {
             cmd::settings::exit_with(match action {
                 None if tab.is_none() && project.is_none() && keys.is_empty() && snap.is_none() => st::bare(),
                 None => st::tui::open(&st::tui::Open { tab, project, keys, snap, depth }),
+                Some(SettingsCommand::Approvals(args)) => st::approvals::run(args),
                 Some(SettingsCommand::Get { key, json, file, project }) => st::get(&key, json, file.as_deref(), project.as_deref()),
                 Some(SettingsCommand::Set { key, value, project }) => st::set(&key, &value, project.as_deref()),
                 Some(SettingsCommand::Unset { key, project }) => st::unset(&key, project.as_deref()),
@@ -1600,12 +1781,15 @@ fn run() -> Result<()> {
                 },
             })
         }
+        Commands::Harness { what: HarnessCommand::Capabilities { json } } => cmd::harness::capabilities(json),
         Commands::Manage { action: None } => bare_group(&["manage"], || settings_screen("install")),
         Commands::Manage { action: Some(action) } => match action {
+            ManageCommand::Approvals(args) => cmd::settings::exit_with(cmd::settings::approvals::run(args)),
             ManageCommand::Update(args) => update(args),
             ManageCommand::Repair(args) => repair(args, false),
             ManageCommand::Uninstall(args) => uninstall(args),
             ManageCommand::Reinstall { apply, purge } => cmd::reinstall::run(apply.mode(false), purge),
+            ManageCommand::Detect { json } => cmd::detect::run(json),
             ManageCommand::Target { action } => target(action),
             ManageCommand::Mod { action } => mods(action),
             ManageCommand::ReleaseNotes { component, from, to } => cmd::update::release_notes::run(&component, from.as_deref(), &to),

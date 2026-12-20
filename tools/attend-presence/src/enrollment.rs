@@ -838,6 +838,8 @@ mod tests {
                 session_resolved: true,
                 origin_resolved: true,
                 claude_pid: Some(std::process::id()),
+                harness: None,
+                unbound: None,
             };
             assert_eq!(reading_ids(&ident), ["new", "old"]);
             carry("old", "new").unwrap();

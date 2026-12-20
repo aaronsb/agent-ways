@@ -25,9 +25,9 @@ Mark each task `in_progress` as you start it, `completed` when done. This is you
 
 **Read these docs first** — you need the full landscape before your first question:
 
-1. Read `~/.claude/hooks/ways/documentation/adr/migration/migration.md` — understand the starting states (greenfield, flat directory, v0 frontmatter, inline metadata, other tools) and the conversion path. Existing records named `ADR-NNN-*.md` with YAML frontmatter convert into adr/v1 through `docs/scripts/adr import scan <paths>` then `adr import apply` (ADR-306). Sequential `0001-*.md` files and inline metadata need renaming and frontmatter first, as the migration way describes.
-2. Read `~/.claude/hooks/ways/softwaredev/delivery/github/github.md` — understand PR-always stance, repo health expectations
-3. Read `~/.claude/hooks/ways/softwaredev/docs/docs.md` — understand documentation scaling by project complexity
+1. Read `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/documentation/adr/migration/migration.md` — understand the starting states (greenfield, flat directory, v0 frontmatter, inline metadata, other tools) and the conversion path. Existing records named `ADR-NNN-*.md` with YAML frontmatter convert into adr/v1 through `docs/scripts/adr import scan <paths>` then `adr import apply`. Sequential `0001-*.md` files and inline metadata need renaming and frontmatter first, as the migration way describes.
+2. Read `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/delivery/github/github.md` — understand PR-always stance, repo health expectations
+3. Read `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/docs/docs.md` — understand documentation scaling by project complexity
 
 Do NOT skip this step. You need the migration framework and repo health model loaded.
 
@@ -61,7 +61,7 @@ Check for each concern — report what exists and what's missing:
 | **ADR** | `docs/architecture/adr.yaml`, `docs/scripts/adr` (tool), any `ADR-*.md` files anywhere |
 | **Doc catalog** | `docs/scripts/doc` + `docs/scripts/doclint` (tools), catalog frontmatter (`id`/`domain`/`mode`) on `docs/*.md` |
 | **GitHub** | `.github/` directory, CODEOWNERS, issue/PR templates, workflows |
-| **Ways** | `.claude/ways/` directory, any `{name}.md` way files |
+| **Ways** | `.agents/ways/` directory, any `{name}.md` way files |
 | **CLAUDE.md** | `.claude/CLAUDE.md` or root `CLAUDE.md` |
 | **Docs** | `README.md`, `docs/` directory, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE` |
 | **Config** | `.env.example`, `.gitignore` |
@@ -111,7 +111,7 @@ Present findings as a concise table before asking any questions:
 | Git              | configured   | remote: origin → github.com/...  |
 | GitHub           | partial      | no templates, no branch protect  |
 | ADR              | not started  | —                                |
-| Ways             | not started  | .claude/ways/ doesn't exist      |
+| Ways             | not started  | .agents/ways/ doesn't exist      |
 | Documentation    | basic        | README.md exists, no docs/       |
 | CODEOWNERS       | missing      | —                                |
 | Language         | Python       | pyproject.toml detected          |
@@ -160,7 +160,7 @@ If ADRs need setup or reorganization:
 ### GitHub Interview
 
 If GitHub is configured:
-- Run the repo health macro logic (check all 12 items from `~/.claude/hooks/ways/softwaredev/delivery/github/macro.sh`)
+- Run the repo health macro logic (check all 12 items from `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/delivery/github/macro.sh`)
 - Show what's missing
 - Ask: "Which of these should we set up now?" (multiselect)
 
@@ -367,11 +367,11 @@ when the project wants linted, classified documentation.
    docs/scripts/doc lint
    ```
 
-   To decline for this project: `touch .claude/no-doc-tooling`.
+   To decline for this project: `mkdir -p .agents && touch .agents/no-doc-tooling` at the project root.
 
 ### GitHub Setup
 
-Reference: `~/.claude/hooks/ways/softwaredev/delivery/github/macro.sh`
+Reference: `${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/delivery/github/macro.sh`
 
 For each elected item (from the interview):
 
@@ -433,11 +433,11 @@ agents:
 
 ### Project-Local Ways
 
-Reference: `~/.claude/hooks/ways/init-project-ways.sh`, `/ways` command
+Reference: `ways author template <domain>/<way> -d "<description>"` (writes under `.agents/ways/`), `/ways` command
 
 For each elected way:
 
-1. Create directory: `.claude/ways/{domain}/{wayname}/`
+1. Create directory: `.agents/ways/{domain}/{wayname}/`
 2. Write `{wayname}.md` with appropriate frontmatter (recommend matching mode based on the domain)
 3. Keep content minimal — the human can expand with `/ways` later
 
@@ -502,7 +502,7 @@ docs/scripts/adr list --group
 gh repo view --json description,hasIssuesEnabled
 
 # Ways (if created)
-find .claude/ways -name "*.md" ! -name "*.check.md" -exec echo "Found: {}" \;
+find .agents/ways -name "*.md" ! -name "*.check.md" -exec echo "Found: {}" \;
 
 # General
 git status

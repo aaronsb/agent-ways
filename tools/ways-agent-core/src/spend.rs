@@ -310,9 +310,19 @@ pub fn render_text(calls: &[Call], by: By, log_from: Option<&str>) -> String {
     out
 }
 
-/// Read every events log source; unreadable files are skipped.
+/// Read every events log source; unreadable files are skipped, and so is a
+/// row that names no harness and member id, as a gen1 row in the shared
+/// log does.
+///
+/// References:
+/// - ADR-519 item 4: readers skip a row without `harness` and `member_id`.
 pub fn load() -> Vec<Call> {
-    ways_core::paths::events_log_sources().iter().filter_map(|p| ways_core::event_archive::read_source(p)).flat_map(|t| parse_log(&t)).collect()
+    load_from(&ways_core::paths::events_log_sources())
+}
+
+/// [`load`] over the events log files `sources`.
+fn load_from(sources: &[std::path::PathBuf]) -> Vec<Call> {
+    sources.iter().filter_map(|p| ways_core::event_archive::read_member_rows(p)).flat_map(|t| parse_log(&t)).collect()
 }
 
 #[cfg(test)]
@@ -330,6 +340,25 @@ not json
 
     fn calls() -> Vec<Call> {
         parse_log(LOG)
+    }
+
+    /// A gen1 `judge_call` row in the shared events log names no harness
+    /// and member id, and the loader skips it; a gen2 row beside it counts.
+    ///
+    /// References:
+    /// - ADR-519 item 4: readers skip a row without `harness` and `member_id`.
+    #[test]
+    fn the_loader_skips_a_gen1_row() {
+        let dir = std::env::temp_dir().join(format!("ways-spend-gen1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("events.jsonl");
+        let gen1 = r#"{"event":"judge_call","ts":"2026-10-02T16:55:01Z","session":"s1","project":"/p","outcome":"judged","input_tokens":"100","output_tokens":"10","cost_usd":"0.0100","cost_source":"provider"}"#;
+        let gen2 = r#"{"event":"judge_call","ts":"2026-10-02T17:00:00Z","session":"s2","project":"/p","outcome":"judged","input_tokens":"50","output_tokens":"5","cost_usd":"0.0300","cost_source":"provider","harness":"claude-code","member_id":"s2"}"#;
+        std::fs::write(&log, format!("{gen1}\n{gen2}\n")).unwrap();
+        let sessions: Vec<String> = load_from(&[log]).into_iter().map(|c| c.session).collect();
+        assert_eq!(sessions, ["s2"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

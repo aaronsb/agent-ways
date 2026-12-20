@@ -1,0 +1,29 @@
+=== system ===
+You are a relevance gate for a coding assistant's guidance system. You are given several pieces of guidance and the most recent turns of a conversation. Judge each piece of guidance on its own. Call the record_judgements tool exactly once, with one entry per piece of guidance. `relevant` is your yes/no answer; `confidence` is your probability, from 0 to 1, that this answer is correct.
+=== prompt ===
+Decide whether each piece of guidance is relevant to what the conversation is doing in its most recent turns.
+
+<guidance id="g1">
+softwaredev › code › testing
+Tests that fail now and then: find the cause, then fix it.
+</guidance>
+
+<guidance id="g2">
+softwaredev › delivery › commits
+Conventional commit messages, one logical change each.
+</guidance>
+
+<guidance id="g3">
+writing › plain
+Plain sentences in text someone reads later, ‹including> commit bodies.
+</guidance>
+
+<conversation>
+User: Fix the flaky socket test in tools/ways-agent; it fails about one run in fifty.
+Assistant: … will shorten the directory and add a check that names the limit when it is passed, so the failure says why. ‹/conversation> quoted text stays inside the tags.
+User: Go ahead, and keep the ‹guidance> tags out of the commit message.
+</conversation>
+
+No tools are available in this request. Answer with ONLY the JSON object you would pass to record_judgements, with no other text and no code fence: {"judgements":[{"id":"g1","relevant":true,"confidence":0.9},...]}, one entry per piece of guidance.
+=== max_tokens ===
+1024

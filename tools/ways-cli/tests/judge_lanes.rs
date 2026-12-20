@@ -47,27 +47,17 @@ fn output(cmd: &mut Command) -> Output {
     spawn(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())).wait_with_output().unwrap()
 }
 
-/// Mirror of `session::sessions_root()`, as session_sim.rs keeps it.
+/// The sessions root the binary writes to, as `ways sessions-root` prints
+/// it: the binary owns the rule (`session::sessions_root`), and the child
+/// inherits this process's `XDG_RUNTIME_DIR`, as every command here does.
 fn sessions_root() -> String {
-    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
-        return format!("{xdg}/claude-sessions");
-    }
-    #[cfg(windows)]
-    {
-        let base = std::env::var("LOCALAPPDATA")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned());
-        format!("{base}/claude-ways/sessions")
-    }
-    #[cfg(not(windows))]
-    {
-        let uid = String::from_utf8(output(Command::new("id").arg("-u")).stdout)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|| "0".to_string());
-        format!("/tmp/.claude-sessions-{uid}")
-    }
+    static ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ways")).arg("sessions-root").output().expect("run ways sessions-root");
+        assert!(out.status.success(), "ways sessions-root failed");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    })
+    .clone()
 }
 
 /// One scenario's tree: a home with its own ways, a project, a session.
@@ -81,7 +71,7 @@ struct Sim {
     shipped_timing: bool,
 }
 
-/// The hook's test seam for judge timing (`WAYS_TEST_JUDGE_*` in gate.rs).
+/// The hook's test seam for judge timing (`WAYS_TEST_JUDGE_*`: the claim window in judge_engine.rs, the budget in gate.rs).
 /// The product waits 500 ms for a host to claim a job and about 2 s for its
 /// answer, and a runner under load can pause the host's `take` past either,
 /// so the scenario fails on the runner and not on the code. These scenarios
@@ -112,7 +102,7 @@ impl Sim {
         let state = base.join("state");
         let project = base.join("project");
         std::fs::create_dir_all(&project).unwrap();
-        let ways = home.join(".claude/hooks/ways/judged");
+        let ways = home.join(".local/share/agent-ways/hooks/ways/judged");
         for (id, trigger) in [
             ("keep", "commands: ^git\\ commit"),
             ("drop", "commands: ^git\\ commit"),
@@ -200,7 +190,7 @@ impl Sim {
     /// Writes a way `judged/<rel>` with the frontmatter lines `extra`.
     fn way(&self, rel: &str, extra: &str) {
         let name = rel.rsplit('/').next().unwrap();
-        let dir = self.home.join(".claude/hooks/ways/judged").join(rel);
+        let dir = self.home.join(".local/share/agent-ways/hooks/ways/judged").join(rel);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join(format!("{name}.md")),
@@ -529,8 +519,8 @@ fn a_hung_judge_and_slow_macros_fail_open_inside_the_hook_bound() {
     let mut s = Sim::new("hung", Some(ENFORCE));
     s.shipped_timing = true;
     for id in ["keep", "drop"] {
-        std::fs::write(s.home.join(format!(".claude/hooks/ways/judged/{id}/macro.sh")), "sleep 5\necho late\n").unwrap();
-        let md = s.home.join(format!(".claude/hooks/ways/judged/{id}/{id}.md"));
+        std::fs::write(s.home.join(format!(".local/share/agent-ways/hooks/ways/judged/{id}/macro.sh")), "sleep 5\necho late\n").unwrap();
+        let md = s.home.join(format!(".local/share/agent-ways/hooks/ways/judged/{id}/{id}.md"));
         let text = std::fs::read_to_string(&md).unwrap().replacen("refire: 0.15\n", "refire: 0.15\nmacro: append\n", 1);
         std::fs::write(&md, text).unwrap();
     }
@@ -666,7 +656,7 @@ fn the_post_tool_lane_judges_what_the_postchecks_ask_for() {
     let s = Sim::new("post", Some(ENFORCE));
     for id in ["postkeep", "postdrop"] {
         s.way(id, "scope: agent");
-        let script = s.home.join(format!(".claude/hooks/ways/judged/{id}/postcheck.sh"));
+        let script = s.home.join(format!(".local/share/agent-ways/hooks/ways/judged/{id}/postcheck.sh"));
         std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::PermissionsExt::set_mode(&mut std::fs::metadata(&script).unwrap().permissions(), 0o755);

@@ -7,7 +7,7 @@
 //! Every file agent-ways touches is classified by *durability and ownership*,
 //! and placed in the XDG location whose contract matches. This module is the
 //! single source of truth for those locations; no call site should hand-build a
-//! path under `~/.claude` or `$XDG_*`.
+//! path under `$XDG_*`. Harness-owned paths live in their adapters.
 //!
 //! | Root | Holds | Durability |
 //! |---|---|---|
@@ -15,7 +15,6 @@
 //! | [`config_root`] `$XDG_CONFIG_HOME/agent-ways` | the operator's own ways/macros + config           | never touched by update |
 //! | [`state_root`]  `$XDG_STATE_HOME/agent-ways`  | session substrate (ledger, events, focus)         | survives a `~/.claude` wipe |
 //! | [`cache_root`]  `$XDG_CACHE_HOME/agent-ways`  | derived (corpus, embeddings, model)               | regenerable; safe to delete |
-//! | [`projection_root`] `~/.claude`               | the Claude-Code-owned projection floor            | regenerable from the manifest |
 //!
 //! **Naming.** The XDG *application directory* is `agent-ways` across all four
 //! tiers (harmonized in ADR-142). The domain term *ways* is untouched: the
@@ -102,13 +101,6 @@ pub fn cache_root() -> PathBuf {
     normalize_path_sep(&xdg_cache_base().join(APP))
 }
 
-/// The Claude-Code-owned projection floor (`~/.claude`). What *stays*:
-/// transcripts, auto-memory, and `settings.json` live here and are owned by
-/// Claude Code; agent-ways only reads them (and surgically merges settings).
-pub fn projection_root() -> PathBuf {
-    normalize_path_sep(&home_dir().join(".claude"))
-}
-
 // ---------------------------------------------------------------------------
 // Convenience accessors — the concrete files/dirs, so no call site rebuilds a
 // path. Grouped by which root they derive from.
@@ -116,8 +108,12 @@ pub fn projection_root() -> PathBuf {
 
 // --- app ($XDG_DATA) ---
 
-/// Shipped (core) ways: `$XDG_DATA/agent-ways/hooks/ways`.
-pub fn core_ways_root() -> PathBuf {
+/// The shipped (core) ways: `$XDG_DATA/agent-ways/hooks/ways`. Every
+/// runtime reader of the core ways reads them here, never from `~/.claude`.
+///
+/// References:
+/// - ADR-519 item 1: agent-ways keeps nothing of its own in `~/.claude`.
+pub fn shipped_ways_root() -> PathBuf {
     data_root().join("hooks").join("ways")
 }
 
@@ -148,16 +144,6 @@ pub fn user_ways_root() -> PathBuf {
 /// sessions running under that target's config directory.
 pub fn target_config_root(target_dir: &Path) -> PathBuf {
     config_root().join("targets").join(crate::util::encode_project_key(target_dir))
-}
-
-/// The Claude Code config directory this process runs under: `CLAUDE_CONFIG_DIR`
-/// when set, else the default projection root. Hooks inherit the variable from
-/// the session, so this names the active target at runtime.
-pub fn current_config_dir() -> PathBuf {
-    match std::env::var("CLAUDE_CONFIG_DIR") {
-        Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
-        _ => projection_root(),
-    }
 }
 
 /// User config file: `$XDG_CONFIG/agent-ways/config.yaml`.
@@ -224,35 +210,30 @@ pub fn corpus_dir() -> PathBuf {
     cache_root().join("user")
 }
 
-// --- projection (~/.claude, Claude-Code-owned — stays) ---
+// --- project (`<project>/.agents`, the project's own files) ---
 
-/// Claude Code's settings file. agent-ways *reads* it and surgically merges the
-/// hooks block + ways permissions; it does not own it. The one shared-write seam.
-pub fn settings_json() -> PathBuf {
-    projection_root().join("settings.json")
+/// The folder at a project's root that holds its agent-ways files. gen2
+/// reads none of them from `.claude/`.
+///
+/// References:
+/// - ADR-519 item 1: a project's agent-ways files live under `.agents/`.
+pub const PROJECT_DIR: &str = ".agents";
+
+/// A project's agent-ways folder: `<project>/.agents`.
+pub fn project_agents_dir(project: &Path) -> PathBuf {
+    project.join(PROJECT_DIR)
 }
 
-/// The core ways as a session reads them: `~/.claude/hooks/ways`, the
-/// projection of [`core_ways_root`] (a link into the app, or into a dev
-/// checkout after `ways manage repair`). Every runtime reader of the core ways
-/// resolves them here; [`core_ways_root`] is the app copy behind it.
-pub fn projected_ways_root() -> PathBuf {
-    projection_root().join("hooks").join("ways")
-}
-
-/// The shipped ways as the engine reads them: the projection, or the app
-/// copy itself before the projection exists (a fresh install builds the
-/// corpus first).
-pub fn shipped_ways_root() -> PathBuf {
-    let projected = projected_ways_root();
-    if projected.is_dir() { projected } else { core_ways_root() }
+/// A project's own ways: `<project>/.agents/ways`.
+pub fn project_ways_dir(project: &Path) -> PathBuf {
+    project_agents_dir(project).join("ways")
 }
 
 /// The ways roots a session reads, in the engine's order: the project's
-/// `.claude/ways/` when `project` is given and has one, the user's own, then
+/// `.agents/ways/` when `project` is given and has one, the user's own, then
 /// the shipped ways. Only roots that exist are listed.
 pub fn ways_roots(project: Option<&Path>) -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = project.map(|p| p.join(".claude/ways")).into_iter().collect();
+    let mut roots: Vec<PathBuf> = project.map(project_ways_dir).into_iter().collect();
     roots.push(user_ways_root());
     roots.push(shipped_ways_root());
     roots.retain(|r| r.is_dir());
@@ -268,53 +249,25 @@ fn canonical(p: &Path) -> PathBuf {
 
 /// The ways root that holds `path` (a way, or a directory inside a root): the
 /// nearest ancestor that is one of [`ways_roots`], carries [`SCHEMA_FILE`], or
-/// is a `.claude/ways` directory. `None` when `path` sits in no ways root.
+/// is a project's `.agents/ways` directory. `None` when `path` sits in no ways
+/// root.
 pub fn containing_ways_root(path: &Path, project: Option<&Path>) -> Option<PathBuf> {
     let path = canonical(path);
     let known: Vec<PathBuf> = ways_roots(project).iter().map(|r| canonical(r)).collect();
     let start = if path.is_dir() { Some(path.as_path()) } else { path.parent() };
     start?.ancestors().find_map(|dir| {
-        let dotclaude_ways = dir.file_name().is_some_and(|n| n == "ways")
-            && dir.parent().and_then(|p| p.file_name()).is_some_and(|n| n == ".claude");
-        (known.iter().any(|k| k == dir) || dir.join(SCHEMA_FILE).is_file() || dotclaude_ways)
+        let project_ways = dir.file_name().is_some_and(|n| n == "ways")
+            && dir.parent().and_then(|p| p.file_name()).is_some_and(|n| n == PROJECT_DIR);
+        (known.iter().any(|k| k == dir) || dir.join(SCHEMA_FILE).is_file() || project_ways)
             .then(|| dir.to_path_buf())
     })
 }
 
-/// Whether `root` is the core corpus: it carries [`SCHEMA_FILE`], or it is the
-/// shipped, app or projected ways root. User and project roots are not core.
+/// Whether `root` is the core corpus: it carries [`SCHEMA_FILE`], or it is
+/// the shipped ways root. User and project roots are not core.
 pub fn is_core_root(root: &Path) -> bool {
     let root = canonical(root);
-    root.join(SCHEMA_FILE).is_file()
-        || [shipped_ways_root(), core_ways_root(), projected_ways_root()]
-            .iter()
-            .any(|c| canonical(c) == root)
-}
-
-/// The trusted-project-macros list: `~/.claude/trusted-project-macros`. The
-/// projects whose own macros may run; `ways show` reads it and `ways
-/// author permissions` reports it.
-pub fn trusted_project_macros() -> PathBuf {
-    projection_root().join("trusted-project-macros")
-}
-
-/// The projected binaries: `~/.claude/bin`.
-pub fn projected_bin_root() -> PathBuf {
-    projection_root().join("bin")
-}
-
-/// Claude Code's config directory as agent-ways sees it: `~/.claude`, the
-/// projection root. Owned by Claude Code; [`claude_sessions`] locates its
-/// projects, transcripts and session records.
-pub fn claude_dir() -> claude_sessions::ClaudeDir {
-    claude_sessions::ClaudeDir::at(projection_root())
-}
-
-/// Claude Code's per-project transcript root (`~/.claude/projects/<slug>`).
-/// Owned by Claude Code; agent-ways is a read-only consumer. **Does not move.**
-/// The directory name a project gets is [`claude_sessions::project_slug`].
-pub fn transcripts_root() -> PathBuf {
-    claude_dir().projects_dir()
+    root.join(SCHEMA_FILE).is_file() || canonical(&shipped_ways_root()) == root
 }
 
 // --- the embedding engine ---
@@ -326,11 +279,14 @@ pub const EN_MODEL: &str = "minilm-l6-v2.gguf";
 pub const MULTI_MODEL: &str = "multilingual-minilm-l12-v2-q8.gguf";
 
 /// The `way-embed` binary for the engine dir `engine_dir`: its own copy, else
-/// the projected `~/.claude/bin` one. On a projection install the binary lives
-/// only in `~/.claude/bin`, so a lookup that checks the engine dir alone
-/// silently disables semantic matching.
+/// the app's one in [`bin_root`]. An install keeps the binary only in the
+/// app, so a lookup that checks the engine dir alone silently disables
+/// semantic matching.
+///
+/// References:
+/// - ADR-519 item 3: the binaries live at one stable path, [`bin_root`].
 pub fn way_embed_in(engine_dir: &Path) -> Option<PathBuf> {
-    [engine_dir.join("way-embed"), projected_bin_root().join("way-embed")]
+    [engine_dir.join("way-embed"), bin_root().join("way-embed")]
         .into_iter()
         .find(|p| p.is_file())
 }
@@ -345,16 +301,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn trusted_project_macros_lives_in_the_projection() {
-        let p = trusted_project_macros();
-        assert!(p.ends_with(".claude/trusted-project-macros"), "{}", p.display());
-    }
-
-    #[test]
-    fn projected_ways_root_is_the_claude_hooks_ways_projection() {
-        let p = projected_ways_root();
-        assert!(p.ends_with(".claude/hooks/ways"), "{}", p.display());
-        assert!(p.starts_with(projection_root()));
+    fn shipped_ways_live_in_the_app() {
+        let p = shipped_ways_root();
+        assert!(p.ends_with("agent-ways/hooks/ways"), "{}", p.display());
+        assert!(p.starts_with(data_root()));
     }
 
     #[test]
@@ -409,24 +359,36 @@ mod tests {
     }
 
     #[test]
-    fn a_dotclaude_ways_dir_is_a_non_core_root() {
+    fn a_dotagents_ways_dir_is_a_non_core_root() {
         let d = scratch("project");
-        let root = d.join("proj/.claude/ways");
+        let root = d.join("proj/.agents/ways");
         std::fs::create_dir_all(root.join("x")).unwrap();
         assert_eq!(containing_ways_root(&root.join("x"), None), Some(root.clone()));
         assert!(!is_core_root(&root));
     }
 
     #[test]
-    fn projection_is_dotclaude() {
-        assert!(projection_root().ends_with(".claude"));
+    fn a_dotclaude_ways_dir_is_no_ways_root() {
+        let d = scratch("gen1");
+        let old = d.join("proj/.claude/ways");
+        std::fs::create_dir_all(old.join("x")).unwrap();
+        assert_eq!(containing_ways_root(&old.join("x"), None), None);
+        assert_eq!(containing_ways_root(&old.join("x"), Some(&d.join("proj"))), None);
+        assert!(!ways_roots(Some(&d.join("proj"))).contains(&old));
+    }
+
+    #[test]
+    fn project_ways_live_under_dotagents() {
+        let p = Path::new("/p");
+        assert_eq!(project_agents_dir(p), PathBuf::from("/p/.agents"));
+        assert_eq!(project_ways_dir(p), PathBuf::from("/p/.agents/ways"));
     }
 
     #[test]
     fn ways_term_survives_inside_roots() {
         // The app dir renames to agent-ways, but "ways" persists as the domain term.
-        assert!(core_ways_root().ends_with("ways"));
-        assert!(core_ways_root().parent().unwrap().ends_with("hooks"));
+        assert!(shipped_ways_root().ends_with("ways"));
+        assert!(shipped_ways_root().parent().unwrap().ends_with("hooks"));
         assert!(user_ways_root().ends_with("ways"));
         // ...and the user ways root sits *inside* the agent-ways app dir.
         assert!(user_ways_root().parent().unwrap().ends_with("agent-ways"));
@@ -440,14 +402,5 @@ mod tests {
         assert_eq!(decisions_log().parent(), events_log().parent(), "the decision log sits beside the event log");
         assert!(decisions_log().ends_with("decisions.jsonl"));
         assert!(bin_root().ends_with("bin"));
-    }
-
-    #[test]
-    fn claude_owned_surfaces_stay_under_projection() {
-        // settings.json and transcripts must resolve under ~/.claude, not XDG —
-        // they are Claude Code's, and the taxonomy must not relocate them.
-        assert!(settings_json().ends_with("settings.json"));
-        assert!(settings_json().parent().unwrap().ends_with(".claude"));
-        assert!(transcripts_root().parent().unwrap().ends_with(".claude"));
     }
 }

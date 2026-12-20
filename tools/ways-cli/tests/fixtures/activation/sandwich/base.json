@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/share/agent-ways/bin/ways\" hook prompt"
+          }
+        ]
+      }
+    ]
+  },
+  "perms": [
+    "Bash(ways:*)",
+    "Bash(attend:*)",
+    "Bash(attend-chat:*)",
+    "Bash(way-embed:*)",
+    "Edit(~/.claude/**)"
+  ],
+  "deny": [
+    "Read(~/.ssh/**)",
+    "Edit(~/.ssh/**)",
+    "Read(~/.aws/**)",
+    "Read(~/.gnupg/**)",
+    "Read(~/.config/gcloud/**)",
+    "Read(~/.kube/config)",
+    "Read(~/.netrc)",
+    "Read(./.env)",
+    "Read(./.env.local)"
+  ],
+  "theme": null,
+  "prior_theme": null,
+  "roots": [
+    "$HOME/.local/share/agent-ways"
+  ]
+}

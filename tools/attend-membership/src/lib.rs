@@ -42,7 +42,8 @@ pub struct Bus {
 }
 
 impl Bus {
-    /// This host's bus, under attend's cache.
+    /// This host's bus: the message store and seen-sets under attend's
+    /// state root, and the enrollment records under its cache.
     pub fn here() -> Self {
         Bus {
             signals: attend_presence::cache::signals_dir(),
@@ -217,7 +218,7 @@ pub fn tell_removed(bus: &Bus, actor: &Actor, channel: &str, target: Target) -> 
 /// Write `body` to `target`'s project tray as `actor`, addressed to the
 /// target's session.
 fn tell(bus: &Bus, actor: &Actor, target: Target, body: &str) -> Result<Told, String> {
-    let dir = bus.signals.join(claude_sessions::attend_key(target.root));
+    let dir = bus.signals.join(attend_presence::key::attend_key(target.root));
     let envelope = agent_identity::Envelope {
         from_kind: Some(actor.kind),
         from_id: Some(&actor.member_id),
@@ -519,7 +520,7 @@ mod tests {
     }
 
     fn tray(bus: &Bus) -> PathBuf {
-        bus.signals.join(claude_sessions::attend_key(ROOT))
+        bus.signals.join(attend_presence::key::attend_key(ROOT))
     }
 
     /// The one message in the target's tray.

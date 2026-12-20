@@ -42,7 +42,7 @@ unset CLAUDE_CODE_TASK_LIST_ID
 mkdir -p "$CLAUDE_CONFIG_DIR" "$XDG_RUNTIME_DIR"
 
 STORE="$CLAUDE_CONFIG_DIR/tasks/session-abcdef12"
-STATE="$XDG_RUNTIME_DIR/claude-sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"
+STATE="$XDG_RUNTIME_DIR/agent-ways/sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"
 
 # An interactive session records its team; the store follows the team name.
 team_file() { mkdir -p "$CLAUDE_CONFIG_DIR/teams/$1"; jq -n --arg n "$1" --arg s "$2" '{name:$n, leadSessionId:$s}' >"$CLAUDE_CONFIG_DIR/teams/$1/config.json"; }
@@ -277,7 +277,7 @@ NOW_MS=$(( $(date +%s) * 1000 ))
 WORK="$TMP/work"; mkdir -p "$WORK"; WORK_P="$(cd "$WORK" && pwd -P)"
 ( cd "$WORK"
   export CLAUDE_CODE_SESSION_ID="11111111-aaaa-bbbb-cccc-dddddddddddd"
-  st="$XDG_RUNTIME_DIR/claude-sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"; mkdir -p "$st"
+  st="$XDG_RUNTIME_DIR/agent-ways/sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"; mkdir -p "$st"
   prev="$CLAUDE_CONFIG_DIR/tasks/session-prev0001"
   task_file "$prev" 1 pending
   task_file "$prev" 2 completed
@@ -317,7 +317,7 @@ WORK="$TMP/work"; mkdir -p "$WORK"; WORK_P="$(cd "$WORK" && pwd -P)"
     "$GH_TASKS" attach clear 2>/dev/null
     assert_eq "a cleared session adopts its process's list" "$("$GH_TASKS" dir)" "$new"
     # Only the first cleared session can answer the second clear.
-    rm -f "$XDG_RUNTIME_DIR/claude-sessions/11111111-aaaa-bbbb-cccc-dddddddddddd/gh-tasks/process"
+    rm -f "$XDG_RUNTIME_DIR/agent-ways/sessions/11111111-aaaa-bbbb-cccc-dddddddddddd/gh-tasks/process"
     export CLAUDE_CODE_SESSION_ID="11111111-ffff-bbbb-cccc-dddddddddddd"
     "$GH_TASKS" attach clear 2>/dev/null
     assert_eq "a second clear adopts it from the first" "$("$GH_TASKS" dir)" "$new"
@@ -332,7 +332,7 @@ WORK="$TMP/work"; mkdir -p "$WORK"; WORK_P="$(cd "$WORK" && pwd -P)"
   live_team session-stale01 "88888888-0000-0000-0000-000000000000" $(( NOW_MS - 86400000 )) "$WORK_P"
   "$GH_TASKS" attach resume 2>/dev/null
   assert_eq "a team created before this process is ignored" "$("$GH_TASKS" dir)" "$CLAUDE_CONFIG_DIR/tasks/$CLAUDE_CODE_SESSION_ID"
-  st="$XDG_RUNTIME_DIR/claude-sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"
+  st="$XDG_RUNTIME_DIR/agent-ways/sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"
   assert_eq "the fallback id is not recorded" "$([[ -e "$st/list_id" ]] && echo present || echo absent)" "absent"
   team_file session-22222222 "$CLAUDE_CODE_SESSION_ID"
   assert_eq "the lead-session match still wins after a fallback" "$("$GH_TASKS" dir)" "$CLAUDE_CONFIG_DIR/tasks/session-22222222"
@@ -341,7 +341,7 @@ WORK="$TMP/work"; mkdir -p "$WORK"; WORK_P="$(cd "$WORK" && pwd -P)"
 ( cd "$WORK"
   export CLAUDE_CODE_SESSION_ID="33333333-aaaa-bbbb-cccc-dddddddddddd"
   live_team session-claimed1 "77777777-0000-0000-0000-000000000000" "$NOW_MS" "$WORK_P"
-  other="$XDG_RUNTIME_DIR/claude-sessions/other-session/gh-tasks"; mkdir -p "$other"; echo session-claimed1 >"$other/list_id"
+  other="$XDG_RUNTIME_DIR/agent-ways/sessions/other-session/gh-tasks"; mkdir -p "$other"; echo session-claimed1 >"$other/list_id"
   mkdir -p "$CLAUDE_CONFIG_DIR/tasks/session-claimed1"
   "$GH_TASKS" attach resume 2>/dev/null
   assert_eq "a team another session claimed is skipped" "$("$GH_TASKS" dir)" "$CLAUDE_CONFIG_DIR/tasks/$CLAUDE_CODE_SESSION_ID"
@@ -357,7 +357,7 @@ WORK="$TMP/work"; mkdir -p "$WORK"; WORK_P="$(cd "$WORK" && pwd -P)"
 
 ( cd "$WORK"
   export CLAUDE_CODE_SESSION_ID="44444444-aaaa-bbbb-cccc-dddddddddddd"
-  st="$XDG_RUNTIME_DIR/claude-sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"; mkdir -p "$st"
+  st="$XDG_RUNTIME_DIR/agent-ways/sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"; mkdir -p "$st"
   task_file "$CLAUDE_CONFIG_DIR/tasks/session-prev0002" 1 pending
   echo session-prev0002 >"$st/list_id"
   live_team session-busy001 "33333333-0000-0000-0000-000000000000" "$NOW_MS" "$WORK_P"
@@ -367,7 +367,7 @@ WORK="$TMP/work"; mkdir -p "$WORK"; WORK_P="$(cd "$WORK" && pwd -P)"
   assert_has "the refusal is whispered" "$("$GH_TASKS" whisper 2>/dev/null)" "not carried from session-prev0002"
   assert_eq "the fresh team is still recorded" "$(cat "$st/list_id")" "session-busy001"
   ( export CLAUDE_CODE_SESSION_ID="55555555-aaaa-bbbb-cccc-dddddddddddd"
-    st="$XDG_RUNTIME_DIR/claude-sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"; mkdir -p "$st"
+    st="$XDG_RUNTIME_DIR/agent-ways/sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"; mkdir -p "$st"
     task_file "$CLAUDE_CONFIG_DIR/tasks/session-prev0003" 1 pending
     echo session-prev0003 >"$st/list_id"
     CLAUDE_CODE_TASK_LIST_ID=team-sprint "$GH_TASKS" attach resume 2>/dev/null
@@ -384,7 +384,7 @@ WORK2="$TMP/work2"; mkdir -p "$WORK2"
   export CLAUDE_CODE_SESSION_ID="66666666-aaaa-bbbb-cccc-dddddddddddd" GH_TASKS_PROCESS="7373 fallback"
   team_file session-66666666 "$CLAUDE_CODE_SESSION_ID"
   "$GH_TASKS" attach startup 2>/dev/null
-  st="$XDG_RUNTIME_DIR/claude-sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"
+  st="$XDG_RUNTIME_DIR/agent-ways/sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"
   assert_eq "the fallback records the process" "$(cat "$st/process")" "7373 fallback"
   assert_eq "the fallback records no list id" "$([[ -e "$st/list_id" ]] && echo present || echo absent)" "absent"
   export CLAUDE_CODE_SESSION_ID="66666666-eeee-bbbb-cccc-dddddddddddd"
@@ -406,7 +406,7 @@ fi
 # ── 14. the hook attaches only for a known source ──────────────
 ( export CLAUDE_CODE_SESSION_ID="77777777-aaaa-bbbb-cccc-dddddddddddd"
   jq -n --arg s "$CLAUDE_CODE_SESSION_ID" --arg c "$HOOK_CWD" '{session_id:$s, cwd:$c}' | "$HOOK" session-start >/dev/null
-  st="$XDG_RUNTIME_DIR/claude-sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"
+  st="$XDG_RUNTIME_DIR/agent-ways/sessions/$CLAUDE_CODE_SESSION_ID/gh-tasks"
   assert_eq "an empty source runs no attach" "$([[ -e "$st/process" ]] && echo present || echo absent)" "absent"
   jq -n --arg s "$CLAUDE_CODE_SESSION_ID" --arg c "$HOOK_CWD" '{session_id:$s, cwd:$c, source:"startup"}' | "$HOOK" session-start >/dev/null
   assert_eq "a startup source attaches" "$([[ -e "$st/process" ]] && echo present || echo absent)" "present"

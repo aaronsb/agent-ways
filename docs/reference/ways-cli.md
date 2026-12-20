@@ -42,7 +42,7 @@ ways status --json
 
 **When:** Reading or changing any setting: matching thresholds, the language, the relevance gate's engine, model and mode, or a way switched off in one project ([ADR-503](../architecture/platform/ADR-503-settings-are-files-described-by-one-typed-registry-the-cli-and-the-tui-are-two-ways-in.md)).
 
-**Run from:** Anywhere. Keys under `ways.project` write the project's `.claude/ways.yaml`. The project is the one enclosing `--project <path>`, else `CLAUDE_PROJECT_DIR`, else the one enclosing the working directory. The project enclosing a path is its nearest ancestor with a `.claude/` holding `settings.json`, `settings.local.json`, `ways.yaml` or `attend.yaml`, or a `.claude/` beside a `CLAUDE.md`; only when there is none, the nearest git checkout. So `--project .` from a subdirectory names the project's root, and a checkout nested in a project is the project's. The home directory is never a project. A read (`get`, `list`, `emit`, `lint`, the screens) of a path no project encloses has no project layer and exits 0. A write (`set`, `unset`, `apply`, `fix`) to a `--project` that does not exist or that no project encloses exits 2 and writes nothing. Every write names its file on stderr, as `project: <path>`, `user: <path>` or `target: <path>` (ADR-510).
+**Run from:** Anywhere. Keys under `ways.project` write the project's `.agents/ways.yaml`. The project is the one enclosing `--project <path>`, else `CLAUDE_PROJECT_DIR`, else the one enclosing the working directory. The project enclosing a path is its nearest ancestor with a `.agents/` folder; only when there is none, the nearest git checkout. A `.claude/` marks nothing. So `--project .` from a subdirectory names the project's root, and a checkout nested in a project is the project's. The home directory is never a project. A read (`get`, `list`, `emit`, `lint`, the screens) of a path no project encloses has no project layer and exits 0. A write (`set`, `unset`, `apply`, `fix`) to a `--project` that does not exist or that no project encloses exits 2 and writes nothing. Every write names its file on stderr, as `project: <path>`, `user: <path>` or `target: <path>`.
 
 **Tells you:** Settings live in files, and every verb reads or writes those files.
 
@@ -54,7 +54,7 @@ ways status --json
 | `list [prefix]` | Print `key=value` lines in effect. `--json` prints a fragment keyed by the file each key lives in, and `--effective` adds the defaults. |
 | `help [topic]` | Say what a key or section does, and list a choice key's options. |
 | `emit [prefix]` | Print the canonical fragment, shaped like its file, with comments. `--effective` prints the values in effect. |
-| `lint` | Check the settings files against the schema. Exits 3 with findings. Without `--file` it also names every file that holds the retired `attend_mod` section: the user config, each target's config and the `.claude/ways.yaml` of every project `ways projects` knows, each with its fix command. |
+| `lint` | Check the settings files against the schema. Exits 3 with findings. Without `--file` it also names every file that holds the retired `attend_mod` section: the user config, each target's config and the `.agents/ways.yaml` of every project `ways projects` knows, each with its fix command. |
 | `apply` | Write a settings object (YAML or JSON, from stdin or `--file`) and answer with a JSON report, whose `written` is keyed by each file's absolute path. Stderr names each file, as `set` does. `--dry-run` writes nothing. |
 | `fix <section>` | Rewrite one section of a file from canonical. Stderr names each file, as `set` does. `--project` fixes the project file, `--target <dir>` that target's own config. `fix mods.attend` first moves a retired `attend_mod` section to `mods.attend` ([ADR-512](../architecture/platform/ADR-512-each-shipped-claude-code-mod-has-one-wanted-state-in-settings-under-mods-name-and-ways-manage-converges-every-target-to-it.md)). |
 | `theme list` | List the themes: name, origin, state and why. Origin is `builtin` for a bundled theme or `user` for your own file, followed by `· user replaces` when a file of yours takes a bundled theme's name. A file that does not load lists as `invalid` with its first finding; a bundled name's detail says the bundled theme is in effect. `--json` prints each theme as an item (ADR-516) and its label. |
@@ -437,7 +437,7 @@ Commands for writing and checking ways.
 
 **When:** Creating a new way. The template gives valid frontmatter and a body to fill in ([ADR-139](../architecture/ways/ADR-139-shelve-maintainer-i18n-adopter-run-localization-via-ways-localize.md)).
 
-**Run from:** The project directory to create it in `.claude/ways/`. `--global` creates it in `$XDG_CONFIG_HOME/agent-ways/ways/`.
+**Run from:** The project directory to create it in `.agents/ways/`. `--global` creates it in `$XDG_CONFIG_HOME/agent-ways/ways/`.
 
 **Tells you:** Writes the way file at the given path. `-d` (description) is required; `-V` sets the vocabulary; `--scope` sets `agent`, `subagent` or `teammate`, comma-separated (default `agent`). Ways are authored in English; locale stubs come from the ways-localize skill.
 
@@ -458,7 +458,7 @@ ways author template itops/alerts -d "alerting runbooks" -V "alert pager oncall 
 
 ```
 ways author lint                                          # the project's ways
-ways author lint .claude/ways/myteam/deploy/deploy.md     # one file
+ways author lint .agents/ways/myteam/deploy/deploy.md     # one file
 ways author lint <path> --fix                             # correct within that path
 ways author lint --fix --all                              # correct the whole resolved corpus
 ways author lint --check                                  # CI: non-zero exit on errors
@@ -528,7 +528,7 @@ ways author siblings all --threshold 0.5
 **Tells you:** Terms to add to the `vocabulary:` field, ranked by frequency in the way's body. `--min-freq` sets the minimum frequency (default 2).
 
 ```
-ways author suggest .claude/ways/myteam/deploy/deploy.md
+ways author suggest .agents/ways/myteam/deploy/deploy.md
 ```
 
 ### `ways author graph`
@@ -642,7 +642,7 @@ ways tune language --audit
 
 **Run from:** The project root, or pass `--project <dir>`.
 
-**Tells you:** Creates the `.claude/ways/` directory and seeds a `MEMORY.md` template. It writes `.claude/.gitignore` (keeps developer-local files out of git) and `.claude/ways/_template.md` (a starting point for a project way that never fires) when they are missing. SessionStart runs it on `startup` and `clear`, so a fresh repo gets both files without running it by hand. Projects may commit or ignore them.
+**Tells you:** Creates the `.agents/ways/` directory and seeds a `MEMORY.md` template. It writes `.agents/ways.yaml`, `.agents/.gitignore` (for developer-local files) and `.agents/ways/_template.md` (a starting point for a project way that never fires) when they are missing. In a directory with neither `.agents/` nor `.git`, or in the home directory, it creates nothing. SessionStart runs it on `startup` and `clear`, so a fresh repo gets these files without running it by hand. Projects may commit or ignore them.
 
 ```
 ways init
@@ -731,7 +731,7 @@ ways manage update --ref ways-v1.32.0 --commit
 
 **Tells you:** Without `--commit`, what it would link, relink, withdraw and register, under a `what-if` title, then the `settings.json` merge each converging target would take (as `ways manage target plan` shows it) and any binary link that points into a dev checkout; nothing changes ([ADR-511](../architecture/platform/ADR-511-every-mutating-lifecycle-verb-reports-what-it-would-change-until-commit.md)). With `--commit`, which projection roots it linked or relinked, one line each, and a summary unless `--quiet`. It stops with a non-zero exit, before touching anything, when a projected root (`skills/`, `agents/`, `commands/`, `hooks/ways/`, `hooks/check-config-updates.sh`, `bin/*`) is a real directory or file rather than a symlink, and lists the paths. It never deletes a real path.
 
-With no `--dest`, it runs over every target in the user config ([ADR-184](../architecture/platform/ADR-184-installation-and-activation-are-separate-states-targets-as-the-unit-of-activation.md)). Each enabled target is converged. Each disabled one is withdrawn: our symlinks are unlinked, and our hooks block and permissions are removed from its `settings.json` through the same merge base that wrote them. An explicit `--dest` is a single-target run and leaves the list alone.
+With no `--dest`, it runs over every target in the user config. Each enabled Claude Code target is converged. Each disabled one is withdrawn: our symlinks are unlinked, and our hooks block and permissions are removed from its `settings.json` through the same merge base that wrote them. A target whose `harness` this release cannot activate is reported as unsupported, and nothing in it is converged or withdrawn. With no `targets` key, the repair builds the default list, `~/.claude` and the home of each other harness `ways manage detect` finds whose host this release ships, converges it, and writes it, so this happens once. It names each home a harness's variable points at with the command that adds it, and adds none of them itself. A `targets` key that does not parse stops the repair with the file's name and the parse error before any target, and the file is not written. An explicit `--dest` is a single-target run and leaves the list alone. It refuses a directory the list records under another harness, names that harness, and changes nothing there.
 
 Last in each enabled target it converges each shipped mod to its wanted state, `mods.<name>.install`, through Claude Code's plugin CLI ([ADR-512](../architecture/platform/ADR-512-each-shipped-claude-code-mod-has-one-wanted-state-in-settings-under-mods-name-and-ways-manage-converges-every-target-to-it.md)). The setting resolves per target, the target's config over the user config. `mods.attend.install` defaults to true, and `mods.ways-judge.install` follows `gate.engine`.
 
@@ -780,25 +780,41 @@ ways manage reinstall          # the plan only
 ways manage reinstall --commit
 ```
 
+### `ways manage detect`
+
+**When:** Finding out which agent harnesses this machine has, such as Claude Code and Codex, before activating agent-ways for one.
+
+**Run from:** Anywhere. It reads and changes nothing.
+
+**Tells you:** One line per harness agent-ways knows: whether its program is on `PATH` and the version it prints, its home folder and whether that folder exists, and whether a target records that home. A harness whose home agent-ways does not know yet says `home not declared yet`, and one this release cannot activate ends with `this build has no activation for it`: Codex, whose home `~/.codex` (or what `CODEX_HOME` names) is detected and reported, joins no default list and is activated by no repair until its host ships. `--json` prints the same as one array.
+
+```
+ways manage detect
+ways manage detect --json
+```
+
 ### `ways manage target`
 
-**When:** Finding out where agent-ways is active on this machine, or activating and deactivating it for a Claude Code config directory ([ADR-184](../architecture/platform/ADR-184-installation-and-activation-are-separate-states-targets-as-the-unit-of-activation.md)).
+**When:** Finding out where agent-ways is active on this machine, or activating and deactivating it for a harness's home, such as a Claude Code config directory.
 
 **Run from:** Anywhere.
 
-**Tells you:** `list` prints each target with its enabled and observe flags, its converged state (`active`, `pending`, `partial`, `refused`, `stale` or `withdrawn`), and its own config file when one exists. With no `targets` key in the user config, the one target is `~/.claude`.
+**Tells you:** `list` prints each target with its enabled and observe flags, its converged state (`active`, `pending`, `partial`, `refused`, `stale`, `withdrawn`, or `unsupported (no activation for harness <name> in this build)`), and its own config file when one exists. With no `targets` key in the user config, the one target is `~/.claude`. `list --json` gives each target's `harness` beside its path, dir, flags, config and state.
+
+Each target names its harness. A target written without one is a Claude Code target. `add <dir>` takes `--harness claude-code|codex`; without it the harness is the one whose default home the directory is, `~/.claude` for Claude Code and `~/.codex` for Codex, and Claude Code otherwise. A target of a harness this release cannot activate, Codex in this release, is recorded and reported `unsupported`; nothing in its home is converged or withdrawn, and `disable`, `remove`, the repair and an uninstall leave it as it is. A listed target keeps its harness: `add` of a listed directory under another harness is refused, and `remove` comes first.
 
 `plan <dir>` previews activation and touches nothing. It shows every projection root as `linked`, `link`, `relink` or `refused`, and the settings merge as what is kept of yours, what is added, what of a prior install is replaced and what would be removed. `add <dir>` prints that plan and changes nothing; with `--commit` it records the target and reconciles into it, and stops with exit 3 when a real path sits at a root or an entry of yours would go; `--force` moves real paths aside and proceeds. `disable` withdraws and keeps the record; `enable` reconciles into it again; `remove` withdraws and drops the record. Each of the four reports what it would change until `--commit` is given ([ADR-511](../architecture/platform/ADR-511-every-mutating-lifecycle-verb-reports-what-it-would-change-until-commit.md)). `list`, `plan` and `add` take `--json`.
 
 A target can carry its own configuration: a `config.yaml` at `$XDG_CONFIG_HOME/agent-ways/targets/<key>/config.yaml`, or the path in the entry's `config:` field. It has the same keys as the user config and is layered over it for sessions under that target's config directory. `ways settings list` names the layer it applied.
 
-A project can switch ways off for itself with `enabled: false` in its `.claude/ways.yaml`. Every scan lane then injects nothing there.
+A project can switch ways off for itself with `enabled: false` in its `.agents/ways.yaml`. Every scan lane then injects nothing there.
 
 ```
 ways manage target list
 ways manage target plan ~/.claude-work
 ways manage target add ~/.claude-work                # the plan only
 ways manage target add ~/.claude-work --commit       # record, then reconcile into it
+ways manage target add ~/.codex --harness codex --commit   # record another harness's home; unsupported until its host ships
 ways manage target disable ~/.claude-work --commit   # withdraw our links and hooks
 ways manage target enable ~/.claude-work --commit
 ways manage target remove ~/.claude-work --commit
@@ -863,7 +879,9 @@ The hooks call these. They are hidden from `ways --help`, and their names stay f
 | `ways project-slug [path]` | Macros that read per-project state (`meta/memory/macro.sh`). |
 | `ways events-log-path` | Scripts outside the binary that read the event log. |
 | `ways manifest` | Debugging `ways manage repair`: the projection manifest it converges toward. |
+| `withdraw` | The installer's clobber mode, on the installed app's binary before it removes the app: withdraws from every target in the list, as `ways manage target disable` withdraws one, and leaves the list as it is, so the install that follows activates the same targets. A target this release cannot activate is reported and left as it is. A `targets` key that does not parse stops it before any target, and the installer then removes nothing. `--quiet` drops the summary line. |
 | `reconcile` | The previous release's updater, which spawns it on the newly installed binary, and the installer. It runs the same code as `ways manage repair`, with the same flags and exit codes, and prints no notice. It applies with no flag, where `ways manage repair` reports until `--commit`, because its callers cannot pass a flag the binary they call may lack ([ADR-511](../architecture/platform/ADR-511-every-mutating-lifecycle-verb-reports-what-it-would-change-until-commit.md), [ADR-509](../architecture/platform/ADR-509-lifecycle-commands-sit-under-one-ways-manage-group-the-updater-s-reconcile-stays-a-hidden-fixed-name.md)). |
+| `ways harness capabilities [--json]` | `docs/scripts/features check`, through `docs/reference/harness-capabilities.json`: what each harness offers that a feature relies on, as agent-ways declares it, each facility supported, partial, unsupported or unknown, with its reason. |
 | `ways judge-setup` | The installer and the end of `ways manage update`: checks the judge's keys and, on a terminal, offers the engines. Choosing one writes `gate.engine` and `mods.ways-judge.install` together, then converges the ways-judge mod. |
 
 **Testing a way by hand.** `ways scan prompt` runs the same code as the UserPromptSubmit hook and prints the markdown that would be injected; no output means nothing crossed a threshold. `ways show way` prints a way as Claude receives it. Both need `--session`; any string, such as `dummy`, makes a dry run that touches no real session. Both are session-aware, so a second call with the same session prints nothing for a way already shown. `--project <dir>` adds that project's ways.
@@ -904,3 +922,10 @@ ways-audit trace meta/knowledge
 ways-audit matrix --json > coverage.jsonl
 ways-audit assemble --json > findings.json
 ```
+
+## References
+
+- ADR-510: every settings write names the file it changes on stderr.
+- ADR-519: a project's settings file is `.agents/ways.yaml`, and `.agents/` or `.git` marks the project root.
+- ADR-184: the repair runs over every target in the user config.
+- ADR-520: `ways manage detect` reports each harness from its registry row, and `ways harness capabilities` prints the facility tables `features check` reads. A target names its harness, the first repair writes the default target list, and a `targets` key that does not parse stops the repair (item 2).

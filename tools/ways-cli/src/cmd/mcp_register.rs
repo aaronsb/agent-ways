@@ -12,12 +12,17 @@
 //!
 //! The file sits beside the default target, `~/.claude.json` for `~/.claude`,
 //! and inside any other target: Claude Code resolves it as
-//! `$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set. Each target
-//! registers the `ways-mcp` it projects under `<target>/bin/`, so an update
-//! reaches the registration through the symlink and withdrawal removes both.
+//! `$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set. Every target
+//! registers the app's `ways-mcp` by its absolute path
+//! ([`crate::paths::bin_root`]), so an update reaches the registration in
+//! place, and a registration of a gen1 `<target>/bin/ways-mcp` link is
+//! replaced.
 //!
 //! Registration never fails a reconcile: a missing `claude` binary, a missing
 //! `ways-mcp` build, or a failed CLI call is reported and the rest proceeds.
+//!
+//! References:
+//! - ADR-519 item 3: the binaries live at one stable path in the app.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,8 +31,6 @@ use std::time::Duration;
 /// The name Claude Code knows the server by; tools appear as
 /// `mcp__agent-ways__<tool>`.
 pub const SERVER: &str = "agent-ways";
-/// The projected binary, relative to a target.
-const BIN: &str = "bin/ways-mcp";
 
 /// What to do about one target's registration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,8 +146,14 @@ pub(crate) const CLAUDE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Run the `claude` CLI under `config_dir` (unset for the default target) and
 /// answer its stdout, or its stderr when it fails or times out.
 pub(crate) fn claude_stdout(claude: &Path, config_dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(claude);
-    cmd.args(args);
+    // Claude also inspects the caller's project during plugin removal.
+    // From $HOME that project includes ~/.claude/settings.json, even
+    // when CLAUDE_CONFIG_DIR names another home. Run user operations
+    // from the installed binary directory, outside the caller's project.
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bin = exe.parent().ok_or("Cannot locate Ways binary directory")?;
+    let mut cmd = Command::new(std::path::absolute(claude).map_err(|e| e.to_string())?);
+    cmd.current_dir(bin).args(args);
     match config_dir {
         Some(d) => cmd.env("CLAUDE_CONFIG_DIR", d),
         None => cmd.env_remove("CLAUDE_CONFIG_DIR"),
@@ -152,14 +161,13 @@ pub(crate) fn claude_stdout(claude: &Path, config_dir: Option<&Path>, args: &[&s
     super::proc::output_within(cmd, CLAUDE_TIMEOUT).map_err(|e| e.to_string())
 }
 
-/// Register the server for an enabled target. Returns a line to report, or
-/// `None` when nothing changed.
-pub fn converge(source_root: &Path, dest_root: &Path, default_root: &Path, dry_run: bool) -> Option<String> {
-    // Built means present in the source; a dry run has not linked it yet.
-    if !source_root.join(BIN).exists() {
-        return Some(format!("mcp: {SERVER} not registered: {} is not built", source_root.join(BIN).display()));
+/// Register `server`, the app's `ways-mcp`, for an enabled target. Returns a
+/// line to report, or `None` when nothing changed.
+pub fn converge(server: &Path, dest_root: &Path, default_root: &Path, dry_run: bool) -> Option<String> {
+    if !server.exists() {
+        return Some(format!("mcp: {SERVER} not registered: {} is not built", server.display()));
     }
-    let desired = dest_root.join(BIN).to_string_lossy().to_string();
+    let desired = server.to_string_lossy().to_string();
     let (config_dir, dir) = config_dir(dest_root, default_root);
     let file = config_file(&dir);
     let step = plan_converge(registered_command(&file).as_deref(), &desired);
@@ -218,6 +226,31 @@ pub fn withdraw(dest_root: &Path, default_root: &Path, dry_run: bool) -> Option<
                 Err(e) => format!("mcp: ⚠ could not remove {SERVER}: {e}"),
             })
         }
+    }
+}
+
+/// The command the registration for `dest_root` names once a committed run
+/// has converged it to `server` (`Some`) or withdrawn it (`None`): what
+/// [`converge`] or [`withdraw`] leaves, read without running either. A step
+/// that needs `claude` leaves the registration as it is when there is none.
+/// A `claude` that is present is assumed to succeed; when its call fails,
+/// the commit leaves the registration as it was and differs from this.
+pub fn registered_after(server: Option<&Path>, dest_root: &Path, default_root: &Path) -> Option<String> {
+    let existing = status(dest_root, default_root);
+    let can_run = claude_bin().is_some();
+    match server {
+        Some(server) if server.exists() => {
+            let desired = server.to_string_lossy().to_string();
+            match plan_converge(existing.as_deref(), &desired) {
+                Step::Add | Step::Replace if can_run => Some(desired),
+                _ => existing,
+            }
+        }
+        Some(_) => existing,
+        None => match plan_withdraw(existing.as_deref()) {
+            Step::Remove if can_run => None,
+            _ => existing,
+        },
     }
 }
 

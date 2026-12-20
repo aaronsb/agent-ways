@@ -17,6 +17,7 @@
 //! on `agent-tui` (ADR-504 §8). This module holds what they share: the
 //! registry, the layers, where a key is written, and the one write path.
 
+pub mod approvals;
 pub mod engine;
 mod help;
 pub mod items;
@@ -184,8 +185,7 @@ pub(super) fn settings_root_of(start: &Path) -> Option<PathBuf> {
 
 /// What marks a project root, for a message naming why none was found.
 fn markers() -> String {
-    let files: Vec<String> = ways_core::util::CLAUDE_MARKERS.iter().chain(ways_core::util::SETTINGS_OVERLAYS).map(|f| format!(".claude/{f}")).collect();
-    format!("a project root holds {}, or CLAUDE.md beside .claude/; failing those, a .git", files.join(", "))
+    "a project root holds .agents/; failing that, a .git".to_string()
 }
 
 /// `given`, absolute with symlinks resolved, when it is a directory.
@@ -212,7 +212,7 @@ pub(super) fn read_project(given: Option<&Path>) -> Option<PathBuf> {
 /// The project root a writer's `--project` names ([`settings_root_of`]), so
 /// `--project .` from a subdirectory is the project. A path that does not
 /// exist, or that no project encloses, is exit 2, so no write makes a
-/// `.claude/` in a directory that is not a project's.
+/// `.agents/` in a directory that is not a project's.
 pub(super) fn resolve_project(given: Option<&Path>) -> Result<Option<PathBuf>, Failure> {
     let Some(p) = given else { return Ok(None) };
     let real = real_dir(p).ok_or_else(|| fail(exit::USAGE, format!("--project {}: no such directory", p.display())))?;
@@ -440,8 +440,17 @@ pub(super) fn edit_checked(
     if sensor && attend_config::sensors::file_at(path).is_none() {
         return Err(fail(exit::USAGE, format!("{} is not a sensor file; nothing written", path.display())));
     }
+    // A key with a second name is written under its new one, and cleared
+    // under the other, so the file holds it once.
+    //
+    // References:
+    // - ADR-520 item 4: gen2 writes the new key.
+    let edits: Vec<(Vec<String>, Option<Value>)> = match sensor {
+        true => edits.to_vec(),
+        false => edits.iter().flat_map(|(k, v)| agent_settings::Alias::edits(ways_core::settings::ALIASES, k, v.clone())).collect(),
+    };
     let apply = |d: &mut agent_settings::yaml_edit::Doc| -> Result<(), agent_settings::yaml_edit::EditError> {
-        for (k, v) in edits {
+        for (k, v) in &edits {
             match v {
                 Some(v) => d.set(k, v)?,
                 None => d.unset(k).map(|_| ())?,

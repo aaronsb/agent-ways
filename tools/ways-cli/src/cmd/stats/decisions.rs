@@ -487,19 +487,19 @@ mod tests {
     /// gzip archive and the live file. `s1`'s two turns share epoch 3 and
     /// `s2`'s share epoch 1, and every pull's epoch differs from its turn's.
     const ARCHIVE: &[&str] = &[
-        r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"a1","session":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[{"way":"d/a","result":"fired","verdict":"pass","p_yes":0.9},{"way":"d/n","result":"near_miss","shortfall":0.04},{"way":"d/k","result":"keyword_gated"},{"way":"d/h","result":"held_context_cap"}],"judge":{"status":"judged"}}"#,
-        r#"{"ts":"2026-09-01T10:00:30Z","kind":"scan","scan_id":"b1","session":"s2","agent":"main","epoch":1,"turn_start":true,"surface":"prompt","project":"/q","outcomes":[{"way":"d/a","result":"judge_block","p_yes":0.05},{"way":"d/n","result":"near_miss","shortfall":0.02},{"way":"d/a/c","result":"ancestor_block","ancestor":"d/a"},{"way":"d/w","result":"fired","verdict":"would_block"}],"judge":{"status":"judged"}}"#,
+        r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"a1","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[{"way":"d/a","result":"fired","verdict":"pass","p_yes":0.9},{"way":"d/n","result":"near_miss","shortfall":0.04},{"way":"d/k","result":"keyword_gated"},{"way":"d/h","result":"held_context_cap"}],"judge":{"status":"judged"}}"#,
+        r#"{"ts":"2026-09-01T10:00:30Z","kind":"scan","scan_id":"b1","session":"s2","harness":"claude-code","member_id":"s2","agent":"main","epoch":1,"turn_start":true,"surface":"prompt","project":"/q","outcomes":[{"way":"d/a","result":"judge_block","p_yes":0.05},{"way":"d/n","result":"near_miss","shortfall":0.02},{"way":"d/a/c","result":"ancestor_block","ancestor":"d/a"},{"way":"d/w","result":"fired","verdict":"would_block"}],"judge":{"status":"judged"}}"#,
         r#"{"ts":"2026-09-01T10:00:40Z","kind":"scan","scan_id":"#,
-        r#"{"ts":"2026-09-01T10:00:50Z","kind":"scan","scan_id":"a2","session":"s1","agent":"main","epoch":4,"turn_start":false,"surface":"task","project":"/p","outcomes":[{"way":"d/t","result":"stashed"},{"way":"d/p/c","result":"withheld_for_parent"}],"judge":{"status":"fallback","reason":"deadline","capped":["d/z"]}}"#,
-        r#"{"ts":"2026-09-01T10:01:00Z","kind":"pull","session":"s1","agent":"main","epoch":5,"way":"d/a","window":"refire","out_of_band":false,"stamped":true,"scan_id":"a1"}"#,
+        r#"{"ts":"2026-09-01T10:00:50Z","kind":"scan","scan_id":"a2","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":4,"turn_start":false,"surface":"task","project":"/p","outcomes":[{"way":"d/t","result":"stashed"},{"way":"d/p/c","result":"withheld_for_parent"}],"judge":{"status":"fallback","reason":"deadline","capped":["d/z"]}}"#,
+        r#"{"ts":"2026-09-01T10:01:00Z","kind":"pull","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":5,"way":"d/a","window":"refire","out_of_band":false,"stamped":true,"scan_id":"a1"}"#,
     ];
     const LIVE: &[&str] = &[
-        r#"{"ts":"2026-09-01T10:02:00Z","kind":"pull","session":"s1","agent":"main","epoch":6,"way":"d/x","window":"suppressed","out_of_band":true,"stamped":true,"scan_id":"a2"}"#,
-        r#"{"ts":"2026-09-01T11:00:00Z","kind":"scan","scan_id":"a3","session":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[{"way":"d/b","result":"redisclosed"},{"way":"d/r","result":"held_refire"},{"way":"d/n","result":"near_miss","shortfall":0.06}]}"#,
-        r#"{"ts":"2026-09-02T09:00:00Z","kind":"pull","session":"s2","agent":"main","epoch":2,"way":"d/c","window":"first_fire","out_of_band":false,"stamped":true,"scan_id":null}"#,
-        r#"{"ts":"2026-09-02T09:00:10Z","kind":"pull","session":"s2","agent":"main","epoch":2,"way":"d/a","window":"first_fire","out_of_band":false,"stamped":true,"scan_id":"b1"}"#,
-        r#"{"ts":"2026-09-03T08:00:00Z","kind":"scan","scan_id":"b2","session":"s2","agent":"main","epoch":1,"turn_start":true,"surface":"prompt","project":"/q","outcomes":[]}"#,
-        r#"{"ts":"2026-09-03T08:00:20Z","kind":"pull","session":"s2","agent":"main","epoch":2,"way":"d/bad","window":"none","out_of_band":false,"stamped":false,"reason":"not found","scan_id":"b2"}"#,
+        r#"{"ts":"2026-09-01T10:02:00Z","kind":"pull","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":6,"way":"d/x","window":"suppressed","out_of_band":true,"stamped":true,"scan_id":"a2"}"#,
+        r#"{"ts":"2026-09-01T11:00:00Z","kind":"scan","scan_id":"a3","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[{"way":"d/b","result":"redisclosed"},{"way":"d/r","result":"held_refire"},{"way":"d/n","result":"near_miss","shortfall":0.06}]}"#,
+        r#"{"ts":"2026-09-02T09:00:00Z","kind":"pull","session":"s2","harness":"claude-code","member_id":"s2","agent":"main","epoch":2,"way":"d/c","window":"first_fire","out_of_band":false,"stamped":true,"scan_id":null}"#,
+        r#"{"ts":"2026-09-02T09:00:10Z","kind":"pull","session":"s2","harness":"claude-code","member_id":"s2","agent":"main","epoch":2,"way":"d/a","window":"first_fire","out_of_band":false,"stamped":true,"scan_id":"b1"}"#,
+        r#"{"ts":"2026-09-03T08:00:00Z","kind":"scan","scan_id":"b2","session":"s2","harness":"claude-code","member_id":"s2","agent":"main","epoch":1,"turn_start":true,"surface":"prompt","project":"/q","outcomes":[]}"#,
+        r#"{"ts":"2026-09-03T08:00:20Z","kind":"pull","session":"s2","harness":"claude-code","member_id":"s2","agent":"main","epoch":2,"way":"d/bad","window":"none","out_of_band":false,"stamped":false,"reason":"not found","scan_id":"b2"}"#,
     ];
 
     /// A detached judge's record shares its scan's id. Counting it would
@@ -510,8 +510,8 @@ mod tests {
             Some(ways_core::decisions::Record::Scan(s)) => s,
             other => panic!("{other:?}"),
         };
-        let lane = scan(r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"c1","session":"s1","agent":"main","epoch":3,"surface":"command","project":"/p","outcomes":[{"way":"d/a","result":"fired","verdict":"pass"}],"judge":{"status":"judged"}}"#);
-        let detached = scan(r#"{"ts":"2026-09-01T10:00:01Z","kind":"scan","scan_id":"c1","session":"s1","agent":"main","epoch":3,"surface":"command","project":"/p","detached":true,"outcomes":[{"way":"d/h","result":"held_refire","verdict":"block"}],"judge":{"status":"judged"}}"#);
+        let lane = scan(r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"c1","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"surface":"command","project":"/p","outcomes":[{"way":"d/a","result":"fired","verdict":"pass"}],"judge":{"status":"judged"}}"#);
+        let detached = scan(r#"{"ts":"2026-09-01T10:00:01Z","kind":"scan","scan_id":"c1","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"surface":"command","project":"/p","detached":true,"outcomes":[{"way":"d/h","result":"held_refire","verdict":"block"}],"judge":{"status":"judged"}}"#);
         let mut acc = Acc::default();
         acc.scan(&lane);
         acc.scan(&detached);
@@ -527,9 +527,9 @@ mod tests {
         let r = run_live(
             "shadow",
             &[
-                r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"p1","session":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[]}"#,
-                r#"{"ts":"2026-09-01T10:00:05Z","kind":"scan","scan_id":"c1","session":"s1","agent":"main","epoch":3,"surface":"command","project":"/p","outcomes":[{"way":"d/a","result":"fired"}],"judge":{"status":"detached"}}"#,
-                r#"{"ts":"2026-09-01T10:00:09Z","kind":"scan","scan_id":"c1","session":"s1","agent":"main","epoch":3,"surface":"command","project":"/p","detached":true,"outcomes":[{"way":"d/a","result":"fired","verdict":"would_block"},{"way":"d/h","result":"held_refire","verdict":"would_block"}],"judge":{"status":"judged"}}"#,
+                r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"p1","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[]}"#,
+                r#"{"ts":"2026-09-01T10:00:05Z","kind":"scan","scan_id":"c1","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"surface":"command","project":"/p","outcomes":[{"way":"d/a","result":"fired"}],"judge":{"status":"detached"}}"#,
+                r#"{"ts":"2026-09-01T10:00:09Z","kind":"scan","scan_id":"c1","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"surface":"command","project":"/p","detached":true,"outcomes":[{"way":"d/a","result":"fired","verdict":"would_block"},{"way":"d/h","result":"held_refire","verdict":"would_block"}],"judge":{"status":"judged"}}"#,
             ],
         );
         assert_eq!((r.scans, r.orphan_scans), (2, 0));
@@ -544,7 +544,7 @@ mod tests {
         let r = run_live(
             "detach-skipped",
             &[
-                r#"{"ts":"2026-09-01T10:00:05Z","kind":"scan","scan_id":"c1","session":"s1","agent":"main","epoch":3,"surface":"command","project":"/p","outcomes":[{"way":"d/a","result":"fired"}],"judge":{"status":"detach_skipped"}}"#,
+                r#"{"ts":"2026-09-01T10:00:05Z","kind":"scan","scan_id":"c1","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"surface":"command","project":"/p","outcomes":[{"way":"d/a","result":"fired"}],"judge":{"status":"detach_skipped"}}"#,
             ],
         );
         assert_eq!(r.scans, 1);
@@ -602,9 +602,9 @@ mod tests {
     #[test]
     fn a_turn_with_no_ts_is_counted_but_does_not_empty_the_calendar() {
         let live = [
-            r#"{"kind":"scan","scan_id":"z0","session":"s0","agent":"main","turn_start":true,"project":"/p","outcomes":[]}"#,
-            r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"z1","session":"s1","agent":"main","turn_start":true,"project":"/p","outcomes":[]}"#,
-            r#"{"ts":"2026-09-02T10:00:00Z","kind":"scan","scan_id":"z2","session":"s1","agent":"main","turn_start":true,"project":"/p","outcomes":[]}"#,
+            r#"{"kind":"scan","scan_id":"z0","session":"s0","harness":"claude-code","member_id":"s0","agent":"main","turn_start":true,"project":"/p","outcomes":[]}"#,
+            r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"z1","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","turn_start":true,"project":"/p","outcomes":[]}"#,
+            r#"{"ts":"2026-09-02T10:00:00Z","kind":"scan","scan_id":"z2","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","turn_start":true,"project":"/p","outcomes":[]}"#,
         ];
         let r = run_live("nots", &live);
         assert_eq!(r.turns, 3);
@@ -614,11 +614,11 @@ mod tests {
     #[test]
     fn a_background_subagent_pull_after_the_next_prompt_is_judged_by_its_dispatch() {
         let live = [
-            r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"m1","session":"s","agent":"main","turn_start":true,"project":"/p","outcomes":[{"way":"d/a","result":"fired"}]}"#,
-            r#"{"ts":"2026-09-01T10:00:10Z","kind":"scan","scan_id":"t1","session":"s","agent":"main","turn_start":false,"project":"/p","outcomes":[{"way":"d/y","result":"stashed"}]}"#,
-            r#"{"ts":"2026-09-01T10:01:00Z","kind":"scan","scan_id":"m2","session":"s","agent":"main","turn_start":true,"project":"/p","outcomes":[]}"#,
-            r#"{"ts":"2026-09-01T10:02:00Z","kind":"pull","session":"s","agent":"sub1","way":"d/y","stamped":true,"scan_id":"t1"}"#,
-            r#"{"ts":"2026-09-01T10:02:10Z","kind":"pull","session":"s","agent":"sub1","way":"d/a","stamped":true,"scan_id":"t1"}"#,
+            r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"m1","session":"s","harness":"claude-code","member_id":"s","agent":"main","turn_start":true,"project":"/p","outcomes":[{"way":"d/a","result":"fired"}]}"#,
+            r#"{"ts":"2026-09-01T10:00:10Z","kind":"scan","scan_id":"t1","session":"s","harness":"claude-code","member_id":"s","agent":"main","turn_start":false,"project":"/p","outcomes":[{"way":"d/y","result":"stashed"}]}"#,
+            r#"{"ts":"2026-09-01T10:01:00Z","kind":"scan","scan_id":"m2","session":"s","harness":"claude-code","member_id":"s","agent":"main","turn_start":true,"project":"/p","outcomes":[]}"#,
+            r#"{"ts":"2026-09-01T10:02:00Z","kind":"pull","session":"s","harness":"claude-code","member_id":"s","agent":"sub1","way":"d/y","stamped":true,"scan_id":"t1"}"#,
+            r#"{"ts":"2026-09-01T10:02:10Z","kind":"pull","session":"s","harness":"claude-code","member_id":"s","agent":"sub1","way":"d/a","stamped":true,"scan_id":"t1"}"#,
         ];
         let p = run_live("late", &live).pulls;
         assert_eq!((p.total, p.delivered, p.recall_miss, p.unjoined), (2, 1, 1, 0));

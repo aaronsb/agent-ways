@@ -83,7 +83,7 @@ pub(crate) fn gather_sessions(content: &str, project_filter: Option<&str>) -> Ve
     let mut sessions: Vec<SessionInfo> = Vec::new();
     let mut event_counts: HashMap<String, (u32, u32)> = HashMap::new();
     let mut last_ts: HashMap<String, String> = HashMap::new();
-    // One entry per session id. `clear-markers.sh` writes `session_start` on both
+    // One entry per session id. `ways hook session-start` writes `session_start` on both
     // SessionStart and post-compaction, so a compacted session has several such
     // lines; keep the first (its origin) and let the post-loop pass fill the
     // aggregated counts, so the list (and the `--list --json` `count`) don't dupe.
@@ -155,7 +155,7 @@ pub(crate) fn gather_sessions(content: &str, project_filter: Option<&str>) -> Ve
 /// The plain session table of `session list`, newest first.
 pub(super) fn list_sessions(content: &str, project_filter: Option<&str>) -> Result<()> {
     let mut sessions = gather_sessions(content, project_filter);
-    find_transcripts(&mut sessions, &ways_core::paths::claude_dir());
+    find_transcripts(&mut sessions, &harness_claude::claude_dir());
     if sessions.is_empty() {
         println!("No sessions found.");
         return Ok(());

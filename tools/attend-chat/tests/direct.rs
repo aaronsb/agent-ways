@@ -29,11 +29,9 @@ fn base() -> &'static Path {
     support::fixture("direct", |_| {
         support::pin_alive(PEER_SID);
         support::hold_name(&format!("claude:{PEER_SID}"), PEER_CWD);
-        let sessions = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".claude").join("sessions");
-        std::fs::create_dir_all(&sessions).unwrap();
-        std::fs::write(sessions.join("4242.json"), format!(r#"{{"pid":4242,"sessionId":"{PEER_SID}","cwd":"{PEER_CWD}"}}"#)).unwrap();
+        support::seat(PEER_SID, PEER_CWD);
     });
-    // The fixture root holds the signals base under its cache.
+    // The fixture root holds the signals base under its state root.
     Box::leak(signal::signals_base().into_boxed_path())
 }
 

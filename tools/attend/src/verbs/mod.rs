@@ -32,6 +32,7 @@ pub mod recipients;
 pub mod peers;
 pub mod resolve;
 pub mod send;
+pub mod session;
 pub mod status;
 pub mod tombstone;
 pub mod unread;

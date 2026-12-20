@@ -7,7 +7,7 @@
 //! and the typed configuration attend runs on, loaded through it.
 //!
 //! The files and their paths are attend's own: `~/.config/attend/config.yaml`
-//! (under `$XDG_CONFIG_HOME` when set) and a project's `.claude/attend.yaml`,
+//! (under `$XDG_CONFIG_HOME` when set) and a project's `.agents/attend.yaml`,
 //! layered on top. `agent-settings` parses and checks them, and every write
 //! goes through its writer: locked, atomic, and changing only the keys it
 //! sets, so comments and order stay.
@@ -43,9 +43,14 @@ pub fn user_path() -> PathBuf {
     base.join("attend").join("config.yaml")
 }
 
-/// A project's overlay: `<dir>/.claude/attend.yaml`.
+/// A project's overlay: `<dir>/.agents/attend.yaml`. Whether it stays a
+/// file of its own or becomes a section of `.agents/ways.yaml` is #1495's
+/// decision.
+///
+/// References:
+/// - ADR-519 item 1: a project's agent-ways files live under `.agents/`.
 pub fn project_path(dir: &Path) -> PathBuf {
-    dir.join(".claude").join("attend.yaml")
+    dir.join(".agents").join("attend.yaml")
 }
 
 /// The layers attend's keys resolve through, lowest first: the user file,
@@ -114,7 +119,7 @@ pub fn update_within(path: &Path, wait: Option<std::time::Duration>, f: impl FnO
 pub fn default_yaml() -> String {
     r#"# attend configuration
 # User scope: ~/.config/attend/config.yaml
-# Project scope: {project}/.claude/attend.yaml (layered on top)
+# Project scope: {project}/.agents/attend.yaml (layered on top)
 # `ways settings help attend` describes every key; `ways settings` edits them.
 
 governor:

@@ -37,10 +37,10 @@ Before the loop begins, `cmd_host` builds the context it needs:
 2. **Moved stores.** With `--moved-from`, move the old id's sensor stores to the new id.
 3. **Instance slot.** Take or keep the session's instance slot in the project, after moving the old id's slot with `--moved-from`.
 4. **Leftover servers.** End the MCP servers that a host killed with SIGKILL left running for this project.
-5. **Config.** Load `~/.config/attend/config.yaml`, then overlay `<cwd>/.claude/attend.yaml` on top.
+5. **Config.** Load `~/.config/attend/config.yaml`, then overlay `<cwd>/.agents/attend.yaml` on top.
 6. **Sensor registration.** `sensors::register_host_sensors()` loads the sensor files, shipped, user and project ([`authoring-sensors.md`](authoring-sensors.md#where-sensor-files-live)), and builds a slot for each one that runs, under its file's intervals, threshold and lane. It first removes sensor stores past retention or of an older format. A sensor that does not run, other than one that is off, is logged once on stderr with its state.
 7. **Engagement state.** Apply the action-potential engagement parameters to every slot. Refractory behavior is per sensor but the parameters are shared.
-8. **State restore.** If `$XDG_CACHE_HOME/attend/state/<session-id>.state` exists from a previous host, import the context sensor's disclosed thresholds and each file sensor's session memory, so a restart is continuous. With `--moved-from`, a sensor with no session memory under the new id takes the old id's.
+8. **State restore.** If `$XDG_STATE_HOME/attend/state/<session-id>.state` exists from a previous host, import the context sensor's disclosed thresholds and each file sensor's session memory, so a restart is continuous. With `--moved-from`, a sensor with no session memory under the new id takes the old id's.
 9. **Stamp sweep.** Remove the `.last-inbound` and `.banner` stamps of sessions that are gone and whose state files are all older than 7 days. A session with a record is gone when the record is; a pid-fallback stamp is gone when its Claude Code process no longer runs with the same start time. Each start examines at most 2000 stamp keys and leaves the rest for a later start.
 10. **Governors.** Build the event lane's `DisclosureGovernor` from the configured cooldown, rate window and maximum per window, and the message lane's permissive one ([below](#disclosure-and-the-governor)).
 11. **Priority queue.** Push every sensor slot into a `BinaryHeap<ScheduledSensor>` keyed by `fire_at`.

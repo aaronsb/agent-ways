@@ -86,7 +86,12 @@ pub fn last_seen(session_id: &str) -> Option<SystemTime> {
 /// rather than evicting a session because a filesystem reported a
 /// time we cannot trust.
 pub fn is_fresh(session_id: &str, grace: Duration) -> bool {
-    match last_seen(session_id) {
+    is_fresh_in(&heartbeat_dir(), session_id, grace)
+}
+
+/// [`is_fresh`] under the heartbeats in `dir` ([`heartbeat_dir`]).
+pub fn is_fresh_in(dir: &std::path::Path, session_id: &str, grace: Duration) -> bool {
+    match fs::metadata(dir.join(session_id)).and_then(|m| m.modified()).ok() {
         Some(t) => match SystemTime::now().duration_since(t) {
             Ok(age) => age < grace,
             Err(_) => true,

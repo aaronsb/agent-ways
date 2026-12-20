@@ -5,7 +5,7 @@ This directory is the tier 1 live install fixture from [ADR-186](../../../docs/a
 ## Run it
 
 ```bash
-cargo build --release --manifest-path tools/Cargo.toml -p ways -p ways-audit -p attend -p attend-chat
+make build-suite
 make test-live TIER=1                    # branch flavor, about four minutes
 make test-live TIER=1 FLAVOR=release     # the one-liner against the latest release
 ```

@@ -61,6 +61,7 @@ fn attend(tag: &str, args: &[&str]) -> (Output, Home) {
         .args(args)
         .env("HOME", &home)
         .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env_remove("CLAUDE_SESSION_ID")
@@ -122,13 +123,14 @@ fn reply_broadcast_is_rejected_by_the_guard_and_writes_nothing() {
     // Control: seed a last-inbound from a person in #open so a plain reply can
     // succeed in this fixture (a direct message to them), and show it writes
     // exactly one signal where the guarded one wrote none.
-    let state = home.join("cache").join("attend").join("state");
+    let state = home.join("state").join("attend").join("state");
     std::fs::create_dir_all(&state).unwrap();
     std::fs::write(state.join("test-session-rbcast.last-inbound"), "peer-1-1\n#open\nfrom external:peer@kitty\n").unwrap();
     let ok = Command::new(env!("CARGO_BIN_EXE_attend"))
         .args(["message", "reply", "hello"])
         .env("HOME", &home)
         .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .output()
         .expect("run attend");
@@ -193,7 +195,7 @@ fn joined_view_is_read_only() {
     // A stale group file (member with no heartbeat) is what `cleanup_stale`
     // would rewrite. The read-only `--joined` view must leave it byte-identical.
     let home = fixture("joined");
-    let signals = home.join("cache").join("attend").join("signals");
+    let signals = home.join("state").join("attend").join("signals");
     std::fs::create_dir_all(&signals).unwrap();
     let groups = signals.join("_groups.yaml");
     std::fs::write(&groups, "ghost:\n  pinned: false\n  members:\n    - dead-member\n").unwrap();
@@ -202,6 +204,7 @@ fn joined_view_is_read_only() {
         .args(["channel", "--joined"])
         .env("HOME", &home)
         .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .output()
         .expect("run attend");
@@ -214,6 +217,7 @@ fn joined_view_is_read_only() {
         .args(["channel"])
         .env("HOME", &home)
         .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .output()
         .expect("run attend");
@@ -237,6 +241,7 @@ fn rooms_scene_is_an_error_and_leaves_membership_alone() {
             .args(args)
             .env("HOME", &home)
             .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("XDG_STATE_HOME", home.join("state"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .output()
             .expect("run attend")
@@ -264,6 +269,7 @@ fn channels_pin_and_unpin_round_trip() {
             .args(args)
             .env("HOME", &home)
             .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("XDG_STATE_HOME", home.join("state"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .output()
             .expect("run attend")

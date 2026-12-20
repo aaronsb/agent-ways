@@ -33,10 +33,10 @@ The parser splits the leading fields on `|` and keeps the rest as the message, s
 
 ## Storage layout
 
-Signal files live under attend's cache, `$XDG_CACHE_HOME/attend/signals/` (`~/.cache/attend/signals/` when `XDG_CACHE_HOME` is unset), in a flat two-level hierarchy:
+Signal files live under attend's state directory, `$XDG_STATE_HOME/attend/signals/` (`~/.local/state/attend/signals/` when `XDG_STATE_HOME` is unset), in a flat two-level hierarchy. Message history outlives any session, so it lives where a cleared cache does not reach it; attend reads no signal from its cache directory.
 
 ```
-~/.cache/attend/signals/
+~/.local/state/attend/signals/
 ├── _broadcast/                                   # #open
 │   ├── claude-0b6f3d2e-…-1790949600123456789-0.signal
 │   └── external-aaron-kitty-1790949642000000000-0.signal

@@ -12,13 +12,21 @@ if ! command -v ways &>/dev/null; then
   exit 0
 fi
 
+# The shipped ways root, three levels above this macro. The macro's own
+# folder is BASH_SOURCE cut at the last / or \ (Git Bash can hand a
+# backslash path), or . when it has neither.
+MACRO_SRC="${BASH_SOURCE[0]}"
+MACRO_DIR="${MACRO_SRC%[/\\]*}"
+[[ "$MACRO_DIR" == "$MACRO_SRC" ]] && MACRO_DIR=.
+WAYS_DIR="$(cd "$MACRO_DIR/../../.." && pwd)"
+
 echo "## Current Way Health"
 echo ""
 printf "%-35s %6s %6s %6s %s\n" "Way" "Gaps" "Cover" "Unused" "Match"
 printf "%-35s %6s %6s %6s %s\n" "---" "----" "-----" "------" "-----"
 
-for wayfile in $(find -L "${HOME}/.claude/hooks/ways" -name "*.md" ! -name "*.check.md" -print 2>/dev/null | while IFS= read -r f; do head -1 "$f" 2>/dev/null | grep -q '^---$' && echo "$f"; done | sort); do
-  relpath="${wayfile#${HOME}/.claude/hooks/ways/}"
+for wayfile in $(find -L "$WAYS_DIR" -name "*.md" ! -name "*.check.md" -print 2>/dev/null | while IFS= read -r f; do head -1 "$f" 2>/dev/null | grep -q '^---$' && echo "$f"; done | sort); do
+  relpath="${wayfile#"$WAYS_DIR"/}"
   relpath="${relpath%/*}"
 
   # Check if this way has vocabulary (semantic matching)
@@ -48,11 +56,11 @@ done
 
 # Check project-local ways too
 PROJECT_DIR="$CLAUDE_PROJECT_DIR"
-if [[ -d "$PROJECT_DIR/.claude/ways" ]]; then
+if [[ -d "$PROJECT_DIR/.agents/ways" ]]; then
   echo ""
   echo "### Project-local ways"
-  for wayfile in $(find -L "$PROJECT_DIR/.claude/ways" -name "*.md" ! -name "*.check.md" -print 2>/dev/null | while IFS= read -r f; do head -1 "$f" 2>/dev/null | grep -q '^---$' && echo "$f"; done | sort); do
-    relpath="${wayfile#$PROJECT_DIR/.claude/ways/}"
+  for wayfile in $(find -L "$PROJECT_DIR/.agents/ways" -name "*.md" ! -name "*.check.md" -print 2>/dev/null | while IFS= read -r f; do head -1 "$f" 2>/dev/null | grep -q '^---$' && echo "$f"; done | sort); do
+    relpath="${wayfile#$PROJECT_DIR/.agents/ways/}"
     relpath="${relpath%/*}"
     printf "%-35s %s\n" "$relpath" "(project-local)"
   done

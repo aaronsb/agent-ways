@@ -5,17 +5,22 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # From agent-ways: https://github.com/aaronsb/agent-ways
 
-# Install agent-ways as an XDG application projected into ~/.claude (1.0, ADR-142/144).
+# Install agent-ways as an XDG application activated in every target in the list.
 #
-# The application lives in $XDG_DATA_HOME/agent-ways; ~/.claude becomes a thin
-# projection (symlinks + Claude-Code-owned files). This is a gateway, not a butler:
-# it stages the app, builds it, and reconciles the projection.
+# The application lives in $XDG_DATA_HOME/agent-ways and holds the ways, the hook
+# scripts and the binaries. Each target, a harness's home such as ~/.claude, keeps
+# what its harness manages: links to the app's skills, agents and commands, the
+# hooks and permissions merged into its settings, the MCP registration and the
+# mods. The installer names no harness home: the repair it runs converges every
+# target in the list, and on a first install writes the list from the harnesses
+# it finds. This is a gateway, not a butler: it stages the app, builds it, and
+# runs the repair.
 #
 # Usage:
 #   scripts/install.sh                           # install from repo root
 #   scripts/install.sh --bootstrap               # clone latest + install
 #   curl ... | bash -s -- --bootstrap            # self-bootstrap from internet
-#   scripts/install.sh --dangerously-clobber     # nuke ~/.claude + app dir, reinstall
+#   scripts/install.sh --dangerously-clobber     # withdraw from every target, remove the app dir, reinstall
 #   scripts/install.sh --stage DIR --from URL --rev SHA [--branch B]
 #                                                # fetch + verify one commit into DIR, install nothing
 #                                                # (`ways manage reinstall` stages with this, ADR-509)
@@ -25,15 +30,20 @@
 # Exit codes: 0 done; 1 failed; 2 usage; 3 the app is built and on PATH, and the
 # repair after the build failed, most often at a real path in a projected root
 # (fix the cause it names, then finish with `ways manage repair --commit`).
+#
+# References:
+# - ADR-142, ADR-144: the XDG application and its manifest reconciler.
+# - ADR-519 item 1: ~/.claude holds only what Claude Code itself manages.
+# - ADR-520 item 2 and card A2: the repair runs with no destination over the
+#   target list, and the clobber mode moves no harness home aside.
 
 set -euo pipefail
 
 UPSTREAM_REPO="aaronsb/agent-ways"
 UPSTREAM_URL="https://github.com/${UPSTREAM_REPO}"
-DEST="${HOME}/.claude"
 
-# The application root (1.0 XDG layout). The repo is staged here; ~/.claude is a
-# projection of it. Honours XDG_DATA_HOME so sandbox installs stay contained.
+# The application root (1.0 XDG layout). The repo is staged here; each target is
+# activated from it. Honours XDG_DATA_HOME so sandbox installs stay contained.
 XDG_DATA="${XDG_DATA_HOME:-${HOME}/.local/share}"
 APP_DIR="${XDG_DATA}/agent-ways"
 XDG_BIN="${HOME}/.local/bin"
@@ -121,17 +131,20 @@ ${CYAN}Usage:${RESET}
 
 ${CYAN}Options:${RESET}
   --bootstrap               Clone latest release to temp, then install
-  --dangerously-clobber     Remove ~/.claude AND the app dir, then reinstall (backs up first)
+  --dangerously-clobber     Withdraw from every target in the list and remove the app dir,
+                            then reinstall; every harness home stays where it is
   --help                    Show this help
 
 ${CYAN}What it does (1.0 XDG layout):${RESET}
   1. Checks prerequisites (git, jq, make)
   2. Stages the app into \$XDG_DATA_HOME/agent-ways
   3. Builds binaries + embedding model ('make setup')
-  4. Reconciles the projection into ~/.claude ('ways manage repair')
-     Your Claude Code files (projects/, credentials, settings) are preserved.
-     A real skills/, agents/, commands/ or hooks/ways/ directory of your own at
-     a projected root stops this step; nothing is deleted.
+  4. Activates every target in the list ('ways manage repair'); a first install
+     writes the list from the harnesses it finds, Claude Code's ~/.claude always
+     among them. 'ways manage target list' lists them.
+     Your harness files (projects/, credentials, settings) are preserved.
+     A real skills/, agents/ or commands/ directory of your own at a projected
+     root stops this step; nothing is deleted.
 
 ${CYAN}Already have a pre-1.0 in-place clone at ~/.claude?${RESET}
   Migrate it to the 1.0 layout — see
@@ -285,7 +298,7 @@ fi
 check_prereqs
 
 echo -e "${BOLD}agent-ways installer${RESET}"
-echo -e "${DIM}source ${SRC} · app ${APP_DIR} · projection ${DEST}${RESET}"
+echo -e "${DIM}source ${SRC} · app ${APP_DIR} · targets: every target in the list${RESET}"
 
 # --- Helpers ---
 
@@ -323,7 +336,7 @@ repair_cmd() {
 # sits at a projected root. The caller exits 3, so `ways manage reinstall` keeps
 # the built app.
 print_projection_stopped() {
-  mark fail "Projection stopped. The app is staged in ${APP_DIR}; the repair of ${DEST} did not finish."
+  mark fail "Projection stopped. The app is staged in ${APP_DIR}; the repair of every target in the list did not finish."
   echo "    Read the error above. When it lists real paths at projected roots, move those"
   echo "    aside (or copy what you want to keep into a project's .claude/skills/)."
   local repair
@@ -449,28 +462,75 @@ judge_setup() {
   fi
 }
 
-# --- Clobber: remove the app dir AND ~/.claude (backs ~/.claude up first) ---
+# Only a fresh installation offers user-wide tool permissions. A pipe
+# without a controlling terminal receives instructions and grants nothing.
+approval_setup() {
+  local ways="$APP_DIR/bin/ways"
+  "$ways" settings approvals --help >/dev/null 2>&1 || return 0
+  if { : </dev/tty >/dev/tty; } 2>/dev/null; then
+    ( trap 'exit 0' INT; "$ways" settings approvals --setup </dev/tty >/dev/tty ) || true
+  else
+    "$ways" settings approvals --setup </dev/null || true
+  fi
+}
+
+# --- Clobber: withdraw from every target, then remove the app dir ---
+#
+# A harness home holds the harness's own data and the user's, so no home is
+# moved aside. The installed app's own ways withdraws agent-ways from every
+# target in the list under a fixed name, leaving none active and the list as it
+# is, so the install below activates the same targets again. The app goes only
+# after that withdrawal succeeds.
 
 if [[ "$CLOBBER" == "true" ]]; then
-  BACKUP="${DEST}-backup-$(date +%Y%m%d-%H%M%S)"
-  echo -e "${YELLOW}Clobber mode.${RESET} This removes the app dir and ~/.claude."
+  echo -e "${YELLOW}Clobber mode.${RESET} This withdraws agent-ways from every target in the list and removes the app dir."
+  echo -e "  Every harness home, ~/.claude among them, stays where it is."
   if [[ -t 0 ]]; then
-    echo -e "  ~/.claude will be backed up to: ${CYAN}${BACKUP}${RESET}"
     echo ""
     read -rp "  Type 'clobber' to confirm: " confirm < /dev/tty
     [[ "$confirm" == "clobber" ]] || { echo -e "  ${GREEN}Aborted.${RESET} Nothing changed."; exit 1; }
     echo ""
   else
-    echo -e "  ${YELLOW}Non-interactive clobber.${RESET} Backup: ${BACKUP}"
+    echo -e "  ${YELLOW}Non-interactive clobber.${RESET}"
   fi
-  [[ -e "$DEST" ]] && mv "$DEST" "$BACKUP" && echo -e "  Backed up ~/.claude → ${CYAN}${BACKUP}${RESET}"
-  [[ -e "$APP_DIR" ]] && rm -rf "$APP_DIR" && echo -e "  Removed app dir ${CYAN}${APP_DIR}${RESET}"
+  if [[ -e "$APP_DIR" ]]; then
+    # The fixed name: a ways from before it, or no ways at all, cannot
+    # withdraw, and then nothing is removed.
+    if [[ -x "$APP_DIR/bin/ways" ]] && "$APP_DIR/bin/ways" withdraw 2>&1 | indent; then
+      echo -e "  Withdrew from every target in the list"
+    else
+      echo -e "  ${RED}The installed ways could not withdraw from the targets, so nothing was removed.${RESET}"
+      echo "  Run the installer once without --dangerously-clobber, which builds a current ways,"
+      echo "  then clobber again."
+      exit 1
+    fi
+    rm -rf "$APP_DIR" && echo -e "  Removed app dir ${CYAN}${APP_DIR}${RESET}"
+  fi
   echo ""
 fi
+
+# A 1.x binary must never reconcile 2.x hook templates (#1521).
+check_generation() {
+  local binary="$APP_DIR/bin/ways"
+  [[ -x "$binary" ]] || return 0
+  if [[ "$("$binary" --version 2>/dev/null)" == "ways 1."* ]]; then
+    mark fail "Found a 1.x Ways binary. Stopped before writing 2.x hooks."
+    echo "  For a fresh install, wait for the 2.x packages or build the suite from source."
+    echo "  To upgrade an existing install, close agents and use the standalone upgrader."
+    if [[ -n "${AGENT_WAYS_BOOTSTRAPPED:-}" ]]; then
+      echo "  Download upgrade-1-to-2 from the Ways 2.x release and run python3 upgrade-1-to-2"
+    else
+      printf '  python3 "%s/scripts/upgrade-1-to-2"\n' "$SRC"
+    fi
+    echo "  Review the plan, then repeat with --apply."
+    exit 1
+  fi
+}
 
 # --- Already installed (native XDG)? Update in place. ---
 
 if is_agent_ways_repo "$APP_DIR"; then
+  check_generation
   section "Pull"
   mark info "already installed: the app at ${APP_DIR} updates in place"
   git -C "$APP_DIR" pull --ff-only 2>&1 | indent || {
@@ -486,13 +546,19 @@ if is_agent_ways_repo "$APP_DIR"; then
   else
     mark warn "the build had issues; ways falls back to pattern and keyword matching"
   fi
+  check_generation
   link_stage
   section "Reproject"
   if [[ -x "$APP_DIR/bin/ways" ]]; then
-    mark act "reconciling the projection into ${DEST}"
+    mark act "reconciling every target in the list with the app at ${APP_DIR}"
     # The fixed name: `make setup` may install the latest release, which can
-    # predate `ways manage` (ADR-509 §4).
-    if ! "$APP_DIR/bin/ways" reconcile --source "$APP_DIR" --dest "$DEST" 2>&1 | indent; then
+    # predate `ways manage`. No --dest: the repair converges every target in
+    # the list.
+    #
+    # References:
+    # - ADR-509 §4: the fixed names a newer binary keeps.
+    # - ADR-520 item 2: the repair runs with no destination.
+    if ! "$APP_DIR/bin/ways" reconcile --source "$APP_DIR" 2>&1 | indent; then
       print_projection_stopped
       exit 3
     fi
@@ -550,16 +616,22 @@ else
 fi
 
 # Bootstrap the binaries onto PATH so 'ways' is callable.
+check_generation
 link_stage
 
 section "Reproject"
 if [[ -x "$APP_DIR/bin/ways" ]]; then
-  mark act "reconciling the projection into ${DEST}"
+  mark act "reconciling every target in the list with the app at ${APP_DIR}"
   echo -e "    ${DIM}(symlinks the projected roots; merges settings.json; your files stay; a real directory at a projected root stops it, nothing is deleted)${RESET}"
-  mkdir -p "$DEST"
   # The fixed name: `make setup` may install the latest release, which can
-  # predate `ways manage` (ADR-509 §4).
-  if ! "$APP_DIR/bin/ways" reconcile --source "$APP_DIR" --dest "$DEST" 2>&1 | indent; then
+  # predate `ways manage`. No --dest: the repair converges every target in
+  # the list, writing the list on a first install, and creates each enabled
+  # target's home as it links into it.
+  #
+  # References:
+  # - ADR-509 §4: the fixed names a newer binary keeps.
+  # - ADR-520 item 2: the repair runs with no destination.
+  if ! "$APP_DIR/bin/ways" reconcile --source "$APP_DIR" 2>&1 | indent; then
     print_projection_stopped
     exit 3
   fi
@@ -567,14 +639,16 @@ if [[ -x "$APP_DIR/bin/ways" ]]; then
   # ADR-146 verify: the projection is up, but if semantic matching didn't come
   # up (no prebuilt way-embed for this platform / toolchain missing), guide recovery.
   check_engine
+  approval_setup
   section "Judge"
   judge_setup
   section "Done"
-  mark ok "${DEST} is now a projection of ${APP_DIR}"
+  mark ok "agent-ways is active in every target in the list, from the app at ${APP_DIR}"
+  echo -e "    ${CYAN}ways manage target list${RESET} lists them."
   echo "    Restart Claude Code for ways to take effect."
   echo -e "    If ${CYAN}${XDG_BIN}${RESET} isn't on your PATH, add it to your shell rc."
 else
-  # No binary → don't create an empty ~/.claude. The app is staged; finish by hand.
+  # No binary → no target is touched. The app is staged; finish by hand.
   mark fail "ways binary not built, so the projection was not created."
   echo "    The application is staged at $APP_DIR. To finish:"
   echo -e "      ${CYAN}cd $APP_DIR && make setup${RESET}      # build the binary"

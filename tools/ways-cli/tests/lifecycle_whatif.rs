@@ -34,7 +34,7 @@ impl Fx {
         write(&src.join("hooks/check-config-updates.sh"), "#!/bin/sh\n");
         write(
             &src.join("settings.json"),
-            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"${HOME}/.claude/hooks/ways/check-setup.sh"}]}]}}"#,
+            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"{app}/hooks/ways/check-setup.sh"}]}]}}"#,
         );
         Fx { root }
     }
@@ -43,7 +43,7 @@ impl Fx {
         self.root.join("src")
     }
 
-    fn ways(&self, args: &[&str]) -> Output {
+    fn command(&self, args: &[&str]) -> Command {
         let home = self.root.join("home");
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
         cmd.args(args)
@@ -59,7 +59,17 @@ impl Fx {
         for var in ["CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR", "CLAUDE_SESSION_ID", "WAYS_CLAUDE_BIN", "XDG_BIN_HOME", "CLICOLOR_FORCE", "FORCE_COLOR"] {
             cmd.env_remove(var);
         }
-        cmd.output().unwrap()
+        cmd
+    }
+
+    fn ways(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    /// `ways` with no `claude` to run: a step that would call it reports
+    /// instead.
+    fn ways_without_claude(&self, args: &[&str]) -> Output {
+        self.command(args).env("WAYS_CLAUDE_BIN", self.root.join("no-claude")).output().unwrap()
     }
 
     /// Every path under `dir`, with each symlink's target.
@@ -247,7 +257,7 @@ fn no_color_and_a_dumb_terminal_draw_no_escapes_on_a_terminal() {
 }
 
 #[test]
-fn a_repair_from_a_checkout_does_not_call_the_installed_app_a_dev_build() {
+fn a_repair_from_a_checkout_names_the_gen1_link_into_the_installed_app_it_removes() {
     let fx = Fx::new("source-links");
     // The installed app, and a dev checkout projected with --source.
     let app = fx.root.join("home/.local/share/agent-ways");
@@ -263,5 +273,208 @@ fn a_repair_from_a_checkout_does_not_call_the_installed_app_a_dev_build() {
     let out = fx.ways(&["manage", "repair", "--source", src.to_str().unwrap(), "--dest", dest.to_str().unwrap()]);
     let t = text(&out);
     assert!(out.status.success(), "{t}");
-    assert!(!t.contains("Development setup"), "a link into the installed app is the install's own: {t}");
+    assert!(t.contains("would unlink bin/ways"), "a gen1 link into the installed app goes: {t}");
+    assert!(!t.contains("Development setup"), "a link into the installed app is not a dev build: {t}");
+    assert!(std::fs::read_link(dest.join("bin/ways")).is_ok(), "a what-if removes nothing");
+}
+
+/// The gen1 links a run reports: `(rel, kept)` for each line `would unlink
+/// <rel> (…)`, `unlinked <rel> (…)` or `kept <rel> (…)` naming one of them.
+fn gen1_rows(t: &str) -> Vec<(String, bool)> {
+    const GEN1: [&str; 4] = ["hooks/ways", "hooks/check-config-updates.sh", "bin/ways", "bin/ways-mcp"];
+    let mut out = Vec::new();
+    for line in t.lines().map(str::trim) {
+        let (rest, kept) = match line.strip_prefix("would unlink ").or_else(|| line.strip_prefix("unlinked ")) {
+            Some(rest) => (rest, false),
+            None => match line.strip_prefix("kept ") {
+                Some(rest) => (rest, true),
+                None => continue,
+            },
+        };
+        let rel = rest.split_whitespace().next().unwrap_or("");
+        if GEN1.contains(&rel) {
+            out.push((rel.to_string(), kept));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn a_what_if_on_a_gen1_target_names_what_the_commit_does_with_its_links() {
+    // ~/.claude in gen1 shape: gen1's shipped hooks, which run its
+    // hooks/ways link, the links into the app, and a registration naming
+    // its bin/ways-mcp link. The merge and the withdrawal both remove gen1's
+    // hooks, so hooks/ways goes; the app has no ways-mcp and there is no
+    // `claude`, so the registration stays and bin/ways-mcp with it.
+    for verb in ["repair", "disable"] {
+        let fx = Fx::new(&format!("gen1-what-if-{verb}"));
+        let app = fx.root.join("home/.local/share/agent-ways");
+        std::os::unix::fs::symlink(fx.src(), &app).unwrap();
+        write(&fx.src().join("bin/ways"), "#!/bin/sh\n");
+        let dest = fx.root.join("home/.claude");
+        let gen1: serde_json::Value = harness_claude::activation::gen1_hooks();
+        write(&dest.join("settings.json"), &serde_json::json!({ "hooks": gen1 }).to_string());
+        std::fs::create_dir_all(dest.join("bin")).unwrap();
+        for rel in ["hooks/ways", "hooks/check-config-updates.sh", "bin/ways", "bin/ways-mcp"] {
+            std::fs::create_dir_all(dest.join(rel).parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(app.join(rel), dest.join(rel)).unwrap();
+        }
+        let registered = serde_json::json!({"mcpServers":{"agent-ways":{"type":"stdio","command": dest.join("bin/ways-mcp"),"args":[]}}});
+        write(&fx.root.join("home/.claude.json"), &registered.to_string());
+
+        let d = dest.to_str().unwrap();
+        let run = |commit: bool| {
+            let mut args: Vec<&str> = match verb {
+                "repair" => vec!["manage", "repair", "--dest", d],
+                _ => vec!["manage", "target", "disable", d],
+            };
+            if commit {
+                args.push("--commit");
+            }
+            let out = fx.ways_without_claude(&args);
+            assert!(out.status.success(), "{verb} {commit}: {}", text(&out));
+            text(&out)
+        };
+        let what_if = run(false);
+        let rows = gen1_rows(&what_if);
+        let want: Vec<(String, bool)> = [
+            ("bin/ways", false),
+            ("bin/ways-mcp", true),
+            ("hooks/check-config-updates.sh", false),
+            ("hooks/ways", false),
+        ]
+        .iter()
+        .map(|(r, k)| (r.to_string(), *k))
+        .collect();
+        assert_eq!(rows, want, "{verb}: {what_if}");
+        if verb == "repair" {
+            let plan = text(&fx.ways_without_claude(&["manage", "target", "plan", d]));
+            let mut planned: Vec<(String, bool)> = Vec::new();
+            for line in plan.lines() {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                if let Some(i) = words.iter().position(|w| want.iter().any(|(r, _)| r == w)) {
+                    if let Some(state @ ("unlink" | "kept")) = words.get(i + 1).copied() {
+                        planned.push((words[i].to_string(), state == "kept"));
+                    }
+                }
+            }
+            planned.sort();
+            assert_eq!(planned, want, "the plan names what the what-if does: {plan}");
+        }
+        let commit = run(true);
+        let done: Vec<(String, bool)> =
+            rows.iter().map(|(rel, _)| (rel.clone(), std::fs::symlink_metadata(dest.join(rel)).is_ok())).collect();
+        assert_eq!(done, rows, "{verb}: the commit does what the what-if named: {commit}");
+    }
+}
+
+#[test]
+fn target_add_refuses_to_change_the_harness_of_a_listed_target() {
+    let fx = Fx::new("reharness");
+    let app = fx.root.join("home/.local/share/agent-ways");
+    std::os::unix::fs::symlink(fx.src(), &app).unwrap();
+    let other = fx.root.join("other");
+    let o = other.to_str().unwrap();
+    let config = fx.root.join("home/.config/agent-ways/config.yaml");
+    let recorded = || std::fs::read_to_string(&config).unwrap_or_default();
+
+    let out = fx.ways(&["manage", "target", "add", o, "--commit"]);
+    assert!(out.status.success() && std::fs::read_link(other.join("skills")).is_ok(), "{}", text(&out));
+    let active = recorded();
+
+    // An active Claude Code target is not turned into a Codex one, with or
+    // without --commit: its links and hooks would stay with no verb left
+    // to withdraw them.
+    for args in [&["manage", "target", "add", o, "--harness", "codex"][..], &["manage", "target", "add", o, "--harness", "codex", "--commit"]] {
+        let out = fx.ways(args);
+        let t = text(&out);
+        assert!(!out.status.success(), "{args:?}: {t}");
+        assert!(t.contains("is already a claude-code target") && t.contains("ways manage target remove"), "{args:?}: {t}");
+        assert_eq!(recorded(), active, "{args:?}: the list is unchanged");
+        assert!(std::fs::read_link(other.join("skills")).is_ok(), "{args:?}: the links stay");
+    }
+    let listed = text(&fx.ways(&["manage", "target", "list", "--json"]));
+    assert!(listed.contains("\"harness\": \"claude-code\"") && listed.contains("\"state\": \"active\""), "{listed}");
+
+    // The other way round: a listed Codex target does not become a Claude
+    // Code one.
+    let codex = fx.root.join("codex-home");
+    std::fs::create_dir_all(&codex).unwrap();
+    let c = codex.to_str().unwrap();
+    let out = fx.ways(&["manage", "target", "add", c, "--harness", "codex", "--commit"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let both = recorded();
+    let out = fx.ways(&["manage", "target", "add", c, "--harness", "claude-code", "--commit"]);
+    assert!(!out.status.success() && text(&out).contains("is already a codex target"), "{}", text(&out));
+    assert_eq!(recorded(), both);
+    assert!(std::fs::read_link(codex.join("skills")).is_err(), "nothing was linked into the Codex home");
+}
+
+/// `target add ~/.codex` with no `--harness` records a Codex target, as
+/// Codex's registry row names that home, and reports it unsupported:
+/// nothing in the home changes. `ways manage detect` reports the home and
+/// the harness, even when this fixture has no host binary.
+///
+/// References:
+/// - ADR-520 card A2: a target whose harness has no spec in this build is
+///   reported unsupported and left untouched.
+#[test]
+fn target_add_of_the_codex_home_records_a_codex_target_reported_unsupported() {
+    let fx = Fx::new("codexhome");
+    let app = fx.root.join("home/.local/share/agent-ways");
+    std::os::unix::fs::symlink(fx.src(), &app).unwrap();
+    let codex = fx.root.join("home/.codex");
+    std::fs::create_dir_all(&codex).unwrap();
+    std::fs::write(codex.join("config.toml"), "# mine\n").unwrap();
+    let c = codex.to_str().unwrap();
+
+    let out = fx.ways(&["manage", "target", "add", c]);
+    let t = text(&out);
+    assert!(out.status.success() && t.contains("as a codex target") && t.contains("unsupported"), "{t}");
+    let out = fx.ways(&["manage", "target", "add", c, "--commit"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let listed = text(&fx.ways(&["manage", "target", "list", "--json"]));
+    assert!(listed.contains("\"harness\": \"codex\"") && listed.contains("unsupported (no activation for harness codex"), "{listed}");
+    let mut names: Vec<String> = std::fs::read_dir(&codex).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, ["config.toml"], "nothing in the Codex home changed");
+    assert_eq!(std::fs::read_to_string(codex.join("config.toml")).unwrap(), "# mine\n");
+
+    let detect = text(&fx.ways(&["manage", "detect"]));
+    let line = detect.lines().find(|l| l.starts_with("Codex:")).unwrap_or_else(|| panic!("{detect}"));
+    assert!(line.contains(&format!("home {c} (present)")) && line.contains("a target records it") && !line.contains("no activation"), "{line}");
+}
+
+/// `--dest` runs Claude Code's activation outside the list, but not into a
+/// directory the list records under another harness: `repair` and the
+/// fixed-name `reconcile` refuse it, say why, and change nothing there.
+#[test]
+fn a_dest_the_list_records_under_another_harness_is_refused() {
+    let fx = Fx::new("destother");
+    let app = fx.root.join("home/.local/share/agent-ways");
+    std::os::unix::fs::symlink(fx.src(), &app).unwrap();
+    let s = fx.src();
+    let s = s.to_str().unwrap();
+    let other = fx.root.join("other");
+    let o = other.to_str().unwrap();
+    let out = fx.ways(&["manage", "target", "add", o, "--harness", "codex", "--commit"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    for args in [
+        &["manage", "repair", "--source", s, "--dest", o][..],
+        &["manage", "repair", "--commit", "--source", s, "--dest", o],
+        &["reconcile", "--source", s, "--dest", o],
+    ] {
+        let out = fx.ways(args);
+        let t = text(&out);
+        assert!(!out.status.success(), "{args:?}: {t}");
+        assert!(t.contains("as a codex target") && t.contains("nothing was changed"), "{args:?}: {t}");
+        assert!(std::fs::read_dir(&other).unwrap().next().is_none(), "{args:?}: nothing was written in {o}");
+    }
+
+    // A directory the list does not hold is still a --dest run.
+    let free = fx.root.join("home/.claude");
+    let out = fx.ways(&["manage", "repair", "--commit", "--source", s, "--dest", free.to_str().unwrap()]);
+    assert!(out.status.success() && std::fs::read_link(free.join("skills")).is_ok(), "{}", text(&out));
 }

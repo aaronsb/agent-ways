@@ -29,6 +29,7 @@ fn main() {
         return;
     }
 
+    attend::install_adapters();
     let (tx, rx) = mpsc::channel::<Option<String>>();
     let writer = std::thread::spawn(move || {
         let mut out = io::stdout().lock();

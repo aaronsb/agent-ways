@@ -107,7 +107,7 @@ usage: attend-chat [--snap WxH [--keys \"KEYS\"]] [--depth DEPTH]
   reach the tabs, and whether the mouse starts on, are attend.chat.* settings:
   /config lists and sets them, as does `ways settings`. ≡ → Settings lists
   them with mods.attend.listening and mods.attend.keepwarm, and sets each one
-  where you pick: the user file, or a project's .claude/ways.yaml.
+  where you pick: the user file, or a project's .agents/ways.yaml.
 
   --snap WxH     print one frame at W by H in agent-tui's frame format, headless
   --keys KEYS    keys for --snap, space separated (`text:hi enter tab esc alt-1 ctrl-3 f2` …),
@@ -183,6 +183,11 @@ fn main() {
         return;
     }
     let args = parse_args(&args);
+    // Use the same lifecycle evidence as MCP and the CLI.
+    //
+    // References:
+    // - ADR-420 items 1 and 4.
+    attend::install_adapters();
     // The screen needs a terminal on both ends. Started anywhere else (a
     // Monitor, a pipe) it says so and exits, before it takes a terminal or
     // installs a signal handler.
@@ -226,6 +231,7 @@ fn main() {
     // quit, opens in the compose box, on that draft's own tab.
     // A panic keeps what waits and the draft, as the unasked end does, and
     // so does a forced exit, which ends the process without that end.
+    attend::watch_startups();
     attend_chat::app::keep_on_panic();
     attend_chat::app::keep_on_forced_exit();
     let code = match agent_tui::run(chat.reopen_last_tab(attend_chat::hidden::state_dir()).restore_unsent().into_app()) {

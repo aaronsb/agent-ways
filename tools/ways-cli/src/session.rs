@@ -5,13 +5,25 @@
 
 //! Session state management — markers, epochs, token positions, scope detection.
 //!
-//! All session state lives under `sessions_root()/{session_id}/` as a directory
-//! tree (`/tmp/.claude-sessions-{uid}/` on Unix, `%LOCALAPPDATA%/claude-ways/`
-//! on Windows). Way IDs map directly to paths (no dash-encoding).
-//! This module owns all reads and writes to session state.
+//! All session state lives under `sessions_root()/{member_id}/` as a directory
+//! tree: `$XDG_RUNTIME_DIR/agent-ways/sessions/` where that variable is set,
+//! else `/tmp/agent-ways-sessions-{uid}/` on Unix and
+//! `%LOCALAPPDATA%/agent-ways/sessions/` on Windows ([`sessions_root`]). Way
+//! IDs map directly to paths (no dash-encoding). This module owns all reads
+//! and writes to session state.
+//!
+//! Each session's folder is named by attend's member id ([`session_dir`]):
+//! a Claude Code session's own id, and an id derived from another
+//! harness's native id. Every caller passes the id it holds, native or
+//! member, and the folder is resolved from it.
+//!
+//! References:
+//! - ADR-519 item 4: the root's location, and each session's folder keyed
+//!   by member id.
 
 use std::path::{Path, PathBuf};
 
+pub mod deferred;
 mod engagement;
 pub mod judge_jobs;
 mod log;
@@ -26,24 +38,38 @@ pub use engagement::{
     record_discarded_fire, record_way_fire, way_fire_outcome, way_refire_threshold, EngagementLock, FireDecision, FireOutcome,
     REFIRE_FLOOR,
 };
-pub use log::{log_decision, log_event, log_event_with};
+pub use log::{hook_harness, log_decision, log_event, log_event_with, record_hook_markers, recorded_harness, set_hook_harness};
 use log::append_jsonl_line;
 
 // ── Session directory ──────────────────────────────────────────
 
-/// `$XDG_RUNTIME_DIR/claude-sessions`, or `None` when the variable is unset or
-/// empty. Not the absolute-path guard of `paths::xdg_dir`: a Windows `C:\…`
-/// value is a usable runtime dir here.
+/// `$XDG_RUNTIME_DIR/agent-ways/sessions`, or `None` when the variable is
+/// unset or empty. Not the absolute-path guard of `paths::xdg_dir`: a
+/// Windows `C:\…` value is a usable runtime dir here.
 fn runtime_sessions_root(xdg: Option<String>) -> Option<String> {
-    xdg.filter(|x| !x.is_empty()).map(|x| format!("{x}/claude-sessions"))
+    xdg.filter(|x| !x.is_empty()).map(|x| format!("{x}/agent-ways/sessions"))
 }
 
 /// Per-user sessions root. The one copy of the rule: the binary exports it to
 /// every macro and postcheck it runs as `WAYS_SESSIONS_ROOT`, and other
 /// scripts read it from `ways sessions-root`. Resolution order:
-///   1. `$XDG_RUNTIME_DIR/claude-sessions`            (Linux/systemd — already per-user)
-///   2. Windows: `%LOCALAPPDATA%/claude-ways/sessions`  (per-user)
-///   3. `/tmp/.claude-sessions-{uid}`                 (other Unix)
+///   1. `$XDG_RUNTIME_DIR/agent-ways/sessions`        (Linux/systemd — already per-user)
+///   2. Windows: `%LOCALAPPDATA%/agent-ways/sessions` (per-user)
+///   3. `/tmp/agent-ways-sessions-{uid}`              (other Unix)
+///
+/// The `/tmp` root is shared ground, so it is made private to this user, or
+/// refused ([`private_root`]): a process that cannot have it exits with the
+/// reason rather than keep session state where another user could read or
+/// plant it.
+///
+/// No path names a harness, and gen1's `claude-sessions` folder is neither
+/// read nor removed.
+///
+/// References:
+/// - ADR-519 item 4: the runtime folder's location, and its fallback
+///   without the harness name. Each session's folder under this root is
+///   keyed by member id ([`session_dir`]).
+/// - ADR-519 item 5: gen2 reads no gen1 location.
 pub fn sessions_root() -> String {
     // 1. XDG_RUNTIME_DIR (already per-user, no UID needed) — wins on any platform.
     if let Some(root) = runtime_sessions_root(std::env::var("XDG_RUNTIME_DIR").ok()) {
@@ -53,25 +79,94 @@ pub fn sessions_root() -> String {
     // 2. Windows: per-user LOCALAPPDATA base.
     #[cfg(windows)]
     {
-        format!("{}/claude-ways/sessions", win_user_base())
+        fallback_sessions_root(&win_user_base())
     }
 
-    // 3. Other Unix: /tmp with a UID namespace.
+    // 3. Other Unix: /tmp with a UID namespace. Resolved and checked once
+    // per process: the uid does not change, and a prompt hook asks for the
+    // root hundreds of times.
     #[cfg(not(windows))]
     {
-        let uid = std::env::var("EUID")
-            .or_else(|_| std::env::var("UID"))
-            .unwrap_or_else(|_| {
-                std::process::Command::new("id")
-                    .arg("-u")
-                    .output()
-                    .ok()
-                    .and_then(|o| String::from_utf8(o.stdout).ok())
-                    .map(|s| s.trim().to_string())
-                    .unwrap_or_else(|| "0".to_string())
-            });
-        format!("/tmp/.claude-sessions-{uid}")
+        cached_fallback_root()
     }
+}
+
+#[cfg(not(windows))]
+fn cached_fallback_root() -> String {
+    static FALLBACK_ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let root = FALLBACK_ROOT.get_or_init(compute_fallback_root).clone();
+    #[cfg(unix)]
+    if let Err(e) = still_private(&root) {
+        eprintln!("ways: refusing the session state folder: {e}");
+        std::process::exit(1);
+    }
+    root
+}
+
+/// Checks the cached root again with one `lstat`. A `/tmp` cleaner can
+/// remove the folder while a long-lived process runs; the full check then
+/// runs again, so the folder is made private again, or a symlink left in its
+/// place is refused, before anything is written under it.
+#[cfg(unix)]
+fn still_private(root: &str) -> Result<(), String> {
+    match std::fs::symlink_metadata(root) {
+        Ok(meta) if meta.file_type().is_dir() => Ok(()),
+        _ => private_root(root),
+    }
+}
+
+/// The `/tmp` root for this user, made private or refused. Runs once per
+/// process behind the cache in [`sessions_root`].
+#[cfg(not(windows))]
+fn compute_fallback_root() -> String {
+    #[cfg(test)]
+    FALLBACK_COMPUTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let uid = std::env::var("EUID").or_else(|_| std::env::var("UID")).unwrap_or_else(|_| {
+        #[cfg(unix)]
+        {
+            // SAFETY: geteuid has no preconditions and cannot fail.
+            unsafe { libc::geteuid() }.to_string()
+        }
+        #[cfg(not(unix))]
+        {
+            "0".to_string()
+        }
+    });
+    let root = fallback_sessions_root(&uid);
+    #[cfg(unix)]
+    if let Err(e) = private_root(&root) {
+        eprintln!("ways: refusing the session state folder: {e}");
+        std::process::exit(1);
+    }
+    root
+}
+
+/// Counts how many times the fallback root was computed in this process.
+#[cfg(all(test, not(windows)))]
+static FALLBACK_COMPUTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Makes `root` a directory only this user can reach, or says why it cannot
+/// be one: a missing root is created mode 0700, and an existing one must be
+/// a real directory, not a symlink, owned by this user, with no group or
+/// other access.
+#[cfg(unix)]
+fn private_root(root: &str) -> Result<(), String> {
+    ways_agent_core::protocol::secure_dir(Path::new(root))
+        .map_err(|e| format!("{e}; set XDG_RUNTIME_DIR, or remove {root} so it is made again for this user alone"))
+}
+
+/// The sessions root where `XDG_RUNTIME_DIR` is unset: under `%LOCALAPPDATA%`
+/// (`base`) on Windows, and a per-uid directory in `/tmp` elsewhere.
+#[cfg(windows)]
+fn fallback_sessions_root(base: &str) -> String {
+    format!("{base}/agent-ways/sessions")
+}
+
+/// The sessions root where `XDG_RUNTIME_DIR` is unset: under `%LOCALAPPDATA%`
+/// on Windows, and a per-uid directory in `/tmp` elsewhere (`uid`).
+#[cfg(not(windows))]
+fn fallback_sessions_root(uid: &str) -> String {
+    format!("/tmp/agent-ways-sessions-{uid}")
 }
 
 /// Per-user base directory for transient session state on Windows: `%LOCALAPPDATA%`,
@@ -84,9 +179,32 @@ fn win_user_base() -> String {
         .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned())
 }
 
-/// Root directory for a session's state.
+/// Root directory for a session's state, named by the session's member id.
+/// `session_id` is either id the session has, its native id or its member
+/// id; the session log's resolver maps it, so the folder and the log rows
+/// about the session name the same member id.
+///
+/// References:
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id.
 pub fn session_dir(session_id: &str) -> PathBuf {
-    PathBuf::from(format!("{}/{session_id}", sessions_root()))
+    let root = sessions_root();
+    let (_, member) = log::resolve_session_in(&root, session_id);
+    PathBuf::from(format!("{root}/{member}"))
+}
+
+/// The member id of the session `session_id` names, by the resolver
+/// [`session_dir`] uses. The stores outside the runtime folder (the refire
+/// counts, the subagent switch and the judge state) are keyed by it, so
+/// every store of a session names it alike and either id reaches the same
+/// entries. An id that is not a plain session id is returned as it is.
+///
+/// References:
+/// - ADR-519 item 4: each session's state is keyed by member id.
+pub fn member_key(session_id: &str) -> String {
+    if !is_plain_session_id(session_id) {
+        return session_id.to_string();
+    }
+    log::resolve_session_in(&sessions_root(), session_id).1
 }
 
 /// Whether `session_id` names one directory directly under the sessions root:
@@ -140,8 +258,9 @@ fn ensure_parent(path: &Path) {
 /// Check if a way has been shown for the current agent.
 /// Subagent markers use agent_id — a subagent firing a way does NOT
 /// prevent the main agent (or other subagents) from also getting it.
+/// In a deferred run a way queued as shown counts as shown.
 pub fn way_is_shown(way_id: &str, session_id: &str) -> bool {
-    way_marker_path(way_id, session_id).exists()
+    way_marker_path(way_id, session_id).exists() || deferred::way_pending(way_id, session_id)
 }
 
 /// Write the way marker with token position, scope, and agent_id.
@@ -259,7 +378,7 @@ impl AgentState<'_> {
 
     /// The agent's own transcript, found as its hooks find it.
     pub fn transcript(&self) -> Option<PathBuf> {
-        transcript_in(&ways_core::paths::claude_dir(), None, &crate::util::project_dir(), self.session_id, self.agent)
+        transcript_in(&harness_claude::claude_dir(), None, &crate::util::project_dir(), self.session_id, self.agent)
     }
 
     /// The agent's token position now, from its own transcript; 0 when none.
@@ -360,7 +479,7 @@ pub fn epoch_distance(way_id: &str, session_id: &str) -> u64 {
 /// subagent's.
 pub fn current_transcript(session_id: &str) -> Option<PathBuf> {
     transcript_in(
-        &ways_core::paths::claude_dir(),
+        &harness_claude::claude_dir(),
         crate::cmd::show::firing_transcript(),
         &crate::util::project_dir(),
         session_id,
@@ -478,7 +597,7 @@ pub fn stamp_way_tokens(way_id: &str, session_id: &str, position: u64) {
 /// Detect context window for a specific session by project path and session ID.
 pub fn detect_context_window_for(project: &str, session_id: &str) -> u64 {
     // No transcript reads as empty: no model, so the default window.
-    let transcript = ways_core::paths::claude_dir()
+    let transcript = harness_claude::claude_dir()
         .find_transcript(Some(project), session_id)
         .unwrap_or_default();
     context_window_from_transcript(&transcript)
@@ -501,7 +620,7 @@ pub fn detect_context_window_for(project: &str, session_id: &str) -> u64 {
 /// curve for every way in the replayed session.
 fn context_window_from_transcript(transcript: &std::path::Path) -> u64 {
     let content = std::fs::read_to_string(transcript).unwrap_or_default();
-    ways_core::context_fill::measure(&content, ways_core::context_fill::Owner::Foreign).window.tokens
+    harness_claude::usage::measure(&content, ways_core::context_fill::Owner::Foreign).window.tokens
 }
 
 #[cfg(test)]
@@ -565,9 +684,10 @@ pub fn bump_check_fires(way_id: &str, session_id: &str) -> u64 {
     bump_count(&check_count_path("check-fires", way_id, session_id))
 }
 
-/// Get current fire count without incrementing.
+/// Get current fire count without incrementing. In a deferred run the fires
+/// it has queued count.
 pub fn get_check_fires(way_id: &str, session_id: &str) -> u64 {
-    read_u64_path(&check_count_path("check-fires", way_id, session_id))
+    read_u64_path(&check_count_path("check-fires", way_id, session_id)) + deferred::check_fires_pending(way_id, session_id)
 }
 
 /// [`bump_check_fires`] for a check discarded with its switched-off way,
@@ -593,6 +713,21 @@ fn bump_count(path: &Path) -> u64 {
 }
 
 // ── Core marker ─────────────────────────────────────────────────
+
+/// Claims the deferred run `id` for its commit: true the first time, false
+/// once it was claimed, so a commit applied twice records once. An id that
+/// is not plain is never claimed.
+pub fn claim_commit(session_id: &str, id: &str) -> bool {
+    if !is_plain_session_id(id) {
+        return false;
+    }
+    let path = session_dir(session_id).join("commits").join(id);
+    ensure_parent(&path);
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(_) => true,
+        Err(e) => e.kind() != std::io::ErrorKind::AlreadyExists,
+    }
+}
 
 pub fn stamp_core(session_id: &str) {
     let path = session_dir(session_id).join("core");
@@ -625,11 +760,18 @@ pub fn detect_team(session_id: &str) -> Option<String> {
 // ── Subagent switch (#768) ──────────────────────────────────────
 
 /// The marker that switches ways off for one session's subagents and
-/// teammates, keyed by the parent's session id, which subagent hooks report.
-/// It lives under the durable state root, outside the session directory that
-/// compaction and `ways session reset` clear, so a long workflow keeps it.
+/// teammates, named by the parent session's member id ([`member_key`]);
+/// subagent hooks report the parent's session id. It lives under the
+/// durable state root, outside the session directory that compaction and
+/// `ways session reset` clear, so a long workflow keeps it.
 fn subagents_off_marker(session_id: &str) -> PathBuf {
-    crate::paths::state_root().join("subagent-switch").join(session_id)
+    subagent_switch_root().join(member_key(session_id))
+}
+
+/// The root of every session's subagent switch, one file per session,
+/// named by its member id: `$XDG_STATE_HOME/agent-ways/subagent-switch`.
+pub fn subagent_switch_root() -> PathBuf {
+    crate::paths::state_root().join("subagent-switch")
 }
 
 /// Whether this session switched ways off for its subagents and teammates.
@@ -657,7 +799,7 @@ pub fn set_subagents(session_id: &str, on: bool) -> std::io::Result<()> {
 /// switched off, a mistyped `--session`, and the old id a `/clear` leaves
 /// behind would each keep a file forever. Run at SessionStart.
 pub fn prune_subagent_switches(max_age: std::time::Duration) {
-    let Ok(entries) = std::fs::read_dir(crate::paths::state_root().join("subagent-switch")) else { return };
+    let Ok(entries) = std::fs::read_dir(subagent_switch_root()) else { return };
     for entry in entries.flatten() {
         let stale = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > max_age);
         if stale {
@@ -711,7 +853,7 @@ pub fn domain_disabled(domain: &str) -> bool {
 }
 
 /// Check if a specific way is disabled in the current project (ADR-131).
-/// Project-scope only — sourced exclusively from `{project}/.claude/ways.yaml`.
+/// Project-scope only — sourced exclusively from `{project}/.agents/ways.yaml`.
 /// Each toggle key is a pattern over way ids; the most specific match wins.
 /// config::global() — future migration: ctx.config.disabled_ways
 pub fn way_disabled(way_id: &str) -> bool {
@@ -736,7 +878,7 @@ pub fn resolve_check_file(way_id: &str, project_dir: &str) -> Option<(PathBuf, b
 /// The first root, in `paths::ways_roots` order, whose `way_id` directory
 /// `find` resolves; the flag says it was the project's own root.
 fn resolve_in_roots(way_id: &str, project_dir: &str, find: fn(&Path) -> Option<PathBuf>) -> Option<(PathBuf, bool)> {
-    let project_root = PathBuf::from(project_dir).join(".claude/ways");
+    let project_root = crate::paths::project_ways_dir(Path::new(project_dir));
     crate::paths::ways_roots(Some(Path::new(project_dir)))
         .into_iter()
         .find_map(|root| find(&root.join(way_id)).map(|f| (f, root == project_root)))
@@ -899,13 +1041,83 @@ mod token_position_tests {
         }
     }
 
-    /// An empty XDG_RUNTIME_DIR is unset: it once resolved to
-    /// `/claude-sessions`.
+    /// An empty XDG_RUNTIME_DIR is unset: it once resolved to a root
+    /// directly under `/`.
     #[test]
     fn empty_runtime_dir_is_unset() {
         assert_eq!(runtime_sessions_root(None), None);
         assert_eq!(runtime_sessions_root(Some(String::new())), None);
-        assert_eq!(runtime_sessions_root(Some("/run/user/1".into())).as_deref(), Some("/run/user/1/claude-sessions"));
+    }
+
+    /// The `/tmp` fallback root is resolved and checked once per process,
+    /// however many times a hook asks for it.
+    #[cfg(unix)]
+    #[test]
+    fn the_fallback_root_is_computed_once() {
+        use std::sync::atomic::Ordering;
+        let first = cached_fallback_root();
+        for _ in 0..200 {
+            assert_eq!(cached_fallback_root(), first);
+        }
+        assert_eq!(FALLBACK_COMPUTED.load(Ordering::SeqCst), 1);
+    }
+
+    /// A cached root that a cleaner removed is made again, private; a
+    /// symlink left in its place is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_removed_root_is_made_private_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = crate::test_dir::TestDir::at(std::env::temp_dir().join(format!("ways-still-private-{}", std::process::id())));
+        let root = base.join("root");
+        let root_str = root.to_str().unwrap();
+        still_private(root_str).unwrap();
+        assert_eq!(std::fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::remove_dir(&root).unwrap();
+        still_private(root_str).unwrap();
+        assert_eq!(std::fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700, "a removed root is made again, private");
+        std::fs::remove_dir(&root).unwrap();
+        let elsewhere = base.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &root).unwrap();
+        assert!(still_private(root_str).is_err(), "a symlink left in the root's place is refused");
+    }
+
+    /// The root sits in agent-ways' runtime folder and names no harness,
+    /// with XDG_RUNTIME_DIR set and in each fallback.
+    ///
+    /// References:
+    /// - ADR-519 item 4: the runtime folder and its fallbacks.
+    #[test]
+    fn the_sessions_root_is_agent_ways_own() {
+        assert_eq!(runtime_sessions_root(Some("/run/user/1".into())).as_deref(), Some("/run/user/1/agent-ways/sessions"));
+        #[cfg(not(windows))]
+        assert_eq!(fallback_sessions_root("1000"), "/tmp/agent-ways-sessions-1000");
+        #[cfg(windows)]
+        assert_eq!(fallback_sessions_root("C:/Users/u/AppData/Local"), "C:/Users/u/AppData/Local/agent-ways/sessions");
+    }
+
+    /// The `/tmp` fallback root is made private, and a root another user
+    /// could reach or redirect is refused.
+    #[cfg(unix)]
+    #[test]
+    fn the_fallback_root_is_private_or_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("ways-private-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let root = base.join("sessions");
+        let root_str = root.to_str().unwrap();
+        private_root(root_str).unwrap();
+        assert_eq!(std::fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let open = private_root(root_str).unwrap_err();
+        assert!(open.contains("XDG_RUNTIME_DIR"), "{open}");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(private_root(link.to_str().unwrap()).is_err(), "a symlinked root is refused");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

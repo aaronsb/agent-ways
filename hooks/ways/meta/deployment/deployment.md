@@ -8,7 +8,7 @@ scope: agent, subagent
 <!-- epistemic: convention -->
 # Deployment
 
-In 1.0, `~/.claude` is a **thin projection** of an XDG application, not the app itself (ADR-142). The source lives in `$XDG_DATA_HOME/agent-ways`; `~/.claude` gets symlinks to the projected roots (`skills/`, `agents/`, `commands/`, `hooks/ways/`, built binaries) plus a three-way merge into `settings.json`. Everything else the app ships — `scripts/`, `tools/`, `docs/`, `governance/` — **stays in `$XDG_DATA`** and is deliberately *not* projected. So `~/.claude` remains the user's own directory (their sessions, credentials, and settings survive); agent-ways adds its links, and it refuses to replace a real directory or file it finds at a projected root.
+In 1.0, `~/.claude` is a **thin projection** of an XDG application, not the app itself. The source lives in `$XDG_DATA_HOME/agent-ways`; `~/.claude` gets symlinks to the projected roots (`skills/`, `agents/`, `commands/`) plus a three-way merge into `settings.json`, whose hook commands name the app's `bin/ways` and scripts by absolute path. Everything else the app ships — the shipped ways, the hook scripts, the binaries, `scripts/`, `tools/`, `docs/`, `governance/` — **stays in `$XDG_DATA`** and is deliberately *not* projected, so that `~/.claude` holds only what Claude Code reads. So `~/.claude` remains the user's own directory (their sessions, credentials, and settings survive); agent-ways adds its links, and it refuses to replace a real directory it finds at a projected root. A gen1 link at `~/.claude/hooks/ways` or under `~/.claude/bin` that points into the app is removed by the repair.
 
 This supersedes the pre-1.0 world where `~/.claude` *was* the git clone. That "in-place" topology (and the subdirectory variant, ADR-140) is now
 **legacy**: an install still on it needs to **migrate**, not update in place.
@@ -24,15 +24,15 @@ Every `ways manage` verb that changes the install reports what it would change a
 
 ## Targets: where the install is active (ADR-184)
 
-Installation and activation are separate states. The projection lands in each **target**, a Claude Code config directory recorded under `targets:` in the user config. `ways manage repair` converges every enabled target and withdraws from every disabled one: our symlinks unlinked, our hooks block and permissions removed through the merge base that wrote them, nothing else touched. With no `targets` key the one target is `~/.claude`, enabled.
+Installation and activation are separate states. The projection lands in each **target**, a harness's home recorded under `targets:` in the user config with the harness it belongs to, `claude-code` when the entry names none. `ways manage repair` converges every enabled Claude Code target and withdraws from every disabled one: our symlinks unlinked, our hooks block and permissions removed through the merge base that wrote them, nothing else touched. A target of a harness this release cannot activate is reported as unsupported and left as it is. With no `targets` key, the first repair writes the list: `~/.claude`, and the home of each other harness found on the machine whose host this release ships. A `targets` key that does not parse stops the repair, which then changes nothing.
 
 - `ways manage target list` lists targets and their converged state; `ways status` says it on its first line.
 - `ways manage target plan <dir>` previews activation: every root as linked, link, relink, or refused, and the settings merge as kept, added, replaced, removed. Nothing is touched.
 - `ways manage target add <dir> --commit` records the target and projects, and stops (exit 3) when a real path sits at a root or an entry of the user's would go. `--force` moves real paths aside.
 - `ways manage target disable <dir> --commit` and `remove <dir> --commit` withdraw.
-- A project switches ways off for itself with `enabled: false` in `.claude/ways.yaml`.
+- A project switches ways off for itself with `enabled: false` in `.agents/ways.yaml`.
 
-When a user asks whether agent-ways will touch something they own, the answer is the plan. Run it and read it back to them before `add --commit`. The installer still activates the default target on its own in this release; the handoff to the targets bootstrap is the next increment of ADR-184.
+When a user asks whether agent-ways will touch something they own, the answer is the plan. Run it and read it back to them before `add --commit`. The installer runs the repair over the target list and names no home itself, and `--dangerously-clobber` withdraws from every target before it removes the app, leaving every harness home where it is.
 
 ## The one decision left: is this a legacy in-place clone?
 

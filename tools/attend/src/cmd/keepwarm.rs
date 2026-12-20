@@ -29,7 +29,7 @@ const SETTINGS_KEPT_SECS: u64 = 300;
 const SETTINGS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
-    let ident = attend_presence::session::identity();
+    let ident = crate::util::own_session();
     if let KeepwarmCmd::Check(args) = &sub {
         return check(&ident, args);
     }
@@ -121,7 +121,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             // --move carries out the verdict.
             let moved = moved.unwrap_or(verdict);
             let j = Judgement { wrap_id: wrap.trim().to_string(), verdict, handoff, own, moved, reason: reason.clone() };
-            let file = read_handoff(handoff_file.as_deref(), &ident.origin_path);
+            let file = read_handoff(handoff_file.as_deref(), &ident.origin_path, &ident.session_id);
             // attend decides whether a compact has room, from the relay
             // settings and the ledger.
             let settings = policy_settings(&dir, sid, &ident.origin_path, now, SETTINGS_TIMEOUT);
@@ -444,7 +444,7 @@ fn named(id: &str, json: bool) -> attend_presence::session::SessionIdentity {
         eprintln!("keepwarm status: {why}");
         std::process::exit(agent_settings::exit::REJECTED);
     };
-    attend_presence::session::SessionIdentity { session_id: id.to_string(), origin_path, session_resolved: true, origin_resolved: true, claude_pid: None }
+    attend_presence::session::SessionIdentity { session_id: id.to_string(), origin_path, session_resolved: true, origin_resolved: true, claude_pid: None, harness: None, unbound: None }
 }
 
 /// Writes the wrap's reply, read on stdin, to `path` (ADR-414 item 6): the
@@ -617,19 +617,20 @@ fn process_started_at(ident: &attend_presence::session::SessionIdentity) -> Opti
 /// The handoff file as the relay judges it: its path, the wrap id on its
 /// first line, the compaction instructions built from it, and its text.
 /// `None` where the file cannot be read. The file is `given`, the one the
-/// attend mod reads in the directory the session started in, else
-/// `.claude/handoff.wrap.md` in `origin`, the directory the session record
-/// names. The two differ for a session in a managed worktree, which the
-/// record names by its main checkout, and for one that moved into a
-/// worktree after it started, so the mod passes its file.
+/// attend mod reads, as `ways handoff path` names it from the directory the
+/// session started in, else session `member`'s own handoff keyed by the
+/// project of `origin`, the directory the session record names
+/// (`ways_core::handoff::session_path`). Both key a managed worktree by its
+/// main checkout, but they differ for a session that started in a project
+/// nested in the checkout and moved out of it, so the mod passes its file.
 ///
 /// References:
 /// - ADR-417 item 4: the relay compacts with the handoff only when it is
 ///   fresh.
-/// - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
-///   directory the session started in, not at the repository root.
-fn read_handoff(given: Option<&Path>, origin: &str) -> Option<Handoff> {
-    read_handoff_at(given.map_or_else(|| ways_core::handoff::path(Path::new(origin)), Path::to_path_buf))
+/// - ADR-519 item 1 (amended 2026-12-15): one handoff per session in the
+///   state folder, keyed by attend's project key and the member id.
+fn read_handoff(given: Option<&Path>, origin: &str, member: &str) -> Option<Handoff> {
+    read_handoff_at(given.map(Path::to_path_buf).or_else(|| ways_core::handoff::session_path(Path::new(origin), member))?)
 }
 
 /// The handoff file at `path`, read with no git: an armed exit's tick reads
@@ -675,7 +676,7 @@ pub(super) fn policy_settings(dir: &Path, sid: &str, project: &str, now: u64, ti
 /// while these are unchanged, so a file written, created or deleted since
 /// is seen at once. Taken before ways reads them.
 fn settings_stamps(project: &str) -> serde_json::Value {
-    let current = ways_core::paths::current_config_dir();
+    let current = harness_claude::current_config_dir();
     let target = ways_core::paths::target_config_root(&current).join("config.yaml");
     let root = ways_core::settings::project_root(Path::new(project)).unwrap_or_else(|| PathBuf::from(project));
     let mut files = vec![ways_core::paths::user_config(), target, ways_core::settings::project_file(&root)];
@@ -812,7 +813,7 @@ fn check(ident: &attend_presence::session::SessionIdentity, args: &KeepwarmCheck
     // The handoff is read only while a relay wrap's marker waits to be
     // judged or compacted on, so a check every minute reads no file.
     if ledger.as_ref().is_some_and(|l| l.policy.wants_handoff()) {
-        site.handoff = read_handoff(args.handoff_file.as_deref(), &ident.origin_path);
+        site.handoff = read_handoff(args.handoff_file.as_deref(), &ident.origin_path, &ident.session_id);
     }
     // An armed exit re-reads its handoff's first line at each tick, and
     // counts as pending the host's agents, the shells and watchers the last
@@ -884,8 +885,8 @@ mod tests {
     fn the_mod_setting_line_names_the_value_and_where_it_came_from() {
         assert_eq!(mod_setting_line(Some(&settings("on", "default", None))), "mod setting mods.attend.keepwarm on (default)");
         assert_eq!(
-            mod_setting_line(Some(&settings("off", "project", Some("/p/.claude/ways.yaml")))),
-            "mod setting mods.attend.keepwarm off (from /p/.claude/ways.yaml); the mod never runs the keepwarm check in this session"
+            mod_setting_line(Some(&settings("off", "project", Some("/p/.agents/ways.yaml")))),
+            "mod setting mods.attend.keepwarm off (from /p/.agents/ways.yaml); the mod never runs the keepwarm check in this session"
         );
         assert_eq!(
             mod_setting_line(None),

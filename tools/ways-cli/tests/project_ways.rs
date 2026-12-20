@@ -263,7 +263,7 @@ fn crlf_authored_project_way_still_fires() {
     // or the way is silently skipped and never fires — keyword OR semantic.
     let env = Env::new("crlf");
     let project = env.base.join("crlf-project");
-    let way_dir = project.join(".claude/ways/projdomain/crlfway");
+    let way_dir = project.join(".agents/ways/projdomain/crlfway");
     std::fs::create_dir_all(&way_dir).unwrap();
     let body = "---\r\ndescription: crlf authored way\r\nvocabulary: crlf windows\r\n\
                 pattern: (?i)zqxcrlftest\r\nscope: agent\r\nrefire: 0.15\r\n---\r\n\
@@ -358,8 +358,7 @@ fn ways_dir_without_output_warns_about_canonical() {
 #[test]
 fn user_way_shadows_core_way() {
     let env = Env::new("shadow");
-    // core ways at $XDG_DATA_HOME/agent-ways/hooks/ways (the default core root:
-    // the app itself, which exists before the ~/.claude projection does).
+    // core ways at $XDG_DATA_HOME/agent-ways/hooks/ways, the shipped ways root.
     let xdg_data = env.home.join(".local/share");
     let core = xdg_data.join("agent-ways/hooks/ways");
     Env::write_way(&core, "meta/foo", "CORE foo about deployment", "deploy ci release");
@@ -386,4 +385,33 @@ fn user_way_shadows_core_way() {
     let content = std::fs::read_to_string(env.corpus_jsonl()).unwrap();
     assert!(content.contains("USER foo override"), "the surviving foo must be the user's");
     assert!(!content.contains("CORE foo about"), "core foo must be shadowed out of the corpus");
+}
+
+/// The home directory is never a project, even though Codex keeps the user's
+/// own skills in `~/.agents/`. `ways init` run there, from the folder or with
+/// `--project`, creates nothing and says why.
+#[test]
+fn init_in_home_creates_nothing_and_says_why() {
+    let env = Env::new("init-home");
+    std::fs::create_dir_all(env.home.join(".agents/skills/foo")).unwrap();
+    let before = || {
+        let mut names: Vec<_> = std::fs::read_dir(env.home.join(".agents")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let want = before();
+    for project in [None, Some(&env.home)] {
+        let mut cmd = Command::new(ways_bin());
+        env.apply(&mut cmd);
+        cmd.current_dir(&env.home).env("PWD", &env.home).arg("init");
+        if let Some(p) = project {
+            cmd.arg("--project").arg(p);
+        }
+        let out = cmd.output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{project:?}: {err}");
+        assert!(err.contains("the home directory is never a project"), "{project:?} says why: {err}");
+        assert_eq!(before(), want, "{project:?}: nothing new under ~/.agents/");
+        assert!(!env.home.join(".agents/ways.yaml").exists() && !env.home.join(".agents/ways").exists());
+    }
 }

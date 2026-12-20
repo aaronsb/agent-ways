@@ -36,7 +36,7 @@ pub struct Request {
     pub live_shape: String,
     #[serde(default)]
     pub rebuilt_input_tokens: Option<u64>,
-    /// The project the scan ran in, whose `.claude/ways/` comes first.
+    /// The project the scan ran in, whose `.agents/ways/` comes first.
     #[serde(default)]
     pub project: String,
     pub ways: Vec<String>,

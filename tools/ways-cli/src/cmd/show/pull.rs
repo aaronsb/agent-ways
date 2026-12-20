@@ -213,7 +213,7 @@ fn disabled_reason(id: &str) -> Option<String> {
         return Some(format!("its domain `{domain}` is listed in `disabled_domains` in the user config"));
     }
     let key = crate::config::global().disabling_toggle(id)?;
-    Some(format!("the project toggle `{key}: false` in `.claude/ways.yaml`"))
+    Some(format!("the project toggle `{key}: false` in `.agents/ways.yaml`"))
 }
 
 struct Pulled<'a> {

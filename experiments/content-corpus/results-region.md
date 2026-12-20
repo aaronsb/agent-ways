@@ -164,7 +164,7 @@ OUT=/tmp/region-out python3 experiments/content-corpus/run.py <(ways author gold
 OUT=/tmp/region-out python3 experiments/content-corpus/region.py <(ways author golden --tsv) tests/routing-golden.tsv
 ```
 
-`run.py` needs `bin/ways` (`make ways`) and `~/.claude/bin/way-embed` with the MiniLM model in the agent-ways cache. `region.py` reads the alias and `section` corpora from `$OUT` and the authored descriptions from `region-descriptions.tsv`.
+`run.py` needs `bin/ways` (`make ways`) and the app's `$XDG_DATA_HOME/agent-ways/bin/way-embed` with the MiniLM model in the agent-ways cache. `region.py` reads the alias and `section` corpora from `$OUT` and the authored descriptions from `region-descriptions.tsv`.
 
 ## Appendix: every method
 

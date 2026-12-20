@@ -27,7 +27,7 @@ use super::{
 
 /// Match user prompt against ways and emit matched bodies for the agent.
 ///
-/// Wired only from the `UserPromptSubmit` hook (`check-prompt.sh`), so the
+/// Wired only from the `UserPromptSubmit` hook (`ways hook prompt`), so the
 /// envelope event name is hardcoded. The call routes through
 /// `emit_hook_context`, which emits the canonical `hookSpecificOutput`
 /// envelope for every event. If this is ever reused from another hook
@@ -102,7 +102,7 @@ pub fn messages(
     }
 
     // Aggregate the burst into one surface; lowercase to match the prompt lane's
-    // keyword expectations (check-prompt.sh lowercases the prompt).
+    // keyword expectations (the prompt lane lowercases the prompt).
     let surface = scan.fragments.join("\n").to_lowercase();
     scan_prompt_surface(&surface, session_id, project, None, false, "PostToolUse")
 }

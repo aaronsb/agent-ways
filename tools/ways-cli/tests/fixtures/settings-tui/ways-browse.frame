@@ -3,9 +3,9 @@ agent-tui frame 100x30
 |┌ this project · writes project+user — ~/proj ────────┐┌detail─────────────────────────────────────┐|
 |│ ▾ settings                    value                 ││ways.project                               │|
 |│     enabled                   true                  ││                                           │|
-|│     subagents                 true                  ││Per-way switches for one project (ADR-131),│|
-|│     language                  auto                  ││in its .claude/ways.yaml. Each entry falls │|
-|│     default_scope             agent                 ││back alone.                                │|
+|│     subagents                 true                  ││Per-way switches for one project, in its   │|
+|│     language                  auto                  ││.agents/ways.yaml. Each entry falls back   │|
+|│     default_scope             agent                 ││alone.                                     │|
 |│     disabled_domains          []                    ││                                           │|
 |│     event_retention_days      365                   ││2 entries, 0 changed                       │|
 |│     decision_retention_turns  50000                 ││                                           │|

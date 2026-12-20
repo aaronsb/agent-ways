@@ -1,33 +1,36 @@
 # Installation Guide
 
-Most installs are a straight line. The one-liner in the [README](../README.md#quick-start) stages the app, builds it, and projects it into `~/.claude`:
+For a fresh install, close active sessions and run the [Quick Start](../README.md#quick-start) command. Already using 1.x? Follow the [standalone upgrade procedure](#from-1x-to-2x) first.
 
 ```bash
 curl -sL https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/install.sh | bash -s -- --bootstrap
 ```
 
-This guide covers the paths that aren't straight: an existing `~/.claude` you care about, a previous install, or a fork you want to keep in sync. It also says what the relevance judge sends off your machine.
+This guide covers fresh installs, additional Claude Code and Codex homes, upgrades and forks. It also explains what the relevance judge sends off your machine.
 
 ## What an install touches
 
-`~/.claude` is a thin **projection** of an XDG application whose source lives in `$XDG_DATA_HOME/agent-ways` ([ADR-142](architecture/platform/ADR-142-agent-ways-1-0-xdg-application-distribution.md)). The installer:
+agent-ways is an XDG application whose source lives in `$XDG_DATA_HOME/agent-ways`. The shipped ways, the hook scripts and the binaries stay there, and `~/.claude` holds only what Claude Code reads. The installer performs the following steps for enabled homes.
 
-- stages the app source in `$XDG_DATA_HOME/agent-ways` and builds or downloads the binaries;
-- links the suite binaries listed in `tools/suite-bins` into `~/.local/bin`;
-- symlinks the projected roots (`skills/`, `agents/`, `commands/`, `hooks/ways/`, built binaries) into `~/.claude`;
-- three-way-merges its owned slices into your `settings.json`: the hooks block, its `permissions.allow` entries (its own binaries), and a `permissions.deny` secret-path baseline (`~/.ssh`, `~/.aws`, `.env`, … — [ADR-152](architecture/platform/ADR-152-framework-default-secret-path-deny-baseline.md); opt out with `ways settings set install.secret_path_deny false`);
-- registers the `agent-ways` MCP server in `~/.claude.json` through `claude mcp add-json`;
-- checks for a relevance-judge key and, on a terminal, offers to add one (see [The relevance judge](#the-relevance-judge)).
+- Stages the app source in `$XDG_DATA_HOME/agent-ways` and builds or downloads the binaries.
+- Links the suite binaries listed in `tools/suite-bins` into `~/.local/bin`.
+- For Claude Code, links `skills/`, `agents/` and `commands/` into `~/.claude` and registers the `agent-ways` MCP server in `~/.claude.json`.
+- Merges Claude hooks and permissions into `settings.json`. It allows the suite binaries and denies access to common secret paths such as `~/.ssh`, `~/.aws` and `.env`. To opt out of the deny list, use `ways settings set install.secret_path_deny false`.
+- For Codex, installs the local plugin with its hooks and MCP server and links shared skills under `~/.agents/skills`.
+- Offers [MCP tool choices for each home](#review-each-harness-home) and reports which Codex hooks need native review.
+- Checks for a [relevance judge](#the-relevance-judge) key and offers to add one on a terminal.
 
 Everything else in `~/.claude` (`settings.json` values you set, `.credentials.json`, `projects/`, `memory/`, `CLAUDE.md`) is preserved, because the install never replaces your directory. `settings.json` is backed up before the merge. `scripts/`, `tools/` and the rest of the app stay in `$XDG_DATA` and are not projected.
 
-The one case that needs your attention: if a projected root path (`~/.claude/skills`, `agents`, `commands`, `hooks/ways`, or a file under `~/.claude/bin`) is already a real directory or file of your own, `ways manage repair` stops before touching anything and names it. Nothing is deleted. Move it aside yourself (copy anything you want to keep into a project's `.claude/skills/`), or run `ways manage repair --commit --force` to rename each such path to a timestamped sibling (`skills.ways-backup-<seconds>`) and then link.
+The hook commands the merge writes name the app's `bin/ways` and scripts by their absolute paths. On a host where an earlier install projected `~/.claude/hooks/ways` and links under `~/.claude/bin`, the repair replaces that install's hooks in `settings.json` and removes each of those links that points into the app; a link of yours that points elsewhere stays.
+
+The one case that needs your attention: if a projected root path (`~/.claude/skills`, `agents` or `commands`) is already a real directory of your own, `ways manage repair` stops before touching anything and names it. Nothing is deleted. Move it aside yourself (copy anything you want to keep into a project's `.claude/skills/`), or run `ways manage repair --commit --force` to rename each such path to a timestamped sibling (`skills.ways-backup-<seconds>`) and then link.
 
 `ways manage uninstall` reverses all of this, including the MCP registration. It lists what it would do; `ways manage uninstall --commit` does it. Your own ways, API keys and event log stay unless you add `--purge`. `ways manage reinstall --commit` puts the installed version back the same way, keeping what is yours, and fetches the copy before it removes anything; without `--commit` it prints the plan.
 
 ## Activation is separate from installation
 
-Installing stages the app and builds the binaries. Activation is what puts the projection into a Claude Code config directory, and it is recorded as a **target** in your user config ([ADR-184](architecture/platform/ADR-184-installation-and-activation-are-separate-states-targets-as-the-unit-of-activation.md)). With no `targets` key the one target is `~/.claude`, enabled, which is what every install before this model behaved as; the next `ways manage repair --commit` or `ways manage update --commit` records it, and the install is explicit from then on.
+Installation puts the app and its binaries on disk. Activation connects a harness to the app. Each configured home is a **target**. With no `targets` key, the first repair includes `~/.claude` and also includes `~/.codex` when `codex` is on PATH or that directory exists. Once recorded, the target list controls activation. The standalone 1.x upgrader preserves your Claude Code targets and leaves Codex opt-in.
 
 Before activating a directory, ask what it would do:
 
@@ -39,7 +42,22 @@ The plan lists every projected root as linked, to link, to relink, or refused, a
 
 Each target can carry its own configuration set, a `config.yaml` under `$XDG_CONFIG_HOME/agent-ways/targets/<key>/` with the same keys as the user config, layered over it for sessions under that directory. Two profiles on one machine can run different languages or disabled domains.
 
-Claude Code relocated through `CLAUDE_CONFIG_DIR` is a second config directory. It can be a second target once the hook commands stop naming `~/.claude` (issue #503); until then the honest target is the default directory.
+### Review each harness home
+
+One CLI can use several configuration directories. Each is a separate target. Run `ways manage target list` to find them. A user approval applies to future invocations in that home across projects. Selecting a different `CLAUDE_CONFIG_DIR` or `CODEX_HOME` selects that home's decisions. Enabling one home leaves the others alone. Disabling a target withdraws Ways and keeps the user's permissions for that home.
+
+```sh
+ways manage approvals --list
+ways manage approvals --harness codex --review
+ways manage approvals --target "$HOME/.claude-work" --review
+ways settings approvals --target "$HOME/.claude-work" --set ways_read approve
+```
+
+Use `--target` when more than one enabled home matches. The installer offers separate choices for each home. `ways settings approvals` groups the MCP tools by home. Existing choices stay in place with `--approve-missing`. Use `inherit` to remove an exact override. Restart the selected harness to load edits. Broader rules and managed policy still apply.
+
+Codex runs lifecycle commands outside the sandbox. Use `--hooks` to inspect them or `--review-hooks` to review just those commands. Verify each command, enter the numbers you trust on one line with commas or spaces, or press Enter to skip. Codex records the decision for that home. Changes to the plugin can require another review. The command points to a stable binary path that updates can replace. Use Codex's `/hooks` for native controls or if the app server cannot verify the review. Claude Code configures hooks during activation.
+
+If repair reports a running Codex process, close active sessions first. On a machine running the managed Codex app server, stop it with `codex app-server daemon stop`, run `ways manage repair --commit`, then restart it with `codex app-server daemon start`. A plugin update keeps the existing MCP choices. Check `ways manage approvals --harness codex --hooks` for any hooks that need review.
 
 ## The relevance judge
 
@@ -72,7 +90,36 @@ If `~/.claude/` is your **own** git repo (you version-control your config), that
 
 ## Scenario: a previous agent-ways install
 
-**A projection install** (the app source is a git checkout in `$XDG_DATA_HOME/agent-ways`). Update in place:
+### From 1.x to 2.x
+
+Check `ways --version`. On a native 1.x install, use the standalone upgrader once. The 1.x updater can report success with a mixture of new source and old binaries if a download fails. The compatibility hook commands keep 1.65.0 working in this case. Run the standalone upgrader to finish the upgrade. Avoid `ways manage update --commit` and pulling the app checkout yourself during this transition.
+
+On Linux or macOS, use Python 3, Git, Bash and an authenticated GitHub CLI. Run the following in an empty directory. The download commands below are for the first published 2.0.0 release. For a later 2.x release substitute its Ways tag.
+
+```bash
+gh release download ways-v2.0.0 -R aaronsb/agent-ways -p upgrade-1-to-2 -p checksums.txt
+grep '  upgrade-1-to-2$' checksums.txt | shasum -a 256 -c - && python3 upgrade-1-to-2
+```
+
+Check the checksum result and preview. Close Claude Code, Codex and attend-chat, then run `python3 upgrade-1-to-2 --apply`. If you used `make dev-install`, run `make dev-restore` in your development checkout first.
+
+The upgrader selects the newest stable Ways 2.x tag on the installed origin, checks that the old commit is in its history on main, and downloads the exact component versions it names. All eight packages must pass checksum and version checks on your platform before anything switches. If a platform asset is late, retry later. The previous checkout and private settings backup stay beside the app in `agent-ways-v1.*`. Treat the backup as sensitive. Untracked files in the old checkout stay there. A failed activation attempts to restore 1.x. A power loss during the directory switch can require manual recovery from that backup.
+
+Claude Code keeps its targets. The upgrader leaves Codex inactive even when its CLI is installed. To add it later, close Codex, run `ways manage target add --commit --harness codex "${CODEX_HOME:-$HOME/.codex}"`, review its plugin hooks and tools with `ways manage approvals --target "${CODEX_HOME:-$HOME/.codex}" --review`.
+
+**For each existing project** run the following from its root. Review the preview before applying it.
+
+```bash
+migrate="${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/scripts/migrate-to-agents"
+"$migrate"
+"$migrate" --apply
+```
+
+2.x reads project ways, configuration, sensor specs and opt-out markers under `.agents/`. Review any skipped conflicts and the Git diff. Existing 1.x Attend history and session handoffs stay in their old locations. Start fresh sessions after the upgrade.
+
+### Updating within 2.x
+
+For a native install in `$XDG_DATA_HOME/agent-ways`, update in place.
 
 ```bash
 ways manage update                       # what would change; nothing is changed
@@ -144,3 +191,10 @@ If you're actively *developing* agent-ways, use a standalone dev checkout instea
 | `mmaid` diagram renderer | XDG cache (`agent-ways/user/`) | `aaronsb/mmaid-go` releases, through `gh` | No |
 
 If the embedding engine or model is missing, [Finishing an install](finish-install.md) walks through building it.
+
+## References
+
+- [ADR-152](architecture/platform/ADR-152-framework-default-secret-path-deny-baseline.md) describes the default Claude Code deny list.
+- [ADR-184](architecture/platform/ADR-184-installation-and-activation-are-separate-states-targets-as-the-unit-of-activation.md) defines activation targets.
+- [ADR-142](architecture/platform/ADR-142-agent-ways-1-0-xdg-application-distribution.md): the app is an XDG application, and `~/.claude` links into it.
+- [ADR-519](architecture/platform/ADR-519-gen2-keeps-project-files-in-agents-attend-s-message-history-in-xdg-state-and-its-binaries-at-one-stable-path.md): `~/.claude` holds only what Claude Code reads, so the shipped ways, the hook scripts and the binaries stay in the app.

@@ -80,7 +80,8 @@ def way_embed_path() -> Path:
     xdg = _engine_dir() / "way-embed"
     if xdg.is_file():
         return xdg
-    fallback = Path.home() / ".claude/bin/way-embed"
+    data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local/share"))
+    fallback = data / "agent-ways/bin/way-embed"
     if fallback.is_file():
         return fallback
     raise FileNotFoundError("way-embed binary not found — run make setup")

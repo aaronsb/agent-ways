@@ -37,10 +37,10 @@ case "$tool" in Write | Edit | MultiEdit) ;; *) exit 1 ;; esac
 # discuss wrapped prose, and the fixtures contain it deliberately.
 [[ "$path" == */documentation/markdown/* ]] && exit 1
 
-WAYS_BIN="${HOME}/.claude/bin/ways"
+WAYS_BIN="${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/bin/ways"
 [[ -x "$WAYS_BIN" ]] || exit 1
 
-STATE_DIR="${WAYS_SESSIONS_ROOT:?}/${session}/markdown-reflow"
+STATE_DIR="${WAYS_SESSION_DIR:-${WAYS_SESSIONS_ROOT:?}/${session}}/markdown-reflow"
 SEEN="${STATE_DIR}/seen"
 PENDING="${STATE_DIR}/pending"
 

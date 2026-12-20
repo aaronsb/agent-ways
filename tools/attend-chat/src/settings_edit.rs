@@ -77,11 +77,11 @@ impl Place {
 }
 
 /// A settings file as the bottom bar names it: a project's overlay by its
-/// directory's name (`alpha/.claude/ways.yaml`), any other with `~`.
+/// directory's name (`alpha/.agents/ways.yaml`), any other with `~`.
 fn short(file: &Path) -> String {
-    let root = file.parent().filter(|d| d.ends_with(".claude")).and_then(Path::parent);
+    let root = file.parent().filter(|d| d.ends_with(ways_core::paths::PROJECT_DIR)).and_then(Path::parent);
     match root.and_then(Path::file_name) {
-        Some(dir) => format!("{}/.claude/{}", dir.to_string_lossy(), file.file_name().unwrap_or_default().to_string_lossy()),
+        Some(dir) => format!("{}/{}/{}", dir.to_string_lossy(), ways_core::paths::PROJECT_DIR, file.file_name().unwrap_or_default().to_string_lossy()),
         None => tilde(file),
     }
 }
@@ -128,7 +128,7 @@ pub fn name_of(line: &str) -> &str {
 
 /// A key the menu lists, with the schema that owns it.
 enum Key {
-    /// A ways key: the user file, a target's, a project's `.claude/ways.yaml`.
+    /// A ways key: the user file, a target's, a project's `.agents/ways.yaml`.
     Ways(&'static KeySpec),
     /// One of the chat's own keys, in attend's user file alone.
     Chat(&'static KeySpec),
@@ -305,8 +305,21 @@ pub fn set_at(name: &str, raw: &str, place: &Place, dir: &Path) -> Result<Done, 
         (Kind::Text | Kind::Path, "\"\"") => serde_yaml::Value::String(String::new()),
         _ => key.spec().parse_cli(raw, &key.layers(place), &[]).map_err(|m| format!("{name}: {m}"))?,
     };
-    let kp = key.path();
-    let (_, changed) = edit_file_within(&file, header, Some(LOCK_WAIT), |d| d.set(&kp, &v)).map_err(|e| format!("{e}; nothing written"))?;
+    // Under the key's new name where it has two, cleared under the other.
+    //
+    // References:
+    // - ADR-520 item 4: gen2 writes the new key.
+    let edits = agent_settings::Alias::edits(ways_core::settings::ALIASES, &key.path(), Some(v.clone()));
+    let (_, changed) = edit_file_within(&file, header, Some(LOCK_WAIT), |d| {
+        for (k, val) in &edits {
+            match val {
+                Some(val) => d.set(k, val)?,
+                None => d.unset(k).map(|_| ())?,
+            }
+        }
+        Ok(())
+    })
+    .map_err(|e| format!("{e}; nothing written"))?;
     let set = if changed { "" } else { "already " };
     let said = format!("{set}{name} = {} · {}", plain(&v), short(&file));
     Ok(with_override(said, &key, &read_at(place, dir), &file, false))
@@ -322,12 +335,16 @@ pub fn set_at(name: &str, raw: &str, place: &Place, dir: &Path) -> Result<Done, 
 pub fn unset_at(name: &str, place: &Place, dir: &Path) -> Result<Done, String> {
     let key = Key::of(name).ok_or_else(|| format!("{name} is not a setting the chat lists"))?;
     let (file, _) = key.file(place)?;
-    let kp = key.path();
-    let was = key.spec().was_path();
+    let mut paths = vec![key.path()];
+    paths.extend(key.spec().was_path());
+    // Each under either name.
+    //
+    // References:
+    // - ADR-520 item 4: a mod's key reads under both names.
+    let gone: Vec<Vec<String>> = paths.iter().flat_map(|p| agent_settings::Alias::edits(ways_core::settings::ALIASES, p, None)).map(|(p, _)| p).collect();
     edit_file_within(&file, None, Some(LOCK_WAIT), |d| {
-        d.unset(&kp)?;
-        if let Some(w) = &was {
-            d.unset(w)?;
+        for p in &gone {
+            d.unset(p)?;
         }
         Ok(())
     })
@@ -457,8 +474,8 @@ mod tests {
         let _env = crate::test_dir::env_lock();
         let home = home();
         let (root, proj) = (home.root().to_path_buf(), home.proj().to_path_buf());
-        write(&ways_core::paths::user_config(), "mods:\n  attend:\n    keepwarm: off\n");
-        write(&proj.join(".claude/ways.yaml"), "mods:\n  attend:\n    listening: active\n");
+        write(&ways_core::paths::user_config(), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        keepwarm: off\n");
+        write(&proj.join(".agents/ways.yaml"), "mods:\n  attend:\n    listening: active\n");
         let lines: Vec<String> = settings(&proj.join("src")).iter().map(Setting::line).collect();
         assert_eq!(
             lines,
@@ -503,15 +520,15 @@ mod tests {
         let here = Place::Project(proj.clone());
         let user = ways_core::paths::user_config();
         let said = set_at("mods.attend.listening", "active", &here, &proj).unwrap().said;
-        let file = proj.join(".claude/ways.yaml");
-        assert_eq!(read(&file), format!("{}mods:\n  attend:\n    listening: active\n", ways_core::settings::PROJECT_HEADER));
-        assert!(said.contains("mods.attend.listening = active") && said.contains(".claude/ways.yaml"), "{said}");
+        let file = proj.join(".agents/ways.yaml");
+        assert_eq!(read(&file), format!("{}harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n", ways_core::settings::PROJECT_HEADER));
+        assert!(said.contains("mods.attend.listening = active") && said.contains(".agents/ways.yaml"), "{said}");
         assert!(!user.exists(), "the user file is not touched");
         assert_eq!(held("mods.attend.listening", &here).as_deref(), Some("active"));
         assert_eq!(held("mods.attend.listening", &Place::User), None);
 
         set_at("mods.attend.keepwarm", "off", &Place::User, &proj).unwrap();
-        assert_eq!(read(&user), "mods:\n  attend:\n    keepwarm: off\n");
+        assert_eq!(read(&user), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        keepwarm: off\n");
         assert_eq!(in_effect("mods.attend.keepwarm", &here), "off", "the project reads the user's value");
 
         // The project's file still decides what is read there.
@@ -537,7 +554,7 @@ mod tests {
 
         let refused = set_at("attend.chat.mouse", "true", &Place::Project(proj.clone()), &proj).unwrap_err();
         assert!(refused.contains("user file only"), "{refused}");
-        assert!(!proj.join(".claude").exists(), "nothing written in the project");
+        assert!(!ways_core::settings::project_file(&proj).exists(), "nothing written in the project");
 
         let refused = set_at("mods.attend.listening", "loud", &Place::User, &proj).unwrap_err();
         assert!(refused.contains("loud"), "{refused}");
@@ -557,9 +574,9 @@ mod tests {
         let home = home();
         let proj = home.proj().to_path_buf();
         let here = Place::Project(proj.clone());
-        write(&proj.join(".claude/ways.yaml"), "mods:\n  attend:\n    keepwarm: bogus\n");
+        write(&proj.join(".agents/ways.yaml"), "mods:\n  attend:\n    keepwarm: bogus\n");
         let done = set_at("mods.attend.listening", "active", &here, &proj).unwrap();
-        assert!(read(&proj.join(".claude/ways.yaml")).contains("listening: active"), "written");
+        assert!(read(&proj.join(".agents/ways.yaml")).contains("listening: active"), "written");
         assert_eq!(in_effect("mods.attend.listening", &here), "dormant", "and not in effect");
         assert!(done.overridden, "{done:?}");
         assert!(done.said.contains("mods.attend falls back") && done.said.contains("bogus"), "{}", done.said);
@@ -573,9 +590,9 @@ mod tests {
         let home = home();
         let proj = home.proj().to_path_buf();
         let here = Place::Project(proj.clone());
-        write(&proj.join(".claude/ways.yaml"), "mods:\n  attend:\n    listening: active\n    keepwarm: bogus\n");
+        write(&proj.join(".agents/ways.yaml"), "mods:\n  attend:\n    listening: active\n    keepwarm: bogus\n");
         let done = unset_at("mods.attend.listening", &here, &proj).unwrap();
-        assert!(!read(&proj.join(".claude/ways.yaml")).contains("listening"));
+        assert!(!read(&proj.join(".agents/ways.yaml")).contains("listening"));
         assert!(!done.overridden && !done.said.contains("not in effect"), "{done:?}");
     }
 
@@ -590,9 +607,9 @@ mod tests {
         let home = home();
         let proj = home.proj().to_path_buf();
         let here = Place::Project(proj.clone());
-        write(&proj.join(".claude/ways.yaml"), "mods:\n  attend:\n    keepalive:\n      enabled: false\n");
+        write(&proj.join(".agents/ways.yaml"), "mods:\n  attend:\n    keepalive:\n      enabled: false\n");
         let done = unset_at("mods.attend.continuity.keepalive", &here, &proj).unwrap();
-        assert!(!read(&proj.join(".claude/ways.yaml")).contains("enabled"), "{}", read(&proj.join(".claude/ways.yaml")));
+        assert!(!read(&proj.join(".agents/ways.yaml")).contains("enabled"), "{}", read(&proj.join(".agents/ways.yaml")));
         assert!(done.said.contains("true (default) in effect"), "{}", done.said);
     }
 
@@ -604,11 +621,11 @@ mod tests {
         let home = home();
         let proj = home.proj().to_path_buf();
         write(&ways_core::paths::user_config(), "mods:\n  attend:\n    listening: dormant\n");
-        write(&proj.join(".claude/ways.yaml"), "mods:\n  attend:\n    listening: active\n");
+        write(&proj.join(".agents/ways.yaml"), "mods:\n  attend:\n    listening: active\n");
         let done = unset_at("mods.attend.listening", &Place::User, &proj.join("src")).unwrap();
         assert!(!read(&ways_core::paths::user_config()).contains("listening"));
         assert!(done.said.contains("active (project) in effect"), "{}", done.said);
-        assert!(done.said.contains("proj/.claude/ways.yaml still sets active"), "{}", done.said);
+        assert!(done.said.contains("proj/.agents/ways.yaml still sets active"), "{}", done.said);
         assert!(done.overridden, "{done:?}");
         // A lower layer the unset falls through to is no override.
         write(&ways_core::paths::user_config(), "mods:\n  attend:\n    listening: dormant\n");
@@ -624,7 +641,7 @@ mod tests {
         let home = home();
         let proj = home.proj().to_path_buf();
         let here = Place::Project(proj.clone());
-        let file = proj.join(".claude/ways.yaml");
+        let file = proj.join(".agents/ways.yaml");
         let held = agent_settings::writer::Lock::acquire(&file).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let (at, dir) = (here.clone(), proj.clone());
@@ -658,7 +675,7 @@ mod tests {
         let home = home();
         let (root, proj) = (home.root().to_path_buf(), home.proj().to_path_buf());
         let other = root.join("home/work/other");
-        write(&other.join(".claude/ways.yaml"), "");
+        write(&other.join(".agents/ways.yaml"), "");
         let roots = [other.join("deep").display().to_string(), proj.display().to_string(), root.join("home/loose").display().to_string()];
         fs::create_dir_all(other.join("deep")).unwrap();
         assert_eq!(projects(&proj.join("src"), &roots), [proj.clone(), other]);

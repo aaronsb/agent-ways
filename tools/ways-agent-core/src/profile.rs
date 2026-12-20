@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+pub use judge_core::call::Effort;
+
 const SHIPPED: &str = include_str!("../profiles.yaml");
 
 /// Shipped profiles in the order the agent picks one when the user names none:
@@ -140,43 +142,8 @@ impl Mode {
     }
 }
 
-/// How hard a model thinks before it answers: the request's
-/// `output_config.effort`.
-///
-/// References:
-/// - ADR-713 §2: the profile's effort.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Effort {
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
-
-impl Effort {
-    pub const ALL: [&'static str; 5] = ["low", "medium", "high", "xhigh", "max"];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Effort::Low => "low",
-            Effort::Medium => "medium",
-            Effort::High => "high",
-            Effort::Xhigh => "xhigh",
-            Effort::Max => "max",
-        }
-    }
-}
-
-impl std::fmt::Display for Effort {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// The longest judge deadline a profile may set. The prompt lane's hooks
-/// (check-prompt.sh, check-queued.sh) run under a 30 s bound in settings.json,
+/// (`ways hook prompt`, `ways hook queued`) run under a 30 s bound in settings.json,
 /// and a judged hook waits up to the deadline plus the agent's start and the
 /// hook's read grace, about 3 s. A deadline past what the bound holds would
 /// have Claude Code kill the hook, dropping its output and the fail-open

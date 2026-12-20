@@ -11,7 +11,7 @@
 //! - shipped: embedded here, and projected with the app to
 //!   `$XDG_DATA_HOME/agent-ways/attend/sensors/`;
 //! - user: `$XDG_CONFIG_HOME/attend/sensors/<name>.yaml`;
-//! - project: `.claude/attend/sensors/<name>.yaml`.
+//! - project: `.agents/attend/sensors/<name>.yaml`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -62,9 +62,12 @@ pub fn user_dir() -> PathBuf {
     crate::user_path().with_file_name("sensors")
 }
 
-/// A project's sensor files: `<dir>/.claude/attend/sensors/`.
+/// A project's sensor files: `<dir>/.agents/attend/sensors/`.
+///
+/// References:
+/// - ADR-519 item 1: a project's agent-ways files live under `.agents/`.
 pub fn project_dir(dir: &Path) -> PathBuf {
-    dir.join(".claude").join("attend").join("sensors")
+    dir.join(".agents").join("attend").join("sensors")
 }
 
 /// The sensors attend shipped before #1316 and no longer has. A user's or a
@@ -591,7 +594,7 @@ pub fn file_layer(name: &str, origin: Origin, path: Option<&Path>, text: &str) -
         Origin::User => ("user", LayerScope::User),
         Origin::Project => ("project", LayerScope::Project),
     };
-    Layer { name: label.into(), file: crate::schema::SENSOR_FILE, scope, path: path.map(Path::to_path_buf), accepted, findings, present: true }
+    Layer { name: label.into(), file: crate::schema::SENSOR_FILE, scope, path: path.map(Path::to_path_buf), accepted, findings, present: true, aliases: &[] }
 }
 
 /// The sensor a file at `path` holds, and the layer it is: a `.yaml` file in
@@ -832,7 +835,7 @@ mod tests {
         let l = file_layer("weather", Origin::User, Some(Path::new("/u/weather.yaml")), "kind: command\nargv: [curl]\noutput: json\ninterval: 90\n");
         assert_eq!((l.name.as_str(), l.file, l.scope), ("user", crate::schema::SENSOR_FILE, LayerScope::User));
         assert_eq!(l.get(&["sensors".into(), "weather".into(), "interval".into()]), Some(&Value::from(90)));
-        let p = file_layer("disk", Origin::Project, Some(Path::new("/nonexistent/p/.claude/attend/sensors/disk.yaml")), "kind: [\n");
+        let p = file_layer("disk", Origin::Project, Some(Path::new("/nonexistent/p/.agents/attend/sensors/disk.yaml")), "kind: [\n");
         assert!(p.findings.iter().any(|f| f.is_parse_failure()) && p.scope == LayerScope::Project);
         let loaded = from_layers(&[l, p], Path::new("/p"), &[]);
         let names: Vec<&str> = loaded.iter().map(|l| l.name.as_str()).collect();

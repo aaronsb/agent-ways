@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
+"""Upgrade an installed agent-ways 1.x checkout to a complete 2.x release.
+
+Run outside a session. By default show the plan. Only --apply replaces the
+installation. Existing projects are moved separately with migrate-to-agents.
+"""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HOME = Path.home()
+
+
+def root(key, default):
+    path = Path(os.environ.get("XDG_" + key + "_HOME", ""))
+    return (path if path.is_absolute() else HOME / default) / "agent-ways"
+
+
+APP = root("DATA", ".local/share")
+BIN = HOME / ".local/bin"
+CONFIG = root("CONFIG", ".config") / "config.yaml"
+STATE = root("STATE", ".local/state")
+MATCHER = root("CACHE", ".cache") / "user/way-embed"
+TOOLS = ("ways", "ways-audit", "ways-mcp", "ways-agent", "attend", "attend-chat", "agent-ways-codex")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def run(*cmd, cwd=APP, output=False):
+    result = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, check=True,
+                            stdout=subprocess.PIPE if output else None, text=True)
+    if output:
+        return result.stdout.strip()
+
+
+def version(exe):
+    words = run(exe, "--version", output=True).split()
+    require(len(words) >= 2 and words[0] == exe.name, f"Unexpected executable at {exe}")
+    return words[1]
+
+
+def targets():
+    # The target reader moved twice during 1.x. Only fall through on an
+    # absent command, never on an error reading a real target list.
+    ways = APP / "bin/ways"
+    for cmd in (("manage", "target", "list"), ("target", "list"), ("config", "targets")):
+        probe = subprocess.run([ways, *cmd, "--help"], cwd=APP, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        if probe.returncode == 0 and "--json" in probe.stdout:
+            return json.loads(run(ways, *cmd, "--json", output=True))
+    require(version(ways).startswith("1."), "Cannot read 2.x targets")
+    return {"explicit": False, "targets": [{"dir": str(HOME / ".claude"), "enabled": True}]}
+
+
+def clean():
+    # The original installer chmods the tracked hook scripts.
+    return not run("git", "-c", "core.fileMode=false", "status", "--porcelain",
+                   "--untracked-files=no", output=True)
+
+
+def prepare(stage, tag, origin, old_head):
+    # Keep the release channel for subsequent normal 2.x updates.
+    run("git", "clone", "-q", "--no-local", "--no-checkout", "--branch", "main", "--", origin, stage)
+    run("git", "merge-base", "--is-ancestor", old_head, tag, cwd=stage)
+    run("git", "merge-base", "--is-ancestor", tag, "origin/main", cwd=stage)
+    run("git", "checkout", "-q", "-B", "main", tag, cwd=stage)
+    run("git", "branch", "--set-upstream-to=origin/main", "main", cwd=stage)
+    names = (stage / "tools/suite-bins").read_text().splitlines()
+    require({s for s in names if s and s[0].isalpha()} == set(TOOLS), "Use the upgrader shipped with this release")
+    for name in (*TOOLS, "way-embed"):
+        if name == "way-embed":
+            source = stage / "tools/way-embed/way-embed.cpp"
+            pattern = r'^#define VERSION "(2\.\d+\.\d+)"'
+        else:
+            source = stage / "tools" / ("ways-cli" if name == "ways" else name) / "Cargo.toml"
+            pattern = r'^version\s*=\s*"(2\.\d+\.\d+)"'
+        match = re.search(pattern, source.read_text(), re.M)
+        require(match, f"No 2.x version in {source}")
+        expected = match[1]
+        release = f"{name}-v{expected}"
+        require(name != "ways" or release == tag, "Ways version and tag disagree")
+        run("bash", "tools/scripts/download-prebuilt.sh", name, "--release", release,
+            stage / "bin", cwd=stage)
+        require(version(stage / "bin" / name) == expected, f"Wrong binary for {release}")
+    run(stage / "bin/ways", "settings", "approvals", "--help", output=True)
+    run(stage / "bin/agent-ways-codex", "activation", "spec", "--protocol", "1", output=True)
+
+
+def snapshot(folder, paths):
+    saved = {}
+    folder.mkdir()
+    for path in paths:
+        require(not path.is_symlink(), f"Cannot safely restore a symlink at {path}")
+        copy = folder / str(len(saved))
+        if path.exists():
+            shutil.copy2(path, copy)
+        saved[path] = copy
+    (folder / "paths.json").write_text(json.dumps({v.name: str(k) for k, v in saved.items()}, indent=2))
+    return saved
+
+
+def activate(stage, before):
+    # No app content or harness files have changed before this point.
+    enabled = [Path(t["dir"]) for t in before["targets"] if t["enabled"]]
+    paths = {CONFIG, STATE / "settings-applied.json", HOME / ".claude.json"}
+    paths.update(STATE.glob("targets/*/settings-applied.json"))
+    paths.update(home / "settings.json" for home in enabled)
+    backup = Path(tempfile.mkdtemp(prefix="agent-ways-v1.", dir=APP.parent))
+    saved = snapshot(backup / "settings", paths)
+    print(f"Keeping the old installation and settings in {backup}", flush=True)
+    old = backup / "agent-ways"
+    created = []
+    cached = None
+    try:
+        APP.rename(old)
+        stage.rename(APP)
+        BIN.mkdir(parents=True, exist_ok=True)
+        for name in TOOLS:
+            path = BIN / name
+            if not path.is_symlink():
+                path.symlink_to(APP / "bin" / name)
+                created.append(path)
+        # An older cache binary takes precedence over the app's matcher.
+        if MATCHER.exists() or MATCHER.is_symlink():
+            destination = MATCHER.with_name("way-embed." + backup.name)
+            require(not os.path.lexists(destination), f"Already exists: {destination}")
+            MATCHER.rename(destination)
+            cached = destination
+            print(f"Kept the old matcher at {cached}")
+        ways = APP / "bin/ways"
+        if before["explicit"]:
+            run(ways, "manage", "repair", "--commit")
+        else:
+            # Record the previous implicit Claude home. Do not opt users
+            # into a second harness because its CLI happens to be on PATH.
+            run(ways, "manage", "target", "add", enabled[0], "--harness", "claude-code", "--commit")
+        after = targets()["targets"]
+        require([(t["dir"], t["enabled"]) for t in after] ==
+                [(t["dir"], t["enabled"]) for t in before["targets"]], "Target list changed")
+        for t in after:
+            require(t["harness"] == "claude-code", "Unexpected harness")
+            if t["enabled"]:
+                require(t["state"] == "active", f"Activation failed in {t['dir']}")
+                doc = json.loads((Path(t["dir"]) / "settings.json").read_text())
+                hooks = json.dumps(doc.get("hooks", {}))
+                require(str(ways) in hooks and not re.search(r'\{(bin|app)\}/', hooks),
+                        f"Invalid Claude hook commands in {t['dir']}")
+    except BaseException:
+        if old.exists():
+            print("Restoring the previous installation", file=sys.stderr)
+            if APP.exists():
+                APP.rename(backup / "failed")
+            old.rename(APP)
+            if cached and os.path.lexists(cached) and not os.path.lexists(MATCHER):
+                cached.rename(MATCHER)
+            for link in created:
+                if link.is_symlink() and Path(os.readlink(link)) == APP / "bin" / link.name:
+                    link.unlink()
+            for path, copy in saved.items():
+                if copy.exists():
+                    shutil.copy2(copy, path)
+                elif path.is_file():
+                    path.unlink()
+            run(APP / "bin/ways", "reconcile")
+        raise
+    if subprocess.call([ways, "corpus", "--quiet"], cwd=APP):
+        print("Retry semantic indexing with ways corpus after setup.", file=sys.stderr)
+
+
+def upgrade():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true", help="stage, verify and install the 2.x suite")
+    args = parser.parse_args()
+    require((APP / ".git").is_dir() and not APP.is_symlink(), f"Expected a native installation at {APP}")
+    # The directory lock leaves no file on a preview or interrupted run.
+    lock = os.open(APP.parent, os.O_RDONLY)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    current = version(APP / "bin/ways")
+    if current.startswith("2."):
+        print(f"Ways {current} is already on 2.x. Use ways manage update.")
+        return
+    require(current.startswith("1."), f"Expected Ways 1.x, found {current}")
+    require(not (APP / "bin/.dev-installed").exists(), "Run make dev-restore before upgrading")
+    before = targets()
+    require(all(t.get("harness", "claude-code") == "claude-code" for t in before["targets"]),
+            "Found a multi-harness development installation. Use the 2.x development update path.")
+    require(before["explicit"] or (len(before["targets"]) == 1 and before["targets"][0]["enabled"]), "Cannot determine the previous Claude target")
+    for name in TOOLS:
+        link = BIN / name
+        require(not os.path.lexists(link) or
+                (link.is_symlink() and (BIN / os.readlink(link)).absolute() == APP / "bin" / name),
+                f"Resolve the unrelated PATH entry at {link} first")
+    origin = run("git", "remote", "get-url", "origin", output=True)
+    if (APP / origin).is_dir():
+        origin = str((APP / origin).resolve())
+    head = run("git", "rev-parse", "HEAD", output=True)
+    refs = run("git", "ls-remote", "--tags", "--refs", "origin", "ways-v2.*", output=True)
+    releases = re.findall(r"refs/tags/(ways-v2\.\d+\.\d+)$", refs, re.M)
+    require(releases, "No stable Ways 2.x tag on the installed origin")
+    tag = max(releases, key=lambda s: tuple(map(int, s.split("-v")[1].split("."))))
+    print(f"Ways {current} → {tag} at {APP}. Keep a private backup beside it.")
+    print("Verify all eight binaries first. Preserve Claude targets and leave Codex and projects alone.")
+    for row in before["targets"]:
+        print("  ", row["dir"], "enabled" if row["enabled"] else "disabled")
+    print("Old Attend history and session handoffs stay in 1.x storage.")
+    require(clean(), "The installed checkout has tracked changes. Save them before upgrading.")
+    if run("git", "ls-files", "--others", "--exclude-standard", output=True):
+        print("Untracked files in the app will be kept in the backup only.")
+    if not args.apply:
+        print("Close agents and attend-chat, then repeat with --apply.")
+        return
+    require(shutil.which("gh"), "Install the GitHub CLI (gh) to download verified packages.")
+    os.environ["WAYS_REQUIRE_CHECKSUM"] = "1"
+    with tempfile.TemporaryDirectory(dir=APP.parent, prefix=".ways-stage-") as work:
+        stage = Path(work) / "agent-ways"
+        prepare(stage, tag, origin, head)
+        require(head == run("git", "rev-parse", "HEAD", output=True) and before == targets()
+                and clean(),
+                "The installation changed while staging. Run the preview again.")
+        activate(stage, before)
+    print("Restart Claude Code. To preview migration in each project, run")
+    print(f'  "{APP}/scripts/migrate-to-agents"')
+    print("Add --apply to move project files. Codex is optional. See ways manage target add --help.")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    os.environ["GIT_OPTIONAL_LOCKS"] = "0"
+    os.environ.pop("CLAUDE_PROJECT_DIR", None)
+    try:
+        upgrade()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+        sys.exit(f"upgrade-1-to-2: {e}")

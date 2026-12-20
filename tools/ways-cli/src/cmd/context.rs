@@ -11,7 +11,8 @@
 use anyhow::Result;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use ways_core::context_fill::{self, Owner};
+use harness_claude::usage;
+use ways_core::context_fill::Owner;
 use ways_core::context_window::WindowSource;
 
 pub struct ContextInfo {
@@ -87,7 +88,7 @@ pub fn get_context_for_transcript(transcript: &str) -> Result<ContextInfo> {
 /// Accurate context-fill percentage (0–100) from a transcript file path.
 ///
 /// The `context-threshold` trigger in `scan/state.rs` reads this; it is the
-/// same measurement `ways context` prints ([`context_fill::measure`]): real
+/// same measurement `ways context` prints ([`usage::measure`]): real
 /// API token counts divided by the model window. The transcript *file* is far
 /// larger than the live context (it holds full tool output, persisted-output
 /// blobs that aren't in context, and JSON envelope overhead), so its byte size
@@ -96,7 +97,7 @@ pub fn get_context_for_transcript(transcript: &str) -> Result<ContextInfo> {
 /// References:
 /// - ADR-166: the one resolver for a model's context window.
 pub fn pct_used_from_transcript(transcript: &str) -> Option<u64> {
-    let fill = context_fill::measure_transcript(Path::new(transcript), Owner::Own).ok()?;
+    let fill = usage::measure_transcript(Path::new(transcript), Owner::Own).ok()?;
     (fill.window.tokens > 0).then(|| fill.pct_used())
 }
 
@@ -121,7 +122,7 @@ fn context_from_transcript(transcript: PathBuf) -> Result<ContextInfo> {
         .to_string();
 
     let content = std::fs::read_to_string(&transcript)?;
-    let fill = context_fill::measure(&content, Owner::Own);
+    let fill = usage::measure(&content, Owner::Own);
     let pct_used = fill.pct_used();
     let usage_tail = read_usage_tail(&content, USAGE_TAIL_LEN);
 
@@ -321,7 +322,7 @@ fn read_usage_tail(content: &str, n: usize) -> Vec<UsageEntry> {
 
 /// The root every session transcript lives under, one directory per project.
 pub(crate) fn projects_root() -> PathBuf {
-    ways_core::paths::transcripts_root()
+    harness_claude::transcripts_root()
 }
 
 use agent_theme::{paint, Role, Style};

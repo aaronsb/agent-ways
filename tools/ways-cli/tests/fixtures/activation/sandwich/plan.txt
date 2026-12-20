@@ -1,0 +1,10 @@
+ways manage target plan: ~/.claude
+
+── Roots ───────────────────────────────────────────────────────
+  = skills                        linked  already ours
+  = agents                        linked  already ours
+  = commands                      linked  already ours
+
+── settings.json ───────────────────────────────────────────────
+  = kept      2 hook entries of yours
+--- stderr ---

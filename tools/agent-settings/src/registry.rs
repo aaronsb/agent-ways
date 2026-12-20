@@ -60,10 +60,30 @@ impl Registry {
     /// name may hold dots, so `gate.profiles.a.judgements.continuance.model`
     /// matches `gate.profiles.*.model` too, with `*` bound to
     /// `a.judgements.continuance`; the longer pattern names the key meant.
+    ///
+    /// A name under a file's alias is looked up first as the name it is
+    /// read as, so both names find the one key, its default included, even
+    /// where a pattern would also match the alias's name. A name the alias
+    /// reaches that no key has under the other name falls through to the
+    /// keys declared under its own.
+    ///
+    /// References:
+    /// - ADR-520 item 4: `mods.<name>` and
+    ///   `harnesses.claude-code.extensions.<name>` read the same.
     pub fn lookup(&self, name: &str) -> Option<Bound> {
         if let Some((schema, spec)) = self.keys().find(|(_, k)| !k.is_pattern() && k.name == name) {
             return Some(Bound { schema, spec, bound: vec![] });
         }
+        let parts: Vec<String> = name.split('.').map(str::to_string).collect();
+        let aliased = self.schemas.iter().flat_map(|s| s.files.iter()).flat_map(|f| f.aliases.iter()).find_map(|a| a.old_form(&parts));
+        if let Some(b) = aliased.and_then(|old| self.lookup(&old.join("."))) {
+            return Some(b);
+        }
+        self.lookup_pattern(name)
+    }
+
+    /// The pattern key `name` matches that binds the fewest segments.
+    fn lookup_pattern(&self, name: &str) -> Option<Bound> {
         let segments = |b: &Bound| b.bound.iter().map(|s| s.split('.').count()).sum::<usize>();
         self.keys()
             .filter(|(_, k)| k.is_pattern())
@@ -171,7 +191,7 @@ mod tests {
     };
     static SCHEMA: Schema = Schema {
         component: "t",
-        files: &[FileSpec { id: "cfg", retired: &[], explain: None }, FileSpec { id: "agent", retired: &[], explain: None }],
+        files: &[FileSpec { id: "cfg", retired: &[], explain: None, aliases: &[] }, FileSpec { id: "agent", retired: &[], explain: None, aliases: &[] }],
         sections: &[
             SectionSpec { per_entry: false, units: &[], entry: None, repair: None, name: "matching", file: "cfg", top: &["prob", "presets"], columns: None, doc: "" },
             SectionSpec { per_entry: false, units: &[], entry: None, repair: None, name: "gate", file: "agent", top: &["mode"], columns: None, doc: "" },

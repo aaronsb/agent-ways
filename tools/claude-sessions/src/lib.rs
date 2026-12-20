@@ -7,7 +7,6 @@
 //! One copy of: the config directory (`~/.claude` or one given), its projects
 //! and their transcripts, the project-path encoder ([`project_slug`]) and the
 //! path a project directory was named from, transcript lookup by session id,
-//! the name attend gives a project's tray ([`attend_key`]),
 //! the session records under `sessions/`, and the usage and model a
 //! transcript reports. Depends on the standard library and `serde_json` only,
 //! so `attend` and the sensors use it without `ways-core`.
@@ -15,15 +14,13 @@
 //! This crate only reads. `ways projects cleanup` and `relocate` are the only
 //! writers into the projects directory.
 
-mod attend;
 mod locate;
 mod records;
 mod slug;
 pub mod usage;
 
-pub use attend::{attend_key, attend_key_slug};
 pub use locate::{
-    dir_belongs_to, find_project_dir_in, find_transcript_in, newest_transcript, prefix_candidates_in,
+    dir_belongs_to, find_project_dir_in, find_transcript_in, first_cwd, newest_transcript, prefix_candidates_in,
     project_dirs_in, resolve_project_path, transcripts_in,
 };
 pub use records::{parse_session_record, read_session_records, SessionRecord};
@@ -45,6 +42,28 @@ pub fn env_home_dir() -> Option<PathBuf> {
 /// The user's home directory: [`env_home_dir`], else `/tmp`.
 pub fn home_dir() -> PathBuf {
     env_home_dir().unwrap_or_else(|| PathBuf::from("/tmp"))
+}
+
+/// The sessions directories a session record can be in: the config
+/// directory this process runs under (`CLAUDE_CONFIG_DIR`, which Claude Code
+/// passes to what it runs), then `~/.claude`. Every reader of the session
+/// records finds them through this (#1469).
+pub fn sessions_dirs() -> Vec<PathBuf> {
+    sessions_dirs_for(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref().map(Path::new), &home_dir())
+}
+
+/// [`sessions_dirs`] for a given `CLAUDE_CONFIG_DIR` and home: the config
+/// directory first, and each directory once.
+pub fn sessions_dirs_for(config_dir: Option<&Path>, home: &Path) -> Vec<PathBuf> {
+    let default = ClaudeDir::at(home.join(".claude")).sessions_dir();
+    let mut out = Vec::new();
+    if let Some(d) = config_dir.filter(|d| !d.as_os_str().is_empty()) {
+        out.push(ClaudeDir::at(d).sessions_dir());
+    }
+    if !out.contains(&default) {
+        out.push(default);
+    }
+    out
 }
 
 /// `~/.claude.json`, Claude Code's per-user state file, which sits beside the
@@ -163,5 +182,17 @@ mod tests {
         assert_eq!(c.sessions_dir(), PathBuf::from("/x/.claude/sessions"));
         assert_eq!(c.history_file(), PathBuf::from("/x/.claude/history.jsonl"));
         assert_eq!(c.project_dir("/a/b_c"), PathBuf::from("/x/.claude/projects/-a-b-c"));
+    }
+
+    #[test]
+    fn the_config_dir_is_read_before_home_and_each_dir_once() {
+        let home = Path::new("/home/u");
+        assert_eq!(sessions_dirs_for(None, home), vec![PathBuf::from("/home/u/.claude/sessions")]);
+        assert_eq!(
+            sessions_dirs_for(Some(Path::new("/t/claude-b")), home),
+            vec![PathBuf::from("/t/claude-b/sessions"), PathBuf::from("/home/u/.claude/sessions")]
+        );
+        assert_eq!(sessions_dirs_for(Some(Path::new("/home/u/.claude")), home), vec![PathBuf::from("/home/u/.claude/sessions")]);
+        assert_eq!(sessions_dirs_for(Some(Path::new("")), home), vec![PathBuf::from("/home/u/.claude/sessions")]);
     }
 }

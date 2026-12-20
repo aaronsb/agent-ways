@@ -73,7 +73,7 @@ fn write_graph(root: &Path, w: &mut impl Write) -> Result<(usize, usize)> {
 }
 
 fn default_ways_dir() -> PathBuf {
-    crate::paths::projected_ways_root()
+    crate::paths::shipped_ways_root()
 }
 
 #[cfg(test)]

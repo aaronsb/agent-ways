@@ -6,19 +6,22 @@
 # Documentation catalog tooling macro — tri-state detection of doc/doclint tooling.
 #
 # States:
-#   declined  → .claude/no-doc-tooling exists → one-liner, stop nagging
+#   declined  → .agents/no-doc-tooling exists at the project root → one-liner, stop nagging
 #   installed → docs/scripts/doc found → command reference
 #   available → neither → suggest installation (copy, not symlink)
 #
 # Mirrors documentation/adr/macro.sh. The sentinel is separate from
-# .claude/no-adr-tooling so a repo can adopt ADRs but not the doc catalog
-# (or vice versa).
+# .agents/no-adr-tooling so a repo can adopt ADRs but not the doc catalog
+# (or vice versa). The sentinel sits in the project root's .agents/, which
+# project_root finds from the session's directory.
 
 PROJECT_DIR="$CLAUDE_PROJECT_DIR"
+source "${BASH_SOURCE[0]%/*}/../project-root.sh"
+ROOT=$(project_root "$PROJECT_DIR")
 
 # State 1: Declined
-if [[ -f "$PROJECT_DIR/.claude/no-doc-tooling" ]]; then
-  echo "Documentation catalog tooling declined for this project. Remove \`.claude/no-doc-tooling\` to enable."
+if [[ -f "$ROOT/.agents/no-doc-tooling" ]]; then
+  echo "Documentation catalog tooling declined for this project. Remove \`$ROOT/.agents/no-doc-tooling\` to enable."
   exit 0
 fi
 
@@ -54,4 +57,4 @@ echo "- Coverage matrix + dangling-edge and supersede-cycle linting"
 echo ""
 echo "To vendor it, use the \`docs\` skill — it carries the install steps and the shared \`adr.yaml\` requirement. Or run \`/project-init\` to scaffold it alongside the rest of the repo."
 echo ""
-echo "To decline permanently: \`mkdir -p .claude && touch .claude/no-doc-tooling\`"
+echo "To decline permanently: \`mkdir -p '$ROOT/.agents' && touch '$ROOT/.agents/no-doc-tooling'\`"

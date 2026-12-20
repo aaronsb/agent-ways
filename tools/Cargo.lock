@@ -19,6 +19,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
+name = "activation-core"
+version = "0.1.0"
+dependencies = [
+ "agent-settings",
+ "harness-api",
+ "host-process",
+ "serde",
+ "serde_json",
+ "toml_edit",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -29,7 +41,6 @@ name = "agent-fmt"
 version = "0.6.0"
 dependencies = [
  "agent-theme",
- "claude-sessions",
  "figlet-rs",
  "libc",
  "serde_json",
@@ -78,6 +89,18 @@ dependencies = [
  "signal-hook",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "agent-ways-codex"
+version = "2.0.0"
+dependencies = [
+ "attend-hooks",
+ "harness-api",
+ "harness-codex",
+ "hook-host",
+ "serde_json",
+ "ways-hooks",
 ]
 
 [[package]]
@@ -168,7 +191,7 @@ checksum = "7c02d123df017efcdfbd739ef81735b36c5ba83ec3c59c80a9d7ecc718f92e50"
 
 [[package]]
 name = "attend"
-version = "1.3.1"
+version = "2.0.0"
 dependencies = [
  "agent-fmt",
  "agent-identity",
@@ -176,6 +199,7 @@ dependencies = [
  "agent-theme",
  "attend-config",
  "attend-groups",
+ "attend-hooks",
  "attend-instances",
  "attend-membership",
  "attend-presence",
@@ -183,6 +207,8 @@ dependencies = [
  "clap",
  "clap-markdown",
  "claude-sessions",
+ "harness-api",
+ "harness-claude",
  "libc",
  "regex",
  "sensor-keepwarm",
@@ -199,13 +225,14 @@ dependencies = [
 
 [[package]]
 name = "attend-chat"
-version = "1.1.0"
+version = "2.0.0"
 dependencies = [
  "agent-fmt",
  "agent-identity",
  "agent-settings",
  "agent-theme",
  "agent-tui",
+ "attend",
  "attend-config",
  "attend-groups",
  "attend-instances",
@@ -213,6 +240,7 @@ dependencies = [
  "attend-presence",
  "attend-state",
  "claude-sessions",
+ "harness-api",
  "libc",
  "notify",
  "serde_json",
@@ -239,6 +267,16 @@ dependencies = [
  "attend-presence",
  "claude-sessions",
  "harness-api",
+]
+
+[[package]]
+name = "attend-hooks"
+version = "0.1.0"
+dependencies = [
+ "harness-api",
+ "hook-host",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -272,6 +310,8 @@ version = "0.1.0"
 dependencies = [
  "agent-settings",
  "claude-sessions",
+ "harness-api",
+ "host-process",
  "libc",
 ]
 
@@ -306,6 +346,15 @@ name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+
+[[package]]
+name = "block-buffer"
+version = "0.10.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
+dependencies = [
+ "generic-array",
+]
 
 [[package]]
 name = "by_address"
@@ -481,6 +530,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpufeatures"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -538,6 +596,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypto-common"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
+dependencies = [
+ "generic-array",
+ "typenum",
+]
+
+[[package]]
 name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -570,6 +638,12 @@ dependencies = [
  "quote",
  "syn 3.0.6",
 ]
+
+[[package]]
+name = "data-encoding"
+version = "2.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "defmt"
@@ -628,6 +702,16 @@ dependencies = [
  "quote",
  "rustc_version",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "digest"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+dependencies = [
+ "block-buffer",
+ "crypto-common",
 ]
 
 [[package]]
@@ -742,6 +826,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "generic-array"
+version = "0.14.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
+dependencies = [
+ "typenum",
+ "version_check",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -750,6 +844,18 @@ dependencies = [
  "cfg-if",
  "libc",
  "wasi",
+]
+
+[[package]]
+name = "getrandom"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "r-efi",
+ "wasip2",
 ]
 
 [[package]]
@@ -765,6 +871,41 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "harness-claude"
+version = "0.1.0"
+dependencies = [
+ "agent-fmt",
+ "anyhow",
+ "attend-presence",
+ "claude-sessions",
+ "harness-api",
+ "serde_json",
+ "ways-core",
+]
+
+[[package]]
+name = "harness-codex"
+version = "0.1.0"
+dependencies = [
+ "activation-core",
+ "harness-api",
+ "hook-host",
+ "libc",
+ "serde",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
+name = "harness-conformance"
+version = "0.1.0"
+dependencies = [
+ "activation-core",
+ "harness-api",
+ "serde_json",
 ]
 
 [[package]]
@@ -794,6 +935,21 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
+name = "hook-host"
+version = "0.1.0"
+dependencies = [
+ "harness-api",
+ "serde_json",
+]
+
+[[package]]
+name = "host-process"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "http"
@@ -1052,12 +1208,22 @@ dependencies = [
  "anyhow",
  "clap",
  "command-describer",
+ "harness-claude",
  "regex",
  "serde",
  "serde_json",
  "ureq",
  "ways-agent-core",
  "ways-core",
+]
+
+[[package]]
+name = "judge-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1392,6 +1558,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "439ee305def115ba05938db6eb1644ff94165c5ab5e9420d1c1bcedbba909391"
 
 [[package]]
+name = "ppv-lite86"
+version = "0.2.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
+dependencies = [
+ "zerocopy",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1424,6 +1599,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924"
 dependencies = [
  "proc-macro2",
+]
+
+[[package]]
+name = "r-efi"
+version = "5.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
+
+[[package]]
+name = "rand"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
+dependencies = [
+ "rand_chacha",
+ "rand_core",
+]
+
+[[package]]
+name = "rand_chacha"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
+dependencies = [
+ "ppv-lite86",
+ "rand_core",
+]
+
+[[package]]
+name = "rand_core"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
+dependencies = [
+ "getrandom 0.3.4",
 ]
 
 [[package]]
@@ -1548,7 +1758,7 @@ checksum = "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7"
 dependencies = [
  "cc",
  "cfg-if",
- "getrandom",
+ "getrandom 0.2.17",
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
@@ -1672,6 +1882,8 @@ dependencies = [
  "attend-groups",
  "attend-presence",
  "claude-sessions",
+ "harness-api",
+ "harness-claude",
  "sensor-trait",
  "serde_json",
  "ways-core",
@@ -1764,6 +1976,17 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
+]
+
+[[package]]
+name = "sha1"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
 ]
 
 [[package]]
@@ -2022,6 +2245,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "tungstenite"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8628dcc84e5a09eb3d8423d6cb682965dea9133204e8fb3efee74c2a0c259442"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand",
+ "sha1",
+ "thiserror",
+ "utf-8",
+]
+
+[[package]]
+name = "typenum"
+version = "1.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
 name = "unicase"
 version = "2.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2113,6 +2359,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "utf-8"
+version = "0.7.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
+
+[[package]]
 name = "utf8-zero"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2172,9 +2424,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
-name = "ways"
-version = "1.65.0"
+name = "wasip2"
+version = "1.0.4+wasi-0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
 dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
+name = "ways"
+version = "2.0.0"
+dependencies = [
+ "activation-core",
  "agent-fmt",
  "agent-identity",
  "agent-settings",
@@ -2182,10 +2444,15 @@ dependencies = [
  "agent-tui",
  "anyhow",
  "attend-config",
+ "attend-presence",
  "clap",
  "claude-sessions",
  "command-describer",
  "glob",
+ "harness-api",
+ "harness-claude",
+ "harness-codex",
+ "hook-host",
  "libc",
  "memchr",
  "regex",
@@ -2199,12 +2466,13 @@ dependencies = [
  "walkdir",
  "ways-agent-core",
  "ways-core",
+ "ways-hooks",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "ways-agent"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "agent-fmt",
  "agent-settings",
@@ -2229,6 +2497,7 @@ dependencies = [
  "anyhow",
  "clap",
  "claude-sessions",
+ "judge-core",
  "libc",
  "serde",
  "serde_json",
@@ -2238,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "ways-audit"
-version = "1.5.0"
+version = "2.0.0"
 dependencies = [
  "agent-fmt",
  "agent-theme",
@@ -2257,8 +2526,8 @@ dependencies = [
  "agent-settings",
  "agent-theme",
  "anyhow",
- "claude-sessions",
  "flate2",
+ "harness-api",
  "libc",
  "pulldown-cmark",
  "sensor-trait",
@@ -2269,11 +2538,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "ways-mcp"
-version = "1.0.0"
+name = "ways-hooks"
+version = "0.1.0"
 dependencies = [
+ "harness-api",
+ "hook-host",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ways-mcp"
+version = "2.0.0"
+dependencies = [
+ "attend",
  "attend-presence",
- "claude-sessions",
+ "harness-api",
+ "harness-claude",
  "serde_json",
 ]
 
@@ -2481,6 +2762,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "wit-bindgen"
+version = "0.57.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
 name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2507,6 +2794,26 @@ dependencies = [
  "quote",
  "syn 3.0.6",
  "synstructure",
+]
+
+[[package]]
+name = "zerocopy"
+version = "0.8.66"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
+dependencies = [
+ "zerocopy-derive",
+]
+
+[[package]]
+name = "zerocopy-derive"
+version = "0.8.66"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]

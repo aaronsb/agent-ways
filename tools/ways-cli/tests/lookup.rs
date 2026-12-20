@@ -15,30 +15,17 @@ fn ways_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_ways"))
 }
 
-/// Mirror of the production resolver, as in `session_sim.rs`.
+/// The sessions root the binary writes to, as `ways sessions-root` prints
+/// it: the binary owns the rule (`session::sessions_root`), and the child
+/// inherits this process's `XDG_RUNTIME_DIR`, as every command here does.
 fn sessions_root() -> String {
-    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
-        return format!("{xdg}/claude-sessions");
-    }
-    #[cfg(windows)]
-    {
-        let base = std::env::var("LOCALAPPDATA")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned());
-        format!("{base}/claude-ways/sessions")
-    }
-    #[cfg(not(windows))]
-    {
-        let uid = Command::new("id")
-            .arg("-u")
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|| "0".to_string());
-        format!("/tmp/.claude-sessions-{uid}")
-    }
+    static ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ways")).arg("sessions-root").output().expect("run ways sessions-root");
+        assert!(out.status.success(), "ways sessions-root failed");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    })
+    .clone()
 }
 
 struct Env {
@@ -54,15 +41,15 @@ impl Env {
         let _ = std::fs::remove_dir_all(&base);
         let home = base.join("home");
         let project = base.join("project");
-        std::fs::create_dir_all(home.join(".claude/hooks/ways")).unwrap();
-        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::create_dir_all(home.join(".local/share/agent-ways/hooks/ways")).unwrap();
+        std::fs::create_dir_all(project.join(".agents")).unwrap();
         let session = format!("lookup-{name}-{}", std::process::id());
         let _ = std::fs::remove_dir_all(format!("{}/{session}", sessions_root()));
         Env { base, home, project, session }
     }
 
     fn ways_root(&self) -> PathBuf {
-        self.home.join(".claude/hooks/ways")
+        self.home.join(".local/share/agent-ways/hooks/ways")
     }
 
     fn state(&self) -> PathBuf {
@@ -268,7 +255,7 @@ fn a_pull_inside_the_refire_window_is_out_of_band_and_restarts_the_window() {
 #[test]
 fn a_disabled_way_is_refused_with_or_without_a_session_and_the_toggle_is_named() {
     let env = guide_env("disabled");
-    std::fs::write(env.project.join(".claude/ways.yaml"), "ways:\n  lookupdomain/**: false\n").unwrap();
+    std::fs::write(env.project.join(".agents/ways.yaml"), "ways:\n  lookupdomain/**: false\n").unwrap();
     for args in [vec!["read", "lookupdomain/guide", "--session", env.session.as_str()], vec!["read", "lookupdomain/guide"]] {
         let (v, code) = env.lookup(&args);
         assert_eq!(code, 1, "{v}");
@@ -354,7 +341,7 @@ fn an_id_that_leaves_the_ways_roots_is_refused_by_every_verb() {
 #[test]
 fn a_project_with_ways_switched_off_serves_no_search_or_read() {
     let env = guide_env("off");
-    std::fs::write(env.project.join(".claude/ways.yaml"), "enabled: false\n").unwrap();
+    std::fs::write(env.project.join(".agents/ways.yaml"), "enabled: false\n").unwrap();
     for args in [vec!["read", "lookupdomain/guide"], vec!["search", "commit"]] {
         let (v, code) = env.lookup(&args);
         assert_eq!(code, 1, "{v}");

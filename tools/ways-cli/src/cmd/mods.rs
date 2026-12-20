@@ -17,6 +17,7 @@ use anyhow::{bail, Result};
 
 use super::attend_mod::{self, Degraded, Mod, State, Target, View, IMAGES, JUDGE, MODS};
 use super::lifecycle::{self, Mark, Mode, Report};
+use super::hook_command::{HookPaths, RenderHooks};
 
 /// The exit code of `check` with any problem, as `ways settings lint`.
 const PROBLEMS: i32 = 3;
@@ -33,23 +34,29 @@ impl Enabled {
     }
 }
 
-/// The targets, read from the user config now: the settings screens read
-/// the mods again while open, after a target may have been added or
-/// disabled.
-fn targets() -> Vec<crate::config::Target> {
-    crate::config::Config::load(&crate::util::project_dir()).targets()
-}
-
-fn enabled() -> Vec<Enabled> {
-    targets().into_iter().filter(|t| t.enabled).map(|t| Enabled { dir: t.dir(), config: t.config_path() }).collect()
+/// The enabled Claude Code targets, read from the user config now: the
+/// settings screens read the mods again while open, after a target may
+/// have been added or disabled. The mods are Claude Code's extensions. A
+/// `targets` key that does not parse is an error, and no mod command acts
+/// on any target.
+///
+/// References:
+/// - ADR-520 item 4: `mods.<name>` is Claude Code's extension `<name>`.
+fn enabled() -> Result<Vec<Enabled>> {
+    let list = crate::config::Config::claude_targets().map_err(|e| super::reconcile::unreadable(&e))?;
+    Ok(list.into_iter().map(|t| Enabled { dir: t.dir(), config: t.config_path() }).collect())
 }
 
 /// The enabled targets, or with `--target` the one it names.
 fn chosen(target: Option<&str>) -> Result<Vec<Enabled>> {
-    let all = enabled();
+    let all = enabled()?;
     let Some(dir) = target else { return Ok(all) };
     let dir = crate::config::Target::new(dir).dir();
-    match targets().into_iter().find(|t| t.matches_dir(&dir)) {
+    let listed = crate::config::Config::listed_targets().map_err(|e| super::reconcile::unreadable(&e))?;
+    match listed.into_iter().find(|t| t.matches_dir(&dir)) {
+        Some(t) if !t.is_claude_code() => {
+            bail!("{} is a {} target; the mods are Claude Code's, and this build has no extensions for {}", dir.display(), t.harness_name(), t.harness_name())
+        }
         Some(t) if t.enabled => Ok(vec![Enabled { dir: t.dir(), config: t.config_path() }]),
         Some(_) => bail!("{} is a disabled target; `ways manage target enable {} --commit` enables it", dir.display(), dir.display()),
         None => bail!("{} is not a target; `ways manage target list` lists them", dir.display()),
@@ -80,11 +87,14 @@ fn shown(dir: &Path) -> String {
 /// stage does. Returns the lines to report, each naming its target where
 /// there is more than one.
 pub fn converge(only: Option<&Mod>, dry_run: bool) -> Vec<String> {
-    converge_in(&enabled(), only, dry_run).into_iter().flat_map(|(_, lines)| lines).collect()
+    match enabled() {
+        Ok(targets) => converge_in(&targets, only, dry_run).into_iter().flat_map(|(_, lines)| lines).collect(),
+        Err(e) => vec![format!("{e:#}")],
+    }
 }
 
 fn converge_in(targets: &[Enabled], only: Option<&Mod>, dry_run: bool) -> Vec<(PathBuf, Vec<String>)> {
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     let src = source();
     let mut out = Vec::new();
     let align = if only.is_none_or(|m| *m == JUDGE) { attend_mod::align_judge(dry_run) } else { Vec::new() };
@@ -108,9 +118,9 @@ fn theme_lines(src_settings: &Path, dir: &Path, dry_run: bool) -> Vec<String> {
     let label = attend_mod::THEME.label;
     let base = super::reconcile::base_path_for(&crate::paths::state_root(), dir);
     let done = if dry_run {
-        super::reconcile::theme_plan(src_settings, dir, &base, super::reconcile::theme_claim_ahead(dir))
+        super::reconcile::theme_plan(src_settings, &HookPaths::installed(), dir, &base, super::reconcile::theme_claim_ahead(dir))
     } else {
-        super::reconcile::merge_settings(src_settings, dir, &base).map(|line| if line.contains("up to date") { Vec::new() } else { vec![line] })
+        super::reconcile::merge_settings(src_settings, &HookPaths::installed(), dir, &base).map(|line| if line.contains("up to date") { Vec::new() } else { vec![line] })
     };
     match done {
         Ok(lines) => lines.into_iter().map(|l| format!("{label}: {l}")).collect(),
@@ -136,8 +146,8 @@ pub fn list(as_json: bool) -> Result<()> {
         return Ok(());
     }
     let src = source();
-    let default_root = crate::paths::projection_root();
-    let targets = enabled();
+    let default_root = harness_claude::projection_root();
+    let targets = enabled()?;
     let views: Vec<Vec<(Mod, View)>> = targets.iter().map(|t| attend_mod::views(&src, &t.target(&default_root), None)).collect();
     let mut r = Report::new("ways manage mod list");
     for m in MODS {
@@ -208,8 +218,8 @@ fn engine_phrase() -> String {
 pub fn check(name: Option<&str>) -> Result<()> {
     let only = name.map(named).transpose()?;
     let src = source();
-    let default_root = crate::paths::projection_root();
-    let targets = enabled();
+    let default_root = harness_claude::projection_root();
+    let targets = enabled()?;
     let mut r = Report::new("ways manage mod check");
     let mut problems = 0;
     let claude_code = super::settings::engine::claude_code_chosen();
@@ -392,7 +402,7 @@ fn would_theme(m: &Mod, v: &View, want: bool, src_settings: &Path, base: &Path) 
         return Vec::new();
     }
     let claim = want && (v.installed.is_some() || (v.error.is_none() && v.host.is_ok() && v.held.is_none()));
-    super::reconcile::theme_plan(src_settings, &v.dir, base, claim).unwrap_or_else(|e| vec![format!("⚠ settings.json theme: {e:#}")])
+    super::reconcile::theme_plan(src_settings, &HookPaths::installed(), &v.dir, base, claim).unwrap_or_else(|e| vec![format!("⚠ settings.json theme: {e:#}")])
 }
 
 /// A settings write of `install` and the mod's convergence.
@@ -468,7 +478,7 @@ pub fn repair(name: Option<&str>, mode: Mode) -> Result<()> {
     let command = format!("ways manage mod repair{}", name.map(|n| format!(" {n}")).unwrap_or_default());
     let dry_run = mode == Mode::WhatIf;
     let mut r = Report::new(if dry_run { format!("{command}: what-if") } else { command.clone() });
-    let targets = enabled();
+    let targets = enabled()?;
     for (dir, lines) in converge_in(&targets, only.as_ref(), dry_run) {
         r.section(shown(&dir));
         if lines.is_empty() {
@@ -491,7 +501,7 @@ pub fn repair(name: Option<&str>, mode: Mode) -> Result<()> {
 /// of `targets`.
 fn run(m: &Mod, command: &str, targets: &[Enabled], plan: Plan, mode: Mode) -> Result<()> {
     let src = source();
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     if mode == Mode::WhatIf {
         let mut r = Report::new(format!("{command}: what-if"));
         r.section("settings");
@@ -562,7 +572,7 @@ fn run(m: &Mod, command: &str, targets: &[Enabled], plan: Plan, mode: Mode) -> R
 /// shipped mod.
 pub fn status_lines(dir: &Path, config: &Path) -> Vec<String> {
     let src = source();
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     let t = Target { dest_root: dir, default_root: &default_root, config };
     let claude_code = super::settings::engine::claude_code_chosen();
     attend_mod::views(&src, &t, None)
@@ -626,7 +636,7 @@ pub struct InTarget {
 /// `ways status --json`'s mods of one enabled target, by name.
 pub fn status_json(dir: &Path, config: &Path) -> serde_json::Value {
     let src = source();
-    let default_root = crate::paths::projection_root();
+    let default_root = harness_claude::projection_root();
     let t = Target { dest_root: dir, default_root: &default_root, config };
     let claude_code = super::settings::engine::claude_code_chosen();
     let mut out = serde_json::Map::new();
@@ -709,11 +719,12 @@ pub fn attention(m: &Mod, v: &View, claude_code: bool, default_root: &Path) -> O
 }
 
 /// Every shipped mod over the enabled targets, read now: Claude Code's
-/// plugin lists and version per target, and repair's record.
+/// plugin lists and version per target, and repair's record. With a
+/// `targets` key that does not parse it reads no target.
 pub fn overview() -> Vec<Overview> {
     let src = source();
-    let default_root = crate::paths::projection_root();
-    let targets = enabled();
+    let default_root = harness_claude::projection_root();
+    let targets = enabled().unwrap_or_default();
     let views: Vec<Vec<(Mod, View)>> = targets.iter().map(|t| attend_mod::views(&src, &t.target(&default_root), None)).collect();
     let claude_code = super::settings::engine::claude_code_chosen();
     MODS.into_iter()

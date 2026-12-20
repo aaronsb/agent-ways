@@ -11,6 +11,7 @@
 //! so a Claude Code mod can call the same logic later without a shell hook.
 
 mod input;
+mod neutral;
 mod post_tool;
 mod pre_compact;
 mod response;
@@ -40,7 +41,7 @@ fn log_switched_off(request: &Request, project: Option<&str>, transcript: Option
         Request::Tool { session, tool, hook_event } => project_off(OffSurface::Tool { tool, hook_event }, session, project),
         Request::Task { session, query, team, subagent_type } => {
             let defined = subagent_type.as_deref().zip(project).is_some_and(|(t, p)| {
-                subagent::is_defined_agent(t, std::path::Path::new(p), &crate::paths::projection_root())
+                subagent::is_defined_agent(t, std::path::Path::new(p), &harness_claude::projection_root())
             });
             if !defined {
                 project_off(OffSurface::Task { query, team: team.as_deref() }, session, project);
@@ -51,15 +52,14 @@ fn log_switched_off(request: &Request, project: Option<&str>, transcript: Option
 }
 
 /// The deadline a hook keeps, a little inside the bound settings.json gives
-/// its script, so it finishes before Claude Code kills it (#1287).
+/// its command, so it finishes before Claude Code kills it (#1287).
 pub(crate) fn deadline_for(event: HookEvent) -> std::time::Duration {
     use std::time::Duration;
     match event {
-        // check-prompt, check-state, check-queued and inject-subagent are
-        // bounded at 30 s.
+        // prompt, state, queued and subagent-start are bounded at 30 s.
         HookEvent::Prompt | HookEvent::State | HookEvent::Queued | HookEvent::SubagentStart => Duration::from_secs(28),
-        // The PreToolUse and PostToolUse adapters, check-response and
-        // clear-markers are bounded at 10 s.
+        // The PreToolUse and PostToolUse events, stop and session-start are
+        // bounded at 10 s.
         HookEvent::Stop
         | HookEvent::Command
         | HookEvent::File
@@ -70,6 +70,8 @@ pub(crate) fn deadline_for(event: HookEvent) -> std::time::Duration {
         | HookEvent::SessionStart
         | HookEvent::TasksActive
         | HookEvent::PreCompact => Duration::from_secs(9),
+        // The call names its own deadline; the commit is not bounded here.
+        HookEvent::Inject | HookEvent::Commit => Duration::from_secs(9),
     }
 }
 
@@ -80,11 +82,24 @@ pub fn run(event: HookEvent) -> Result<()> {
         pre_compact::run();
         return Ok(());
     }
+    // Another harness's host serves its own payload; these read a neutral
+    // call and keep their own deadline.
+    match event {
+        HookEvent::Inject => return neutral::inject(),
+        HookEvent::Commit => return neutral::commit(),
+        _ => {}
+    }
     crate::hook_deadline::start(deadline_for(event));
     let mut raw = String::new();
     std::io::stdin().read_to_string(&mut raw)?;
     let input = HookInput::parse(&raw);
     let common = input.common(crate::util::env_project_dir());
+    // Every row this hook logs is Claude Code's, keyed by its session id,
+    // which is the member id.
+    //
+    // References:
+    // - ADR-519 item 4: each log row carries `harness` and `member_id`.
+    session::set_hook_harness(harness_api::HarnessKind::ClaudeCode, common.session.as_deref());
 
     // The binary's readers take the agent and the project from the
     // environment, as do the macros and postchecks it runs.
@@ -114,7 +129,7 @@ pub fn run(event: HookEvent) -> Result<()> {
 
     // A Task naming a defined agent injects nothing, whatever the switches say.
     if let Request::Task { subagent_type: Some(t), .. } = &request {
-        if subagent::is_defined_agent(t, std::path::Path::new(&project_dir), &crate::paths::projection_root()) {
+        if subagent::is_defined_agent(t, std::path::Path::new(&project_dir), &harness_claude::projection_root()) {
             return Ok(());
         }
     }
@@ -127,17 +142,18 @@ pub fn run(event: HookEvent) -> Result<()> {
 
     match request {
         Request::Skip => Ok(()),
-        Request::Prompt { session, query } => {
-            let response = response::read(&session);
-            scan::prompt(&query, &session, project, response.as_deref(), transcript)
+        // The injecting lanes take Claude Code's payload as a neutral event,
+        // and run the lane this hook serves among those the event runs.
+        Request::Prompt { session, .. } | Request::Command { session, .. } | Request::File { session, .. } => {
+            let lane = input.neutral(event, &session).into_iter().flat_map(|e| ways_hooks::lanes(&e)).find(|l| Some(l.name()) == input::lane_name(event));
+            match lane {
+                Some(lane) => neutral::run_lane(&lane, &session, &project_dir, transcript),
+                None => Ok(()),
+            }
         }
         Request::State { session, hook_event, query } => {
-            scan::state(&session, project, transcript, &hook_event, query.as_deref())
+            neutral::run_lane(&ways_hooks::Lane::State { hook_event, prompt: query }, &session, &project_dir, transcript)
         }
-        Request::Command { session, command, description } => {
-            scan::command(&command, description.as_deref(), &session, project, transcript)
-        }
-        Request::File { session, path } => scan::file(&path, &session, project, transcript),
         Request::Tool { session, tool, hook_event } => scan::tool(&tool, &hook_event, &session, project, transcript),
         Request::Task { session, query, team, .. } => scan::task(&query, &session, project, team.as_deref()),
         Request::PostTool { session, hook_event } => {
@@ -186,33 +202,7 @@ pub fn run(event: HookEvent) -> Result<()> {
             Ok(())
         }
         Request::SessionStart { session, source } => {
-            if let Some(sid) = &session {
-                crate::cmd::reset::clear_session(sid);
-                // The clear ends this window's fire clocks; the fire counts
-                // stay, and a compaction moves the epoch to mark the new
-                // window. A resume clears the clocks the same way, keeps the
-                // counts, and leaves the epoch where it was.
-                //
-                // References:
-                // - ADR-711: the fire count survives compaction, and fire rows
-                //   carry the compaction epoch.
-                if source == "compact" {
-                    session::refire_count::bump_compaction_epoch(sid);
-                }
-            }
-            session::prune_subagent_switches(SUBAGENT_SWITCH_MAX_AGE);
-            session::refire_count::prune(SUBAGENT_SWITCH_MAX_AGE);
-            session::judge_jobs::prune(SUBAGENT_SWITCH_MAX_AGE);
-            // The row names its source and the epoch it opens, so a reading
-            // of the log can tell a resume from a compaction.
-            let epoch = session.as_deref().map(session::refire_count::compaction_epoch).unwrap_or(0).to_string();
-            session::log_event(&[
-                ("event", "session_start"),
-                ("project", common.project.as_deref().unwrap_or("unknown")),
-                ("session", session.as_deref().unwrap_or("unknown")),
-                ("source", if source.is_empty() { "unknown" } else { &source }),
-                ("compaction_epoch", &epoch),
-            ]);
+            neutral::reset(session.as_deref(), &source, common.project.as_deref());
             Ok(())
         }
         Request::TasksActive { session } => {
@@ -327,41 +317,32 @@ mod deadline_tests {
     use std::time::Duration;
 
     /// Every hook keeps a deadline at least a second inside the bound
-    /// settings.json gives its script, so it finishes, output and all, before
+    /// settings.json gives its command, so it finishes, output and all, before
     /// Claude Code would kill it (#1287). The steps inside the deadline
     /// (postchecks, the judge, each macro) take only what is left of it.
     #[test]
     fn each_hook_deadline_fits_inside_its_settings_bound() {
+        use clap::ValueEnum;
         let repo_settings = std::path::PathBuf::from(
             std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into()),
         )
         .join("../../settings.json");
-        let Ok(raw) = std::fs::read_to_string(&repo_settings) else { return }; // not a source checkout
-        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        let scripts: [(&str, HookEvent); 11] = [
-            ("check-bash-pre.sh", HookEvent::Command),
-            ("check-file-pre.sh", HookEvent::File),
-            ("check-tool.sh", HookEvent::Tool),
-            ("check-task-pre.sh", HookEvent::Task),
-            ("check-post.sh", HookEvent::PostTool),
-            ("check-pull.sh", HookEvent::Pull),
-            ("check-prompt.sh", HookEvent::Prompt),
-            ("check-state.sh", HookEvent::State),
-            ("check-queued.sh", HookEvent::Queued),
-            ("inject-subagent.sh", HookEvent::SubagentStart),
-            ("check-response.sh", HookEvent::Stop),
-        ];
+        if !repo_settings.exists() { return } // not a source checkout
+        let hooks = crate::cmd::settings_merge::shipped_templates(&repo_settings).unwrap();
         let mut seen = std::collections::HashSet::new();
-        for entries in v["hooks"].as_object().unwrap().values() {
+        for entries in hooks.as_object().unwrap().values() {
             for cmd in entries.as_array().unwrap().iter().flat_map(|e| e["hooks"].as_array().unwrap()) {
-                let command = cmd["command"].as_str().unwrap_or("");
-                let Some((script, event)) = scripts.iter().find(|(s, _)| command.ends_with(s)) else { continue };
-                seen.insert(*script);
+                let words: Vec<&str> = cmd["command"].as_str().unwrap_or("").split_whitespace().collect();
+                let ["{bin}/ways", "hook", name] = words[..] else { continue };
+                let event = HookEvent::from_str(name, false).unwrap_or_else(|e| panic!("settings.json names `ways hook {name}`: {e}"));
+                seen.insert(name.to_string());
                 let bound = Duration::from_secs(cmd["timeout"].as_u64().unwrap_or(600));
-                let deadline = deadline_for(*event);
-                assert!(deadline + Duration::from_secs(1) <= bound, "{script}: a {deadline:?} deadline in a {bound:?} bound");
+                let deadline = deadline_for(event);
+                assert!(deadline + Duration::from_secs(1) <= bound, "ways hook {name}: a {deadline:?} deadline in a {bound:?} bound");
             }
         }
-        assert_eq!(seen.len(), scripts.len(), "found every hook: {seen:?}");
+        // Every event but the neutral pair another harness's host calls.
+        let wired = HookEvent::value_variants().iter().filter(|e| !matches!(e, HookEvent::Inject | HookEvent::Commit)).count();
+        assert_eq!(seen.len(), wired, "found every hook: {seen:?}");
     }
 }

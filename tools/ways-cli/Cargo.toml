@@ -1,6 +1,6 @@
 [package]
 name = "ways"
-version = "1.65.0"
+version = "2.0.0"
 edition = "2021"
 description = "Unified CLI for ways — knowledge guidance for Claude Code"
 license = "AGPL-3.0-or-later"
@@ -26,7 +26,12 @@ agent-identity = { path = "../agent-identity" }
 agent-theme = { path = "../agent-theme" }
 sensor-trait = { path = "../sensor-trait" }
 ways-core = { path = "../ways-core" }
+# Detection of each harness from its registry row (ADR-520 item 2).
+activation-core = { path = "../activation-core" }
 claude-sessions = { path = "../claude-sessions" }
+# Claude Code's adapter: its config directory, transcripts and Usage
+# (ADR-420 increment 7).
+harness-claude = { path = "../harness-claude" }
 # Profiles and key locations only; the provider HTTP clients stay in ways-agent.
 ways-agent-core = { path = "../ways-agent-core" }
 agent-settings = { path = "../agent-settings" }
@@ -40,6 +45,12 @@ agent-tui = { path = "../agent-tui" }
 # Splits a Bash call into segments; the `commands:` lane matches each
 # operative segment (ADR-188 item 3a).
 command-describer = { path = "../command-describer" }
+# The neutral hook event, and the ways lanes it runs (ADR-420 item 1); the
+# same rule a thin host of another harness links.
+harness-api = { path = "../harness-api" }
+# attend's member records, which name the harness of a handoff's session.
+attend-presence = { path = "../attend-presence" }
+ways-hooks = { path = "../ways-hooks" }
 
 [target.'cfg(windows)'.dependencies]
 # Process liveness for `ways projects relocate` (OpenProcess + GetExitCodeProcess),
@@ -54,3 +65,7 @@ libc = "0.2"
 # tests/tui_smoke.rs drives the screens in a real tmux pane. Its binary is
 # built separately (cargo build -p tui-harness); the library finds it.
 tui-harness = { path = "../tui-harness" }
+# tests/codex_paired.rs composes Codex's host in process and runs it
+# against this binary; dev-dependencies never reach the `ways` binary.
+harness-codex = { path = "../harness-codex" }
+hook-host = { path = "../hook-host" }

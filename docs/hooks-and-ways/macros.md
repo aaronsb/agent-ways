@@ -22,12 +22,13 @@ A macro gets no stdin and no arguments. The `ways` binary runs it with bash and 
 | `CLAUDE_SESSION_ID` | The session the way fires for. Inside a subagent this is the parent's id, since subagent hooks report it |
 | `CLAUDE_PROJECT_DIR` | The resolved project directory, never empty |
 | `WAYS_SESSIONS_ROOT` | The per-user root of session state (`{root}/{session}/…`) |
+| `WAYS_SESSION_DIR` | This session's runtime folder under `WAYS_SESSIONS_ROOT`, named by its member id: a Claude Code session's own id, and an id derived from the native id for another harness, such as Codex. `CLAUDE_SESSION_ID` stays the native id, so a script keeps session state in `${WAYS_SESSION_DIR:-$WAYS_SESSIONS_ROOT/$CLAUDE_SESSION_ID}` rather than joining the root and the native id. Unset when the run names no session |
 | `WAYS_SCOPE` | `agent`, `teammate` or `subagent`: who the way is rendered for. `subagent` means injected at SubagentStart; a way a subagent's own tool hooks fire reads `agent`, with `CLAUDE_AGENT_ID` set to the subagent's id. A macro that consumes session state skips `subagent`, or it would take the parent's |
 | `WAYS_CONTEXT_USED`, `WAYS_CONTEXT_REMAINING`, `WAYS_CONTEXT_PCT_REMAINING` | The context budget, read from the session's transcript |
 | `WAYS_ENABLED_PLUGINS` | Enabled plugin ids (`name@marketplace`), one per line, from the `enabledPlugins` maps in Claude Code's settings files |
 | `WAYS_ADR_TOOL`, `WAYS_DOC_TOOL` | The project-relative path of the first executable `docs/scripts/`, `scripts/` or `tools/` `adr` (`doc`), when there is one |
 
-The last three rows cost a transcript read, a settings read or a few stats, so the binary computes each only for a macro whose source names the variable. A value is set only when the macro's own source names it: every other name in those rows is removed from the macro's environment, so a value exported by the shell that ran the hook never leaks in. A named variable with no value is unset too. A `postcheck.sh` gets `CLAUDE_SESSION_ID`, `CLAUDE_PROJECT_DIR` and `WAYS_SESSIONS_ROOT`, with the hook payload on stdin. A project-local postcheck runs under the same trust rule as a project-local macro (below).
+The last three rows cost a transcript read, a settings read or a few stats, so the binary computes each only for a macro whose source names the variable. A value is set only when the macro's own source names it: every other name in those rows is removed from the macro's environment, so a value exported by the shell that ran the hook never leaks in. A named variable with no value is unset too. A `postcheck.sh` gets `CLAUDE_SESSION_ID`, `CLAUDE_PROJECT_DIR`, `WAYS_SESSIONS_ROOT` and `WAYS_SESSION_DIR`, with the hook payload on stdin. A project-local postcheck runs under the same trust rule as a project-local macro (below).
 
 ## Why Macros Exist
 
@@ -45,7 +46,7 @@ Static way content handles the universal guidance ("here's how to write good com
 
 Implements tri-state detection:
 
-1. **Declined**: `.claude/no-adr-tooling` exists. The macro outputs a one-liner noting the project opted out, then the v0 record format, and stops suggesting installation.
+1. **Declined**: `.agents/no-adr-tooling` exists at the project root, the nearest directory holding `.agents/`, else the nearest git checkout. The macro outputs a one-liner noting the project opted out, then the v0 record format, and stops suggesting installation.
 2. **Installed**: `docs/scripts/adr` exists. The macro reads the vendored tool's `TOOL_VERSION` and the `contract:` in `docs/architecture/adr.yaml`, and outputs the guidance for that combination (ADR-304 §10): the v0 commands and record format, the same plus a note that adopting adr/v1 is a decision, the adr/v1 guide, or a warning that the tool cannot enforce the declared contract.
 3. **Available**: Neither file exists. The macro suggests installing ADR tooling, with setup instructions, and outputs the v0 record format.
 
@@ -69,7 +70,7 @@ Uses the `scan_exclude:` frontmatter field to skip files that are legitimately l
 
 ## The Core Macro
 
-`macro.sh` at the ways root (`~/.claude/hooks/ways/macro.sh`) generates the Available Ways list shown at session start: one line per domain, naming its top-level ways with the number of ways nested under each. A directory that holds ways but is not one names its children instead. The full list of way ids is the `meta/knowledge/catalog` way, which fires when someone asks what ways exist. Both macros take way ids from `way-ids.sh` at the ways root, which applies the engine's rule: a non-check `.md` file that opens with a frontmatter fence is a way, and its directory is its id.
+`macro.sh` at the ways root (`$XDG_DATA_HOME/agent-ways/hooks/ways/macro.sh`) generates the Available Ways list shown at session start: one line per domain, naming its top-level ways with the number of ways nested under each. A directory that holds ways but is not one names its children instead. The full list of way ids is the `meta/knowledge/catalog` way, which fires when someone asks what ways exist. Both macros take way ids from `way-ids.sh` at the ways root, which applies the engine's rule: a non-check `.md` file that opens with a frontmatter fence is a way, and its directory is its id.
 
 The state lane runs it at SessionStart through `core.md`'s `macro: prepend`. The lane gives core and the state ways one 10,000-character budget, Claude Code's cap on a hook's `additionalContext`. Core goes first and whole. A state way that does not fit is withheld and shows on the next prompt. `tests/session-start-cap-test.sh` holds the SessionStart payload of the shipped corpus under the cap.
 
@@ -77,11 +78,11 @@ The state lane runs it at SessionStart through `core.md`'s `macro: prepend`. The
 
 ### Shipped and personal macros
 
-Macros in the shipped ways (`~/.claude/hooks/ways/`) and in your personal root (`$XDG_CONFIG_HOME/agent-ways/ways/`) always execute. You installed the one and wrote the other, so trust is implicit.
+Macros in the shipped ways (`$XDG_DATA_HOME/agent-ways/hooks/ways/`) and in your personal root (`$XDG_CONFIG_HOME/agent-ways/ways/`) always execute. You installed the one and wrote the other, so trust is implicit.
 
 ### Project-local macros
 
-Macros in `$PROJECT/.claude/ways/` are potentially untrusted (a cloned repo could include malicious scripts). These only execute if the project path is explicitly listed in `~/.claude/trusted-project-macros`, one path per line.
+Macros in `$PROJECT/.agents/ways/` are potentially untrusted (a cloned repo could include malicious scripts). These only execute if the project path is explicitly listed in `~/.claude/trusted-project-macros`, one path per line.
 
 A way's `requires:` field (ADR-116) is separate: it declares the tool permissions the way's macro needs, and `ways author permissions` compares those against the grants in `settings.json`. It does not make a project's macros trusted. `ways author permissions` reports `trusted-project-macros` as deprecated in favour of `requires:`, but the runtime still reads it, and it is the only switch that lets a project's macros run.
 

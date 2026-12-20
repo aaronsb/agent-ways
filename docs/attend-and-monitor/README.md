@@ -14,7 +14,7 @@ Attend is that observation logic, written once. It knows what kinds of changes m
 
 **The attend mod** decides whether a session listens, polls the signal store while the session idles, and delivers what is pending as a turn when something in it should wake the session. It also serves typed tools for sending, draws one status row, and drives keepwarm ([`mod.md`](mod.md)). A Stop hook delivers whatever is pending at the end of each turn ([`delivery.md`](delivery.md)).
 
-**The signal store** is a directory of small files under attend's cache. Peer messages, human-typed lines and the sensor host's reports are all signals in it, and every reader marks what it delivered in one seen-set per session ([`signals.md`](signals.md)).
+**The signal store** is a directory of small files under attend's state directory, `$XDG_STATE_HOME/attend/signals/`. Peer messages, human-typed lines and the sensor host's reports are all signals in it, and every reader marks what it delivered in one seen-set per session ([`signals.md`](signals.md)).
 
 A session without the mod gets none of this delivered: no idle wake, no turn-end drain, no sensor reports and no keepwarm wake. That covers a `claude -p` run or an SDK host that loads no plugins, an install whose policy blocks plugins, and Claude Code before 2.1.296. The `attend` CLI still sends, reads and lists by hand there.
 
@@ -40,7 +40,7 @@ This is why **sensors of your own are a first-class design surface** — they're
 
 ## Sensor authorship is a design surface
 
-Every sensor is one YAML file under one spec (ADR-403), layered by name: the files attend ships, then your own under `$XDG_CONFIG_HOME/attend/sensors/`, then a project's under `.claude/attend/sensors/`. A file's `kind` says what polls:
+Every sensor is one YAML file under one spec, layered by name: the files attend ships, then your own under `$XDG_CONFIG_HOME/attend/sensors/`, then a project's under `.agents/attend/sensors/`. A file's `kind` says what polls:
 
 - **`crate`** configures a compiled sensor: a Rust crate or attend module implementing the `Sensor` trait from `sensor-trait`. Most shipped sensors are of this kind: `context` and `git` (modules of attend itself, always compiled), and the `sensor-peers` and `sensor-processes` crates. A file of your own changes any of their fields without a rebuild.
 - **`command`** runs an argv and reads its output, and **`mcp`** calls one read-only tool on a stdio MCP server. Neither needs Rust or a recompile. attend runs both; an `mcp` sensor runs once `attend sensor probe` has recorded that reading its tool leaves it unchanged. The shipped `example-command.yaml` and `example-mcp.yaml` are the patterns to copy.
@@ -124,5 +124,6 @@ The scenarios in [`../explanation/attend-messaging/`](../explanation/attend-mess
 - ADR-123: the engagement model that governs the rate of environmental events.
 - ADR-136: the message lane, and reaping the messages of projects that are gone.
 - ADR-173: the channel vocabulary and chat verbs.
+- ADR-403: every sensor is a YAML file under one spec, layered by name.
 - ADR-406: the attend mod.
 - ADR-416: awareness reaches a Claude Code session only through the attend mod, which starts the sensor host; Monitor delivery removed.

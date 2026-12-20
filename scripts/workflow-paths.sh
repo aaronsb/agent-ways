@@ -67,6 +67,10 @@ expected_paths() {
   mapfile -t dirs < <(crates "$1")
   printf '%s\n' "${dirs[@]#"$ROOT/"}" | sed 's|$|/**|'
   embedded "${dirs[@]}"
+  # The Ways release also ships the standalone upgrader outside Cargo.
+  if [[ "$1" == ways ]]; then
+    printf '%s\n' scripts/upgrade-1-to-2
+  fi
   printf '%s\n' tools/Cargo.toml tools/Cargo.lock ".github/workflows/build-$1.yml" .github/workflows/reusable-build.yml
 }
 

@@ -45,11 +45,8 @@ use ways_agent_core::engine::{self, Continuance, Resolution};
 use ways_agent_core::profile::{self, Provider};
 use ways_agent_core::protocol::{ContinuanceRequest, JudgeAnswer, JudgeJob, Reply, Request};
 
+use crate::judge_engine::{self, ApiEngine, Continuing, JobEngine};
 use crate::session::judge_jobs::Store;
-
-/// How long past the judgement's deadline the verb reads the agent's reply:
-/// an agent start, then the gate's read grace.
-const READ_GRACE: Duration = Duration::from_millis(1500);
 
 /// What the verb prints.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,21 +146,19 @@ pub fn judge(
         Ok(c) => c,
         Err(reason) => return Outcome::Fallback(reason),
     };
-    if c.provider == Provider::ClaudeCode {
-        return Outcome::Job(JudgeJob {
-            model: c.model,
-            system: continuance::SYSTEM.to_string(),
-            prompt: continuance::render_prompt(&text, &conditions),
-            max_tokens: c.max_tokens as usize,
-            timeout_ms: c.timeout_ms,
-            // The continuance judgement sets no effort of its own: its
-            // model thinks at its default, which its budget leaves room for.
-            effort: None,
-        });
-    }
     let req = ContinuanceRequest { session: session.to_string(), engine: c.engine.clone(), handoff: text, conditions, deadline_ms: Some(c.timeout_ms) };
-    let wait = Duration::from_millis(c.timeout_ms) + ways_agent_core::client::START_WAIT + READ_GRACE;
-    match call(Request::Continuance(Box::new(req)), wait) {
+    // The verb sends one request, so `call` is called at most once.
+    let mut call = Some(call);
+    let api = ApiEngine::new(|request, wait| match call.take() {
+        Some(call) => call(request, wait),
+        None => Err("internal: a second continuance request".to_string()),
+    });
+    let mut engine = judge_engine::for_provider(c.provider, api, JobEngine::new(None));
+    let reply = match engine.continuance(req, &c) {
+        Continuing::Job(job) => return Outcome::Job(job),
+        Continuing::Replied(reply) => reply,
+    };
+    match reply {
         Ok(Reply::Continued(r)) => {
             if let Some(call) = &r.call {
                 log_call(call, None, log);
@@ -253,13 +248,13 @@ mod tests {
     const VALID: &str = r#"{"verdict":"continue","handoff":"sufficient","reason":"two tasks remain and the fill is low","turns_left":6,"next_step":"wire the verb into the boundary tool"}"#;
 
     fn conditions() -> Conditions {
-        serde_json::from_str(include_str!("../../../ways-agent-core/tests/fixtures/conditions.json")).unwrap()
+        serde_json::from_str(include_str!("../../../judge-core/tests/fixtures/conditions.json")).unwrap()
     }
 
     fn handoff(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ways-continuance-cmd-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("handoff.wrap.md");
+        let path = dir.join("handoff.md");
         std::fs::write(&path, "<!-- wrap=w1 head=abc -->\nContinue work on the judge.\nDO NEXT: write the verb\n").unwrap();
         path
     }

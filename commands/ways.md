@@ -24,10 +24,10 @@ Do NOT skip this step. You need the matching mode decision framework loaded befo
 Before engaging the human, assess what exists:
 
 1. Check if `$CLAUDE_PROJECT_DIR` is set — if not, ask what project they want to work on
-2. Check if `.claude/ways/` exists in the project
+2. Check if `.agents/ways/` exists in the project
 3. If ways exist, list them with their matching modes:
    ```bash
-   find "$CLAUDE_PROJECT_DIR/.claude/ways" -name "*.md" ! -name "*.check.md" 2>/dev/null
+   find "$CLAUDE_PROJECT_DIR/.agents/ways" -name "*.md" ! -name "*.check.md" 2>/dev/null
    ```
 4. For each existing way, extract the frontmatter (pattern, description, vocabulary, trigger) and show a summary table
 
@@ -86,7 +86,7 @@ If the project has existing ways, show the domains in use and suggest consistenc
 ### 2. Create the directory and file
 
 ```bash
-mkdir -p "$CLAUDE_PROJECT_DIR/.claude/ways/{domain}/{wayname}"
+mkdir -p "$CLAUDE_PROJECT_DIR/.agents/ways/{domain}/{wayname}"
 ```
 
 ### 3. Write {wayname}.md
@@ -153,7 +153,7 @@ After creating or revising a way:
 
 1. **Lint**: Check frontmatter is valid
    ```bash
-   ways author lint "$CLAUDE_PROJECT_DIR/.claude/ways/{domain}/{wayname}"
+   ways author lint "$CLAUDE_PROJECT_DIR/.agents/ways/{domain}/{wayname}"
    ```
 
 2. **Rebuild the corpus** so scores reflect the new `description`/`vocabulary`
@@ -174,7 +174,7 @@ After creating or revising a way:
 
 After the way is created or revised:
 
-- Show the file location: `.claude/ways/{domain}/{wayname}/{wayname}.md`
+- Show the file location: `.agents/ways/{domain}/{wayname}/{wayname}.md`
 - Explain when it will fire: "Next session, when you [trigger condition], this guidance will load automatically"
 - Point to `/ways-tests` for ongoing tuning: "Use `/ways-tests score {wayname} 'prompt'` to test matching, `/ways-tests suggest {wayname}` to analyze vocabulary"
 - If the way has semantic matching, suggest running `/ways-tests score-all "sample prompt"` to verify it doesn't overlap with other ways
@@ -223,7 +223,7 @@ scope: agent
 ### File structure
 
 ```
-.claude/ways/{domain}/{wayname}/
+.agents/ways/{domain}/{wayname}/
   {wayname}.md        # directive (fires on domain entry)
   {wayname}.check.md  # sensor (fires before action, with decay)
 ```

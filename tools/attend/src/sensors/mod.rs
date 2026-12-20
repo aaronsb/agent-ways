@@ -174,7 +174,7 @@ impl Hosted {
 /// state. The last poll is this session's own, or with no session id the
 /// newest of any session in the project.
 pub fn catalog(cfg: &Config, project: &str) -> Vec<Hosted> {
-    let ident = attend_presence::session::identity();
+    let ident = crate::util::own_session();
     catalog_for(cfg, project, ident.session_resolved.then_some(ident.session_id.as_str()))
 }
 
@@ -608,7 +608,7 @@ mod tests {
             let p = project.to_str().unwrap();
             let layers = [
                 file_layer("chat", Origin::User, None, &overlay),
-                file_layer("chat", Origin::Project, Some(&project.join(".claude/attend/sensors/chat.yaml")), "kind: mcp\nserver: {command: sh}\ntool: t\n"),
+                file_layer("chat", Origin::Project, Some(&project.join(".agents/attend/sensors/chat.yaml")), "kind: mcp\nserver: {command: sh}\ntool: t\n"),
             ];
             let all = catalog_of(from_layers(&layers, project, &[p.to_string()]), p, |_| None);
             all.iter().find(|h| h.name() == "chat").unwrap().probe_gap()

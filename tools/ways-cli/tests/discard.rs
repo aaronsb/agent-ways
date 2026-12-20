@@ -4,8 +4,9 @@
 
 //! A switched-off way does not fire on any lane, whatever switched it off.
 //!
-//! Each test builds its own home (ways under `~/.claude/hooks/ways`, user
-//! config, XDG state) and project, so the event log it reads is its own.
+//! Each test builds its own home (ways under
+//! `$XDG_DATA_HOME/agent-ways/hooks/ways`, user config, XDG state) and
+//! project, so the event log it reads is its own.
 //! The helpers are copied from `session_sim.rs`, which has no shared module.
 
 use std::path::{Path, PathBuf};
@@ -13,27 +14,17 @@ use std::process::{Command, Stdio};
 
 // ── Harness (copied from session_sim.rs) ──────────────────────
 
-/// Mirror of `session::sessions_root()`; see the note in `session_sim.rs`.
+/// The sessions root the binary writes to, as `ways sessions-root` prints
+/// it: the binary owns the rule (`session::sessions_root`), and the child
+/// inherits this process's `XDG_RUNTIME_DIR`, as every command here does.
 fn sessions_root() -> String {
-    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
-        return format!("{xdg}/claude-sessions");
-    }
-    #[cfg(windows)]
-    {
-        let base = std::env::var("LOCALAPPDATA")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned());
-        format!("{base}/claude-ways/sessions")
-    }
-    #[cfg(not(windows))]
-    {
-        let uid = Command::new("id").arg("-u").output().ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|| "0".to_string());
-        format!("/tmp/.claude-sessions-{uid}")
-    }
+    static ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ways")).arg("sessions-root").output().expect("run ways sessions-root");
+        assert!(out.status.success(), "ways sessions-root failed");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    })
+    .clone()
 }
 
 fn ways_bin() -> PathBuf {
@@ -197,13 +188,13 @@ fn install_late_interaction_stub(engine: &Path, ids: &[&str], chunks: &[(&str, V
 enum Source {
     /// Nothing: every way is on.
     None,
-    /// `ways: {lab/<way>: false}` in the project's `.claude/ways.yaml`.
+    /// `ways: {lab/<way>: false}` in the project's `.agents/ways.yaml`.
     ProjectWayKey,
-    /// `disabled_domains: [lab]` in the project's `.claude/ways.yaml`.
+    /// `disabled_domains: [lab]` in the project's `.agents/ways.yaml`.
     ProjectDomain,
     /// `disabled_domains: [lab]` in the user config.
     UserDomain,
-    /// `enabled: false` in the project's `.claude/ways.yaml`.
+    /// `enabled: false` in the project's `.agents/ways.yaml`.
     ProjectOff,
 }
 
@@ -299,14 +290,14 @@ impl Fixture {
         let _ = std::fs::remove_dir_all(&base);
         let home = base.join("home");
         let project = base.join("project");
-        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::create_dir_all(project.join(".agents")).unwrap();
         let project_yaml = match source {
             Source::ProjectWayKey => format!("ways:\n  {off_way}: false\n"),
             Source::ProjectDomain => "disabled_domains: [lab]\n".to_string(),
             Source::ProjectOff => "enabled: false\n".to_string(),
             Source::None | Source::UserDomain => String::new(),
         };
-        std::fs::write(project.join(".claude/ways.yaml"), project_yaml).unwrap();
+        std::fs::write(project.join(".agents/ways.yaml"), project_yaml).unwrap();
         if source == Source::UserDomain {
             let cfg = home.join(".config/agent-ways");
             std::fs::create_dir_all(&cfg).unwrap();
@@ -337,7 +328,7 @@ impl Fixture {
     }
 
     fn ways_root(&self) -> PathBuf {
-        self.home.join(".claude/hooks/ways")
+        self.home.join(".local/share/agent-ways/hooks/ways")
     }
 
     /// Where the embedding engine and corpus live.
@@ -713,7 +704,7 @@ fn prompt_semantic_lane_logs_a_discarded_fire_with_its_scores() {
 /// Add a check to `lab/kw` firing on its command, and a state way `lab/st`
 /// triggered by a file the project holds.
 fn add_check_and_state_ways(f: &Fixture) {
-    let ways = f.home.join(".claude/hooks/ways");
+    let ways = f.home.join(".local/share/agent-ways/hooks/ways");
     std::fs::write(
         ways.join("lab/kw/kw.check.md"),
         "---\ndescription: kw check\nvocabulary: kw\ncommands: ^widgetctl\\b\nscope: agent\n---\n## anchor\n\nAnchor.\n\n## check\n\n- [ ] Checked\n",
@@ -887,7 +878,7 @@ fn the_subagent_lane_logs_a_way_switched_off_after_dispatch() {
     let f = Fixture::new("subagent", Source::None);
     f.scan(&["task", "--query", "please build the widget and the gadget"]);
     assert_eq!(f.stashed(), ["ctl/kw", "lab/kw"]);
-    std::fs::write(f.project.join(".claude/ways.yaml"), "ways:\n  lab/kw: false\n").unwrap();
+    std::fs::write(f.project.join(".agents/ways.yaml"), "ways:\n  lab/kw: false\n").unwrap();
     let out = f.hook("subagent-start", &format!(r#"{{"session_id":"{}","agent_id":"a1","agent_type":"general-purpose","hook_event_name":"SubagentStart"}}"#, f.session));
     assert!(out.contains("Marker ctl/kw") && !out.contains("Marker lab/kw"), "{out}");
     assert_eq!(f.discarded(), expected(Source::ProjectWayKey, "subagent", &["lab/kw"]));

@@ -42,13 +42,10 @@ fn cwd(i: usize) -> String {
 
 fn fixture() {
     support::fixture("participants", |base| {
-        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
-        std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
         for i in 0..18 {
             support::pin_alive(&sid(i));
             support::hold_name(&format!("claude:{}", sid(i)), &cwd(i));
-            let record = format!("{{\"pid\":1,\"sessionId\":\"{}\",\"cwd\":\"{}\"}}\n", sid(i), cwd(i));
-            std::fs::write(home.join(format!(".claude/sessions/{i}.json")), record).unwrap();
+            support::seat(&sid(i), &cwd(i));
         }
         let none = attend_groups::Groups::new(base, "");
         for c in ["crowd", "deploy", "quiet"] {

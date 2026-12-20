@@ -148,7 +148,7 @@ fn the_cutoff_keeps_what_is_newer() {
     post(&f, "_broadcast", "hour-1", "an hour old", 60 * MINUTE);
     post(&f, "_broadcast", "day-1", "two days old", 48 * 60 * MINUTE);
     assert_eq!(marked(&delete(&f, &["--open", "--older-than", "1d", "--dry-run"])), ["day-1"]);
-    assert!(!f.cache().join("signals/_tombstones/messages").exists(), "a dry run marks nothing");
+    assert!(!f.signals().join("_tombstones/messages").exists(), "a dry run marks nothing");
     assert_eq!(marked(&delete(&f, &["--open", "--older-than", "all"])), ["day-1", "hour-1"]);
 }
 
@@ -158,7 +158,7 @@ fn the_cutoff_keeps_what_is_newer() {
 fn another_sessions_tray_mail_is_outside_the_live_ones_hold() {
     let f = Fixture::new("del-tray");
     let project = "/srv/shared";
-    let tray = claude_sessions::attend_key(project);
+    let tray = attend_presence::key::attend_key(project);
     listener(&f, R1, project);
     read(&f, R1, &[]);
     let to = |id: &str, sid: &str, body: &str| {
@@ -238,7 +238,7 @@ fn a_dm_scope_takes_both_halves_of_the_thread_and_no_third_partys() {
     let f = Fixture::new("del-dm");
     let me = f.sid.clone();
     let mine = f.project_tray();
-    let theirs = claude_sessions::attend_key("/srv/r1");
+    let theirs = attend_presence::key::attend_key("/srv/r1");
     let line = |from: &str, to: &str, body: &str| format!("claude:{from}|p|/srv/p|to:{to}|{body}");
     signal(&f, &mine, "in-1", &line(R1, &me, "R1 to me"), 10 * MINUTE);
     signal(&f, &theirs, "out-1", &line(&me, R1, "me to R1"), 10 * MINUTE);
@@ -467,7 +467,7 @@ fn a_running_session_that_does_not_listen_holds_its_mail() {
         format!(r#"{{"pid":1,"sessionId":"{R2}","cwd":"{project}","startedAt":{started}}}"#),
     )
     .unwrap();
-    let tray = claude_sessions::attend_key(project);
+    let tray = attend_presence::key::attend_key(project);
     signal(&f, &tray, "dm-1", &format!("claude:{R3}|o|/tmp/o|to:{R2}|dm for R2"), 5 * MINUTE);
     let v = delete(&f, &["--everywhere"]);
     assert_eq!(marked(&v), Vec::<String>::new(), "{v}");

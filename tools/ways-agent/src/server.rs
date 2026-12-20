@@ -697,7 +697,7 @@ mod tests {
             session: "s".into(),
             engine: engine.into(),
             handoff: "Continue work on x.".into(),
-            conditions: serde_json::from_str(include_str!("../../ways-agent-core/tests/fixtures/conditions.json")).unwrap(),
+            conditions: serde_json::from_str(include_str!("../../judge-core/tests/fixtures/conditions.json")).unwrap(),
             deadline_ms: None,
         }
     }

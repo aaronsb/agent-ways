@@ -8,6 +8,13 @@
 //! Shared engine: the compliance tooling cross-references claims against how
 //! often a way actually fires, and the reader belongs in the library rather
 //! than any one binary.
+//!
+//! Every loader reads only the rows that name their harness and member id
+//! ([`crate::event_archive::is_member_row`]); a gen1 row in the shared log
+//! is skipped.
+//!
+//! References:
+//! - ADR-519 item 4: readers skip a row without `harness` and `member_id`.
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -19,7 +26,7 @@ use std::collections::HashMap;
 pub fn load_events() -> Vec<Value> {
     crate::paths::events_log_sources()
         .iter()
-        .filter_map(|path| crate::event_archive::read_source(path))
+        .filter_map(|path| crate::event_archive::read_member_rows(path))
         .flat_map(|content| {
             content
                 .lines()
@@ -51,7 +58,7 @@ pub fn load_events_text_for_session(session_id: &str) -> String {
 /// The parsed events of one session, read as [`load_events_text_for_session`]
 /// reads them.
 pub fn load_events_for_session(session_id: &str) -> Vec<Value> {
-    events_for_session_from(&crate::paths::events_log_sources(), &mut |p| crate::event_archive::read_source(p), session_id)
+    events_for_session_from(&crate::paths::events_log_sources(), &mut |p| crate::event_archive::read_member_rows(p), session_id)
 }
 
 fn events_for_session_from(sources: &[std::path::PathBuf], read: &mut dyn FnMut(&std::path::Path) -> Option<String>, session_id: &str) -> Vec<Value> {
@@ -81,7 +88,7 @@ pub fn load_events_text_for_project_sessions(project: &str) -> String {
 /// Read the sources newest first, stopping after the first whose text
 /// satisfies `stop`; return what was read oldest first.
 pub fn load_events_text_until(stop: impl Fn(&str) -> bool) -> String {
-    newest_first_text(&crate::paths::events_log_sources(), &mut |p| crate::event_archive::read_source(p), &stop)
+    newest_first_text(&crate::paths::events_log_sources(), &mut |p| crate::event_archive::read_member_rows(p), &stop)
 }
 
 fn newest_first_text(sources: &[std::path::PathBuf], read: &mut dyn FnMut(&std::path::Path) -> Option<String>, stop: &dyn Fn(&str) -> bool) -> String {

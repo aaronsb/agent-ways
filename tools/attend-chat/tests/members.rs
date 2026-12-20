@@ -6,7 +6,7 @@
 //! amendment of 2026-10-15): participating members drawn as their Agents
 //! rows are, invited ones set back and marked `◌ invited` with `●` or `○`; a member row
 //! opens its agent's menu; Add agent enrols and Invite agent asks. In its
-//! own file, so its own fixture: three live claudes with sessions records,
+//! own file, so its own fixture: three live claudes on attend's roster,
 //! #deploy with beta and the operator in it (beta invited there too), #infra
 //! with beta in it and gamma invited, and #ops, which the one test that
 //! writes changes.
@@ -30,13 +30,10 @@ const H: u16 = 35;
 
 fn chat(dry: bool) -> Chat {
     support::fixture("members", |base| {
-        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
-        std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
-        for (i, (sid, name)) in [(ALPHA_SID, "alpha"), (BETA_SID, "beta"), (GAMMA_SID, "gamma")].into_iter().enumerate() {
+        for (sid, name) in [(ALPHA_SID, "alpha"), (BETA_SID, "beta"), (GAMMA_SID, "gamma")] {
             support::pin_alive(sid);
             support::hold_name(&format!("claude:{sid}"), &cwd(name));
-            let record = format!("{{\"pid\":1,\"sessionId\":\"{sid}\",\"cwd\":\"{}\"}}\n", cwd(name));
-            std::fs::write(home.join(format!(".claude/sessions/{i}.json")), record).unwrap();
+            support::seat(sid, &cwd(name));
         }
         let none = attend_groups::Groups::new(base, "");
         for c in ["deploy", "infra", "ops"] {

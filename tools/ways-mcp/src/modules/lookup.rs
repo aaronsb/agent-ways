@@ -13,7 +13,7 @@
 //! for its duration (ADR-501 item 1, ADR-187 item 5).
 
 use crate::server::{Tool, ToolResult};
-use crate::session::{self, Identity};
+use crate::session::Identity;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -101,9 +101,9 @@ pub struct Lookup {
 
 impl Lookup {
     /// Derived afresh for each call.
-    pub fn current() -> Self {
+    pub fn current(session: Option<Identity>) -> Self {
         let timeout = std::env::var("WAYS_MCP_LOOKUP_TIMEOUT_MS").ok().and_then(|v| v.parse().ok()).map(Duration::from_millis);
-        Self { bin: ways_bin(), session: session::identity(), timeout }
+        Self { bin: ways_bin(), session, timeout }
     }
 
     /// Runs the lookup tool `tool`; callers check [`handles`] first.

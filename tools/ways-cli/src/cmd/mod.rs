@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
+pub mod activation;
 pub mod agent;
 pub mod banner;
 pub mod context;
 pub mod corpus;
+pub mod detect;
 pub mod golden;
 pub mod graph;
 pub mod hook;
+pub mod hook_command;
+pub mod handoff;
+pub mod harness;
 pub mod init;
 pub mod introspect;
 pub mod judge;
@@ -21,7 +26,6 @@ pub mod list;
 pub mod lookup;
 pub mod manifest;
 pub mod match_cmd;
-pub mod memory_seed;
 pub mod mods;
 pub mod modules;
 pub mod permissions;

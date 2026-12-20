@@ -18,6 +18,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 fail=0
+export CARGO_TARGET_DIR="$WORK/target" CARGO_BUILD_BUILD_DIR="$WORK/build"
 
 check() {  # name expected actual
     if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; else echo "  FAIL: $1 — expected [$2], got [$3]"; fail=1; fi
@@ -67,10 +68,13 @@ crate() {  # dir name version
     printf '[package]\nname = "%s"\nversion = "%s"\nedition = "2021"\n' "$2" "$3" > "$repo/tools/$1/Cargo.toml"
     : > "$repo/tools/$1/src/lib.rs"
 }
-printf '[workspace]\nresolver = "2"\nmembers = ["ways-cli", "attend", "attend-chat"]\n' > "$repo/tools/Cargo.toml"
+printf '[workspace]\nresolver = "2"\nmembers = ["ways-cli", "attend", "attend-chat", "agent-ways-codex"]\n' > "$repo/tools/Cargo.toml"
 crate ways-cli ways 1.0.0
 crate attend attend 0.17.0
 crate attend-chat attend-chat 0.3.0
+crate agent-ways-codex agent-ways-codex 1.0.0
+mkdir -p "$repo/tools/way-embed"
+echo '#define VERSION "1.2.0"' > "$repo/tools/way-embed/way-embed.cpp"
 # The fixture's ways binary prints a component's notes, with a markdown
 # heading the tag message must keep; WAYS_FAIL makes it fail.
 ways_main='fn main() {
@@ -248,6 +252,19 @@ g commit -qam "mend ways"; g push -q origin main
 check "tag attend,ways --push" ok "$r"
 check "both tags pushed" "attend-v0.17.1 ways-v2.0.0" "$(git -C "$origin" tag -l 'attend-v0.17.1' 'ways-v2.0.0' | paste -sd' ')"
 check "a tag that already exists refuses the batch" refused "$( (cd "$repo" && bash scripts/release.sh tag "ways attend" >/dev/null 2>&1) && echo ok || echo refused)"
+
+echo "Codex host and matcher"
+g branch -q -d "release/${date}-2components"
+git -C "$origin" branch -q -d "release/${date}-2components"
+check "bump host and matcher" ok "$(bump "agent-ways-codex way-embed" major)"
+check "host manifest" 2.0.0 "$(manifest_v agent-ways-codex)"
+check "host lock" 2.0.0 "$(lock_v agent-ways-codex)"
+check "matcher" '#define VERSION "2.0.0"' "$(cat "$repo/tools/way-embed/way-embed.cpp")"
+g checkout -q main
+g merge -q --ff-only "release/${date}-2components"
+g push -q origin main
+(cd "$repo" && bash scripts/release.sh tag "agent-ways-codex way-embed" >"$WORK/out" 2>&1) && r=ok || r=refused
+check "tag Codex host and matcher" ok "$r"
 
 echo "make"
 check "cut-release passes the list as one argument" \

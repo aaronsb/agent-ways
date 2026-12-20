@@ -12,7 +12,7 @@ use std::path::Path;
 
 pub fn run(json_output: bool) -> Result<()> {
     let xdg_cache = crate::paths::corpus_dir();
-    let ways_dir = crate::paths::projected_ways_root();
+    let ways_dir = crate::paths::shipped_ways_root();
     // Engine detection
     let way_embed = crate::paths::way_embed_in(&xdg_cache);
     let model_path = xdg_cache.join(crate::paths::EN_MODEL);
@@ -92,7 +92,7 @@ pub fn run(json_output: bool) -> Result<()> {
         .unwrap_or_default();
 
     // Output language
-    let output_language = crate::agents::resolve_language();
+    let output_language = crate::cmd::language::resolve_language();
 
     // config::global() — future migration: ctx.config.disabled_domains
     let disabled = crate::config::global().disabled_domains.clone();
@@ -208,7 +208,9 @@ pub fn run(json_output: bool) -> Result<()> {
             Some(p) => agent_fmt::say!(out, "  ways-agent: {}", p.display()),
             None => agent_fmt::say!(out, "  ways-agent: not found — the relevance gate is off until `ways manage update --commit` installs it"),
         }
-        for t in install_targets().0.iter().filter(|t| t.enabled) {
+        // The install summary above uses each target's activation plan.
+        // These two extra probes read Claude Code's registration files.
+        for t in install_targets().0.iter().filter(|t| t.is_active_claude_code()) {
             agent_fmt::say!(out, "  mcp:       {} in {}", mcp_registration(&t.dir()), t.path);
             for line in crate::cmd::mods::status_lines(&t.dir(), &t.config_path()) {
                 agent_fmt::say!(out, "  mod:       {line} in {}", t.path);
@@ -434,11 +436,14 @@ fn install_json() -> serde_json::Value {
         "explicit": explicit,
         "targets": targets.iter().map(|t| json!({
             "path": t.path,
+            "harness": t.harness_name(),
             "enabled": t.enabled,
             "observe": t.observes(),
             "state": crate::cmd::target::state(t),
-            "mcp_command": crate::cmd::mcp_register::status(&t.dir(), &crate::paths::projection_root()),
-            "mods": if t.enabled { crate::cmd::mods::status_json(&t.dir(), &t.config_path()) } else { serde_json::Value::Null },
+            "mcp_command": if t.is_claude_code() {
+                crate::cmd::mcp_register::status(&t.dir(), &harness_claude::projection_root())
+            } else { None },
+            "mods": if t.is_active_claude_code() { crate::cmd::mods::status_json(&t.dir(), &t.config_path()) } else { serde_json::Value::Null },
         })).collect::<Vec<_>>(),
     })
 }
@@ -476,7 +481,7 @@ fn settings_findings() -> Vec<String> {
 
 /// Whether a target has the agent-ways MCP server registered.
 fn mcp_registration(dir: &std::path::Path) -> String {
-    match crate::cmd::mcp_register::status(dir, &crate::paths::projection_root()) {
+    match crate::cmd::mcp_register::status(dir, &harness_claude::projection_root()) {
         Some(cmd) => format!("{} → {cmd}", crate::cmd::mcp_register::SERVER),
         None => format!("{} not registered (`ways manage repair --commit` registers it)", crate::cmd::mcp_register::SERVER),
     }
@@ -714,7 +719,7 @@ mod tests {
 
     #[test]
     fn the_install_line_points_to_the_target_list() {
-        let t = crate::config::Target { path: "/nonexistent/.claude".into(), enabled: true, observe: None, config: None };
+        let t = crate::config::Target { path: "/nonexistent/.claude".into(), enabled: true, harness: None, observe: None, config: None };
         assert!(install_summary(&[t], true).ends_with("; `ways manage target list` shows each"));
         assert!(install_summary(&[], true).contains("`ways manage target add <dir> --commit`"));
     }

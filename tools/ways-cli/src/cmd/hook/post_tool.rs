@@ -38,9 +38,9 @@ pub struct Root {
 
 /// The ways roots in precedence order (ADR-143): project, user, core. The
 /// project root's postchecks run only when the project is listed in
-/// `paths::trusted_project_macros()`, the gate project macros pass.
+/// `harness_claude::trusted_project_macros()`, the gate project macros pass.
 pub fn roots(project_dir: &str) -> Vec<Root> {
-    let project_root = Path::new(project_dir).join(".claude/ways");
+    let project_root = crate::paths::project_ways_dir(Path::new(project_dir));
     let trusted = show::is_project_trusted(project_dir);
     crate::paths::ways_roots(Some(Path::new(project_dir)))
         .into_iter()
@@ -81,8 +81,8 @@ pub const DEADLINE: Duration = Duration::from_secs(3);
 
 /// Run every postcheck that may run, at once, with the payload on stdin; the
 /// ids of those that exit 0 within [`DEADLINE`], in the order given. A
-/// postcheck sees `CLAUDE_SESSION_ID` and `WAYS_SESSIONS_ROOT`; its output is
-/// discarded.
+/// postcheck sees `CLAUDE_SESSION_ID`, `WAYS_SESSIONS_ROOT` and
+/// `WAYS_SESSION_DIR`; its output is discarded.
 pub fn requests(checks: &[Postcheck], payload: &str, session_id: &str) -> Vec<String> {
     // The judge and the ways come after the postchecks, inside the same hook
     // deadline, so the postchecks leave them their share.
@@ -95,11 +95,12 @@ const AFTER_POSTCHECKS: Duration = Duration::from_secs(5);
 
 fn requests_within(checks: &[Postcheck], payload: &str, session_id: &str, deadline: Duration) -> Vec<String> {
     let root = session::sessions_root();
+    let dir = crate::cmd::show::session_dir_var(session_id);
     let payload: Arc<str> = Arc::from(payload);
     let started = Instant::now();
     let mut running: Vec<(usize, Child)> = Vec::new();
     for (i, c) in checks.iter().enumerate().filter(|(_, c)| c.runs) {
-        let Some(mut child) = spawn(&c.script, session_id, &root) else { continue };
+        let Some(mut child) = spawn(&c.script, session_id, &root, dir.as_deref()) else { continue };
         if let Some(mut stdin) = child.stdin.take() {
             // Written from its own thread: a payload larger than the pipe
             // buffer would otherwise block on a postcheck that never reads.
@@ -137,7 +138,7 @@ fn requests_within(checks: &[Postcheck], payload: &str, session_id: &str, deadli
     checks.iter().zip(fired).filter(|(_, f)| *f).map(|(c, _)| c.way_id.clone()).collect()
 }
 
-fn spawn(script: &Path, session_id: &str, root: &str) -> Option<Child> {
+fn spawn(script: &Path, session_id: &str, root: &str, dir: Option<&str>) -> Option<Child> {
     // Unix runs the script by its shebang, in its own process group so a
     // deadline kill reaches what it started; Windows has no shebang, so bash.
     #[cfg(unix)]
@@ -152,6 +153,10 @@ fn spawn(script: &Path, session_id: &str, root: &str) -> Option<Child> {
         let mut c = Command::new("bash");
         c.arg(script);
         c
+    };
+    match dir {
+        Some(dir) => cmd.env("WAYS_SESSION_DIR", dir),
+        None => cmd.env_remove("WAYS_SESSION_DIR"),
     };
     cmd.env("CLAUDE_SESSION_ID", session_id)
         .env("WAYS_SESSIONS_ROOT", root)
@@ -296,7 +301,7 @@ mod tests {
             // Reads no stdin and records what it was given.
             Postcheck {
                 way_id: "c".into(),
-                script: script(&base, "c", &format!("echo \"$CLAUDE_SESSION_ID $WAYS_SESSIONS_ROOT\" > {}", log.display()), 0o755),
+                script: script(&base, "c", &format!("echo \"$CLAUDE_SESSION_ID $WAYS_SESSIONS_ROOT $WAYS_SESSION_DIR\" > {}", log.display()), 0o755),
                 runs: true,
             },
         ];
@@ -304,7 +309,7 @@ mod tests {
         assert_eq!(got, vec!["a".to_string(), "c".to_string()]);
         assert_eq!(
             std::fs::read_to_string(&log).unwrap().trim(),
-            format!("sess-x {}", session::sessions_root())
+            format!("sess-x {} {}", session::sessions_root(), session::session_dir("sess-x").display())
         );
         assert!(!base.join("d-ran").exists(), "a postcheck that may not run is never spawned");
         std::fs::remove_dir_all(&base).ok();

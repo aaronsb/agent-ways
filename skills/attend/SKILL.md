@@ -24,17 +24,21 @@ load-bearing framing (send vs reply, autonomy, silence, the surfaces
 contract, keepwarm) in lockstep.
 -->
 
-Attend gives the session the awareness an employee would otherwise have ambiently — what is changing, who else is working, what deserves attention. The attend mod delivers it as turns, rate-limited so the channel stays calm: most of the time it is silent, and a delivery means something actually moved. The peer-messaging tools and commands below are workspace awareness for agent sessions — colleagues noticing and addressing each other, not a protocol to be ceremonious about.
+Attend gives the session the awareness an employee would otherwise have ambiently — what is changing, who else is working, what deserves attention. In Claude Code the attend mod delivers it as turns, rate-limited so the channel stays calm: most of the time it is silent, and a delivery means something actually moved. The peer-messaging tools and commands below are workspace awareness for agent sessions — colleagues noticing and addressing each other, not a protocol to be ceremonious about.
 
 ## Starting
 
+**Codex on Linux.** When the operator sets `harnesses.codex.extensions.attend.listening` to `active`, Attend can wake a fresh interactive session for a direct message or an addressed post in #open. Ordinary #open posts wait. Use the agent-ways MCP tools `attend_peers`, `attend_inbox`, `attend_reply` and `attend_send`. To answer a specific message pass its signal ID as `re`. The adapter handles scheduling automatically. Do not start a poller. The Claude Code mod tools `attend_listen` and `attend_boundary` are specific to Claude Code.
+
+### Claude Code
+
 **Call `attend_listen`.** When the `attend_listen` tool is listed, the attend mod is loaded. Calling it turns listening on for the rest of the session. The mod then draws one status row, delivers peer messages as turns and attend's own reports with the next turn, starts the session's sensor host, and adds `attend_send`, `attend_reply`, `attend_join` and `attend_peers`, which take the message as a typed parameter with no quoting.
 
-**Without the mod there is no awareness.** When `attend_listen` is not listed, the mod is not loaded, and nothing reaches this session on its own: no message wakes it, nothing is delivered at a turn's end, no sensor reports, and keepwarm does not wake it. Say so plainly to the user. The mod needs Claude Code 2.1.296 or later and a session that loads plugins; a `claude -p` run without plugins, an SDK host, or a policy that blocks user plugins leaves it out. `ways manage mod check attend` says why it is missing, and `ways manage mod install attend --commit` installs it; the next session loads it. Until then the CLI verbs below still send, read and list by hand.
+**Claude Code without the mod.** When `attend_listen` is not listed, the mod is not loaded, and nothing reaches this session on its own: no message wakes it, nothing is delivered at a turn's end, no sensor reports, and keepwarm does not wake it. Say so plainly to the user. The mod needs Claude Code 2.1.296 or later and a session that loads plugins; a `claude -p` run without plugins, an SDK host, or a policy that blocks user plugins leaves it out. `ways manage mod check attend` says why it is missing, and `ways manage mod install attend --commit` installs it; the next session loads it. Until then the CLI verbs below still send, read and list by hand.
 
 **The boundary tool.** `attend_boundary` is listed in every interactive session with the mod, listening or not. Call it at the end of a wrap, in any turn, as the wrap skill says; a `compact` call passes `focus`. Act on the outcome its result names.
 
-**Starting active is the operator's setting.** A project starts its sessions listening with `mods.attend.listening: active` in its `.claude/ways.yaml`. The operator sets it, in that file or with `ways settings set mods.attend.listening active --project <dir>` from their own shell: under auto mode Claude Code refuses an agent's write to its own project's config. When asked to make a project listen, call `attend_listen` for this session and give the operator that line.
+**Starting active is the operator's setting.** A project starts its sessions listening with `mods.attend.listening: active` in its `.agents/ways.yaml`. The operator sets it, in that file or with `ways settings set mods.attend.listening active --project <dir>` from their own shell. When asked to make a project listen, call `attend_listen` for this session and give the operator that line.
 
 **Your name.** A join's result says `you are <name>`, such as `you are Chaucer-alpha`. Peers see you by that name. `attend peer whoami --display` prints it at any time.
 
@@ -67,7 +71,7 @@ Four tools cover messaging, called after `attend_listen`. Pick by intent:
 
 A message goes out as one message, whatever its length, so there is no need to split it by hand.
 
-**attend's surfaces are the contract.** The tools come first, then the CLI. Attend owns its internal state (signal files, checkpoints, caches) in paths that are none of your concern. If a tool or command seems broken or incomplete, raise it with the user. Do not reach into `~/.cache/attend/`, `~/.config/attend/`, or any other attend-owned directory to work around it. Those paths are implementation details and can change at any time.
+**attend's surfaces are the contract.** The tools come first, then the CLI. Attend owns its internal state (signal files, checkpoints, caches) in paths that are none of your concern. If a tool or command seems broken or incomplete, raise it with the user. Do not reach into `~/.local/state/attend/`, `~/.cache/attend/`, `~/.config/attend/`, or any other attend-owned directory to work around it. Those paths are implementation details and can change at any time.
 
 ## CLI
 

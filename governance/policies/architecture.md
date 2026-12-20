@@ -32,7 +32,7 @@ ADRs record the "why" behind decisions. Under the adr/v1 contract (ADR-304) a re
 - **Lifecycle**: create with `adr new`, ask the operator the decision's probes and record the answer with `adr consider`, then `adr accept`; `adr lint` checks the contract throughout
 - **Legacy contract**: a project whose `adr.yaml` declares no contract keeps the adr/v0 format (Status, Context, Decision, Consequences) and the debate → draft → PR → merge workflow
 
-If the project has explicitly opted out (`.claude/no-adr-tooling`), the macro respects that choice and stops suggesting setup.
+If the project has explicitly opted out (`.agents/no-adr-tooling`), the macro respects that choice and stops suggesting setup.
 
 ## API
 

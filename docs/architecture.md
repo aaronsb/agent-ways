@@ -4,19 +4,19 @@ Diagrams of the ways trigger system: what runs on each hook event, how a way is 
 
 Two names recur below:
 
-- `{SESSIONS_ROOT}` is `$XDG_RUNTIME_DIR/claude-sessions`, or `/tmp/.claude-sessions-{uid}` where that variable is unset (`%LOCALAPPDATA%/claude-ways/sessions` on Windows). `{SESSIONS_ROOT}/{session_id}/` holds one session's state.
-- Firing state is kept **per agent**. The main agent's engagement, way tokens, way epochs, epoch counter and check fires sit at the session root. A subagent's sit under `{SESSIONS_ROOT}/{session_id}/agents/{agent_id}/`, and its token position, context window and model are read from its own transcript. Way markers are per agent too: `ways/{way_id}/.marker.{agent_id}`, with `main` for the main agent. A way shown to a subagent therefore does not silence it for the main agent, or the reverse.
+- `{SESSIONS_ROOT}` is `$XDG_RUNTIME_DIR/agent-ways/sessions`, or `/tmp/agent-ways-sessions-{uid}` where that variable is unset (`%LOCALAPPDATA%/agent-ways/sessions` on Windows). `ways` creates the `/tmp` folder mode 0700, and refuses to run on one that is a symlink, belongs to another user, or lets other users in. `{SESSIONS_ROOT}/{member_id}/` holds one session's state, named by attend's member id: a Claude Code session's own id, and an id derived from another harness's native id, which the folder's `native` file records. gen1's `claude-sessions` folder is neither read nor removed.
+- Firing state is kept **per agent**. The main agent's engagement, way tokens, way epochs, epoch counter and check fires sit at the session root. A subagent's sit under `{SESSIONS_ROOT}/{member_id}/agents/{agent_id}/`, and its token position, context window and model are read from its own transcript. Way markers are per agent too: `ways/{way_id}/.marker.{agent_id}`, with `main` for the main agent. A way shown to a subagent therefore does not silence it for the main agent, or the reverse.
 
 ## Where the runtime lives
 
 | Root | Path | Holds |
 |---|---|---|
 | App | `$XDG_DATA_HOME/agent-ways` | The source checkout, the built binaries, and the shipped ways under `hooks/ways/`. Replaced on update. |
-| Projection | `~/.claude` (and each extra target) | `hooks/ways`, `skills`, `agents`, `commands` and each binary under `bin/` are linked (or copied) from the app. `ways manage repair` three-way merges the repo's `settings.json` hooks block into the target's `settings.json` (ADR-142, ADR-184). |
+| Projection | `~/.claude` (and each extra target) | `skills`, `agents` and `commands` are linked from the app. `ways manage repair` three-way merges the repo's `settings.json` hooks block into the target's `settings.json`, each command naming the app's `bin/ways` or a script in the app by its absolute path. |
 | User config | `$XDG_CONFIG_HOME/agent-ways` | `config.yaml`, your own ways under `ways/`, the judge settings in `agent.yaml`, and per-target `targets/<key>/config.yaml`. Survives updates. |
-| State | `$XDG_STATE_HOME/agent-ways` | `events.jsonl`, and the per-session subagent switches under `subagent-switch/`. |
+| State | `$XDG_STATE_HOME/agent-ways` | `events.jsonl`, and per session, each named by its member id: the subagent switch under `subagent-switch/`, the refire counts under `refire-counts/`, and the judge state under `judge/`. |
 | Cache | `$XDG_CACHE_HOME/agent-ways/user` | The embedding corpora (`ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl`), `embed-manifest.json` with the calibration, and the GGUF models. Regenerable. |
-| Session | `{SESSIONS_ROOT}/{session_id}` | Markers, per-agent firing state, the subagent stash, the last response. Cleared on SessionStart startup, compact and clear. |
+| Session | `{SESSIONS_ROOT}/{member_id}` | Markers, per-agent firing state, the subagent stash, the last response. Cleared on SessionStart startup, compact and clear. |
 
 ## How a Session Flows
 
@@ -30,7 +30,7 @@ sequenceDiagram
     participant G as Ways agent (judge)
     participant S as Subagent
 
-    Note over U,S: SessionStart - check-state.sh shows core.md and the session-start ways
+    Note over U,S: SessionStart - ways hook state shows core.md and the session-start ways
 
     rect rgba(21, 101, 192, 0.15)
         Note over U,G: Prompt lane
@@ -78,7 +78,7 @@ sequenceDiagram
     rect rgba(198, 40, 40, 0.15)
         Note over U,S: Auto-compact
         C->>W: SessionStart:compact → ways hook session-start
-        W->>W: clear {SESSIONS_ROOT}/{session_id}/
+        W->>W: clear {SESSIONS_ROOT}/{member_id}/
         W-->>C: core.md again from the state scan
         Note right of C: every way can fire again on its next match
     end
@@ -86,7 +86,7 @@ sequenceDiagram
 
 ## Hook Flow
 
-Every script under `hooks/ways/` that touches ways is a thin adapter for one `ways hook <event>` call (ADR-504 §11). The other hooks in the same `settings.json` block are shown in grey.
+Each hook that touches ways is one `ways hook <event>` call, which settings.json names directly. The other hooks in the same `settings.json` block are shown in grey.
 
 ```mermaid
 flowchart LR
@@ -109,18 +109,18 @@ flowchart LR
     ST[Stop]:::event
     TC[TaskCreated]:::event
 
-    CM["clear-markers.sh → ways hook session-start<br/>(startup, compact, clear)"]:::script
-    CS["check-state.sh → ways hook state"]:::script
-    CP["check-prompt.sh → ways hook prompt"]:::script
-    CB["check-bash-pre.sh → ways hook command"]:::script
-    CF["check-file-pre.sh → ways hook file"]:::script
-    CT["check-task-pre.sh → ways hook task"]:::script
-    CW["check-tool.sh → ways hook tool"]:::script
-    MT["mark-tasks-active.sh → ways hook tasks-active"]:::script
-    IS["inject-subagent.sh → ways hook subagent-start"]:::script
-    PP["check-post.sh → ways hook post-tool"]:::script
-    QQ["check-queued.sh → ways hook queued"]:::script
-    CR["check-response.sh → ways hook stop"]:::script
+    CM["ways hook session-start<br/>(startup, compact, clear)"]:::script
+    CS["ways hook state"]:::script
+    CP["ways hook prompt"]:::script
+    CB["ways hook command"]:::script
+    CF["ways hook file"]:::script
+    CT["ways hook task"]:::script
+    CW["ways hook tool"]:::script
+    MT["ways hook tasks-active"]:::script
+    IS["ways hook subagent-start"]:::script
+    PP["ways hook post-tool"]:::script
+    QQ["ways hook queued"]:::script
+    CR["ways hook stop"]:::script
 
     SS --> CM
     SS --> CS
@@ -181,7 +181,7 @@ flowchart LR
     TC -.-> O5["issues-task-created.sh"]:::other
 ```
 
-`check-setup.sh`, `check-config-updates.sh`, `ways init` and `ways corpus --if-stale` run on `startup` only (`ways init` also on `clear`). `check-queued.sh` scans for the main agent only, because operator messages are queued to it.
+`check-setup.sh`, `check-config-updates.sh`, `ways init` and `ways corpus --if-stale` run on `startup` only (`ways init` also on `clear`). `ways hook queued` scans for the main agent only, because operator messages are queued to it.
 
 ## Subagent Injection
 
@@ -191,9 +191,9 @@ A Task prompt is visible on PreToolUse:Task, but the subagent only exists at Sub
 sequenceDiagram
     participant A as Main agent
     participant CC as Claude Code
-    participant CT as check-task-pre.sh (ways hook task)
+    participant CT as ways hook task
     participant S as Stash dir
-    participant IS as inject-subagent.sh (ways hook subagent-start)
+    participant IS as ways hook subagent-start
     participant SA as Subagent
 
     rect rgba(21, 101, 192, 0.15)
@@ -256,9 +256,9 @@ Several Task calls in one message write separate stash files, consumed oldest fi
 
 ```mermaid
 sequenceDiagram
-    participant CT as check-task-pre.sh
+    participant CT as ways hook task
     participant S as Stash dir
-    participant IS as inject-subagent.sh
+    participant IS as ways hook subagent-start
 
     rect rgba(21, 101, 192, 0.12)
         CT->>S: write {ts1}.json (Task A)
@@ -303,7 +303,7 @@ stateDiagram-v2
     class Eligible eligible
 ```
 
-The marker is `{SESSIONS_ROOT}/{session_id}/ways/{way_id}/.marker.{agent_id}`. The judge runs on the prompt and queued lanes only, so the judge-block edges apply there. A `session-start` state way shows once per marker reset rather than on a refire window.
+The marker is `{SESSIONS_ROOT}/{member_id}/ways/{way_id}/.marker.{agent_id}`. The judge runs on the prompt and queued lanes only, so the judge-block edges apply there. A `session-start` state way shows once per marker reset rather than on a refire window.
 
 ## Trigger Matching
 
@@ -327,7 +327,7 @@ flowchart LR
         ToolN["Tool name + hook event"]:::input
     end
 
-    Cand["collect_candidates<br/>project .claude/ways<br/>> user $XDG_CONFIG_HOME/agent-ways/ways<br/>> core ~/.claude/hooks/ways<br/>(a higher root shadows the same id, tree order)"]:::scan
+    Cand["collect_candidates<br/>project .agents/ways<br/>> user $XDG_CONFIG_HOME/agent-ways/ways<br/>> core $XDG_DATA_HOME/agent-ways/hooks/ways<br/>(a higher root shadows the same id, tree order)"]:::scan
     Pre["scope · when: preconditions<br/>(disabled domains and ways already dropped)"]:::scan
 
     Prompt --> Cand
@@ -484,23 +484,9 @@ A project-local macro runs only if the project is listed in `~/.claude/trusted-p
 ## Directory Structure
 
 ```
-$XDG_DATA_HOME/agent-ways/hooks/ways/      # shipped ways, projected as ~/.claude/hooks/ways/
+$XDG_DATA_HOME/agent-ways/hooks/ways/      # shipped ways
 ├── core.md                     # base guidance, shown by the state scan
 ├── macro.sh                    # core.md's macro: the Available Ways list
-├── require-ways.sh             # shared by the adapters: runs ~/.claude/bin/ways hook <event>
-│
-├── clear-markers.sh            # SessionStart → ways hook session-start
-├── check-state.sh              # SessionStart, UserPromptSubmit → ways hook state
-├── check-prompt.sh             # UserPromptSubmit → ways hook prompt
-├── check-bash-pre.sh           # PreToolUse:Bash → ways hook command
-├── check-file-pre.sh           # PreToolUse:Edit|Write → ways hook file
-├── check-task-pre.sh           # PreToolUse:Task → ways hook task
-├── check-tool.sh               # PreToolUse, PostToolUse:EnterPlanMode|ExitPlanMode|Workflow|WebFetch → ways hook tool
-├── mark-tasks-active.sh        # PreToolUse:TaskCreate → ways hook tasks-active (dormant marker)
-├── inject-subagent.sh          # SubagentStart → ways hook subagent-start
-├── check-post.sh               # PostToolUse, PostToolUseFailure → ways hook post-tool
-├── check-queued.sh             # PostToolUse → ways hook queued
-├── check-response.sh           # Stop → ways hook stop
 │
 ├── check-setup.sh              # SessionStart:startup → notice when the ways binary is missing
 ├── strip-session-link-pre.sh   # PreToolUse:Bash → deny publishing a session link (ADR-167)
@@ -516,7 +502,7 @@ $XDG_DATA_HOME/agent-ways/hooks/ways/      # shipped ways, projected as ~/.claud
     └── {child}/{child}.md      #   ways nest for progressive disclosure
 
 $XDG_CONFIG_HOME/agent-ways/ways/          # your own ways, same layout, survive updates
-$PROJECT/.claude/ways/                     # project ways, same layout, highest precedence
+$PROJECT/.agents/ways/                     # project ways, same layout, highest precedence
 ```
 
 `check-config-updates.sh` sits one level up, in `hooks/`.
@@ -531,10 +517,8 @@ flowchart LR
     classDef ext fill:#E65100,stroke:#BF360C,color:#fff
     classDef other fill:#78909C,stroke:#546E7A,color:#fff
 
-    AD["check-*.sh · clear-markers.sh<br/>inject-subagent.sh · mark-tasks-active.sh"]:::trigger
-    RW["require-ways.sh<br/>ways hook &lt;event&gt;"]:::shared
-    AD --> RW
-    RW --> HOOK["ways hook"]:::shared
+    AD["settings.json<br/>$XDG_DATA_HOME/agent-ways/bin/ways hook &lt;event&gt;"]:::trigger
+    AD --> HOOK["ways hook"]:::shared
 
     HOOK --> SCAN["scan lanes"]:::shared
     HOOK --> SHOW["show"]:::shared
@@ -597,11 +581,11 @@ flowchart TB
     classDef skip fill:#78909C,stroke:#546E7A,color:#fff
 
     T["way id softwaredev/delivery/github"] --> P
-    P{"1. Project<br/>$PROJECT/.claude/ways/"}:::proj
+    P{"1. Project<br/>$PROJECT/.agents/ways/"}:::proj
     P -->|found| UseP["project way"]:::proj
     P -->|not found| U{"2. User<br/>$XDG_CONFIG_HOME/agent-ways/ways/"}:::user
     U -->|found| UseU["user way"]:::user
-    U -->|not found| C{"3. Core<br/>~/.claude/hooks/ways/<br/>→ $XDG_DATA_HOME/agent-ways/hooks/ways/"}:::core
+    U -->|not found| C{"3. Core<br/>$XDG_DATA_HOME/agent-ways/hooks/ways/"}:::core
     C -->|found| UseC["shipped way"]:::core
     C -->|not found| Skip["no way"]:::skip
 
@@ -611,3 +595,10 @@ flowchart TB
 ```
 
 The first root that has the id shadows it in every root below (ADR-143), for matching and for rendering alike. Project macros and postchecks run only if the project is listed in `~/.claude/trusted-project-macros`.
+
+## References
+
+- ADR-142: the app is an XDG application, and `~/.claude` links into it.
+- ADR-184: each Claude Code config directory agent-ways is active in is a target, and the repair merges the hooks block into each one.
+- ADR-504 §11: a hook is a transport adapter over `ways hook <event>`, which makes every decision.
+- ADR-519: `~/.claude` holds only what Claude Code reads, so the shipped ways, the hook scripts and the binaries stay in the app.

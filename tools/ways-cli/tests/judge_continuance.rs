@@ -16,7 +16,7 @@ use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
-const CONDITIONS: &str = include_str!("../../ways-agent-core/tests/fixtures/conditions.json");
+const CONDITIONS: &str = include_str!("../../judge-core/tests/fixtures/conditions.json");
 const VERDICT: &str = r#"{"verdict":"stop","handoff":"sufficient","reason":"the card landed and nothing is pending","turns_left":0,"next_step":"start the brief card"}"#;
 
 struct Fx {
@@ -36,7 +36,7 @@ impl Fx {
         }
         std::fs::write(base.join("config/agent-ways/agent.yaml"), agent_yaml).unwrap();
         std::fs::write(base.join("config/agent-ways/keys/anthropic"), "sk-ant-test-not-a-key\n").unwrap();
-        std::fs::write(base.join("proj/handoff.wrap.md"), "<!-- wrap=w1 head=abc -->\nContinue work on the brief.\nDO NEXT: run the tests\n").unwrap();
+        std::fs::write(base.join("proj/handoff.md"), "<!-- wrap=w1 head=abc -->\nContinue work on the brief.\nDO NEXT: run the tests\n").unwrap();
         Fx { base, session: format!("cont-{name}-{}", std::process::id()) }
     }
 
@@ -66,7 +66,7 @@ impl Fx {
     }
 
     fn continuance(&self) -> Output {
-        self.ways(&["judge", "continuance", "--session", &self.session, "--handoff", "handoff.wrap.md"], CONDITIONS)
+        self.ways(&["judge", "continuance", "--session", &self.session, "--handoff", "handoff.md"], CONDITIONS)
     }
 
     fn events(&self) -> String {
@@ -138,7 +138,7 @@ fn with_host_claude_code_prints_the_job_with_no_ways_mod_registered() {
     let fx = Fx::new("cc-host", "engine: claude-code\n");
     // No `ways judge host`, and a key on disk: without --host the session
     // would stand in on anthropic and ask the agent.
-    let args = ["judge", "continuance", "--session", &fx.session, "--handoff", "handoff.wrap.md", "--host"];
+    let args = ["judge", "continuance", "--session", &fx.session, "--handoff", "handoff.md", "--host"];
     let v = line(&fx.ways(&args, CONDITIONS));
     assert_eq!(v["job"]["model"], "claude-haiku-5-5", "{v}");
     // Nothing was published: the session's disclosure engine is not held.
@@ -169,6 +169,6 @@ fn on_claude_code_it_prints_the_job_and_parse_prints_the_verdict() {
     let v = line(&fx.ways(&["judge", "continuance", "--session", &fx.session, "--parse"], &prose.to_string()));
     assert!(v["fallback"].as_str().unwrap().starts_with("invalid_reply: "), "{v}");
     // Stdin that is not the conditions is a usage error.
-    let bad = fx.ways(&["judge", "continuance", "--session", &fx.session, "--handoff", "handoff.wrap.md"], "{}");
+    let bad = fx.ways(&["judge", "continuance", "--session", &fx.session, "--handoff", "handoff.md"], "{}");
     assert_eq!(bad.status.code(), Some(2));
 }

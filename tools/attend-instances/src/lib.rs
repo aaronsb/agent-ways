@@ -13,7 +13,7 @@
 //! ## Storage
 //!
 //! `<attend cache>/instances/<attend-key>.yaml` — one file per cwd, named
-//! by `claude_sessions::attend_key` like the cwd's signal tray. Schema:
+//! by `attend_presence::key::attend_key` like the cwd's signal tray. Schema:
 //!
 //! ```yaml
 //! <bare-session-uuid>:
@@ -199,13 +199,16 @@ impl InstanceEntry {
 /// Which sessions hold their names when one is handed out.
 #[derive(Clone)]
 enum Liveness {
-    /// [`attend_presence::alive`] over a process scan taken for each
-    /// registry call: the process a Claude Code session record names still
-    /// runs, judged with the record's start time so a pid a later process
-    /// took does not count ([`attend_presence::sessions_still_running`]),
-    /// or the session listens in a process that runs, or its heartbeat is
-    /// fresh. GC spares a live row, so a reused pid counted as live would
-    /// hold a killed session's name for as long as that process ran.
+    /// [`attend_presence::alive`], from attend's registry and the adapters
+    /// the binary installed, or a process an adapter sees run for a session
+    /// the registry does not hold ([`attend_presence::presence::runs`]). An
+    /// adapter judges a process with its record's start time, so a pid a
+    /// later process took does not count: GC spares a live row, and a reused
+    /// pid counted as live would hold a killed session's name for as long
+    /// as that process ran.
+    ///
+    /// References:
+    /// - ADR-420 item 4: the name allocator asks the core's liveness.
     Presence,
     /// A caller's predicate over session ids.
     Given(Arc<dyn Fn(&str) -> bool + Send + Sync>),
@@ -215,14 +218,11 @@ enum Liveness {
 type Predicate<'a> = Box<dyn Fn(&str) -> bool + 'a>;
 
 impl Liveness {
-    /// The predicate for one registry call. The process scan is taken once,
-    /// here, under the registry lock.
+    /// The predicate for one registry call, taken here, under the registry
+    /// lock.
     fn judge(&self) -> Predicate<'_> {
         match self {
-            Liveness::Presence => {
-                let running: HashSet<String> = attend_presence::sessions_still_running().into_iter().collect();
-                Box::new(move |id| attend_presence::alive(id, &running))
-            }
+            Liveness::Presence => Box::new(|id| attend_presence::alive(id, &HashSet::new()) || attend_presence::presence::runs(id)),
             Liveness::Given(live) => Box::new(move |id| live(id)),
         }
     }
@@ -285,10 +285,10 @@ impl Registry {
     }
 
     /// Path to the registry file for a cwd, named by
-    /// `claude_sessions::attend_key`: the project slug and a hash of the
+    /// `attend_presence::key::attend_key`: the project slug and a hash of the
     /// path, so two projects with one slug never share a name pool.
     pub fn path_for(&self, cwd: &str) -> PathBuf {
-        self.base_dir.join(format!("{}.yaml", claude_sessions::attend_key(cwd)))
+        self.base_dir.join(format!("{}.yaml", attend_presence::key::attend_key(cwd)))
     }
 
     /// Look up the instance assigned to `session_id` in `cwd`. Read

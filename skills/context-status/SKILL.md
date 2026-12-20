@@ -17,7 +17,7 @@ Then render a visual gauge using the chart tool. Build the JSON and pipe it:
 ```bash
 # Parse the values from the --json output, then:
 echo '{"type":"hbar","data":{"Used (PCT%)":USED,"Free (RPCT%)":REMAINING},"title":"Context: USEDk / TOTALk tokens (MODEL)","width":60,"format":"human"}' \
-  | ~/.claude/hooks/ways/softwaredev/visualization/charts/chart-tool
+  | "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/softwaredev/visualization/charts/chart-tool"
 ```
 
 Replace `USED`, `REMAINING`, `TOTAL`, `PCT`, `RPCT`, and `MODEL` with actual values from the JSON output. Use `jq` to extract them.

@@ -1053,7 +1053,7 @@ fn the_compaction_carries_the_focus_the_wrap_gave() {
     for _ in 0..6 {
         let d = s.check(&c, Gate::Off, now);
         if d.action == Action::Wrap {
-            s.state.policy.compact_focus = Some("keep the continuation prompt in .claude/handoff.md".into());
+            s.state.policy.compact_focus = Some("keep the continuation prompt in the handoff".into());
         }
         if d.action != Action::None {
             s.turn(now);
@@ -1063,7 +1063,7 @@ fn the_compaction_carries_the_focus_the_wrap_gave() {
     }
     let d = last.unwrap();
     assert_eq!(d.action, Action::Compact);
-    assert_eq!(d.text.as_deref(), Some("keep the continuation prompt in .claude/handoff.md"));
+    assert_eq!(d.text.as_deref(), Some("keep the continuation prompt in the handoff"));
     assert_eq!(d.state, "compacted");
 }
 

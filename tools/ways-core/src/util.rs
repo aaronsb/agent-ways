@@ -74,15 +74,20 @@ pub fn strip_verbatim(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
-/// Home directory, separator-normalised: [`claude_sessions::home_dir`]
-/// (USERPROFILE first on Windows, else $HOME, else /tmp; an empty value is
-/// unset), with its components rebuilt by [`normalize_path_sep`].
+/// Home directory, separator-normalised: [`raw_home_dir`] with its
+/// components rebuilt by [`normalize_path_sep`].
+pub fn home_dir() -> PathBuf {
+    normalize_path_sep(&raw_home_dir())
+}
+
+/// The home directory as the environment names it: USERPROFILE first on
+/// Windows, else $HOME, else /tmp. An empty value counts as unset.
 ///
 /// On Windows, $HOME is often set by Git Bash to a Unix-style path like /c/Users/name,
 /// which Rust's PathBuf treats as root-relative (\c\Users\name) rather than C:\Users\name.
 /// USERPROFILE is always the correct Windows absolute path, so it comes first there.
-pub fn home_dir() -> PathBuf {
-    normalize_path_sep(&claude_sessions::home_dir())
+fn raw_home_dir() -> PathBuf {
+    agent_fmt::permissions::env_home_dir().unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
 /// `CLAUDE_PROJECT_DIR` when it is set and not empty. The one read of that
@@ -182,29 +187,36 @@ pub fn detect_project_dir() -> Option<String> {
     project_root_of(&cwd).map(|p| p.to_string_lossy().into_owned())
 }
 
-/// The files in a `.claude/` that mark its directory a project root, as a
-/// `CLAUDE.md` beside it does too ([`is_project_root`]).
-pub const CLAUDE_MARKERS: &[&str] = &["settings.json", "settings.local.json"];
-
-/// The `.claude/` overlays a settings write leaves. The settings resolver
-/// passes them to [`is_project_root`] as extra markers; the walk from the
-/// working directory does not.
-pub const SETTINGS_OVERLAYS: &[&str] = &["ways.yaml", "attend.yaml"];
-
 /// The root of the project enclosing `start`: the nearest directory at or
-/// above it that [`is_project_root`] with no extra markers. `None` when no
-/// ancestor is one. `start` is walked as given.
+/// above it that holds a `.agents/` folder, and only when none does, the
+/// nearest that holds a `.git`, so an outer project wins over a nested
+/// checkout and a fresh repository is a project before its first write. A
+/// `.claude/` marks nothing. The home directory is never a project: its
+/// `.agents/` holds the user's own skills. `None` when no ancestor is a
+/// root. `start` is walked as given.
+///
+/// References:
+/// - ADR-519 item 1: `.agents/` is the project root; no `.claude/` fallback.
 pub fn project_root_of(start: &Path) -> Option<PathBuf> {
-    start.ancestors().find(|d| is_project_root(d, &[])).map(Path::to_path_buf)
+    let home = home_dir();
+    let candidates = || start.ancestors().filter(|d| !is_home(d, &home));
+    candidates()
+        .find(|d| crate::paths::project_agents_dir(d).is_dir())
+        .or_else(|| candidates().find(|d| d.join(".git").exists()))
+        .map(Path::to_path_buf)
 }
 
-/// Whether `dir` is a project's root: it has a `.claude/` holding one of
-/// [`CLAUDE_MARKERS`] or `extra`, or a `.claude/` beside a `CLAUDE.md`. The
-/// settings resolver passes its overlay files as `extra`; the walk from the
-/// working directory passes none.
-pub fn is_project_root(dir: &Path, extra: &[&str]) -> bool {
-    let claude = dir.join(".claude");
-    claude.is_dir() && (dir.join("CLAUDE.md").exists() || CLAUDE_MARKERS.iter().chain(extra).any(|f| claude.join(f).exists()))
+/// Whether `dir` marks a project root: it holds a `.agents/` folder or a
+/// `.git` (a directory, or the file a worktree has), and it is not the home
+/// directory.
+pub fn is_project_root(dir: &Path) -> bool {
+    (crate::paths::project_agents_dir(dir).is_dir() || dir.join(".git").exists()) && !is_home(dir, &home_dir())
+}
+
+/// Whether `dir` is the home directory `home`, which is never a project.
+pub fn is_home(dir: &Path, home: &Path) -> bool {
+    let canon = |q: &Path| std::fs::canonicalize(q).unwrap_or_else(|_| q.to_path_buf());
+    canon(dir) == canon(home)
 }
 
 /// Load excluded path segments from frontmatter-schema.yaml.
@@ -322,19 +334,23 @@ mod tests {
         let outside = project_root_of(&base);
         assert_eq!(project_root_of(&sub), outside, "nothing under the base marks a root");
         std::fs::create_dir_all(proj.join(".claude")).unwrap();
-        assert_eq!(project_root_of(&sub), outside, "an empty .claude/ marks nothing");
-        std::fs::create_dir_all(base.join("repo/.git")).unwrap();
-        std::fs::create_dir_all(base.join("repo/src")).unwrap();
-        assert_eq!(project_root_of(&base.join("repo/src")), outside, "a .git is no marker of this walk");
-        std::fs::write(proj.join(".claude/ways.yaml"), "").unwrap();
-        assert_eq!(project_root_of(&sub), outside, "an overlay marks a root only as an extra marker");
-        assert!(is_project_root(&proj, &["ways.yaml"]));
         std::fs::write(proj.join("CLAUDE.md"), "").unwrap();
+        std::fs::write(proj.join(".claude/settings.local.json"), "{}").unwrap();
+        std::fs::write(proj.join(".claude/ways.yaml"), "").unwrap();
+        assert_eq!(project_root_of(&sub), outside, "a .claude/ marks nothing, whatever it holds");
+        assert!(!is_project_root(&proj));
+        std::fs::create_dir_all(proj.join(".agents")).unwrap();
         assert_eq!(project_root_of(&sub), Some(proj.clone()));
         assert_eq!(project_root_of(&proj), Some(proj.clone()));
-        std::fs::remove_file(proj.join("CLAUDE.md")).unwrap();
-        std::fs::write(proj.join(".claude/settings.local.json"), "{}").unwrap();
-        assert_eq!(project_root_of(&sub), Some(proj.clone()));
+        assert!(is_project_root(&proj));
+        // A checkout is a root; a nested one under a .agents/ project is not.
+        std::fs::create_dir_all(base.join("repo/.git")).unwrap();
+        std::fs::create_dir_all(base.join("repo/src")).unwrap();
+        assert_eq!(project_root_of(&base.join("repo/src")), Some(base.join("repo")));
+        std::fs::create_dir_all(sub.join("nested")).unwrap();
+        std::fs::write(sub.join("nested/.git"), "gitdir: x\n").unwrap();
+        assert!(is_project_root(&sub.join("nested")));
+        assert_eq!(project_root_of(&sub.join("nested")), Some(proj.clone()), "the outer .agents/ project wins");
         let _ = std::fs::remove_dir_all(&base);
     }
 

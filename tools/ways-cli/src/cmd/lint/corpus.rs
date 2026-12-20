@@ -77,7 +77,7 @@ fn broken_see_also(own: &[WayFile], root: &Path, scope: &Path, lookup: &[PathBuf
 
 /// Symlinks under `scope`, files and directories alike. The walk does not
 /// follow links, so each is reported once at its own path. `scope` itself may
-/// be a link: the projection (`~/.claude/hooks/ways`) is one.
+/// be a link.
 fn symlinks(root: &Path, scope: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
     for entry in WalkDir::new(scope).follow_links(false).into_iter().filter_map(|e| e.ok()) {
@@ -251,7 +251,7 @@ mod tests {
     fn a_project_way_may_name_a_way_that_exists_only_in_the_shipped_root() {
         let shipped = scratch("xroot-shipped");
         way(&shipped, "softwaredev/code/quality/quality.md", "");
-        let project = scratch("xroot-project").under(".claude/ways");
+        let project = scratch("xroot-project").under(".agents/ways");
         way(&project, "mine/thing/thing.md", "- code/quality(softwaredev) — core\n- code/gone(softwaredev) — nowhere");
 
         let found = findings(&project, &project, &[project.clone(), shipped.clone()]);
@@ -363,7 +363,7 @@ mod tests {
         lint_corpus(&core.join("a"), None, &mut e, &mut w);
         assert_eq!((e, w), (1, 0));
 
-        let user = scratch("sev-user").under("proj/.claude/ways");
+        let user = scratch("sev-user").under("proj/.agents/ways");
         way(&user, "a/one/one.md", "- gone(a) — broken");
         let (mut e, mut w) = (0, 0);
         lint_corpus(&user, None, &mut e, &mut w);

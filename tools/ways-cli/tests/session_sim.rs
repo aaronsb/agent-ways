@@ -15,31 +15,19 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// ── Session root (MUST match session::sessions_root()) ────────
-// Mirror of the production resolver so assertions look where the binary writes.
-// If they drift, every scenario fails — which is exactly what caught the
-// missing Windows branch when sessions_root() was hardened.
+// ── Session root ───────────────────────────────────────────────
 
+/// The sessions root the binary writes to, as `ways sessions-root` prints
+/// it: the binary owns the rule (`session::sessions_root`), and the child
+/// inherits this process's `XDG_RUNTIME_DIR`, as every command here does.
 fn sessions_root() -> String {
-    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
-        return format!("{xdg}/claude-sessions");
-    }
-    #[cfg(windows)]
-    {
-        let base = std::env::var("LOCALAPPDATA")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned());
-        format!("{base}/claude-ways/sessions")
-    }
-    #[cfg(not(windows))]
-    {
-        let uid = Command::new("id").arg("-u").output().ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|| "0".to_string());
-        format!("/tmp/.claude-sessions-{uid}")
-    }
+    static ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ways")).arg("sessions-root").output().expect("run ways sessions-root");
+        assert!(out.status.success(), "ways sessions-root failed");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    })
+    .clone()
 }
 
 // ── Test infrastructure ────────────────────────────────────────
@@ -68,7 +56,7 @@ fn fixture_ways_dir() -> PathBuf {
 /// HOME and every XDG base dir point at the test's own tree, so the binary
 /// never reads the real `~/.claude`, user config, app data, or state. The
 /// working directory and `PWD` point at an empty project dir the test owns:
-/// with `CLAUDE_PROJECT_DIR` unset, project config (`.claude/ways.yaml`) is
+/// with `CLAUDE_PROJECT_DIR` unset, project config (`.agents/ways.yaml`) is
 /// read from `PWD`, so the directory `cargo test` was started in would
 /// otherwise decide which ways are enabled. The variables Claude Code and
 /// agent-ways export into an agent shell are cleared. Callers that need one
@@ -289,10 +277,10 @@ fn sim_root() -> &'static Path {
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(root.join("project")).unwrap();
 
-        let ways_link = root.join("home/.claude/hooks/ways");
+        let ways_link = root.join("home/.local/share/agent-ways/hooks/ways");
         std::fs::create_dir_all(ways_link.parent().unwrap()).unwrap();
         // Put the fixture ways where the binary expects them
-        // ($HOME/.claude/hooks/ways).
+        // ($XDG_DATA_HOME/agent-ways/hooks/ways).
         #[cfg(unix)]
         std::os::unix::fs::symlink(fixture_ways_dir(), &ways_link).unwrap();
         // Windows symlinks need admin / Developer Mode (the Makefile copies for
@@ -325,7 +313,7 @@ fn sweep_stale_sim_roots(tmp: &Path, own: &Path) {
     }
 }
 
-/// The fixture HOME — ways looks for ~/.claude/hooks/ways/
+/// The fixture HOME — ways looks for $XDG_DATA_HOME/agent-ways/hooks/ways/
 fn fixture_home() -> PathBuf {
     sim_root().join("home")
 }
@@ -464,9 +452,9 @@ fn scenario_1_ignores_the_invokers_project_config() {
     // disables the way it expects to fire: ways_cmd must not let it through.
     let cwd = sim_root().join("invoker-cwd");
     let _ = std::fs::remove_dir_all(&cwd);
-    std::fs::create_dir_all(cwd.join(".claude")).unwrap();
+    std::fs::create_dir_all(cwd.join(".agents")).unwrap();
     std::fs::write(
-        cwd.join(".claude/ways.yaml"),
+        cwd.join(".agents/ways.yaml"),
         "ways:\n  testdomain/parent/child: false\n",
     )
     .unwrap();
@@ -697,10 +685,8 @@ fn scenario_9_domain_disable() {
     // (inside this process's sim root, so no other run shares it)
     let home = sim_root().join("home-s9");
     let _ = std::fs::remove_dir_all(&home);
-    let claude_dir = home.join(".claude");
-
     // Place fixture ways under this scenario's private home.
-    let ways_link = claude_dir.join("hooks/ways");
+    let ways_link = home.join(".local/share/agent-ways/hooks/ways");
     std::fs::create_dir_all(ways_link.parent().unwrap()).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(fixture_ways_dir(), &ways_link).unwrap();
@@ -736,7 +722,7 @@ fn scenario_10_state_triggers() {
 
     // Turn 1: state scan should fire session-start trigger
     // (state scan doesn't bump epoch — it runs alongside prompt scan).
-    // Pass --hook-event explicitly — this is what check-state.sh actually
+    // Pass --hook-event explicitly — this is what `ways hook state` actually
     // sends; the fallback path is scenario 11's job.
     let (output, _) = s.scan_state_full(Some("SessionStart"));
     assert_marker_exists("testdomain/state-trigger", &s.id);
@@ -769,10 +755,9 @@ fn scenario_10_state_triggers() {
 #[test]
 fn scenario_11_hook_event_misroute_warning() {
     // `ways scan state` invoked without `--hook-event` falls back to
-    // SessionStart, which is also the shell's jq fallback in
-    // `check-state.sh` — two layers of the same default mean a misrouted
-    // hook would silently record the wrong hookEventName (the envelope
-    // shape itself is canonical for every event). The fallback itself is
+    // SessionStart, so a misrouted hook would silently record the wrong
+    // hookEventName (the envelope shape itself is canonical for every
+    // event). The fallback itself is
     // preserved (behavior unchanged) but a defensive stderr trace surfaces
     // the misroute in hook-execution logs.
     let s = Session::new("s11");
@@ -864,7 +849,7 @@ fn scenario_12_pretooluse_cap_withholds_without_firing() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    let ways_root = home.join(".claude/hooks/ways/capdomain");
+    let ways_root = home.join(".local/share/agent-ways/hooks/ways/capdomain");
 
     // Three ways on the same command, about 4,000 characters each: any two
     // fit under the 10,000-character cap, all three do not.
@@ -962,7 +947,7 @@ fn scenario_13_concurrent_scans_fire_a_way_once() {
     // The macro sleeps between the refire decision and the record, which is
     // the window two parallel PreToolUse hooks race through without a lock.
     write_commit_way(
-        &home.join(".claude/hooks/ways/racedomain"),
+        &home.join(".local/share/agent-ways/hooks/ways/racedomain"),
         "slow",
         200,
         Some("sleep 1\necho macro-done\n"),
@@ -1019,7 +1004,7 @@ fn scenario_14_post_tool_scan_shares_one_budget_across_postchecks() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    let root = home.join(".claude/hooks/ways/postdomain");
+    let root = home.join(".local/share/agent-ways/hooks/ways/postdomain");
     // Two 6,000-character ways whose postchecks both request firing: the
     // first is admitted, the second does not fit what is left of the cap.
     for id in ["a", "b"] {
@@ -1100,7 +1085,7 @@ fn scenario_15_file_lane_orders_by_specificity_and_skips_what_does_not_fit() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    let root = home.join(".claude/hooks/ways/orderdomain");
+    let root = home.join(".local/share/agent-ways/hooks/ways/orderdomain");
 
     // `zz-named` names the file; `aa-glob` and `mm-small` match it by
     // extension. By id alone `aa-glob` would go first and take the room
@@ -1148,7 +1133,7 @@ fn scenario_16_readme_edit_delivers_validate_in_the_first_hook() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    let root = home.join(".claude/hooks/ways");
+    let root = home.join(".local/share/agent-ways/hooks/ways");
 
     write_file_way(&root, "documentation", r"README\.md$|docs/.*\.md$|mkdocs\.ya?ml$", 2940);
     write_file_way(&root, "documentation/markdown", r"\.md$", 3720);
@@ -1221,7 +1206,7 @@ fn scenario_17_token_position_ignores_a_newer_sibling_session() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    write_commit_way(&home.join(".claude/hooks/ways/tickdomain"), "tick", 200, None);
+    write_commit_way(&home.join(".local/share/agent-ways/hooks/ways/tickdomain"), "tick", 200, None);
 
     let project = "/srv/tick-project";
     let session = format!("sim-s17-{}", std::process::id());
@@ -1244,7 +1229,7 @@ fn scenario_18_token_position_finds_an_underscore_project() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    write_commit_way(&home.join(".claude/hooks/ways/slugdomain"), "slug", 200, None);
+    write_commit_way(&home.join(".local/share/agent-ways/hooks/ways/slugdomain"), "slug", 200, None);
 
     let project = "/srv/mcp/_prod";
     let session = format!("sim-s18-{}", std::process::id());
@@ -1324,9 +1309,9 @@ fn scenario_subagent_switch_keeps_ways_from_subagents_only() {
     let home = base.join("home");
     let state = base.join("state");
     let project = base.join("project");
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
     // A way that reaches the main agent and subagents alike.
-    let dir = home.join(".claude/hooks/ways/subdomain/w");
+    let dir = home.join(".local/share/agent-ways/hooks/ways/subdomain/w");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("w.md"),
@@ -1397,7 +1382,7 @@ fn scenario_subagent_switch_keeps_ways_from_subagents_only() {
     assert!(events().lines().any(|l| l.contains("injection_suppressed") && l.contains("\"lane\":\"task\"")));
 
     // The project setting does the same for every session in the project.
-    std::fs::write(project.join(".claude/ways.yaml"), "subagents: false\n").unwrap();
+    std::fs::write(project.join(".agents/ways.yaml"), "subagents: false\n").unwrap();
     let s3 = format!("sim-sub3-{}", std::process::id());
     clean_markers(&s3);
     assert_eq!(hook_command(&home, &state, &project, &s3, Some("a3")), "");
@@ -1442,8 +1427,8 @@ fn per_agent_fixture(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let project = base.join("project");
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
-    let ways = home.join(".claude/hooks/ways/agentdomain");
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
+    let ways = home.join(".local/share/agent-ways/hooks/ways/agentdomain");
     std::fs::create_dir_all(ways.join("w")).unwrap();
     std::fs::write(
         ways.join("w/w.md"),
@@ -1726,7 +1711,7 @@ fn scenario_event_log_rotates_old_lines_on_a_scan() {
     let s = Session::new("rot");
     let home = sim_root().join("home-rot");
     let _ = std::fs::remove_dir_all(&home);
-    let ways_link = home.join(".claude/hooks/ways");
+    let ways_link = home.join(".local/share/agent-ways/hooks/ways");
     std::fs::create_dir_all(ways_link.parent().unwrap()).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(fixture_ways_dir(), &ways_link).unwrap();
@@ -1767,7 +1752,7 @@ fn scenario_event_log_rotates_old_lines_on_a_scan() {
 
 // ── toggle patterns in a project's ways.yaml ───────────────────
 
-/// Run a prompt scan for `s` in `project`, with its `.claude/ways.yaml`.
+/// Run a prompt scan for `s` in `project`, with its `.agents/ways.yaml`.
 fn scan_in_project(s: &Session, project: &Path, query: &str) {
     s.cmd()
         .args(["scan", "prompt", "--query", query, "--session", &s.id, "--project"])
@@ -1784,15 +1769,15 @@ fn scenario_prefix_toggle_excludes_ways_and_a_way_toggle_overrides_it() {
     let s = Session::new("prefix");
     let project = sim_root().join("project-prefix");
     let _ = std::fs::remove_dir_all(&project);
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
 
-    std::fs::write(project.join(".claude/ways.yaml"), "ways:\n  testdomain/**: false\n").unwrap();
+    std::fs::write(project.join(".agents/ways.yaml"), "ways:\n  testdomain/**: false\n").unwrap();
     scan_in_project(&s, &project, "how do I write a unit test for this module");
     assert_marker_absent("testdomain/parent/child", &s.id);
 
     // An explicit toggle on the way itself overrides the pattern.
     std::fs::write(
-        project.join(".claude/ways.yaml"),
+        project.join(".agents/ways.yaml"),
         "ways:\n  testdomain/**: false\n  testdomain/parent/child: true\n",
     )
     .unwrap();
@@ -1807,14 +1792,14 @@ fn scenario_prefix_toggle_excludes_ways_and_a_way_toggle_overrides_it() {
 fn assert_parent_off_and_child_on(name: &str, ways: &str) {
     let project = sim_root().join(format!("project-{name}"));
     let _ = std::fs::remove_dir_all(&project);
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
 
     let control = Session::new(&format!("{name}-ctl"));
     scan_in_project(&control, &project, "code quality review architecture maintainability coupling");
     assert_marker_exists("testdomain/parent", &control.id);
 
     let s = Session::new(name);
-    std::fs::write(project.join(".claude/ways.yaml"), ways).unwrap();
+    std::fs::write(project.join(".agents/ways.yaml"), ways).unwrap();
     scan_in_project(&s, &project, "code quality review architecture maintainability coupling");
     assert_marker_absent("testdomain/parent", &s.id);
     scan_in_project(&s, &project, "how do I write a unit test for this module");
@@ -1840,7 +1825,7 @@ fn scenario_event_history_is_archived_expired_and_read_back() {
     let s = Session::new("arch");
     let home = sim_root().join("home-arch");
     let _ = std::fs::remove_dir_all(&home);
-    let ways_link = home.join(".claude/hooks/ways");
+    let ways_link = home.join(".local/share/agent-ways/hooks/ways");
     std::fs::create_dir_all(ways_link.parent().unwrap()).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(fixture_ways_dir(), &ways_link).unwrap();
@@ -1857,8 +1842,8 @@ fn scenario_event_history_is_archived_expired_and_read_back() {
     // Put an old line at the head, plant an archive far past the retention,
     // and release today's claim, as the next day would.
     let current = std::fs::read_to_string(&log).unwrap();
-    std::fs::write(&log, format!("{{\"ts\":\"2001-01-01T00:00:00Z\",\"event\":\"way_fired\",\"way\":\"ancient/way\"}}\n{current}")).unwrap();
-    ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 981_000_000, b"{\"ts\":\"2001-02-01T00:00:00Z\",\"event\":\"way_fired\",\"way\":\"older/way\"}\n").unwrap();
+    std::fs::write(&log, format!("{{\"ts\":\"2001-01-01T00:00:00Z\",\"event\":\"way_fired\",\"way\":\"ancient/way\",\"harness\":\"claude-code\",\"member_id\":\"m\"}}\n{current}")).unwrap();
+    ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 981_000_000, b"{\"ts\":\"2001-02-01T00:00:00Z\",\"event\":\"way_fired\",\"way\":\"older/way\",\"harness\":\"claude-code\",\"member_id\":\"m\"}\n").unwrap();
     let hand_made = state.join("events-preserved-20261005.jsonl.gz");
     std::fs::write(&hand_made, b"not an archive name").unwrap();
     for e in std::fs::read_dir(&state).unwrap().flatten() {
@@ -1896,13 +1881,18 @@ fn scenario_session_dump_does_not_read_archives_older_than_the_session() {
     let state = home.join(".local/state/agent-ways");
     std::fs::create_dir_all(&state).unwrap();
     let fire = |ts: &str, way: &str| {
-        format!("{{\"ts\":\"{ts}\",\"event\":\"way_fired\",\"way\":\"{way}\",\"session\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"trigger\":\"semantic\",\"scope\":\"agent\"}}\n")
+        format!("{{\"ts\":\"{ts}\",\"event\":\"way_fired\",\"way\":\"{way}\",\"session\":\"sim-dump-arch\",\"harness\":\"claude-code\",\"member_id\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"trigger\":\"semantic\",\"scope\":\"agent\"}}\n")
     };
-    let start = "{\"ts\":\"2026-10-01T10:00:00Z\",\"event\":\"session_start\",\"session\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"source\":\"startup\"}\n";
+    let start = "{\"ts\":\"2026-10-01T10:00:00Z\",\"event\":\"session_start\",\"session\":\"sim-dump-arch\",\"harness\":\"claude-code\",\"member_id\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"source\":\"startup\"}\n";
     // An archive from before the session holds a fire for the same id: it is never read.
     ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 1_790_000_000, fire("2026-09-01T10:00:00Z", "ghost/way").as_bytes()).unwrap();
     ways_core::event_archive::append(&state, ways_core::event_archive::EVENTS, 1_791_000_000, format!("{start}{}", fire("2026-10-01T10:01:00Z", "archived/way")).as_bytes()).unwrap();
-    std::fs::write(state.join("events.jsonl"), fire("2026-10-02T10:00:00Z", "live/way")).unwrap();
+    // A gen1 row names no harness or member id: gen2's readers skip it.
+    //
+    // References:
+    // - ADR-519 item 4: readers skip a row without `harness` and `member_id`.
+    let gen1 = "{\"ts\":\"2026-10-02T09:00:00Z\",\"event\":\"way_fired\",\"way\":\"gen1/way\",\"session\":\"sim-dump-arch\",\"project\":\"/tmp/p-dump\",\"trigger\":\"semantic\",\"scope\":\"agent\"}\n";
+    std::fs::write(state.join("events.jsonl"), format!("{gen1}{}", fire("2026-10-02T10:00:00Z", "live/way"))).unwrap();
 
     let out = ways_cmd(&home, &home.join(".cache"), &home.join(".local/state"))
         .args(["session", "dump", "--session", "sim-dump-arch", "--project", "/tmp/p-dump"])
@@ -1911,6 +1901,7 @@ fn scenario_session_dump_does_not_read_archives_older_than_the_session() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("live/way") && text.contains("archived/way"), "the session's own history is read:\n{text}");
     assert!(!text.contains("ghost/way"), "an archive older than the session is not read:\n{text}");
+    assert!(!text.contains("gen1/way"), "a row without harness and member id is not read:\n{text}");
 
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -2122,7 +2113,7 @@ fn scenario_decision_records_name_floor_vetoes_near_misses_and_the_gate() {
     let tag = format!("lanes-{}", std::process::id());
     let home = sim_root().join(format!("home-{tag}"));
     let _ = std::fs::remove_dir_all(&home);
-    let ways = home.join(".claude/hooks/ways");
+    let ways = home.join(".local/share/agent-ways/hooks/ways");
     // `gated` matches the prompt's keyword but scores under the floor
     // (cosine 0.07 → p ≈ 0.142 < 0.15); `close` has no keyword hit and scores
     // just under the semantic bar (cosine 0.245 → p ≈ 0.488 < 0.5).
@@ -2257,7 +2248,7 @@ fn scenario_admission_setting_reaches_the_prompt_and_task_lanes() {
         let tag = format!("admission-{mode}-{}", std::process::id());
         let home = sim_root().join(format!("home-{tag}"));
         let _ = std::fs::remove_dir_all(&home);
-        let ways = home.join(".claude/hooks/ways");
+        let ways = home.join(".local/share/agent-ways/hooks/ways");
         for id in &ids {
             write_lane_way(&ways, id, r"\bzzzneverzzz\b");
         }
@@ -2293,7 +2284,7 @@ fn scenario_admission_setting_reaches_the_prompt_and_task_lanes() {
 }
 
 /// `ways author match --project X` reads `matching.admission` from X's
-/// `.claude/ways.yaml`, not from the directory it runs in.
+/// `.agents/ways.yaml`, not from the directory it runs in.
 #[cfg(unix)]
 #[test]
 fn scenario_author_match_reads_admission_for_its_project() {
@@ -2303,7 +2294,7 @@ fn scenario_author_match_reads_admission_for_its_project() {
     let tag = format!("admission-project-{}", std::process::id());
     let home = sim_root().join(format!("home-{tag}"));
     let _ = std::fs::remove_dir_all(&home);
-    let ways = home.join(".claude/hooks/ways");
+    let ways = home.join(".local/share/agent-ways/hooks/ways");
     for id in &ids {
         write_lane_way(&ways, id, r"\bzzzneverzzz\b");
     }
@@ -2311,10 +2302,10 @@ fn scenario_author_match_reads_admission_for_its_project() {
     install_late_interaction_stub(&cache.join("agent-ways/user"), &ids);
     let state = home.join(".local/state");
     let project = home.join("project-x");
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
     let query = "Please look at the Alpha topic now. Please look at the Beta topic too.";
     let alpha = |yaml: &str| {
-        std::fs::write(project.join(".claude/ways.yaml"), yaml).unwrap();
+        std::fs::write(project.join(".agents/ways.yaml"), yaml).unwrap();
         let out = ways_cmd(&home, &cache, &state)
             .args(["author", "match", "--json", "--project", project.to_str().unwrap(), query])
             .output()
@@ -2340,7 +2331,7 @@ fn scenario_author_match_labels_a_cap_cut_row() {
     let tag = format!("admission-cap-{}", std::process::id());
     let home = sim_root().join(format!("home-{tag}"));
     let _ = std::fs::remove_dir_all(&home);
-    let ways = home.join(".claude/hooks/ways");
+    let ways = home.join(".local/share/agent-ways/hooks/ways");
     for id in &ids {
         write_lane_way(&ways, id, r"\bzzzneverzzz\b");
     }
@@ -2631,17 +2622,23 @@ fn scenario_the_way_pulled_event_keeps_its_fields() {
         })
         .collect();
     let proj = project.to_string_lossy();
-    // The event as ways-graph wrote it before pulls joined the decision log.
+    // The event as ways-graph wrote it before pulls joined the decision log,
+    // with the harness and member id every row now carries.
+    //
+    // References:
+    // - ADR-519 item 4: each row carries `harness` and `member_id`.
     let golden = [
         serde_json::json!({
             "ts": "<ts>", "event": "way_pulled", "way": "agentdomain/w", "domain": "agentdomain",
             "window": "first_fire", "scope": "agent", "project": proj, "session": s, "agent_id": "main",
             "token_position": "0", "out_of_band": false, "stamped": true,
+            "harness": "claude-code", "member_id": s,
         }),
         serde_json::json!({
             "ts": "<ts>", "event": "way_pulled", "way": "agentdomain/nothing", "domain": "",
             "window": "none", "scope": "agent", "project": proj, "session": s, "agent_id": "main",
             "reason": "not found", "out_of_band": false, "stamped": false,
+            "harness": "claude-code", "member_id": s,
         }),
     ];
     assert_eq!(events, golden);
@@ -2674,7 +2671,7 @@ fn scenario_tool_triggers() {
     let state = home.join(".local/state");
     let project = std::env::temp_dir().join(format!("ways-sim-tool-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&project);
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
     let s = format!("sim-tool-{}", std::process::id());
     clean_markers(&s);
     let call = |event: &str, tool: &str, tokens: u64| {

@@ -218,6 +218,8 @@ pub fn parse_plan(text: &str) -> Vec<PLine> {
                 Some("link") => Some(Verb::Added),
                 Some("relink") => Some(Verb::Replaced),
                 Some("refused") => Some(Verb::Refused),
+                Some("unlink") => Some(Verb::Removed),
+                Some("kept") => Some(Verb::Kept),
                 _ => None,
             };
             if let Some(v) = verb {
@@ -256,8 +258,7 @@ pub fn parse_plan(text: &str) -> Vec<PLine> {
 }
 
 fn project_candidate(dir: &Path, detail: String) -> Candidate {
-    let claude = dir.join(".claude");
-    let (badge, tone) = match (claude.join("ways.yaml").is_file(), claude.join("ways").is_dir()) {
+    let (badge, tone) = match (ways_core::settings::project_file(dir).is_file(), ways_core::paths::project_ways_dir(dir).is_dir()) {
         (true, true) => ("ways.yaml + ways/", Tone::Ok),
         (true, false) => ("ways.yaml", Tone::Ok),
         (false, true) => ("ways/", Tone::Accent),
@@ -268,10 +269,12 @@ fn project_candidate(dir: &Path, detail: String) -> Candidate {
 
 /// Projects to offer: the current directory, then those with Claude
 /// sessions, the most recently used first, keeping paths that still exist.
+/// The home directory is never offered: it is never a project.
 /// Claude's project directories resolve to their paths through
 /// `claude-sessions` (ADR-504 §6).
 pub fn projects(env: &Env) -> Vec<Candidate> {
-    let mut out = vec![project_candidate(&env.project, "current directory".into())];
+    let home = |p: &Path| ways_core::util::is_home(p, &env.home);
+    let mut out: Vec<Candidate> = (!home(&env.project)).then(|| project_candidate(&env.project, "current directory".into())).into_iter().collect();
     let root = claude_sessions::ClaudeDir::at(&env.claude).projects_dir();
     let mut dirs: Vec<(std::time::SystemTime, PathBuf, usize)> = claude_sessions::project_dirs_in(&root)
         .into_iter()
@@ -280,7 +283,7 @@ pub fn projects(env: &Env) -> Vec<Candidate> {
             let path = PathBuf::from(claude_sessions::resolve_project_path(&root, &name)?);
             let modified = fs::metadata(&d).ok()?.modified().ok()?;
             let sessions = claude_sessions::transcripts_in(&d).len();
-            (path.is_dir() && path != env.project).then_some((modified, path, sessions))
+            (path.is_dir() && path != env.project && !home(&path)).then_some((modified, path, sessions))
         })
         .collect();
     dirs.sort_by_key(|d| std::cmp::Reverse(d.0));
@@ -289,14 +292,14 @@ pub fn projects(env: &Env) -> Vec<Candidate> {
 }
 
 /// What `ways init --project <dir>` writes, as `cmd/init.rs` does it:
-/// nothing without `.claude/` or `.git/`; otherwise `.claude/ways/`,
-/// `.claude/.gitignore`, the way template, and the MEMORY.md seed in the
-/// project's Claude directory.
+/// nothing in the home directory or without `.agents/` or `.git`; otherwise `.agents/ways/`,
+/// `.agents/ways.yaml`, `.agents/.gitignore`, the way template, and the
+/// MEMORY.md seed in the project's Claude directory.
 pub fn init_preview(dir: &Path, env: &Env) -> Vec<PLine> {
-    let claude = dir.join(".claude");
+    let agents = ways_core::paths::project_agents_dir(dir);
     let mut out = vec![PLine::new(Verb::Heading, format!("ways init --project {}", dir.display()))];
-    if !claude.is_dir() && !dir.join(".git").is_dir() {
-        out.push(PLine::new(Verb::Refused, "neither .claude/ nor .git/ here: init does nothing"));
+    if let Some(why) = crate::cmd::init::refusal(dir, &env.home) {
+        out.push(PLine::new(Verb::Refused, format!("{why}: init does nothing")));
         return out;
     }
     let memory = claude_sessions::ClaudeDir::at(&env.claude).project_dir(&dir.display().to_string()).join("memory").join("MEMORY.md");
@@ -307,30 +310,29 @@ pub fn init_preview(dir: &Path, env: &Env) -> Vec<PLine> {
             PLine::new(Verb::Added, format!("{label:<44} {what}"))
         }
     };
-    out.push(item(&claude.join("ways"), "new directory", ".claude/ways/".into()));
-    out.push(item(&claude.join(".gitignore"), "new file: local-only files stay out of git", ".claude/.gitignore".into()));
-    out.push(item(&claude.join("ways/_template.md"), "new file: a starting point for a way", ".claude/ways/_template.md".into()));
+    out.push(item(&agents.join("ways"), "new directory", ".agents/ways/".into()));
+    out.push(item(&agents.join("ways.yaml"), "new file: the project's settings", ".agents/ways.yaml".into()));
+    out.push(item(&agents.join(".gitignore"), "new file: local-only files stay out of git", ".agents/.gitignore".into()));
+    out.push(item(&agents.join("ways/_template.md"), "new file: a starting point for a way", ".agents/ways/_template.md".into()));
     out.push(item(&memory, "new file: the seed that routes memory (ADR-128)", tilde(&memory, &env.home)));
-    if claude.join("ways.yaml").is_file() {
-        out.push(PLine::new(Verb::Kept, format!("{:<44} init leaves it alone", ".claude/ways.yaml")));
-    }
     out
 }
 
 /// Set up agent-ways in a project.
 pub fn setup_flow(env: &Env) -> Flow {
     let home = env.home.clone();
+    let queue_home = env.home.clone();
     let preview = env.copy();
     Flow::new(
         "set up agent-ways in a project",
         false,
         projects(env),
         move |picks| picks.iter().flat_map(|c| init_preview(Path::new(&c.id), &preview)).collect(),
-        |picks, on| {
+        move |picks, on| {
             let Some(c) = picks.first() else { return Vec::new() };
             let dir = Path::new(&c.id);
-            // `ways init` does nothing without .claude/ or .git/, so there is nothing to queue.
-            if !dir.join(".claude").is_dir() && !dir.join(".git").is_dir() {
+            // `ways init` does nothing in home or without .agents/ or .git, so there is nothing to queue.
+            if crate::cmd::init::refusal(dir, &queue_home).is_some() {
                 return Vec::new();
             }
             let mut outs = vec![Out::new("init", format!("ways init --project {}", quote(&c.id)), false)];
@@ -342,7 +344,9 @@ pub fn setup_flow(env: &Env) -> Flow {
     )
     .other(move |text| {
         let dir = expand(text.trim(), &home);
-        if dir.is_dir() {
+        if ways_core::util::is_home(&dir, &home) {
+            Candidate::new(dir.display().to_string(), dir.display().to_string(), "the home directory is never a project", "home", Tone::Err).unpickable()
+        } else if dir.is_dir() {
             project_candidate(&dir, "typed path".into())
         } else {
             Candidate::new(dir.display().to_string(), dir.display().to_string(), "no such directory", "not found", Tone::Err).unpickable()
@@ -432,12 +436,12 @@ pub mod testkit {
   {esc}[2m={esc}[0m skills                        linked  already ours
   {esc}[32m+{esc}[0m agents                        link    absent
   {esc}[32m↑{esc}[0m commands                      relink  points elsewhere
-  {esc}[33m⚠{esc}[0m hooks/ways                    refused real directory
-  {esc}[32m+{esc}[0m bin/ways                      link    absent
+  {esc}[33m⚠{esc}[0m agents                        refused real directory
+  {esc}[31m-{esc}[0m bin/ways                      unlink  gen1 link into the app
 
 ── settings.json ─────────────────────────
   = kept      2 hook entries of yours
-  + add       SessionStart: \"${{HOME}}/.claude/hooks/ways/check-setup.sh\"
+  + add       SessionStart: \"/a/agent-ways/hooks/ways/check-setup.sh\"
   ↑ refresh   Stop: \"${{HOME}}/.claude/hooks/ways/check-response.sh\"  (ours, from a prior version)
   ↑ replace   PreToolUse: \"x\"  (reads as an agent-ways hook)
   - REMOVE    PostToolUse: \"y\"
@@ -447,7 +451,7 @@ pub mod testkit {
 ── Blocked ───────────────────────────────
   ⚠ blocked: a real path sits at a projection root, or an entry of yours would be removed.
     --force renames each real path to <name>.ways-backup-<seconds> and proceeds;
-    move a hook out of .claude/hooks/ first if it is listed under REMOVE or replace.
+    move a hook of yours listed under REMOVE or replace out of .claude/hooks/, .claude/bin/ and the app's hooks/ first.
 "
         )
     }
@@ -518,8 +522,8 @@ mod tests {
                 (Verb::Kept, "skills"),
                 (Verb::Added, "agents"),
                 (Verb::Replaced, "commands"),
-                (Verb::Refused, "hooks/ways"),
-                (Verb::Added, "bin/ways"),
+                (Verb::Refused, "agents"),
+                (Verb::Removed, "bin/ways"),
                 (Verb::Heading, "settings.json:"),
                 (Verb::Kept, "kept"),
                 (Verb::Added, "add"),
@@ -552,9 +556,9 @@ mod tests {
         let fx = Fixture::home();
         let cur = fx.dir("work/current");
         let yaml = fx.dir("work/has-yaml");
-        fx.file("work/has-yaml/.claude/ways.yaml", "enabled: true\n");
+        fx.file("work/has-yaml/.agents/ways.yaml", "enabled: true\n");
         let dirs = fx.dir("work/has-dir");
-        fx.dir("work/has-dir/.claude/ways");
+        fx.dir("work/has-dir/.agents/ways");
         let bare = fx.dir("work/bare");
         for (i, p) in [&cur, &yaml, &dirs, &bare].into_iter().enumerate() {
             let slug = claude_sessions::project_slug(&p.display().to_string());
@@ -575,22 +579,42 @@ mod tests {
     fn init_preview_lists_what_init_writes_and_keeps_what_exists() {
         let fx = Fixture::home();
         let p = fx.dir("work/p");
-        assert_eq!(init_preview(&p, &fx.env())[1].verb, Verb::Refused, "no .claude/ or .git/: nothing");
-        fx.dir("work/p/.git");
         fx.dir("work/p/.claude/ways");
-        fx.file("work/p/.claude/ways.yaml", "enabled: true\n");
+        assert_eq!(init_preview(&p, &fx.env())[1].verb, Verb::Refused, "no .agents/ or .git: nothing");
+        fx.dir("work/p/.git");
+        fx.dir("work/p/.agents/ways");
+        fx.file("work/p/.agents/ways.yaml", "enabled: true\n");
         let lines = init_preview(&p, &fx.env());
         let got: Vec<_> = lines.iter().map(|l| (l.verb, l.text.split_whitespace().next().unwrap().to_string())).collect();
         let slug = claude_sessions::project_slug(&p.display().to_string());
         assert_eq!(
             got[1..],
             [
-                (Verb::Kept, ".claude/ways/".to_string()),
-                (Verb::Added, ".claude/.gitignore".into()),
-                (Verb::Added, ".claude/ways/_template.md".into()),
+                (Verb::Kept, ".agents/ways/".to_string()),
+                (Verb::Kept, ".agents/ways.yaml".into()),
+                (Verb::Added, ".agents/.gitignore".into()),
+                (Verb::Added, ".agents/ways/_template.md".into()),
                 (Verb::Added, format!("~/.claude/projects/{slug}/memory/MEMORY.md")),
-                (Verb::Kept, ".claude/ways.yaml".into()),
             ]
         );
+    }
+
+    #[test]
+    fn home_is_never_offered_or_set_up_even_with_agents_skills() {
+        let fx = Fixture::home();
+        fx.dir(".agents/skills/foo");
+        let other = fx.dir("work/other");
+        for (i, p) in [&fx.root, &other].into_iter().enumerate() {
+            let slug = claude_sessions::project_slug(&p.display().to_string());
+            fx.file(&format!(".claude/projects/{slug}/s{i}.jsonl"), &format!("{}\n", serde_json::json!({ "cwd": p.display().to_string() })));
+        }
+        let mut env = fx.env();
+        env.project = fx.root.clone();
+        let ids: Vec<_> = projects(&env).into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, [other.display().to_string()], "home is offered neither as the current directory nor from its sessions");
+        let lines = init_preview(&fx.root, &env);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[1].verb, Verb::Refused);
+        assert!(lines[1].text.contains("the home directory is never a project"), "{}", lines[1].text);
     }
 }

@@ -33,7 +33,7 @@ fn openpty(cols: u16, rows: u16) -> (OwnedFd, OwnedFd) {
 }
 
 fn line(ts: &str, event: &str, way: &str, proj: &str) -> String {
-    format!("{{\"ts\":\"{ts}\",\"event\":\"{event}\",\"session\":\"{ID}\",\"way\":\"{way}\",\"trigger\":\"keyword\",\"project\":\"{proj}\"}}\n")
+    format!("{{\"ts\":\"{ts}\",\"event\":\"{event}\",\"session\":\"{ID}\",\"harness\":\"claude-code\",\"member_id\":\"{ID}\",\"way\":\"{way}\",\"trigger\":\"keyword\",\"project\":\"{proj}\"}}\n")
 }
 
 /// The terminal output with its control sequences taken out: what was

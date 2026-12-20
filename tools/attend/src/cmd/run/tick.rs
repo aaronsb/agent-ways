@@ -50,6 +50,9 @@ pub(super) struct TickState<'a> {
     /// The instance name the host holds, for the minute refresh to restore
     /// should its row go missing.
     pub(super) instance_held: &'a mut Option<String>,
+    /// The generation of this host's attachment in attend's registry, which
+    /// the minute refresh renews; `None` when it holds none.
+    pub(super) attachment: &'a mut Option<u64>,
     pub(super) focus: &'a Focus,
     pub(super) heartbeat_id: &'a str,
     pub(super) cfg: &'a config::Config,
@@ -267,12 +270,13 @@ pub(super) fn tick_iteration(s: &mut TickState) {
         if let Ok(Some(held)) = s.instance_registry.keep(&s.focus.working_dir, s.heartbeat_id, s.instance_held.as_deref()) {
             *s.instance_held = Some(held);
         }
+        super::host::renew(s.heartbeat_id, &s.focus.working_dir, s.attachment);
         *s.last_instance_touch = Instant::now();
     }
 
     // Periodic cleanup sweep — remove stale signal files and empty
     // project subdirs from the signals base. Scoped strictly to
-    // attend's own data (~/.cache/attend/signals/); never touches
+    // attend's own data ($XDG_STATE_HOME/attend/signals/); never touches
     // ways data or anything else.
     if s.cfg.cleanup.enabled {
         let due = match *s.last_cleanup {

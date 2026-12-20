@@ -22,7 +22,12 @@ fn enter(f: &Fixture) -> MutexGuard<'static, ()> {
     std::env::set_var("XDG_CACHE_HOME", f.home.join(".cache"));
     std::env::set_var("XDG_CONFIG_HOME", f.home.join("config"));
     std::env::set_var("XDG_DATA_HOME", f.home.join("data"));
+    std::env::set_var("XDG_STATE_HOME", f.home.join("state"));
     std::env::remove_var("CLAUDE_SESSION_ID");
+    attend::install_adapters();
+    for d in harness_api::DESCRIPTORS {
+        std::env::remove_var(d.session_var);
+    }
     guard
 }
 
@@ -48,6 +53,68 @@ fn a_join_after_an_id_change_enrolls_and_joins_as_the_new_id() {
     attend::verbs::channels::join("after", false).expect("join as the new id");
     assert!(f.marker(new).exists(), "the second join enrolls the new id");
     assert_eq!(members(&f, "after"), vec![new.to_string()], "and writes its membership under it");
+}
+
+/// Called as a library, with no command line in front of it, `send`
+/// refuses a Codex shell whose thread never registered, and one whose
+/// session ended after it registered, by the resolution it sends with: it
+/// writes nothing, and never as the person.
+///
+/// References:
+/// - ADR-420 item 2, Discover: only "no harness" acts as the person.
+#[test]
+fn a_library_send_from_an_unbound_shell_writes_nothing() {
+    let f = Fixture::new("inproc-unbound");
+    let _env = enter(&f);
+    let send = || attend::verbs::send::send(&attend::verbs::SendRequest { message: "as whom".into(), ..Default::default() });
+    let refused = f.without_session(|| {
+        std::env::set_var("CODEX_THREAD_ID", "thread-never");
+        let never = send();
+        attend::verbs::session::register("codex", "thread-ended", &f.origin).expect("registered");
+        attend::verbs::session::end("codex", "thread-ended", None).expect("ended");
+        std::env::set_var("CODEX_THREAD_ID", "thread-ended");
+        let ended = send();
+        std::env::remove_var("CODEX_THREAD_ID");
+        [never, ended]
+    });
+    for r in refused {
+        assert!(matches!(r, Err(attend::verbs::SendError::UnboundSession { .. })), "{r:?}");
+    }
+    let open = f.signals().join(attend_groups::BROADCAST_DIR);
+    assert_eq!(std::fs::read_dir(&open).map(|d| d.count()).unwrap_or(0), 0, "nothing posted");
+}
+
+/// A delete called as a library from the shell of a thread that
+/// registered and then ended reads as no one: the person's direct-message
+/// thread is not its to take. The same delete from a shell in no harness,
+/// the person's own, finds it.
+///
+/// References:
+/// - ADR-420 item 2, Discover: only "no harness" acts as the person.
+#[test]
+fn a_delete_from_an_ended_threads_shell_takes_nothing_of_the_persons() {
+    use attend::verbs::delete::{delete, DeleteRequest, OlderThan, Scope};
+    let f = Fixture::new("inproc-unbound-delete");
+    let _env = enter(&f);
+    const R1: &str = "11111111-1111-4111-8111-111111111111";
+    let person = agent_identity::signal::human_member_id();
+    let tray = f.signals().join("_people").join(&person);
+    std::fs::create_dir_all(&tray).unwrap();
+    std::fs::write(tray.join("in-1.signal"), format!("claude:{R1}|p|/srv/p|to:{person}|R1 to the person\n")).unwrap();
+    let ten_minutes_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+    std::fs::File::options().write(true).open(tray.join("in-1.signal")).unwrap().set_modified(ten_minutes_ago).unwrap();
+    let req = DeleteRequest { scope: Scope::Dm(R1.into()), from: None, older_than: OlderThan::All, dry_run: true, as_person: false };
+    let marked = f.without_session(|| {
+        let person = delete(&req).expect("the person's delete").marked;
+        attend::verbs::session::register("codex", "thread-gone", &f.origin).expect("registered");
+        attend::verbs::session::end("codex", "thread-gone", None).expect("ended");
+        std::env::set_var("CODEX_THREAD_ID", "thread-gone");
+        let ended = delete(&req).map(|d| d.marked);
+        std::env::remove_var("CODEX_THREAD_ID");
+        (person, ended)
+    });
+    assert_eq!(marked.0, 1, "the positive control: the person's own shell finds the thread");
+    assert_eq!(marked.1.ok(), Some(0), "the ended thread's shell takes none of it");
 }
 
 /// `reply` is compiled only with the peers sensor, which records what it
@@ -292,7 +359,7 @@ mod reply {
         drop(peer);
         let sent = result.expect("a directed reply").sent;
         assert_eq!((sent.scope, sent.to.as_str()), ("directed", "peer-sess"));
-        let tray = f.signals().join(claude_sessions::attend_key(&peer_cwd));
+        let tray = f.signals().join(attend_presence::key::attend_key(&peer_cwd));
         assert!(tray.join(format!("{}.signal", sent.id)).is_file());
         assert!(open_tray(&f).is_empty());
     }

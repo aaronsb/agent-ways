@@ -139,7 +139,7 @@ pub fn add(member: &str, channel: Option<&str>) -> Result<Added, AddError> {
         },
     };
     let target = attend_membership::Target { session_id: &session_id, root: &root };
-    let actor = crate::verbs::send::actor(&me);
+    let actor = crate::verbs::send::actor(&me).map_err(|message| AddError::Refused { message })?;
     match attend_membership::add(&attend_membership::Bus::here(), &actor, &channel, target) {
         Ok(added) => Ok(Added {
             name: channel,
@@ -276,7 +276,7 @@ fn label_of(me: &crate::util::Session, member: &str) -> (String, Option<String>)
 /// Take `member` out of `channel` as this session, telling it when it is a
 /// live session.
 fn remove_member(me: &crate::util::Session, channel: &str, member: &str) -> Result<Removed, RemoveError> {
-    let actor = crate::verbs::send::actor(me);
+    let actor = crate::verbs::send::actor(me).map_err(|message| RemoveError::Refused { message })?;
     let bus = attend_membership::Bus::here();
     let (label, root) = label_of(me, member);
     let removed = attend_membership::remove(&bus, &actor.member_id, channel, member).map_err(|message| RemoveError::Refused { message })?;

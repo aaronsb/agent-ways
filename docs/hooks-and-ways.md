@@ -4,42 +4,42 @@ How contextual guidance gets injected into Claude Code sessions. The diagrams of
 
 ## Hook Events
 
-The hooks are declared in the `hooks` block of the repo's [`settings.json`](../settings.json). `ways manage repair` three-way merges that block into the `settings.json` of each target it projects to (`~/.claude` by default, ADR-184), so edit the repo copy, not the projected one. Scripts run in the order listed.
+The hooks are declared in the `hooks` block of the repo's [`settings.json`](../settings.json). `ways manage repair` three-way merges that block into the `settings.json` of each target it projects to (`~/.claude` by default), so edit the repo copy, not the projected one. The commands run in the order listed.
 
-| Event | Matcher | Scripts |
+| Event | Matcher | Commands |
 |-------|---------|---------|
-| **SessionStart** | `startup` | `check-setup.sh`, `clear-markers.sh`, `check-config-updates.sh`, `check-state.sh`, `ways init`, `ways corpus --if-stale --quiet`, `issues-pull.sh session-start` |
-| **SessionStart** | `compact` | `clear-markers.sh`, `check-state.sh`, `issues-pull.sh session-start` |
-| **SessionStart** | `resume` | `check-state.sh`, `issues-pull.sh session-start` |
-| **SessionStart** | `clear` | `clear-markers.sh`, `check-state.sh`, `ways init`, `issues-pull.sh session-start` |
-| **UserPromptSubmit** | | `check-prompt.sh`, `check-state.sh`, `issues-pull.sh prompt` |
-| **PreToolUse** | `Edit\|Write` | `check-file-pre.sh` |
-| **PreToolUse** | `Bash` | `check-bash-pre.sh`, `strip-session-link-pre.sh` |
-| **PreToolUse** | `TaskCreate` | `mark-tasks-active.sh` |
-| **PreToolUse** | `Task` | `check-task-pre.sh` |
-| **PreToolUse** | `EnterPlanMode\|ExitPlanMode\|Workflow\|WebFetch` | `check-tool.sh` |
-| **SubagentStart** | | `inject-subagent.sh` |
-| **PostToolUse** | `Edit\|Write\|Bash\|Task` | `check-post.sh`, `check-queued.sh` |
+| **SessionStart** | `startup` | `check-setup.sh`, `ways hook session-start`, `check-config-updates.sh`, `ways hook state`, `ways init`, `ways corpus --if-stale --quiet`, `issues-pull.sh session-start` |
+| **SessionStart** | `compact` | `ways hook session-start`, `ways hook state`, `issues-pull.sh session-start` |
+| **SessionStart** | `resume` | `ways hook state`, `issues-pull.sh session-start` |
+| **SessionStart** | `clear` | `ways hook session-start`, `ways hook state`, `ways init`, `issues-pull.sh session-start` |
+| **UserPromptSubmit** | | `ways hook prompt`, `ways hook state`, `issues-pull.sh prompt` |
+| **PreToolUse** | `Edit\|Write` | `ways hook file` |
+| **PreToolUse** | `Bash` | `ways hook command`, `strip-session-link-pre.sh` |
+| **PreToolUse** | `TaskCreate` | `ways hook tasks-active` |
+| **PreToolUse** | `Task` | `ways hook task` |
+| **PreToolUse** | `EnterPlanMode\|ExitPlanMode\|Workflow\|WebFetch` | `ways hook tool` |
+| **SubagentStart** | | `ways hook subagent-start` |
+| **PostToolUse** | `Edit\|Write\|Bash\|Task` | `ways hook post-tool`, `ways hook queued` |
 | **PostToolUse** | `Bash`, if `Bash(gh issue *)` | `issues-pull.sh post-gh` |
 | **PostToolUse** | `Bash`, if `Bash(gh pr merge *)` | `pr-merge-checks.sh` |
-| **PostToolUse** | `EnterPlanMode\|ExitPlanMode\|Workflow\|WebFetch` | `check-tool.sh` |
-| **PostToolUseFailure** | `Edit\|Write\|Bash\|Task` | `check-post.sh` |
-| **Stop** | | `check-response.sh`, `attend-drain-stop.sh` |
+| **PostToolUse** | `EnterPlanMode\|ExitPlanMode\|Workflow\|WebFetch` | `ways hook tool` |
+| **PostToolUseFailure** | `Edit\|Write\|Bash\|Task` | `ways hook post-tool` |
+| **Stop** | | `ways hook stop`, `attend-drain-stop.sh` |
 | **TaskCreated** | | `issues-task-created.sh` |
 
-`check-config-updates.sh` lives in `~/.claude/hooks/`. Every other script lives in `~/.claude/hooks/ways/`, and `ways` is `~/.claude/bin/ways`.
+The repo's settings.json names each command with a placeholder, `{bin}/ways hook prompt` or `{app}/hooks/ways/check-setup.sh`, and the merge writes it with the absolute path in its place: `ways` is `$XDG_DATA_HOME/agent-ways/bin/ways`, and the scripts live in the app under `$XDG_DATA_HOME/agent-ways/hooks/`, `check-config-updates.sh` at its top and every other script in `hooks/ways/`.
 
-## What Each Script Does
+## What Each Hook Does
 
-Each script that touches ways is a thin adapter: it sources `require-ways.sh` and runs `ways hook <event>`, which reads Claude Code's JSON payload on stdin, makes every decision, and prints what the hook returns (ADR-504 §11). The scripts exit 0 whatever the binary returns, because a guidance hook never blocks a prompt or a tool. `ways scan` and `ways show` are internal subcommands the dispatcher uses. They are not part of the interface.
+Each hook that touches ways is one `ways hook <event>` call, which reads Claude Code's JSON payload on stdin, makes every decision, and prints what the hook returns. It exits 0 whatever fails inside it, because a guidance hook never blocks a prompt or a tool, and it runs git with optional locks off, so it never races a foreground commit. When the binary itself is missing, the shell exits 127, which Claude Code reports as a hook error and does not treat as a block. On Unix, `ways manage update --commit` and `make dev-install` replace a binary by renaming the new one over it, so the binary is never missing while they run. Windows cannot replace a running binary, so there `ways manage update --commit` renames the old binary aside before it builds or downloads the new one, and a hook that starts before the new binary is in place finds it missing, with the result above. `make dev-install` is Unix only. `ways scan` and `ways show` are internal subcommands the dispatcher uses. They are not part of the interface.
 
 Before any injecting lane runs, `ways hook` checks the switches described in [Switching ways off](#switching-ways-off). Ways are on for subagents by default: a subagent's own tool calls run the main agent's lanes except the queued-message scan, which runs for the main agent only.
 
 ### Session lifecycle
 
-- **`clear-markers.sh`** (`ways hook session-start`) - Clears this session's state under `{SESSIONS_ROOT}/{session_id}/`. On a compaction (`source: compact`) it adds one to the session's compaction epoch. It keeps the session's refire back-off counts under `$XDG_STATE_HOME/agent-ways/refire-counts/{session_id}/`, so a way's waits keep growing across compactions. It prunes subagent switches and back-off counts untouched for 30 days, and logs `session_start` with the payload's `source` and the compaction epoch. A resume clears the session directory the same way, keeps the counts and leaves the epoch where it was. An id that is not a plain session id clears nothing. `ways session reset --session <id> --confirm` clears the same session directory and also removes the session's back-off counts and compaction epoch.
-- **`check-setup.sh`** - Prints a setup notice when `~/.claude/bin/ways` is missing, since every other ways hook is inert without it.
-- **`ways init`** - If the project has a `.claude/` or `.git/` directory, writes `$PROJECT/.claude/.gitignore` and `$PROJECT/.claude/ways/_template.md` when they are missing, then seeds `MEMORY.md` (ADR-128). A fresh repo therefore gets these two files as untracked files. `.claude/.gitignore` keeps developer-local files (`settings.local.json`, `memory/`, `plans/` and similar) out of git, and `_template.md` is a starting point for writing a project way. Its empty frontmatter means it never fires. `ways init` does not overwrite either file.
+- **`ways hook session-start`** - Clears this session's state under `{SESSIONS_ROOT}/{member_id}/`. On a compaction (`source: compact`) it adds one to the session's compaction epoch. It keeps the session's refire back-off counts under `$XDG_STATE_HOME/agent-ways/refire-counts/{member_id}/`, so a way's waits keep growing across compactions. It prunes subagent switches and back-off counts untouched for 30 days, and logs `session_start` with the payload's `source` and the compaction epoch. A resume clears the session directory the same way, keeps the counts and leaves the epoch where it was. An id that is not a plain session id clears nothing. `ways session reset --session <id> --confirm`, given either id of the session, clears the same session directory and also removes the session's back-off counts and compaction epoch.
+- **`check-setup.sh`** - Prints a setup notice when `$XDG_DATA_HOME/agent-ways/bin/ways` is missing. Without it every `ways hook` command exits 127, and Claude Code reports a hook error on each event.
+- **`ways init`** - If the project has a `.agents/` or `.git` directory, writes `$PROJECT/.agents/ways.yaml`, `$PROJECT/.agents/.gitignore` and `$PROJECT/.agents/ways/_template.md` when they are missing, then seeds `MEMORY.md`. It sets up nothing in the home directory. A fresh repo therefore gets these files as untracked files. `.agents/.gitignore` is where developer-local files go, and `_template.md` is a starting point for writing a project way. Its empty frontmatter means it never fires. `ways init` does not overwrite any of these files.
 - **`ways corpus --if-stale --quiet`** - Regenerates the embedding corpus if way files have changed since the last build.
 - **`check-config-updates.sh`** - Checks the app source in `$XDG_DATA_HOME/agent-ways` against `aaronsb/agent-ways`. The `git fetch` is rate-limited to once per hour, and the notice shows every session while the install is behind. See [Updating](../README.md#updating) in the README.
 
@@ -47,28 +47,28 @@ Before any injecting lane runs, `ways hook` checks the switches described in [Sw
 
 The PreToolUse lanes run before the tool executes, so guidance arrives while Claude can still act on it. A commit format reminder after the commit is too late.
 
-- **`check-prompt.sh`** (`ways hook prompt`) - Matches the user prompt, embedded together with Claude's previous response that the Stop hook recorded. The surviving candidates go to the [relevance gate](#relevance-gate-and-the-ways-agent) before they are shown. A prompt that is a harness envelope (a task notification, a system reminder, a skill body) bumps the epoch and is not matched.
-- **`check-state.sh`** (`ways hook state`) - Shows `core.md` when its marker is missing, then evaluates `trigger:` fields. See [State triggers](#state-triggers).
-- **`check-bash-pre.sh`** (`ways hook command`) - Three channels: `commands:` against each operative segment of the command (`^` anchors at a segment's start, a pattern cannot span `&&`, `;` or a pipe, and navigation and filter arguments and heredoc bodies are not matched), `pattern:` against the tool's description, and a semantic lane over the command's operative verbs (program, subcommand and flags, arguments dropped) and its description. `*.check.md` checks with a `description` and `vocabulary` are scored on the command, its description and Claude's prose since the last human turn. With the relevance gate on, the lane's candidates go to the judge in one request, and a semantic candidate the judge gives no verdict is not shown. The lane logs no near-misses.
-- **`check-file-pre.sh`** (`ways hook file`) - Tests `files:` patterns against the path about to be edited. Regex only.
-- **`check-tool.sh`** (`ways hook tool`) - Tests `tool_name:` patterns against the tool name, on the hook events the way's `tool_event:` lists (`[PreToolUse]` by default). Regex only. Only the tools the settings matcher names reach it (ADR-704).
+- **`ways hook prompt`** - Matches the user prompt, embedded together with Claude's previous response that the Stop hook recorded. The surviving candidates go to the [relevance gate](#relevance-gate-and-the-ways-agent) before they are shown. A prompt that is a harness envelope (a task notification, a system reminder, a skill body) bumps the epoch and is not matched.
+- **`ways hook state`** - Shows `core.md` when its marker is missing, then evaluates `trigger:` fields. See [State triggers](#state-triggers).
+- **`ways hook command`** - Three channels: `commands:` against each operative segment of the command (`^` anchors at a segment's start, a pattern cannot span `&&`, `;` or a pipe, and navigation and filter arguments and heredoc bodies are not matched), `pattern:` against the tool's description, and a semantic lane over the command's operative verbs (program, subcommand and flags, arguments dropped) and its description. `*.check.md` checks with a `description` and `vocabulary` are scored on the command, its description and Claude's prose since the last human turn. With the relevance gate on, the lane's candidates go to the judge in one request, and a semantic candidate the judge gives no verdict is not shown. The lane logs no near-misses.
+- **`ways hook file`** - Tests `files:` patterns against the path about to be edited. Regex only.
+- **`ways hook tool`** - Tests `tool_name:` patterns against the tool name, on the hook events the way's `tool_event:` lists (`[PreToolUse]` by default). Regex only. Only the tools the settings matcher names reach it.
 
 All lanes respect the `scope:` field and the `when:` preconditions.
 
 ### Post-tool lanes
 
-- **`check-post.sh`** (`ways hook post-tool`) - Runs on PostToolUse and PostToolUseFailure. Each way's `postcheck.sh` is fed the hook payload, and a way whose postcheck exits 0 is shown through the same refire check and context budget as a predictive fire (ADR-123 Decision 5). A project-local postcheck runs only in a trusted project.
-- **`check-queued.sh`** (`ways hook queued`) - Messages the operator types while Claude is working are queued and never reach UserPromptSubmit. This lane gathers the queued messages newer than the session's scan mark into one surface, matches it like a prompt (relevance gate included, epoch not bumped), and advances the mark (ADR-161). It runs for the main agent only, since queued messages go to it.
+- **`ways hook post-tool`** - Runs on PostToolUse and PostToolUseFailure. Each way's `postcheck.sh` is fed the hook payload, and a way whose postcheck exits 0 is shown through the same refire check and context budget as a predictive fire. A project-local postcheck runs only in a trusted project.
+- **`ways hook queued`** - Messages the operator types while Claude is working are queued and never reach UserPromptSubmit. This lane gathers the queued messages newer than the session's scan mark into one surface, matches it like a prompt (relevance gate included, epoch not bumped), and advances the mark. It runs for the main agent only, since queued messages go to it.
 
 ### Subagent injection
 
-- **`check-task-pre.sh`** (`ways hook task`) - Phase 1. Matches the Task tool's `prompt` against ways with `subagent` scope (and `teammate` scope too when the Task names a team) and writes the matched ids to `{SESSIONS_ROOT}/{session_id}/subagent-stash/{ts}.json`. A Task naming an agent with its own definition (project, user or plugin `agents/*.md`) is skipped. Never blocks Task creation.
-- **`inject-subagent.sh`** (`ways hook subagent-start`) - Phase 2. Claims the oldest stash and emits its ways as `hookSpecificOutput.additionalContext`, whatever the parent has been shown. Each fire is recorded under the subagent's own id, so the subagent's later hooks follow their own refire windows. A macro rendered here runs with `WAYS_SCOPE=subagent` (see [Macros](hooks-and-ways/macros.md)).
+- **`ways hook task`** - Phase 1. Matches the Task tool's `prompt` against ways with `subagent` scope (and `teammate` scope too when the Task names a team) and writes the matched ids to `{SESSIONS_ROOT}/{session_id}/subagent-stash/{ts}.json`. A Task naming an agent with its own definition (project, user or plugin `agents/*.md`) is skipped. Never blocks Task creation.
+- **`ways hook subagent-start`** - Phase 2. Claims the oldest stash and emits its ways as `hookSpecificOutput.additionalContext`, whatever the parent has been shown. Each fire is recorded under the subagent's own id, so the subagent's later hooks follow their own refire windows. A macro rendered here runs with `WAYS_SCOPE=subagent` (see [Macros](hooks-and-ways/macros.md)).
 
 ### State management
 
-- **`check-response.sh`** (`ways hook stop`) - Records Claude's last response, raw and cut to 2,000 bytes, in `{SESSIONS_ROOT}/{session_id}/response-context.json`. The next prompt scan embeds it with the prompt and never keyword-matches it, so ways can trigger on what Claude discussed (ADR-155 §3). A turn that ends without text clears the record.
-- **`mark-tasks-active.sh`** (`ways hook tasks-active`) - Writes `{SESSIONS_ROOT}/{session_id}/tasks-active`. Nothing reads the marker today. It is kept as the hook point should a way need it again.
+- **`ways hook stop`** - Records Claude's last response, raw and cut to 2,000 bytes, in `{SESSIONS_ROOT}/{session_id}/response-context.json`. The next prompt scan embeds it with the prompt and never keyword-matches it, so ways can trigger on what Claude discussed. A turn that ends without text clears the record.
+- **`ways hook tasks-active`** - Writes `{SESSIONS_ROOT}/{session_id}/tasks-active`. Nothing reads the marker today. It is kept as the hook point should a way need it again.
 
 ### Other hooks in the block
 
@@ -83,9 +83,9 @@ All lanes respect the `scope:` field and the `when:` preconditions.
 sequenceDiagram
     participant CC as Claude Code
     participant SU as check-setup.sh
-    participant CM as clear-markers.sh
+    participant CM as ways hook session-start
     participant CU as check-config-updates.sh
-    participant CS as check-state.sh
+    participant CS as ways hook state
     participant WI as ways init / ways corpus
     participant IP as issues-pull.sh
     participant Ctx as Claude context
@@ -134,7 +134,7 @@ The `scope:` frontmatter field controls where a way fires. There are three scope
 |-------|-------------|-----------|
 | `agent` | Any agent that is not a teammate: your main session, and a quick subagent's own tool lanes | No teammate marker |
 | `teammate` | Named agent in a coordinated team | A `teammate` marker in the agent's state directory |
-| `subagent` | Quick Task tool delegate, reached only through the SubagentStart stash | Matched on the Task prompt by `check-task-pre.sh` |
+| `subagent` | Quick Task tool delegate, reached only through the SubagentStart stash | Matched on the Task prompt by `ways hook task` |
 
 Ways declare which scopes they apply to:
 
@@ -150,7 +150,7 @@ A way without `scope:` takes `ways.default_scope`, which is `agent` unless confi
 
 ### Scope detection
 
-The `ways` binary reads the scope from the teammate marker: present means `teammate`, absent means `agent` (`session::detect_scope`). A running plain subagent is therefore `agent` scope on its own PreToolUse and PostToolUse lanes, and a `scope: agent` way can fire there. `subagent` scope applies only at dispatch, when `check-task-pre.sh` matches the Task prompt and writes the stash. `inject-subagent.sh` writes the teammate marker in the teammate's own state directory during Phase 2, so the main agent's scope is untouched. The marker holds the team name for telemetry.
+The `ways` binary reads the scope from the teammate marker: present means `teammate`, absent means `agent` (`session::detect_scope`). A running plain subagent is therefore `agent` scope on its own PreToolUse and PostToolUse lanes, and a `scope: agent` way can fire there. `subagent` scope applies only at dispatch, when `ways hook task` matches the Task prompt and writes the stash. `ways hook subagent-start` writes the teammate marker in the teammate's own state directory during Phase 2, so the main agent's scope is untouched. The marker holds the team name for telemetry.
 
 ### What gets gated
 
@@ -253,7 +253,7 @@ make test       # lint, smoke, unit, simulation, ADR, statusline and hook tests
 ways status     # engine status
 ```
 
-The model, `ways-corpus.jsonl`, `ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl` and `embed-manifest.json` live in `${XDG_CACHE_HOME:-~/.cache}/agent-ways/user/`. The corpus covers all three way roots: the project's `.claude/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways under `~/.claude/hooks/ways/`. A higher root shadows the same id below it (ADR-143).
+The model, `ways-corpus.jsonl`, `ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl` and `embed-manifest.json` live in `${XDG_CACHE_HOME:-~/.cache}/agent-ways/user/`. The corpus covers all three way roots: the project's `.agents/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways under `$XDG_DATA_HOME/agent-ways/hooks/ways/`. A higher root shadows the same id below it.
 
 ## Relevance Gate and the Ways Agent
 
@@ -273,7 +273,7 @@ Without a key file the gate is off. What the judge sees, its threshold, cap and 
 
 ## State Triggers
 
-Evaluated by `check-state.sh` on SessionStart and every UserPromptSubmit. They fire on session conditions rather than content.
+Evaluated by `ways hook state` on SessionStart and every UserPromptSubmit. They fire on session conditions rather than content.
 
 ### context-threshold
 
@@ -288,7 +288,7 @@ Fires when the context in use reaches `threshold` percent. The percentage is the
 
 ```yaml
 trigger: file-exists
-path: .claude/ways/*.md
+path: .agents/ways/*.md
 ```
 
 Fires when the glob matches any file relative to the project directory, then follows its `refire:` cadence.
@@ -313,14 +313,14 @@ State is kept per agent. A subagent's fires, token position and window come from
 sequenceDiagram
     participant U as User
     participant CC as Claude Code
-    participant CP as check-prompt.sh
-    participant CS as check-state.sh
+    participant CP as ways hook prompt
+    participant CS as ways hook state
     participant WA as ways agent
-    participant CB as check-bash-pre / check-file-pre
-    participant CT as check-task-pre.sh
-    participant IS as inject-subagent.sh
-    participant PQ as check-post / check-queued
-    participant CR as check-response / attend-drain-stop
+    participant CB as ways hook command / ways hook file
+    participant CT as ways hook task
+    participant IS as ways hook subagent-start
+    participant PQ as ways hook post-tool / ways hook queued
+    participant CR as ways hook stop / attend-drain-stop
     participant Ctx as Claude context
 
     rect rgba(21, 101, 192, 0.12)
@@ -417,7 +417,7 @@ Macros generate dynamic content. Examples:
 
 ## Project-Local Ways
 
-Ways resolve through three roots, highest first: the project's `$PROJECT/.claude/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways at `~/.claude/hooks/ways/` (ADR-143). A way at the same id in a higher root shadows the lower ones, for matching and for rendering, and one marker per id and agent covers whichever copy fired. See the [lookup diagram](architecture.md#project-local-override).
+Ways resolve through three roots, highest first: the project's `$PROJECT/.agents/ways/`, your own `$XDG_CONFIG_HOME/agent-ways/ways/`, and the shipped ways at `$XDG_DATA_HOME/agent-ways/hooks/ways/`. A way at the same id in a higher root shadows the lower ones, for matching and for rendering, and one marker per id and agent covers whichever copy fired. See the [lookup diagram](architecture.md#project-local-override). [Where ways live](hooks-and-ways/extending.md#where-ways-live) says why a project's files sit under `.agents/` and how to move them from `.claude/`.
 
 ## Switching Ways Off
 
@@ -426,12 +426,12 @@ Several switches turn ways off at different reaches. Each is checked by `ways ho
 | Switch | Reach | Where it is set |
 |---|---|---|
 | `ways manage target disable <dir> --commit` | Everything for that target: the hooks block and the links are withdrawn, so no ways hook runs at all | The target's `settings.json` and projection (see the [install guide](install-guide.md)) |
-| `ways.enabled: false` | Every injecting hook in a project, or everywhere. Session upkeep (clearing, the response record) still runs (ADR-184). | `enabled:` in the project's `.claude/ways.yaml`, the user `config.yaml`, or a target's `config.yaml` |
+| `ways.enabled: false` | Every injecting hook in a project, or everywhere. Session upkeep (clearing, the response record) still runs. | `enabled:` in the project's `.agents/ways.yaml`, the user `config.yaml`, or a target's `config.yaml` |
 | `ways.subagents: false` | Every lane that injects into a subagent or teammate. The main agent keeps its ways. Logged as `injection_suppressed`. | `subagents:` in the same files |
-| `ways session subagents off` | The same, for one session, until switched back on | `$XDG_STATE_HOME/agent-ways/subagent-switch/<session_id>` |
+| `ways session subagents off` | The same, for one session, until switched back on | `$XDG_STATE_HOME/agent-ways/subagent-switch/<member_id>` |
 | Defined agent | A Task whose `subagent_type` has its own `agents/<name>.md` (project, user or plugin) gets nothing, whatever the switches say | The agent definition itself |
 | `ways.disabled_domains` | Every way under the listed domains | `disabled_domains:` in any of the config files |
-| `ways.project.<id>: false` | One way, in one project (ADR-131), or the ways a toggle pattern matches | `ways:` map in the project's `.claude/ways.yaml` only |
+| `ways.project.<id>: false` | One way, in one project, or the ways a toggle pattern matches | `ways:` map in the project's `.agents/ways.yaml` only |
 
 Each key under `ways:` is a toggle pattern matched against way ids. A key with no wildcard names exactly one way. `*` matches exactly one id segment, and `**` one or more whole segments, so `documentation/adr/**` covers every way under `documentation/adr` and not `documentation/adr` itself. A segment that mixes text and a wildcard, such as `adr*`, is read literally: `ways settings lint` reports it as an error, and `set`, `apply` and the settings screens refuse to write it. The most specific matching pattern wins, whatever the key order: an exact id beats any wildcard pattern; among wildcard patterns, more literal segments win, then fewer `**`. A tie between `true` and `false` resolves to `false`, and `ways settings lint` warns about it. `true` turns a way back on under a broader `false`:
 
@@ -444,10 +444,10 @@ ways:
 
 A `dir/*` key once switched off `dir` and every way under it. It now covers the ways directly under `dir` only; `ways settings lint` reports each such key. The replacement for the old meaning is `dir/**: false`, plus `dir: false` when `dir` is a way the file does not switch already. Lint names it only when following it keeps every way at or under `dir` on or off as the old rule had it, with no new tie, and the file has no `dir/**` key. Otherwise it names the keys to read together with the `/*` key, such as `dir/**` or another pattern matching a way under `dir`.
 
-The config files layer in this order, each overriding the one before: the user `$XDG_CONFIG_HOME/agent-ways/config.yaml`, the current target's `$XDG_CONFIG_HOME/agent-ways/targets/<key>/config.yaml`, then the project's `.claude/ways.yaml`. A session switch for subagents applies even when the config says `subagents: true`.
+The config files layer in this order, each overriding the one before: the user `$XDG_CONFIG_HOME/agent-ways/config.yaml`, the current target's `$XDG_CONFIG_HOME/agent-ways/targets/<key>/config.yaml`, then the project's `.agents/ways.yaml`. A session switch for subagents applies even when the config says `subagents: true`.
 
 ```bash
-ways settings set ways.enabled false            # --project for this project's .claude/ways.yaml
+ways settings set ways.enabled false            # --project for this project's .agents/ways.yaml
 ways settings set ways.subagents false
 ways settings set ways.disabled_domains ea,itops
 ways settings set ways.project.itops/incident false
@@ -477,3 +477,14 @@ The `/ways-tests` skill provides ad-hoc scoring for vocabulary tuning:
 - ADR-196: the yes/no relevance gate on way injection, judged by a hosted model.
 - ADR-711: each refire in an agent thread waits `refire_backoff` times longer than the one before, the count survives compaction, and fire rows carry the compaction epoch.
 - ADR-712: the gate's reach to every lane, agent thread and trigger kind, and what a tool lane sends.
+- ADR-128: `ways init` seeds the project's `MEMORY.md` with routing guidance and keeps a dated diff when the text drifts.
+- ADR-143: ways load from three roots, project, user and shipped, and a higher root shadows the same id below it.
+- ADR-184: `ways.enabled: false` stops every injecting hook while session upkeep still runs.
+- ADR-131: a project switches single ways off by id in its own settings file.
+- ADR-519: a project's ways and settings live under `.agents/`, with no fallback to `.claude/`.
+- ADR-184 (targets): the repair merges the hooks block into the `settings.json` of each target, `~/.claude` by default.
+- ADR-504 §11: a hook is a transport adapter over `ways hook <event>`, which makes every decision.
+- ADR-704: the tool lane reaches only the tools the settings matcher names.
+- ADR-123 Decision 5: a way whose postcheck exits 0 fires through the same refire check and budget as a predictive fire.
+- ADR-161: operator messages queued mid-turn are matched as one surface by the queued lane.
+- ADR-155 §3: the next prompt scan embeds Claude's recorded last response with the prompt.

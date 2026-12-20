@@ -13,8 +13,8 @@ _C="${XDG_CACHE_HOME:-$HOME/.cache}"
 XDG_WAY="$_C/agent-ways/user"
 if [[ -x "${XDG_WAY}/way-embed" ]]; then
   WAY_EMBED="${XDG_WAY}/way-embed"
-elif [[ -x "${HOME}/.claude/bin/way-embed" ]]; then
-  WAY_EMBED="${HOME}/.claude/bin/way-embed"
+elif [[ -x "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/bin/way-embed" ]]; then
+  WAY_EMBED="${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/bin/way-embed"
 else
   WAY_EMBED=""
 fi

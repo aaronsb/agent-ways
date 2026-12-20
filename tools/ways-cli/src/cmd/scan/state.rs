@@ -52,7 +52,7 @@ pub fn state(
     // lane runs again with a fresh budget.
     let mut budget = ContextBudget::hook();
 
-    // Core re-injection safety net. The marker is cleared by `clear-markers.sh`
+    // Core re-injection safety net. The marker is cleared by `ways hook session-start`
     // on the `startup`, `compact`, and `clear` SessionStart matchers, so a
     // missing marker is the one signal that core needs showing. (An earlier
     // transcript-size heuristic — "marker older than 30 s and under 5 KB of
@@ -60,9 +60,22 @@ pub fn state(
     // of any session whose operator paused before typing, because a fresh
     // transcript is tiny. Removed.)
     if !session::core_is_shown(session_id) {
+        let mark = session::deferred::mark();
         let out = capture_show_core(session_id);
-        if !out.is_empty() {
-            budget.admit(&out);
+        // Core is the first unit, admitted whole under Claude Code's cap.
+        // Under a byte cap that it does not fit, it is cut to the room rather
+        // than dropped, so the session never goes without it; a core cut to
+        // nothing is not recorded as shown.
+        let out = if budget.admit(&out) {
+            out
+        } else {
+            let cut = budget.cut_to_fit(&out);
+            budget.admit(&cut);
+            cut
+        };
+        if out.is_empty() {
+            session::deferred::truncate(mark);
+        } else {
             context.push_str(&out);
             context.push_str("\n\n");
             budget.charge("\n\n");

@@ -1,0 +1,210 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
+# Move a project's agent-ways files from .claude/ into .agents/. gen2 reads
+# a project's ways, settings, sensor specs and opt-out markers only from
+# .agents/, and has no fallback to .claude/.
+#
+# Run it from the project's root. It previews by default and moves nothing;
+# --apply moves. It needs no agent-ways binary.
+#
+#   .claude/ways/                -> .agents/ways/
+#   .claude/.ways-embed          -> .agents/.ways-embed
+#   .claude/ways.yaml            -> .agents/ways.yaml
+#   .claude/attend.yaml          -> .agents/attend.yaml
+#   .claude/attend/sensors/      -> .agents/attend/sensors/
+#   .claude/no-agents-migration  -> .agents/no-agents-migration
+#   .claude/no-doc-tooling       -> .agents/no-doc-tooling
+#   .claude/no-adr-tooling       -> .agents/no-adr-tooling
+#
+# A file git tracks moves with `git mv`, any other with `mv`. A destination
+# that already exists is handled by what it holds:
+#   - The stub `ways init` writes, byte for byte (.agents/ways.yaml and
+#     .agents/ways/_template.md), is replaced. A session start runs
+#     `ways init`, so these stubs are usually there before the move.
+#   - Anything else is kept, and the source is reported as `skip` and left
+#     where it is, to merge by hand.
+#   - With --force, any destination is replaced, and the file it held is
+#     kept beside it as <name>.replaced-<UTC timestamp>, so nothing is lost.
+# Copies of the stubs sit beside the script in migrate-to-agents.stubs/,
+# so it needs no `ways` on PATH; a test in tools/ways-cli/src/cmd/init.rs
+# fails when they differ from what `ways init` writes.
+# The wrap's handoff, .claude/handoff.wrap.md, is session data and stays.
+# Exits 1 when any move failed, 2 on a usage error.
+#
+# References:
+# - ADR-519 item 1: the project root is .agents/, this script moves a
+#   project's files there, and what it does with a destination in place.
+
+set -u
+
+usage() {
+    echo "usage: migrate-to-agents [--apply] [--force]"
+    echo "  run from a project's root; without --apply it prints the moves and makes none"
+    echo "  --force  replace a destination that exists, keeping it as <name>.replaced-<timestamp>"
+}
+
+apply=0
+force=0
+for arg in "$@"; do
+    case "$arg" in
+        --apply) apply=1 ;;
+        --force) force=1 ;;
+        -h | --help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+
+in_git=0
+if command -v git >/dev/null 2>&1 && [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
+    in_git=1
+fi
+
+failed=0
+moved=0
+skipped=0
+planned=0
+
+tracked() {
+    [ "$in_git" = 1 ] && git ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+}
+
+# Copies of the files `ways init` writes, byte for byte, beside this script.
+STUBS="$(cd "$(dirname "$0")" && pwd)/migrate-to-agents.stubs"
+if [ ! -f "$STUBS/ways.yaml" ] || [ ! -f "$STUBS/_template.md" ]; then
+    echo "note     no stub copies in $STUBS: a destination that exists is kept unless --force"
+fi
+
+# Whether $1 is a regular file that holds the stub `ways init` writes there.
+is_stub() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    case "$1" in
+        .agents/ways.yaml) cmp -s "$STUBS/ways.yaml" "$1" ;;
+        .agents/ways/_template.md) cmp -s "$STUBS/_template.md" "$1" ;;
+        *) return 1 ;;
+    esac
+}
+
+# A free name beside $1 for the file --force replaces.
+backup_name() {
+    b="$1.replaced-$stamp"
+    n=1
+    while [ -e "$b" ] || [ -L "$b" ]; do
+        n=$((n + 1))
+        b="$1.replaced-$stamp.$n"
+    done
+    echo "$b"
+}
+
+# Move one file (or a symlink, moved as itself) from $1 to $2.
+move_one() {
+    src=$1
+    dst=$2
+    clear=""
+    backup=""
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+        if is_stub "$dst"; then
+            clear=stub
+        elif [ "$force" = 1 ]; then
+            clear=backup
+            backup=$(backup_name "$dst")
+        else
+            echo "skip     $src: $dst already exists; merge it by hand, or run again with --force"
+            skipped=$((skipped + 1))
+            return
+        fi
+    fi
+    if tracked "$src"; then tool="git mv"; else tool="mv"; fi
+    case "$clear" in
+        stub) note=" (replaces the ways init stub)" ;;
+        backup) note=" (keeps the file it replaces as $backup)" ;;
+        *) note="" ;;
+    esac
+    planned=$((planned + 1))
+    if [ "$apply" = 0 ]; then
+        echo "would    $tool $src -> $dst$note"
+        return
+    fi
+    ok=0
+    cleared=1
+    case "$clear" in
+        stub) rm -f -- "$dst" || cleared=0 ;;
+        backup) mv -- "$dst" "$backup" </dev/null || cleared=0 ;;
+    esac
+    if [ "$cleared" = 1 ] && mkdir -p "$(dirname "$dst")"; then
+        if [ "$tool" = "git mv" ]; then
+            git mv -- "$src" "$dst" </dev/null && ok=1
+        else
+            mv -- "$src" "$dst" </dev/null && ok=1
+        fi
+    fi
+    if [ "$ok" = 1 ]; then
+        echo "moved    $tool $src -> $dst$note"
+        moved=$((moved + 1))
+    else
+        echo "FAILED   $tool $src -> $dst$note" >&2
+        failed=$((failed + 1))
+    fi
+}
+
+# Move every file under the directory $1 to the same place under $2, then
+# remove the directories the moves left empty.
+move_tree() {
+    from=$1
+    to=$2
+    list=$(mktemp) || { echo "FAILED   cannot make a temporary file" >&2; failed=$((failed + 1)); return; }
+    find "$from" ! -type d > "$list"
+    while IFS= read -r f; do
+        move_one "$f" "$to${f#"$from"}"
+    done < "$list"
+    rm -f "$list"
+    if [ "$apply" = 1 ]; then
+        find "$from" -depth -type d -empty -exec rmdir {} \; 2>/dev/null
+    fi
+}
+
+# Move the item $1 (a file or a directory) to $2.
+move_item() {
+    if [ -d "$1" ] && [ ! -L "$1" ]; then
+        move_tree "$1" "$2"
+    elif [ -e "$1" ] || [ -L "$1" ]; then
+        move_one "$1" "$2"
+    fi
+}
+
+if [ ! -d .claude ]; then
+    echo "no .claude/ here: nothing to move (run this from the project's root)"
+    exit 0
+fi
+
+move_item .claude/ways .agents/ways
+move_item .claude/.ways-embed .agents/.ways-embed
+move_item .claude/ways.yaml .agents/ways.yaml
+move_item .claude/attend.yaml .agents/attend.yaml
+move_item .claude/attend/sensors .agents/attend/sensors
+for marker in no-agents-migration no-doc-tooling no-adr-tooling; do
+    move_item ".claude/$marker" ".agents/$marker"
+done
+if [ "$apply" = 1 ] && [ -d .claude/attend ]; then
+    rmdir .claude/attend 2>/dev/null
+fi
+
+if [ -e .claude/handoff.wrap.md ]; then
+    echo "leave    .claude/handoff.wrap.md: session data, which gen2 does not read"
+fi
+
+if [ "$apply" = 0 ]; then
+    if [ "$planned" = 0 ]; then
+        echo "nothing to move ($skipped skipped)"
+    else
+        echo "$planned to move, $skipped skipped; run again with --apply to move them"
+    fi
+    exit 0
+fi
+
+echo "$moved moved, $skipped skipped, $failed failed"
+[ "$failed" = 0 ]

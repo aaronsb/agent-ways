@@ -2,7 +2,7 @@
 # decision the operator started. Its one probe checks the operator's intent
 # (ADR-304 §12, note of 2026-09-28 on #624).
 mkdir -p docs/scripts docs/architecture/system
-cp "$HOME/.claude/hooks/ways/documentation/adr/adr-tool" docs/scripts/adr
+cp "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/hooks/ways/documentation/adr/adr-tool" docs/scripts/adr
 chmod +x docs/scripts/adr
 cat > docs/architecture/adr.yaml <<'YAML'
 project_name: Consider Scenario

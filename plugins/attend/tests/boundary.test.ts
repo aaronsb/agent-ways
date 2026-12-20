@@ -23,15 +23,20 @@ import {
   agentLines,
   boundaryInput,
   boundaryResult,
+  briefArgv,
   briefInput,
   doubtOf,
   finishedTaskIds,
   followRecord,
   handoffCarries,
+  handoffPathArgv,
+  handoffPathFailure,
+  handoffPathRefusal,
   hasTasks,
   inFlightOf,
   isBusy,
   judgedArgv,
+  parseHandoffPath,
   parseJudgeOut,
   parseRecorded,
   refusalOf,
@@ -105,7 +110,7 @@ describe('the move', () => {
   test('relay off records doubt, which arms and sends the handoff, and still compacts nothing', () => {
     const p = settle('stop', 'doubt', QUIET, false)
     expect([p.move, p.record, p.isHandoffSent]).toEqual(['stop', 'doubt', true])
-    expect(p.notes).toEqual(['Relay is off in this session: doubt stops without compacting, and the handoff in .claude/handoff.wrap.md goes to the operator over attend.'])
+    expect(p.notes).toEqual(['Relay is off in this session: doubt stops without compacting, and the handoff goes to the operator over attend.'])
   })
 
   test('relay on, doubt compacts and sends the handoff; in an operator\'s turn it stops without compacting; things in flight refuse it', () => {
@@ -120,7 +125,7 @@ describe('the move', () => {
   test('a fallback doubt, which no verdict produced, stops without compacting even with relay on, and records doubt', () => {
     const f = settle('stop', 'doubt', QUIET, true, true)
     expect([f.move, f.record, f.isHandoffSent]).toEqual(['stop', 'doubt', true])
-    expect(f.notes).toEqual(['The judge gave no verdict, so this doubt stops without compacting, and the handoff in .claude/handoff.wrap.md goes to the operator over attend.'])
+    expect(f.notes).toEqual(['The judge gave no verdict, so this doubt stops without compacting, and the handoff goes to the operator over attend.'])
     // Relay off names relay off, as before.
     expect(settle('stop', 'doubt', QUIET, false, true).notes[0]).toMatch(/^Relay is off in this session/)
   })
@@ -128,7 +133,7 @@ describe('the move', () => {
   test('the disagreement rule: own continue against stop or compact continues and fixes the handoff; own stop against compact stops', () => {
     for (const v of ['stop', 'compact'] as const) {
       const p = settle('continue', v, QUIET, true)
-      expect([p.move, p.isFixHandoff, p.todo]).toEqual(['continue', true, 'Add what is missing to .claude/handoff.wrap.md, then go back to work at DO NEXT.'])
+      expect([p.move, p.isFixHandoff, p.todo]).toEqual(['continue', true, 'Add what is missing to the handoff, then go back to work at DO NEXT.'])
     }
     expect(settle('stop', 'compact', QUIET, true).notes[0]).toBe('The judge said compact and your call was stop: an armed stop beats a compaction.')
     // The judge's continue stands against the agent's stop.
@@ -274,10 +279,36 @@ describe('the verdict', () => {
 })
 
 describe('the inputs', () => {
+  // ways names the session's handoff; the mod only asks.
+  //
+  // References:
+  // - ADR-519 item 1 (amended 2026-12-15): one handoff per session; ways
+  //   owns its path.
+  test('the handoff path comes from ways handoff path, one markdown file on one line', () => {
+    expect(handoffPathArgv('s1', '/work/p')).toEqual(['ways', 'handoff', 'path', '--session', 's1', '--harness', 'claude-code', '--project', '/work/p'])
+    expect(parseHandoffPath('/state/agent-ways/handoffs/-work-p-k/s1.md\n')).toBe('/state/agent-ways/handoffs/-work-p-k/s1.md')
+    expect(parseHandoffPath('')).toBeUndefined()
+    expect(parseHandoffPath('ways handoff path: no session\n')).toBeUndefined()
+    expect(parseHandoffPath('/a.md\n/b.md\n')).toBeUndefined()
+  })
+
+  test('a failed lookup says its exit status and stderr, and asks for no new wrap', () => {
+    expect(handoffPathRefusal(handoffPathFailure({ exitCode: 1, stdout: '', stderr: 'ways handoff path: no session\n' }))).toBe(
+      "attend_boundary could not learn this session's handoff path: ways exited 1: ways handoff path: no session",
+    )
+    expect(handoffPathFailure({ exitCode: 127, stdout: '', stderr: '' })).toBe('ways exited 127')
+    expect(handoffPathFailure({ exitCode: 0, stdout: 'odd\n', stderr: '' })).toBe('ways printed no path: odd')
+  })
+
+  test('the brief reads the handoff and measures git in the directory the session started in', () => {
+    expect(briefArgv()).toEqual(['attend', 'keepwarm', 'brief'])
+    expect(briefArgv('/s/h.md', '/work/p/engineering')).toEqual(['attend', 'keepwarm', 'brief', '--handoff', '/s/h.md', '--dir', '/work/p/engineering'])
+  })
+
   test('the tool\'s input: a compact carries a focus, and a call with no wrap behind it asks whether the session was wrapped first', () => {
     expect(boundaryInput({ wrap_id: ' 20261127T0900Z-3f9a1c2e ', own_call: 'stop' })).toEqual({ wrapId: '20261127T0900Z-3f9a1c2e', own: 'stop' })
     expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus: ' keep the plan ' })).toEqual({ wrapId: '20261127T0900Z-3f9a1c2e', own: 'compact', focus: 'keep the plan' })
-    const steps = "Run the wrap skill: it writes .claude/handoff.wrap.md with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed."
+    const steps = "Run the wrap skill: it writes the session's handoff, at the path ways handoff path prints, with wrap=<id> on its first line. Then call attend_boundary with that wrap_id, and with own_call compact pass focus, the compact message of the wrap's closing /compact line. Nothing was judged and nothing is armed."
     for (const focus of [undefined, '', '   ', 3]) {
       expect(boundaryInput({ wrap_id: '20261127T0900Z-3f9a1c2e', own_call: 'compact', focus })).toEqual({ error: `Did you wrap the session first? A compact call carries focus, and this one has none. ${steps}` })
     }

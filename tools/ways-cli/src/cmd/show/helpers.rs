@@ -60,8 +60,9 @@ pub(crate) trait MacroFacts {
 }
 
 /// The environment a macro runs with. Always: `CLAUDE_SESSION_ID`,
-/// `CLAUDE_PROJECT_DIR` (resolved, never empty), `WAYS_SESSIONS_ROOT` and
-/// `WAYS_SCOPE`. On demand, when the macro's source names them:
+/// `CLAUDE_PROJECT_DIR` (resolved, never empty), `WAYS_SESSIONS_ROOT`,
+/// `WAYS_SESSION_DIR` (the session's runtime folder, named by its member
+/// id; removed when the run names no session) and `WAYS_SCOPE`. On demand, when the macro's source names them:
 /// `WAYS_CONTEXT_USED`, `WAYS_CONTEXT_REMAINING`, `WAYS_CONTEXT_PCT_REMAINING`,
 /// `WAYS_ENABLED_PLUGINS` (one id per line), `WAYS_ADR_TOOL` and
 /// `WAYS_DOC_TOOL`. A name with no value is removed from the environment
@@ -71,6 +72,7 @@ pub(crate) fn macro_env(source: &str, run: &MacroRun, facts: &dyn MacroFacts) ->
         ("CLAUDE_SESSION_ID", Some(run.session_id.to_string())),
         ("CLAUDE_PROJECT_DIR", Some(run.project_dir.to_string())),
         ("WAYS_SESSIONS_ROOT", Some(crate::session::sessions_root())),
+        ("WAYS_SESSION_DIR", session_dir_var(run.session_id)),
         ("WAYS_SCOPE", Some(run.scope.to_string())),
     ];
     // Each on-demand name is pushed whether computed or not: a name the macro
@@ -87,6 +89,18 @@ pub(crate) fn macro_env(source: &str, run: &MacroRun, facts: &dyn MacroFacts) ->
     env
 }
 
+/// `WAYS_SESSION_DIR` for a macro or postcheck run for `session_id`: the
+/// session's runtime folder, named by its member id, or `None` for an id
+/// that names no folder. A script reads this rather than joining the root
+/// and `CLAUDE_SESSION_ID`, which is the native id.
+///
+/// References:
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id.
+pub(crate) fn session_dir_var(session_id: &str) -> Option<String> {
+    (!session_id.is_empty() && session_id != "unknown" && crate::session::is_plain_session_id(session_id))
+        .then(|| crate::session::session_dir(session_id).to_string_lossy().into_owned())
+}
+
 /// [`MacroFacts`] read from the session, the settings files and the project.
 pub(crate) struct LiveFacts;
 
@@ -101,35 +115,14 @@ impl MacroFacts for LiveFacts {
     }
 
     fn enabled_plugins(&self, run: &MacroRun) -> Vec<String> {
-        let project = Path::new(run.project_dir).join(".claude");
-        enabled_plugins(&[
-            crate::paths::current_config_dir().join("settings.json"),
-            project.join("settings.json"),
-            project.join("settings.local.json"),
-        ])
+        crate::cmd::harness::settings()
+            .map(|settings| settings.enabled_plugins(Path::new(run.project_dir)))
+            .unwrap_or_default()
     }
 
     fn project_tool(&self, run: &MacroRun, name: &str) -> Option<String> {
         project_tool(Path::new(run.project_dir), name)
     }
-}
-
-/// Plugins enabled across Claude Code's settings layers, later layers
-/// overriding earlier ones per plugin: the `enabledPlugins` map, whose `true`
-/// entries are what `claude plugin list` reports as enabled. Read from the
-/// files, so no macro spawns the Node CLI to ask.
-pub(crate) fn enabled_plugins(layers: &[std::path::PathBuf]) -> Vec<String> {
-    let mut state = std::collections::BTreeMap::new();
-    for layer in layers {
-        let Ok(text) = std::fs::read_to_string(layer) else { continue };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
-        if let Some(map) = v.get("enabledPlugins").and_then(|m| m.as_object()) {
-            for (id, on) in map {
-                state.insert(id.clone(), on.as_bool() == Some(true));
-            }
-        }
-    }
-    state.into_iter().filter(|(_, on)| *on).map(|(id, _)| id).collect()
 }
 
 /// The first executable `docs/scripts/<name>`, `scripts/<name>` or
@@ -242,7 +235,7 @@ fn macro_way_name(macro_file: &Path) -> String {
 
 /// Check whether a project directory is in the trusted-project-macros list.
 pub(crate) fn is_project_trusted(project_dir: &str) -> bool {
-    let trust_file = crate::paths::trusted_project_macros();
+    let trust_file = harness_claude::trusted_project_macros();
     if let Ok(content) = std::fs::read_to_string(&trust_file) {
         content.lines().any(|line| line.trim() == project_dir)
     } else {
@@ -336,9 +329,9 @@ mod tests {
     #[test]
     fn a_timed_out_macro_is_logged_by_its_way() {
         let name = |p: &str| macro_way_name(Path::new(p));
-        assert_eq!(name("/h/.claude/hooks/ways/softwaredev/delivery/github/macro.sh"), "softwaredev/delivery/github");
-        assert_eq!(name("/h/.claude/hooks/ways/macro.sh"), "core");
-        assert_eq!(name("/p/.claude/ways/projdom/local/macro.sh"), "projdom/local");
+        assert_eq!(name("/h/.local/share/agent-ways/hooks/ways/softwaredev/delivery/github/macro.sh"), "softwaredev/delivery/github");
+        assert_eq!(name("/h/.local/share/agent-ways/hooks/ways/macro.sh"), "core");
+        assert_eq!(name("/p/.agents/ways/projdom/local/macro.sh"), "projdom/local");
         assert_eq!(name("/elsewhere/x/macro.sh"), "/elsewhere/x");
     }
 
@@ -351,6 +344,8 @@ mod tests {
         assert_eq!(value(&env, "CLAUDE_PROJECT_DIR"), Some("/srv/p"));
         assert_eq!(value(&env, "WAYS_SCOPE"), Some("subagent"));
         assert_eq!(value(&env, "WAYS_SESSIONS_ROOT").map(str::to_string), Some(crate::session::sessions_root()));
+        let dir = crate::session::session_dir("parent-sess").to_string_lossy().into_owned();
+        assert_eq!(value(&env, "WAYS_SESSION_DIR"), Some(dir.as_str()));
         assert!(fake.reads.borrow().is_empty(), "nothing named, nothing read");
         // Every on-demand name is removed, so the hook's own environment
         // (a parent that exported WAYS_CONTEXT_USED, say) cannot leak in.
@@ -379,19 +374,6 @@ mod tests {
         // Named but absent: removed, never inherited from the hook's environment.
         assert!(env.iter().any(|(n, v)| *n == "WAYS_DOC_TOOL" && v.is_none()));
         assert_eq!(*fake.reads.borrow(), vec!["context", "plugins", "tool", "tool"]);
-    }
-
-    #[test]
-    fn enabled_plugins_layer_later_files_over_earlier() {
-        let dir = std::env::temp_dir().join(format!("ways-plugins-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let user = dir.join("user.json");
-        let project = dir.join("project.json");
-        std::fs::write(&user, r#"{"enabledPlugins":{"a@m":true,"b@m":true,"c@m":false}}"#).unwrap();
-        std::fs::write(&project, r#"{"enabledPlugins":{"b@m":false,"c@m":true}}"#).unwrap();
-        let got = enabled_plugins(&[user, dir.join("missing.json"), project]);
-        assert_eq!(got, vec!["a@m".to_string(), "c@m".to_string()]);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[cfg(unix)]

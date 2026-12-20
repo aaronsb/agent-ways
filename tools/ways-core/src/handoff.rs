@@ -2,37 +2,60 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! The wrap's handoff file, `.claude/handoff.wrap.md` in the session's
-//! project directory, as compaction instructions. The project directory is
-//! where Claude Code started the session. In a repository with a session in
-//! each of several subdirectories, each session keeps its own handoff there,
-//! and a session started at the repository's root keeps it at the root.
-//! attend's check builds a relay compaction's instructions from it, and
-//! `ways hook pre-compact` builds a native compaction's from it, so both
-//! read freshness and cut the text the same way.
+//! The wrap's handoff file, one per session, and its compaction
+//! instructions.
+//!
+//! A session's handoff lives in the ways state folder, at
+//! `$XDG_STATE_HOME/agent-ways/handoffs/<project key>/<member id>.md`
+//! ([`session_path`]), and never in the project's tree. The project key is
+//! attend's key for the project the session works in ([`project_key`]), so
+//! attend and ways name one folder per project. The project is the root of
+//! the directory the session started in ([`project_root`]): a managed
+//! worktree `<main>/.claude/worktrees/<x>` counts as `<main>`, as attend
+//! counts it, then the nearest ancestor holding `.agents/`, else the nearest
+//! holding `.git`, never the home directory; outside any project, the start
+//! directory itself. The member id is attend's id for the session: a Claude
+//! Code session's own id, and for any other harness an id derived from its
+//! harness and native id ([`member_id`]). Two sessions in one project
+//! therefore write two files in one folder, and a session of any harness
+//! finds the others' handoffs there ([`list_in`]). This module is the one
+//! place that computes the path; `ways handoff path` prints it and
+//! `ways handoff list` lists a project's folder for everything that is not
+//! Rust.
 //!
 //! The wrap skill writes the date, the HEAD commit and `wrap=<id>` on the
 //! file's first line. A handoff is fresh for a wrap when that line carries
-//! the wrap's id. The PreCompact hook, which asks attend for the id, also
-//! takes a handoff whose first line names today's date and the current
-//! HEAD, where attend knows no id or names another wrap than the file's.
+//! the wrap's id ([`is_fresh_for`]); where no wrap id is recorded, when it
+//! names today and the current HEAD ([`is_fresh_by_head`]). attend's check
+//! builds a relay compaction's instructions from it, and
+//! `ways hook pre-compact` builds a native compaction's from it, so both
+//! read freshness and cut the text the same way.
 //!
 //! References:
-//! - ADR-165: the wrap writes its handoff to `.claude/handoff.wrap.md`.
-//! - ADR-417 item 3 (amended 2026-12-10): the handoff lives in the
-//!   session's project directory, not at the repository root.
+//! - ADR-519 item 1 (amended 2026-12-15): each session writes its handoff
+//!   to the state folder, keyed by attend's project key and its member id,
+//!   so any harness can pick up another's handoff and nothing is planted in
+//!   the project tree; gen2 reads no `.claude/handoff.wrap.md`.
+//! - ADR-420 item 3: a Claude Code session's member id is its session id;
+//!   another harness's is derived from its harness and native id.
+//! - ADR-420 item 4: attend's project key, in harness-neutral code.
 //! - ADR-417 items 3 and 4: a native compaction and a relay compaction both
 //!   take their instructions from the handoff.
 //! - ADR-418 §13 (amended 2026-12-03): a boundary compaction's instructions
 //!   are the agent's focus, then the instructions built from the handoff.
 
 use crate::proc::Outcome;
+use harness_api::{HarnessKind, MemberId, NativeId, DESCRIPTORS};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-/// The handoff file, relative to the session's project directory.
-pub const FILE: &str = ".claude/handoff.wrap.md";
+/// The folder under the ways state root that holds the handoffs.
+pub const DIR: &str = "handoffs";
+
+/// The environment variable Claude Code sets in a tool shell, naming the
+/// session.
+pub const CLAUDE_SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 
 /// The line the instructions open with.
 pub const LEAD: &str = "Summarize this session as the handoff below; keep its TASKS and DO NEXT whole.";
@@ -47,13 +70,173 @@ pub const CAP: usize = 10_000;
 pub const FOCUS_CAP: usize = 2_000;
 
 /// How long one git call may run before it is killed and taken as no
-/// answer. The PreCompact hook makes two of them within its 9 seconds,
-/// beside its wait on attend.
+/// answer.
 const GIT_WAIT: Duration = Duration::from_secs(2);
 
-/// The handoff file of the session whose project directory is `project`.
-pub fn path(project: &Path) -> PathBuf {
-    project.join(FILE)
+/// The folder every project's handoffs sit under:
+/// `$XDG_STATE_HOME/agent-ways/handoffs`.
+pub fn root() -> PathBuf {
+    crate::paths::state_root().join(DIR)
+}
+
+/// Whether `id` can name a handoff file: 1 to 64 letters, digits and `-`,
+/// as a member id is, so it can never step out of the folder.
+pub fn is_member_name(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// The project a session that started in `start` works in: `start` with a
+/// managed worktree cut back to its main checkout
+/// (`harness_api::project::normalize_origin`), then the project root
+/// enclosing that ([`crate::util::project_root_of`]), else that directory
+/// itself, so a session outside any project keys its handoffs by where it
+/// started. `None` for a relative or empty `start`.
+///
+/// References:
+/// - ADR-171: a session's identity anchor cuts the managed-worktree suffix.
+pub fn project_root(start: &Path) -> Option<PathBuf> {
+    if !start.is_absolute() {
+        return None;
+    }
+    let start = PathBuf::from(harness_api::project::normalize_origin(&start.to_string_lossy()));
+    Some(crate::util::project_root_of(&start).unwrap_or(start))
+}
+
+/// attend's key of the project a session that started in `start` works in
+/// ([`project_root`]): the name of its folder under [`root`], and of the
+/// project's tray in attend.
+pub fn project_key(start: &Path) -> Option<String> {
+    let key = harness_api::project::attend_key(&project_root(start)?.to_string_lossy());
+    (!key.is_empty()).then_some(key)
+}
+
+/// The handoffs folder of the project a session that started in `start`
+/// works in, under the handoffs root `under`.
+pub fn project_dir_in(under: &Path, start: &Path) -> Option<PathBuf> {
+    Some(under.join(project_key(start)?))
+}
+
+/// The handoff of the session `member` that started in `start`, under the
+/// handoffs root `under`: `<under>/<project key>/<member>.md`. `None` where
+/// `member` cannot name a file ([`is_member_name`]) or `start` names no
+/// project.
+pub fn path_in(under: &Path, start: &Path, member: &str) -> Option<PathBuf> {
+    if !is_member_name(member) {
+        return None;
+    }
+    Some(project_dir_in(under, start)?.join(format!("{member}.md")))
+}
+
+/// The handoff of the session `member` that started in `start`: [`path_in`]
+/// under [`root`].
+pub fn session_path(start: &Path, member: &str) -> Option<PathBuf> {
+    path_in(&root(), start, member)
+}
+
+/// Create the folder that holds the handoff at `file`, and the handoffs
+/// root above it, each readable by the user alone. A handoff carries a
+/// session's plans and the paths it worked on, so no other user reads it.
+pub fn ensure_dir(file: &Path) -> std::io::Result<PathBuf> {
+    let dir = file.parent().ok_or_else(|| std::io::Error::other(format!("{} has no folder", file.display())))?;
+    create_private(dir)?;
+    if let Some(up) = dir.parent().filter(|up| up.file_name() == Some(OsStr::new(DIR))) {
+        create_private(up)?;
+    }
+    Ok(dir.to_path_buf())
+}
+
+#[cfg(unix)]
+fn create_private(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+fn create_private(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
+/// One handoff in a project's folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The member id of the session that wrote it: the file's name.
+    pub member: String,
+    pub path: PathBuf,
+    /// When the file last changed.
+    pub modified: SystemTime,
+    /// The wrap id its first line carries.
+    pub wrap_id: Option<String>,
+}
+
+/// The handoffs in the project folder `dir`, newest first: each
+/// `<member id>.md` in it. Empty where the folder does not exist.
+pub fn list_in(dir: &Path) -> Vec<Entry> {
+    let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<Entry> = read
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let member = path.file_name()?.to_str()?.strip_suffix(".md")?.to_string();
+            let meta = e.metadata().ok().filter(std::fs::Metadata::is_file)?;
+            if !is_member_name(&member) {
+                return None;
+            }
+            let wrap_id = first_line(&path).as_deref().and_then(wrap_id_of).map(str::to_string);
+            Some(Entry { member, modified: meta.modified().ok()?, wrap_id, path })
+        })
+        .collect();
+    out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.member.cmp(&b.member)));
+    out
+}
+
+/// The first line of the file at `path`, read no further.
+fn first_line(path: &Path) -> Option<String> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    std::io::BufReader::new(std::fs::File::open(path).ok()?).read_line(&mut line).ok()?;
+    Some(line)
+}
+
+/// The member id of session `native` of `harness`: a Claude Code session's
+/// own id, and [`MemberId::derive`] for any other harness. `None` where the
+/// id is empty or cannot name a file.
+///
+/// References:
+/// - ADR-420 item 3: Claude Code ids are unchanged; another harness's are
+///   derived.
+pub fn member_id(harness: HarnessKind, native: &str) -> Option<String> {
+    let id = match harness {
+        HarnessKind::ClaudeCode => native.to_string(),
+        _ => MemberId::derive(harness, &NativeId::new(native).ok()?).to_string(),
+    };
+    is_member_name(&id).then_some(id)
+}
+
+/// The harness and member id of the session whose tool shell this is, read
+/// through `var`. The innermost harness wins: each harness descriptor's
+/// variable, such as Codex's `CODEX_THREAD_ID`, comes before Claude Code's
+/// `CLAUDE_CODE_SESSION_ID`, because a Codex session started from a Claude
+/// Code shell inherits that shell's variable, and Claude Code, which has no
+/// descriptor, sets only its own. `None` where no variable names a session.
+///
+/// References:
+/// - ADR-420 item 2, Discover: the descriptors name each harness's
+///   variable.
+pub fn shell_member(var: &dyn Fn(&str) -> Option<String>) -> Option<(HarnessKind, String)> {
+    let named = |name: &str| var(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    if let Some(found) = DESCRIPTORS.iter().find_map(|d| named(d.session_var).and_then(|id| member_id(d.harness, &id)).map(|m| (d.harness, m))) {
+        return Some(found);
+    }
+    let id = named(CLAUDE_SESSION_VAR)?;
+    member_id(HarnessKind::ClaudeCode, &id).map(|m| (HarnessKind::ClaudeCode, m))
+}
+
+/// The harness whose tool shell names `native` in its descriptor's
+/// variable, read through `var`; Claude Code where none does, since it has
+/// no descriptor.
+pub fn harness_of(native: &str, var: &dyn Fn(&str) -> Option<String>) -> HarnessKind {
+    DESCRIPTORS.iter().find(|d| var(d.session_var).as_deref().map(str::trim) == Some(native)).map_or(HarnessKind::ClaudeCode, |d| d.harness)
 }
 
 /// The repository root `dir` sits in, by `git rev-parse --show-toplevel`,
@@ -112,8 +295,11 @@ pub fn is_fresh_for(text: &str, id: &str) -> bool {
 }
 
 /// Whether the handoff `text` names `head` (a short or full commit) and
-/// `date` (`YYYY-MM-DD`) on its first line, the freshness test where no
-/// wrap id is known.
+/// `date` (`YYYY-MM-DD`) on its first line: the freshness test where no
+/// wrap id is recorded.
+///
+/// References:
+/// - ADR-417 item 3: without a recorded wrap, today's date and HEAD decide.
 pub fn is_fresh_by_head(text: &str, head: &str, date: &str) -> bool {
     let Some(first) = text.lines().next() else { return false };
     let words: Vec<&str> = first.split_whitespace().collect();
@@ -310,21 +496,12 @@ mod tests {
     }
 
     #[test]
-    fn without_an_id_head_and_date_decide_freshness() {
-        assert!(is_fresh_by_head(HANDOFF, "e6bbfbdd", "2026-11-26"));
-        assert!(is_fresh_by_head(HANDOFF, "e6bbfbdd0123", "2026-11-26"), "a longer HEAD");
-        assert!(!is_fresh_by_head(HANDOFF, "e6bbfbdd", "2026-11-27"), "another day");
-        assert!(!is_fresh_by_head(HANDOFF, "abcdef12", "2026-11-26"), "another commit");
-        assert!(!is_fresh_by_head("", "e6bbfbdd", "2026-11-26"));
-    }
-
-    #[test]
     fn a_short_handoff_is_given_whole_after_the_lead() {
-        let s = instructions(HANDOFF, Path::new("/r/.claude/handoff.wrap.md"), None);
+        let s = instructions(HANDOFF, Path::new("/state/handoffs/-r-1b/s1.md"), None);
         assert!(s.starts_with(&format!("{LEAD}\n\n2026-11-26")), "{s}");
         assert!(s.ends_with("DO NEXT — start #1."), "{s}");
         // A blank focus is none.
-        assert_eq!(instructions(HANDOFF, Path::new("/r/.claude/handoff.wrap.md"), Some("  ")), s);
+        assert_eq!(instructions(HANDOFF, Path::new("/state/handoffs/-r-1b/s1.md"), Some("  ")), s);
     }
 
     /// A focus opens the instructions, then a blank line and the lead. It
@@ -336,7 +513,7 @@ mod tests {
     ///   are the focus, then the instructions built from the handoff.
     #[test]
     fn a_focus_opens_the_instructions_within_the_cap() {
-        let file = Path::new("/r/.claude/handoff.wrap.md");
+        let file = Path::new("/state/handoffs/-r-1b/s1.md");
         let s = instructions(HANDOFF, file, Some(" keep the parser plan; drop the log reading "));
         assert!(s.starts_with(&format!("keep the parser plan; drop the log reading\n\n{LEAD}\n\n2026-11-26")), "{s}");
         assert!(s.ends_with("DO NEXT — start #1."), "{s}");
@@ -347,7 +524,7 @@ mod tests {
         assert!(s.starts_with(&format!("{}\n\n{LEAD}", "f".repeat(FOCUS_CAP))), "the focus is held to its cap");
         assert!(s.contains("DO NEXT — first."), "DO NEXT stays");
         assert!(!s.contains("KEY FILES"), "the section that no longer fits beside the focus is cut");
-        assert!(s.ends_with("(The handoff continues in /r/.claude/handoff.wrap.md; read it there.)"));
+        assert!(s.ends_with("(The handoff continues in /state/handoffs/-r-1b/s1.md; read it there.)"));
         // Without the focus the same handoff fits whole.
         assert!(instructions(&text, file, None).contains("KEY FILES"));
     }
@@ -356,11 +533,11 @@ mod tests {
     fn a_long_handoff_is_cut_at_a_section_boundary_within_the_cap() {
         let filler = "x".repeat(99) + "\n";
         let text = format!("2026-11-26 e6bbfbdd wrap=abcdefgh\n\nTASKS — keep.\n{}\nDO NEXT — first.\n{}\nKEY FILES / BRANCHES — tail.\n{}", filler.repeat(40), filler.repeat(40), filler.repeat(40));
-        let s = instructions(&text, Path::new("/r/.claude/handoff.wrap.md"), None);
+        let s = instructions(&text, Path::new("/state/handoffs/-r-1b/s1.md"), None);
         assert!(s.chars().count() <= CAP, "{}", s.chars().count());
         assert!(s.contains("DO NEXT — first."), "the sections that fit stay");
         assert!(!s.contains("KEY FILES"), "the section that does not fit is cut whole");
-        assert!(s.ends_with("(The handoff continues in /r/.claude/handoff.wrap.md; read it there.)"), "{}", &s[s.len() - 80..]);
+        assert!(s.ends_with("(The handoff continues in /state/handoffs/-r-1b/s1.md; read it there.)"), "{}", &s[s.len() - 80..]);
     }
 
     /// The review's case: a first line, TASKS at 9,800 characters, then DO
@@ -372,14 +549,14 @@ mod tests {
         let tasks: String = (1..=100).map(task).collect();
         assert!(tasks.len() > 9_700, "{}", tasks.len());
         let text = format!("2026-11-26 e6bbfbdd wrap=abcdefgh\nContinue work on demo.\n\nTASKS — recreate these.\n{tasks}\nDO NEXT — start #1.\n");
-        let s = instructions(&text, Path::new("/r/.claude/handoff.wrap.md"), None);
+        let s = instructions(&text, Path::new("/state/handoffs/-r-1b/s1.md"), None);
         assert!(s.chars().count() <= CAP, "{}", s.chars().count());
         assert!(s.starts_with(&format!("{LEAD}\n\n2026-11-26 e6bbfbdd wrap=abcdefgh\nContinue work on demo.\n\nTASKS — recreate these.\n#1 [OPEN] task 1\n")), "{}", &s[..300]);
         assert!(s.contains("DO NEXT — start #1."), "DO NEXT stays whole");
         assert!(s.contains("#2 [OPEN] task 2\n"), "as many tasks as fit");
         assert!(!s.contains("#100 [OPEN]"), "the tasks that do not fit are cut");
         let kept = s.matches("[OPEN] task").count();
-        assert!(s.contains(&format!("(Tasks #{} to #100 are in /r/.claude/handoff.wrap.md; read them there.)", kept + 1)), "{}", &s[s.len() - 300..]);
+        assert!(s.contains(&format!("(Tasks #{} to #100 are in /state/handoffs/-r-1b/s1.md; read them there.)", kept + 1)), "{}", &s[s.len() - 300..]);
         // A cut task is cut whole: no task line without its description.
         let last = s.lines().rfind(|l| l.starts_with('#')).unwrap();
         let after = s.split(last).nth(1).unwrap();
@@ -397,13 +574,13 @@ mod tests {
             filler.repeat(20),
             filler.repeat(10)
         );
-        let s = instructions(&text, Path::new("/r/.claude/handoff.wrap.md"), None);
+        let s = instructions(&text, Path::new("/state/handoffs/-r-1b/s1.md"), None);
         assert!(s.chars().count() <= CAP, "{}", s.chars().count());
         assert!(s.contains(&format!("TASKS — keep.\n#1 [OPEN] one\n{}", filler.repeat(20))) && s.contains("DO NEXT — first."), "{s}");
         assert!(!s.contains("Tasks #"), "TASKS is whole");
         assert!(!s.contains("KEY FILES") && !s.contains("LANDED"), "the other sections go");
         assert!(s.starts_with(&format!("{LEAD}\n\n2026-11-26 e6bbfbdd wrap=abcdefgh\n")));
-        assert!(s.ends_with("(The handoff continues in /r/.claude/handoff.wrap.md; read it there.)"));
+        assert!(s.ends_with("(The handoff continues in /state/handoffs/-r-1b/s1.md; read it there.)"));
     }
 
     #[test]
@@ -457,7 +634,7 @@ mod tests {
     }
 
     /// A git that answers is taken, and one that fails falls back to the
-    /// nearest `.git`.
+    /// nearest `.git`, with no HEAD.
     #[cfg(unix)]
     #[test]
     fn a_git_that_answers_or_fails_is_taken_within_the_limit() {
@@ -472,5 +649,133 @@ mod tests {
         assert_eq!(head_short_by(false_git.as_os_str(), &sub, GIT_WAIT), None);
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(&failing).ok();
+    }
+
+    #[test]
+    fn without_an_id_head_and_date_decide_freshness() {
+        assert!(is_fresh_by_head(HANDOFF, "e6bbfbdd", "2026-11-26"));
+        assert!(is_fresh_by_head(HANDOFF, "e6bbfbdd0123", "2026-11-26"), "a longer HEAD");
+        assert!(!is_fresh_by_head(HANDOFF, "e6bbfbdd", "2026-11-27"), "another day");
+        assert!(!is_fresh_by_head(HANDOFF, "abcdef12", "2026-11-26"), "another commit");
+        assert!(!is_fresh_by_head("", "e6bbfbdd", "2026-11-26"));
+    }
+
+    /// A directory of its own under the system temp dir.
+    fn scratch(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("ways-core-handoff-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::canonicalize(&dir).unwrap()
+    }
+
+    /// Each session has its own file in its project's folder under the
+    /// handoffs root, named by its member id, so two sessions in one
+    /// project never share one. The folder is attend's key of the project
+    /// root: a session started in a subdirectory or in a managed worktree
+    /// of the checkout keys by the checkout, and one outside any project by
+    /// where it started. Nothing is written into the project.
+    ///
+    /// References:
+    /// - ADR-519 item 1 (amended 2026-12-15): the handoff lives in the
+    ///   state folder, keyed by attend's project key and the member id.
+    #[test]
+    fn each_session_has_its_own_handoff_keyed_by_its_project() {
+        let base = scratch("two");
+        let under = base.join("state/handoffs");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("src/deep")).unwrap();
+        let key = harness_api::project::attend_key(&repo.to_string_lossy());
+        assert_eq!(project_key(&repo).as_deref(), Some(key.as_str()));
+        let a = path_in(&under, &repo.join("src/deep"), "aaaaaaaa-0000-0000-0000-000000000001").unwrap();
+        let b = path_in(&under, &repo, "bbbbbbbb-0000-0000-0000-000000000002").unwrap();
+        assert_eq!(a, under.join(&key).join("aaaaaaaa-0000-0000-0000-000000000001.md"));
+        assert_eq!(b, under.join(&key).join("bbbbbbbb-0000-0000-0000-000000000002.md"));
+        // A managed worktree keys by its main checkout, as attend does.
+        let wt = repo.join(".claude/worktrees/x");
+        std::fs::create_dir_all(wt.join("sub")).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: x\n").unwrap();
+        assert_eq!(project_root(&wt.join("sub")), Some(repo.clone()));
+        assert_eq!(project_dir_in(&under, &wt), Some(under.join(&key)));
+        // A directory with .agents/ nested in the checkout is a project of its own.
+        let nested = repo.join("engineering");
+        std::fs::create_dir_all(nested.join(".agents")).unwrap();
+        assert_eq!(project_root(&nested.join(".agents")), Some(nested.clone()));
+        // A directory outside any project keys by itself, whatever encloses
+        // the temp dir: where nothing under the base marks a root, the
+        // directory's project is the base's, or the directory itself.
+        let loose = base.join("loose");
+        std::fs::create_dir_all(&loose).unwrap();
+        let want = crate::util::project_root_of(&base).unwrap_or_else(|| loose.clone());
+        assert_eq!(project_root(&loose), Some(want));
+        // No path for a name that could leave the folder, or a relative start.
+        assert_eq!(path_in(&under, &repo, "../x"), None);
+        assert_eq!(path_in(&under, &repo, ""), None);
+        assert_eq!(path_in(&under, Path::new("rel"), "s1"), None);
+        assert!(!repo.join(".agents").exists(), "nothing is planted in the project");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The handoffs root and the project's folder are made readable by the
+    /// user alone, and the listing gives each handoff newest first with
+    /// the wrap id its first line carries, skipping what is no handoff.
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_is_private_and_lists_newest_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = scratch("list");
+        let under = base.join("state/handoffs");
+        let old = under.join("k1/aaaaaaaa-0000-0000-0000-000000000001.md");
+        let dir = ensure_dir(&old).unwrap();
+        assert_eq!(dir, under.join("k1"));
+        for d in [&under, &dir] {
+            assert_eq!(std::fs::metadata(d).unwrap().permissions().mode() & 0o777, 0o700, "{}", d.display());
+        }
+        std::fs::write(&old, "2026-12-14 abcdef12 wrap=20261214T1200Z-00000001\nold\n").unwrap();
+        let new = dir.join("bbbbbbbb-0000-0000-0000-000000000002.md");
+        std::fs::write(&new, "2026-12-15 abcdef12 wrap=20261215T1200Z-00000002\nnew\n").unwrap();
+        let earlier = SystemTime::now() - Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(earlier).unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        std::fs::write(dir.join("bad name.md"), "x").unwrap();
+        let listed = list_in(&dir);
+        let got: Vec<(&str, Option<&str>)> = listed.iter().map(|e| (e.member.as_str(), e.wrap_id.as_deref())).collect();
+        assert_eq!(
+            got,
+            [("bbbbbbbb-0000-0000-0000-000000000002", Some("20261215T1200Z-00000002")), ("aaaaaaaa-0000-0000-0000-000000000001", Some("20261214T1200Z-00000001"))]
+        );
+        assert_eq!(listed[0].path, new);
+        assert_eq!(list_in(&under.join("none")), []);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A Claude Code session's member id is its session id; a Codex
+    /// session's is derived from its thread id, as attend derives it.
+    #[test]
+    fn the_member_id_follows_the_harness() {
+        let sid = "3f9a1c2e-0000-0000-0000-000000000000";
+        assert_eq!(member_id(HarnessKind::ClaudeCode, sid).as_deref(), Some(sid));
+        let thread = "019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f";
+        let derived = MemberId::derive(HarnessKind::Codex, &NativeId::new(thread).unwrap()).to_string();
+        assert_eq!(member_id(HarnessKind::Codex, thread), Some(derived.clone()));
+        assert_ne!(derived, thread);
+        assert_eq!(member_id(HarnessKind::ClaudeCode, "a/b"), None);
+        // A tool shell names its session.
+        let claude = |n: &str| (n == CLAUDE_SESSION_VAR).then(|| sid.to_string());
+        assert_eq!(shell_member(&claude), Some((HarnessKind::ClaudeCode, sid.to_string())));
+        let codex = |n: &str| (n == "CODEX_THREAD_ID").then(|| thread.to_string());
+        assert_eq!(shell_member(&codex), Some((HarnessKind::Codex, derived.clone())));
+        // Codex started from a Claude Code shell inherits its variable: the
+        // innermost harness, Codex, names the session.
+        let both = |n: &str| match n {
+            CLAUDE_SESSION_VAR => Some(sid.to_string()),
+            "CODEX_THREAD_ID" => Some(thread.to_string()),
+            _ => None,
+        };
+        assert_eq!(shell_member(&both), Some((HarnessKind::Codex, derived)));
+        assert_eq!(shell_member(&|_: &str| None), None);
+        assert_eq!(shell_member(&|_: &str| Some("  ".to_string())), None);
+        assert_eq!(harness_of(thread, &codex), HarnessKind::Codex);
+        assert_eq!(harness_of(sid, &codex), HarnessKind::ClaudeCode);
     }
 }

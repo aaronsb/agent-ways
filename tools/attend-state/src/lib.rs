@@ -21,7 +21,9 @@
 //! versa. Union semantics make both writers append-only with respect
 //! to each other's marks.
 //!
-//! Storage: `~/.cache/attend/state/{session-id}.state`, line-oriented,
+//! Storage: `<state_dir>/{session-id}.state`, where `state_dir` is
+//! [`attend_presence::cache::state_dir`] (`$XDG_STATE_HOME/attend/state`),
+//! line-oriented,
 //! no serde. Session-id keying is the ADR-171 stable identity: callers
 //! construct the store with a *resolved* session id or `None` ("no
 //! session, no persistence" — an unresolved `pid-<pid>` fallback must
@@ -217,11 +219,12 @@ const LOCK_STALE: Duration = Duration::from_secs(5);
 
 impl StateStore {
     pub fn new(session_id: Option<String>) -> Self {
-        Self::new_in(attend_presence::cache::state_dir(), session_id)
+        Self::new_in(attend_presence::cache::state_dir(), session_id).with_signals_base(attend_presence::cache::signals_dir())
     }
 
     /// Test seam: a store rooted at an explicit directory. Signals are
-    /// looked for in `signals/` beside it, as under `~/.cache/attend`.
+    /// looked for in `signals/` beside it, as attend's state root lays
+    /// them out; [`Self::with_signals_base`] names another base.
     pub fn new_in(state_dir: PathBuf, session_id: Option<String>) -> Self {
         let signals_base = state_dir.parent().unwrap_or(&state_dir).join("signals");
         Self { state_dir, session_id, signals_base }

@@ -151,7 +151,7 @@ sweep
 # dm (a direct message from alpha to the operator), trays (direct messages
 # in every project's tray: one the operator sent beta in an earlier
 # session, and the agents' DMs with each other), proj (alpha, where the
-# chat runs, a project whose .claude/ways.yaml sets
+# chat runs, a project whose .agents/ways.yaml sets
 # mods.attend.listening: active, and beta a git checkout), relic (@relic/,
 # two messages an earlier channel left, that no entry names), wait (base
 # with attend.chat.send_delay at its default of 5 seconds, where every other
@@ -254,7 +254,7 @@ remove-sub   | base  | wait:Agents side:#deploy side:#deploy wait:pick click:Rem
 settings     | base  | wait:Agents click:≡ wait:Settings click:Settings wait:listening_=
 settings-layer | proj | wait:Agents click:≡ wait:Settings click:Settings wait:listening_= click:listening_= wait:write_to
 settings-value | proj | wait:Agents click:≡ wait:Settings click:Settings wait:listening_= click:listening_= wait:write_to click:project_ wait:current
-settings-set | proj  | wait:Agents click:≡ wait:Settings click:Settings wait:listening_= click:listening_= wait:write_to click:project_ wait:current click:dormant wait:dormant_·_alpha/.claude/ways.yaml
+settings-set | proj  | wait:Agents click:≡ wait:Settings click:Settings wait:listening_= click:listening_= wait:write_to click:project_ wait:current click:dormant wait:dormant_·_alpha/.agents/ways.yaml
 settings-chat | base | wait:Agents click:≡ wait:Settings click:Settings wait:listening_= click:mouse_= wait:current
 tab-closes   | base  | wait:Agents M-2 M-2 wait:pick click:rollout gone:pick
 guard-name   | base  | wait:Agents C-n wait:new_channel_name text:abc C-c wait:being_typed
@@ -381,7 +381,7 @@ fixture() { # kind
     t=$((t + 1))
   done
   rm -rf "$F"
-  local cache=$F/cache/attend sig=$F/cache/attend/signals now shape=round
+  local cache=$F/cache/attend sig=$F/state/attend/signals now shape=round
   [ "$1" = plain ] && shape=plain
   mkdir -p "$sig/_broadcast" "$sig/@deploy" "$sig/@infra" "$cache/heartbeat" "$F/home/.claude/sessions" \
     "$F/config/agent-ways" "$F/config/attend" "$F/work/alpha" "$F/work/beta" "$F/work/gamma"
@@ -512,8 +512,8 @@ YAML
     printf 'attend-chat unsent 2\nkind: draft\nview: dm %s\ndest: dm %s\nlabel: @alpha\nbytes: %s\n\n%s' "$A" "$A" "${#t}" "$t" > "$u/1-00000000000000000002-0"
   fi
   if [ "$1" = proj ]; then
-    mkdir -p "$F/work/alpha/.claude" "$F/work/beta/.git"
-    printf 'mods:\n  attend:\n    listening: active\n' > "$F/work/alpha/.claude/ways.yaml"
+    mkdir -p "$F/work/alpha/.agents" "$F/work/beta/.git"
+    printf 'mods:\n  attend:\n    listening: active\n' > "$F/work/alpha/.agents/ways.yaml"
   fi
 }
 
@@ -641,7 +641,7 @@ step() { # name step
     gone:*) poll "$n" "'$arg' to go" lacks "$arg"; return ;;
     resize:*) resize "$n" "$arg" ;;
     newdm:*)
-      local tray=$F/cache/attend/signals/_people/operator
+      local tray=$F/state/attend/signals/_people/operator
       mkdir -p "$tray"
       printf '%s|%s|%s|%s\n' "claude:$A" alpha "$F/work/alpha" "$arg" > "$tray/new-$(date +%s%N).signal" ;;
     pause:*) sleep "$arg"; return ;;
@@ -653,7 +653,7 @@ step() { # name step
       return ;;
     down:) $TH down "$n" >/dev/null; SESSION= DOWNED=1; return ;;
     chat:) $TH send "$n" -l "$BIN/attend-chat"; $TH send "$n" Enter; return ;;
-    sent:*) poll_file "$F/cache/attend/signals/_broadcast" "$arg"; return ;;
+    sent:*) poll_file "$F/state/attend/signals/_broadcast" "$arg"; return ;;
     kept:*) poll_file "$F/state/attend-chat/unsent" "$arg"; return ;;
     chmod:*) mkdir -p "$F/state/attend-chat/unsent"; chmod "$arg" "$F/state/attend-chat/unsent"; return ;;
     paste:*) $TH send "$n" -l $'\e[200~'"$(printf '%b' "$arg")"$'\e[201~' ;;

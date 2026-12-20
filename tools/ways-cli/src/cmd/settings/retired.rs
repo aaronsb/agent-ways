@@ -12,11 +12,14 @@
 //!
 //! `lint` and `ways manage update` name every file that still holds an old
 //! section, with the command that moves it; `fix` moves it when the
-//! operator runs that command. Nothing else rewrites the files.
+//! operator runs that command, writing it under
+//! `harnesses.claude-code.extensions` where the table says `mods`. Nothing
+//! else rewrites the files.
 //!
 //! References:
 //! - ADR-512 item 2: `attend_mod` moves under `mods.attend`.
 //! - ADR-417 item 1: `mods.attend.keepalive` moves to `mods.attend.continuity`.
+//! - ADR-520 item 4: gen2 writes the new key.
 
 use std::path::{Path, PathBuf};
 
@@ -25,11 +28,20 @@ use serde_yaml::Value;
 
 /// One section a rename moved: where it was, where it is now, and what a
 /// file that still holds it means.
+///
+/// `from` and `to` are written under the names the schema declares. A path
+/// under an alias of the user file ([`ways_core::settings::ALIASES`]) is
+/// found under either name and written under the alias's own, so a fix
+/// writes `harnesses.claude-code.extensions.<name>` where `to` says
+/// `mods.<name>`.
+///
+/// References:
+/// - ADR-520 item 4: gen2 writes the new key.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Move {
     /// The section's key path before the rename.
     pub from: &'static [&'static str],
-    /// Its key path now.
+    /// Its key path now, as the schema declares it.
     pub to: &'static [&'static str],
     /// Keys directly under the section that the rename also renamed, as
     /// `(old, new)`.
@@ -44,13 +56,33 @@ pub struct Move {
     pub message: &'static str,
 }
 
+fn path(p: &[&str]) -> Vec<String> {
+    p.iter().map(|s| s.to_string()).collect()
+}
+
 impl Move {
-    fn old_path(&self) -> Vec<String> {
-        self.from.iter().map(|s| s.to_string()).collect()
+    /// Where a file may hold the old section: `from`, then the same path
+    /// under the other name of an alias it falls under, unless that is
+    /// where the section goes.
+    fn old_paths(&self) -> Vec<Vec<String>> {
+        let from = path(self.from);
+        let (other, _) = agent_settings::Alias::written_at(ways_core::settings::ALIASES, &from);
+        if other == from || other == self.new_path() {
+            vec![from]
+        } else {
+            vec![from, other]
+        }
     }
 
+    /// The path the old section has in `d`, when `d` holds it.
+    fn old_path_in(&self, d: &Doc) -> Option<Vec<String>> {
+        self.old_paths().into_iter().find(|p| d.get(p).is_some())
+    }
+
+    /// The path the values are written to: `to`, under the name an alias
+    /// writes it.
     fn new_path(&self) -> Vec<String> {
-        self.to.iter().map(|s| s.to_string()).collect()
+        agent_settings::Alias::written_at(ways_core::settings::ALIASES, &path(self.to)).0
     }
 
     /// The old section's dotted name.
@@ -58,23 +90,24 @@ impl Move {
         self.from.join(".")
     }
 
-    /// The new section's dotted name.
+    /// The new section's dotted name, as a fix writes it.
     pub fn new_name(&self) -> String {
-        self.to.join(".")
+        self.new_path().join(".")
     }
 
-    /// The key path `from` and `to` share, and the part of `to` past it.
-    /// The old section is always one key past the shared part.
-    fn split(&self) -> (usize, &'static [&'static str]) {
-        let common = self.from.iter().zip(self.to.iter()).take_while(|(a, b)| a == b).count();
-        (common, &self.to[common..])
+    /// How many keys `old` and the new path share, and the part of the new
+    /// path past them.
+    fn split(&self, old: &[String]) -> (usize, Vec<String>) {
+        let to = self.new_path();
+        let common = old.iter().zip(&to).take_while(|(a, b)| a == b).count();
+        (common, to[common..].to_vec())
     }
 
-    /// The section the values move into one by one, when the file already
-    /// has it: the first key of the new path the old one does not share.
-    pub fn merge_target(&self) -> String {
-        let (common, rest) = self.split();
-        self.to[..common].iter().chain(rest.first()).copied().collect::<Vec<_>>().join(".")
+    /// The section the values move into one by one when the file already
+    /// has it: the first key of the new path that `old` does not share.
+    fn merge_target_from(&self, old: &[String]) -> Vec<String> {
+        let (common, rest) = self.split(old);
+        self.new_path()[..common].iter().chain(rest.first()).cloned().collect()
     }
 
     /// `key` under the new section: the rename of a key directly under it,
@@ -135,7 +168,7 @@ pub enum Kind {
     User,
     /// A target's own config; the target's directory.
     Target(PathBuf),
-    /// A project's `.claude/ways.yaml`; the project's root.
+    /// A project's `.agents/ways.yaml`; the project's root.
     Project(PathBuf),
     /// Any other file, read with `--file`: moved by hand.
     Other,
@@ -194,13 +227,12 @@ impl Held {
 fn holds(path: &Path, m: &Move) -> Option<Option<usize>> {
     let text = std::fs::read_to_string(path).ok()?;
     let doc = Doc::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()?;
-    let key = m.old_path();
-    doc.get(&key)?;
+    let key = m.old_path_in(&doc)?;
     Some(doc.line_of(&key))
 }
 
 /// Each old section the one file `path` holds: a project's
-/// `.claude/ways.yaml`, a target's config, the user config, or any other
+/// `.agents/ways.yaml`, a target's config, the user config, or any other
 /// file, each with the fix command for its kind.
 pub fn held_by(path: &Path) -> Vec<Held> {
     let found: Vec<(&'static Move, Option<usize>)> = MOVES.iter().filter_map(|m| holds(path, m).map(|line| (*m, line))).collect();
@@ -213,7 +245,7 @@ pub fn held_by(path: &Path) -> Vec<Held> {
         Kind::User
     } else if let Some(t) = targets().into_iter().find(|t| canon(&t.config_path()) == me) {
         Kind::Target(t.dir())
-    } else if path.file_name().is_some_and(|n| n == "ways.yaml") && path.parent().and_then(Path::file_name).is_some_and(|n| n == ".claude") {
+    } else if path.file_name().is_some_and(|n| n == "ways.yaml") && path.parent().and_then(Path::file_name).is_some_and(|n| n == ways_core::paths::PROJECT_DIR) {
         // The root as a person types it, never canonicalize's verbatim form.
         Kind::Project(ways_core::util::strip_verbatim(me.parent().and_then(Path::parent).unwrap_or(Path::new(""))))
     } else {
@@ -223,7 +255,7 @@ pub fn held_by(path: &Path) -> Vec<Held> {
 }
 
 /// Every file that holds an old section: the user config, each target's
-/// config, the project `project` names, and the `.claude/ways.yaml` of
+/// config, the project `project` names, and the `.agents/ways.yaml` of
 /// every project Claude Code knows (`ways projects`), each file once and
 /// each section in it once.
 pub fn files_holding(project: Option<&Path>) -> Vec<Held> {
@@ -232,7 +264,7 @@ pub fn files_holding(project: Option<&Path>) -> Vec<Held> {
         candidates.push((t.config_path(), Kind::Target(t.dir())));
     }
     let mut projects: Vec<PathBuf> = project.map(Path::to_path_buf).into_iter().collect();
-    projects.extend(known_projects(&ways_core::paths::transcripts_root()));
+    projects.extend(known_projects(&harness_claude::transcripts_root()));
     for p in projects {
         candidates.push((ways_core::settings::project_file(&p), Kind::Project(p)));
     }
@@ -320,9 +352,10 @@ impl Dropped {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Carried {
     pub dropped: Vec<Dropped>,
-    /// Comments inside the old section were dropped with it, because the
-    /// values moved one by one into an existing section.
-    pub comments_dropped: bool,
+    /// Each old section whose comments were dropped with it, because its
+    /// values moved one by one into an existing section, as `(old section,
+    /// existing section)`.
+    pub comments_dropped: Vec<(String, String)>,
 }
 
 /// The number of spaces and tabs `line` opens with.
@@ -370,16 +403,17 @@ fn splice(text: &str, range: std::ops::Range<usize>, with: &[String]) -> String 
     joined
 }
 
-/// The block at `r` in `text` rewritten under the new name of `m`: the
-/// header becomes the keys of the new path past the shared part, the lines
-/// under it move right by two columns for each key the new path adds, and
-/// each key directly under the section that `m` renames takes its new name.
-fn renamed_block(text: &str, r: std::ops::Range<usize>, m: &Move) -> Vec<String> {
+/// The block at `r` in `text`, the section at `old`, rewritten under the
+/// new name of `m`: the header becomes the keys of the new path past the
+/// shared part, the lines under it move right by two columns for each key
+/// the new path adds, and each key directly under the section that `m`
+/// renames takes its new name.
+fn renamed_block(text: &str, r: std::ops::Range<usize>, m: &Move, old: &[String]) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
     let head = lines[r.start];
     let at = &head[..indent(head)];
-    let rest = after_key(head, m.from[m.from.len() - 1]).unwrap_or_default();
-    let (_, new) = m.split();
+    let rest = after_key(head, &old[old.len() - 1]).unwrap_or_default();
+    let (_, new) = m.split(old);
     let mut out: Vec<String> = new.iter().enumerate().map(|(i, seg)| format!("{at}{}{seg}:", "  ".repeat(i))).collect();
     if let Some(last) = out.last_mut() {
         last.push_str(rest);
@@ -415,24 +449,60 @@ fn renamed_block(text: &str, r: std::ops::Range<usize>, m: &Move) -> Vec<String>
 /// the file already holds one there, or a part of the new path holds a
 /// value that is not a mapping, and the old block goes with the comments
 /// inside it. Returns what was dropped and why.
+///
+/// The values are written under the name an alias writes them, and the
+/// file's subtree under the alias's other name moves there first, so the
+/// fixed file holds `harnesses.claude-code.extensions` and no `mods`.
+///
+/// References:
+/// - ADR-520 item 4: gen2 writes the new key.
 pub fn carry(d: &mut Doc, m: &Move) -> Result<Carried, EditError> {
-    let key = m.old_path();
-    let Some(old) = d.get(&key).cloned() else { return Ok(Carried::default()) };
+    if m.old_path_in(d).is_none() {
+        return Ok(Carried::default());
+    }
+    // A fix writes under an alias's new name, so the file's subtree under
+    // the old name moves there first, its comments kept where it can be
+    // renamed in place, and the fixed file holds the key once.
+    let mut out = Carried::default();
+    let to = m.new_path();
+    for a in ways_core::settings::ALIASES {
+        let renamed = Move { from: a.reads_as, to: a.path, renames: &[], fix: "", read: true, message: "" };
+        if a.old_form(&to).is_some() && renamed.from != m.from {
+            let c = carry_one(d, &renamed)?;
+            out.dropped.extend(c.dropped);
+            out.comments_dropped.extend(c.comments_dropped);
+        }
+    }
+    let c = carry_one(d, m)?;
+    out.dropped.extend(c.dropped);
+    out.comments_dropped.extend(c.comments_dropped);
+    Ok(out)
+}
+
+/// [`carry`] of the one section `m` names.
+fn carry_one(d: &mut Doc, m: &Move) -> Result<Carried, EditError> {
+    let Some(key) = m.old_path_in(d) else { return Ok(Carried::default()) };
+    let old = d.get(&key).cloned().expect("held");
     let mut out = Carried::default();
     if !matches!(old, Value::Mapping(_) | Value::Null) {
         out.dropped.push(Dropped { name: m.old_name(), why: Why::NotMapping(shown(&old)) });
         d.unset(&key)?;
+        prune_empty_parents(d, &key)?;
         return Ok(out);
     }
     let to = m.new_path();
     let want = m.moved_value(&old);
     let text = d.text();
-    let range = d.line_of(&key).and_then(|l| block(&text, l - 1, m.from[m.from.len() - 1]));
-    // Renamed in place, when there is nothing to merge into and the renamed
-    // text reads back as the same values.
-    let merge_into: Vec<String> = m.merge_target().split('.').map(str::to_string).collect();
-    if let (None, Some(r)) = (d.get(&merge_into), range.clone()) {
-        if let Ok(renamed) = Doc::parse(&splice(&text, r.clone(), &renamed_block(&text, r, m))) {
+    let range = d.line_of(&key).and_then(|l| block(&text, l - 1, &key[key.len() - 1]));
+    // Renamed in place, when the old section sits one key past the part of
+    // the path it shares with the new one, there is nothing to merge into
+    // under either name, and the renamed text reads back as the same values.
+    let sibling = m.split(&key).0 + 1 == key.len();
+    let merge_into = m.merge_target_from(&key);
+    let (_, other_names) = agent_settings::Alias::written_at(ways_core::settings::ALIASES, &to);
+    let empty = d.get(&merge_into).is_none() && other_names.iter().all(|p| *p == key || d.get(p).is_none());
+    if let (true, true, Some(r)) = (sibling, empty, range.clone()) {
+        if let Ok(renamed) = Doc::parse(&splice(&text, r.clone(), &renamed_block(&text, r, m, &key))) {
             if renamed.get(&key).is_none() && value_at(renamed.value(), &to) == Some(&want) {
                 *d = renamed;
                 return Ok(out);
@@ -443,14 +513,18 @@ pub fn carry(d: &mut Doc, m: &Move) -> Result<Carried, EditError> {
     // comments and all, so none is left orphaned above the next key.
     match range {
         Some(r) => {
-            out.comments_dropped = text.lines().skip(r.start + 1).take(r.end - r.start - 1).any(|l| l.trim_start().starts_with('#'))
-                || text.lines().nth(r.start).is_some_and(|l| l.contains(" #"));
+            if text.lines().skip(r.start + 1).take(r.end - r.start - 1).any(|l| l.trim_start().starts_with('#'))
+                || text.lines().nth(r.start).is_some_and(|l| l.contains(" #"))
+            {
+                out.comments_dropped.push((key.join("."), merge_into.join(".")));
+            }
             *d = Doc::parse(&splice(&text, r, &[]))?;
         }
         None => {
             d.unset(&key)?;
         }
     }
+    prune_empty_parents(d, &key)?;
     let mut leaves = Vec::new();
     leaves_of(&old, &mut Vec::new(), &mut leaves);
     for (rel, v) in leaves {
@@ -458,22 +532,43 @@ pub fn carry(d: &mut Doc, m: &Move) -> Result<Carried, EditError> {
         let mut new_rel = rel.clone();
         new_rel[0] = m.renamed(&rel[0]);
         let dest: Vec<String> = to.iter().cloned().chain(new_rel).collect();
+        // The file may hold the new section under either name of an alias,
+        // and a value under either is the file's own.
+        let (_, other_names) = agent_settings::Alias::written_at(ways_core::settings::ALIASES, &dest);
+        let names: Vec<&Vec<String>> = std::iter::once(&dest).chain(&other_names).collect();
         // A part of the new path that already holds a value that is not a
         // mapping keeps it. An empty key, such as the parent the old block
         // left behind, takes the new keys.
-        let blocked = (1..dest.len()).find_map(|n| match value_at(d.value(), &dest[..n]) {
-            Some(Value::Mapping(_) | Value::Null) | None => None,
-            Some(other) => Some((dest[..n].join("."), shown(other))),
+        let blocked = names.iter().find_map(|p| {
+            (1..p.len()).find_map(|n| match value_at(d.value(), &p[..n]) {
+                Some(Value::Mapping(_) | Value::Null) | None => None,
+                Some(other) => Some((p[..n].join("."), shown(other))),
+            })
         });
+        let held = names.iter().find(|p| value_at(d.value(), p).is_some());
         if let Some((at, shown)) = blocked {
             out.dropped.push(Dropped { name, why: Why::Shape(at, shown) });
-        } else if value_at(d.value(), &dest).is_some() {
-            out.dropped.push(Dropped { name, why: Why::Held(dest.join(".")) });
+        } else if let Some(p) = held {
+            out.dropped.push(Dropped { name, why: Why::Held(p.join(".")) });
         } else {
             d.set(&dest, &v)?;
         }
     }
     Ok(out)
+}
+
+/// Remove each parent of `key` that holds nothing once the section is gone,
+/// so a section moved out of `mods.attend` leaves no empty `mods:` behind.
+fn prune_empty_parents(d: &mut Doc, key: &[String]) -> Result<(), EditError> {
+    for n in (1..key.len()).rev() {
+        match d.get(&key[..n]) {
+            Some(Value::Null) => {}
+            Some(Value::Mapping(m)) if m.is_empty() => {}
+            _ => break,
+        }
+        d.unset(&key[..n])?;
+    }
+    Ok(())
 }
 
 /// A value as a message shows it: a string bare, anything else as YAML.
@@ -516,14 +611,24 @@ mod tests {
         c.dropped.iter().map(|d| d.name.as_str()).collect()
     }
 
+    /// `HC` is where a fix writes a mod's settings:
+    /// `harnesses.claude-code.extensions`.
+    const HC: &str = "harnesses:\n  claude-code:\n    extensions:\n";
+
+    fn yaml(text: &str) -> Value {
+        serde_yaml::from_str(text).unwrap()
+    }
+
     #[test]
     fn the_section_moves_under_its_new_name() {
-        assert_eq!(carried("attend_mod:\n  listening: active\n"), ("mods:\n  attend:\n    listening: active\n".to_string(), Carried::default()));
+        assert_eq!(carried("attend_mod:\n  listening: active\n"), (format!("{HC}      attend:\n        listening: active\n"), Carried::default()));
         let (text, c) = carried("# mine\nattend_mod:\n  continuity:\n    windows: [\"Sat 10:00-14:00\"]\n    keepalive: false\n");
         assert!(c.dropped.is_empty());
         assert!(text.starts_with("# mine\n"), "{text}");
-        let v: Value = serde_yaml::from_str(&text).unwrap();
-        assert_eq!(v, serde_yaml::from_str::<Value>("mods: {attend: {continuity: {windows: [\"Sat 10:00-14:00\"], keepalive: false}}}").unwrap());
+        assert_eq!(
+            yaml(&text),
+            yaml("harnesses: {claude-code: {extensions: {attend: {continuity: {windows: [\"Sat 10:00-14:00\"], keepalive: false}}}}}")
+        );
     }
 
     /// Review finding 4: renamed in place, every comment stays with its value.
@@ -531,28 +636,57 @@ mod tests {
     fn a_section_renamed_in_place_keeps_its_comments() {
         let input = "# top\nattend_mod:\n  # why active\n  listening: active # inline\n  continuity:\n    # weekdays only\n    windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n";
         let (text, c) = carried(input);
-        assert_eq!(text, "# top\nmods:\n  attend:\n    # why active\n    listening: active # inline\n    continuity:\n      # weekdays only\n      windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n");
+        assert_eq!(
+            text,
+            format!("# top\n{HC}      attend:\n        # why active\n        listening: active # inline\n        continuity:\n          # weekdays only\n          windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n")
+        );
         assert_eq!(c, Carried::default());
     }
 
-    /// Review finding 4: merged into an existing `mods`, the old block goes
+    /// Review finding 4: merged into an existing section, the old block goes
     /// whole, its comments with it, and the caller is told.
     #[test]
-    fn merged_into_mods_the_comments_go_with_the_block() {
-        let (text, c) = carried("mods:\n  ways-judge:\n    install: false\nattend_mod:\n  # why active\n  listening: active\n# about other\nother: 1\n");
+    fn merged_into_an_existing_section_the_comments_go_with_the_block() {
+        let (text, c) = carried(&format!("{HC}      ways-judge:\n        install: false\nattend_mod:\n  # why active\n  listening: active\n# about other\nother: 1\n"));
         assert!(!text.contains("# why active") && text.contains("# about other\nother: 1"), "{text}");
-        assert!(c.comments_dropped);
-        let v: Value = serde_yaml::from_str(&text).unwrap();
-        assert_eq!(v, serde_yaml::from_str::<Value>("{mods: {ways-judge: {install: false}, attend: {listening: active}}, other: 1}").unwrap());
+        assert_eq!(c.comments_dropped, [("attend_mod".to_string(), "harnesses".to_string())]);
+        assert_eq!(
+            yaml(&text),
+            yaml("{harnesses: {claude-code: {extensions: {ways-judge: {install: false}, attend: {listening: active}}}}, other: 1}")
+        );
     }
 
+    /// A fix writes the new key, so a file that held only the old sections
+    /// holds no `mods:` key after it.
+    ///
+    /// References:
+    /// - ADR-520 item 4: gen2 writes the new key.
     #[test]
-    fn a_value_already_under_the_new_name_is_kept_and_the_old_one_named() {
-        let (text, c) = carried("mods:\n  attend:\n    listening: dormant\nattend_mod:\n  listening: active\n  keepwarm: off\n");
-        let v: Value = serde_yaml::from_str(&text).unwrap();
-        assert_eq!(v, serde_yaml::from_str::<Value>("mods: {attend: {listening: dormant, keepwarm: 'off'}}").unwrap());
-        assert_eq!(names(&c), ["attend_mod.listening"]);
-        assert_eq!(c.dropped[0].why, Why::Held("mods.attend.listening".into()));
+    fn a_fixed_file_holds_no_mods_key() {
+        let (text, c) = carried("attend_mod:\n  listening: active\n");
+        assert!(c.dropped.is_empty() && !text.contains("mods:"), "{text}");
+        let (text, c) = carried_by(&KEEPALIVE, "mods:\n  attend:\n    keepalive:\n      enabled: true\n      wrap: send\nother: 1\n");
+        assert!(c.dropped.is_empty() && !text.contains("mods:"), "{text}");
+        assert_eq!(yaml(&text), yaml("{other: 1, harnesses: {claude-code: {extensions: {attend: {continuity: {keepalive: true, wrap: send}}}}}}"));
+        let mut d = Doc::parse("attend_mod:\n  keepalive:\n    enabled: false\n").unwrap();
+        for m in MOVES {
+            carry(&mut d, m).unwrap();
+        }
+        assert!(!d.text().contains("mods:"), "{}", d.text());
+        assert_eq!(yaml(&d.text()), yaml("harnesses: {claude-code: {extensions: {attend: {continuity: {keepalive: false}}}}}"));
+    }
+
+    /// A value the file already holds under either name of the new section
+    /// is kept; the old name's subtree moves to the new name first.
+    #[test]
+    fn a_value_already_under_either_name_is_kept_and_the_old_one_named() {
+        for held in ["mods:\n  attend:\n    listening: dormant\n", &*format!("{HC}      attend:\n        listening: dormant\n")] {
+            let (text, c) = carried(&format!("{held}attend_mod:\n  listening: active\n  keepwarm: off\n"));
+            assert_eq!(names(&c), ["attend_mod.listening"], "{text}");
+            assert_eq!(c.dropped[0].why, Why::Held("harnesses.claude-code.extensions.attend.listening".into()));
+            assert!(!text.contains("active") && !text.contains("mods:"), "{text}");
+            assert!(text.contains("keepwarm: 'off'") || text.contains("keepwarm: off"), "{text}");
+        }
     }
 
     /// Review findings 6 and 7: each dropped value says why.
@@ -562,9 +696,8 @@ mod tests {
         assert_eq!(text.trim(), "");
         assert_eq!(c.dropped, [Dropped { name: "attend_mod".into(), why: Why::NotMapping("true".into()) }]);
         let (text, c) = carried("mods:\n  attend:\n    continuity: off\nattend_mod:\n  continuity:\n    keepalive: true\n");
-        let v: Value = serde_yaml::from_str(&text).unwrap();
-        assert_eq!(v, serde_yaml::from_str::<Value>("mods: {attend: {continuity: 'off'}}").unwrap(), "the new value stays");
-        assert_eq!(c.dropped[0].why, Why::Shape("mods.attend.continuity".into(), "off".into()));
+        assert_eq!(yaml(&text), yaml("harnesses: {claude-code: {extensions: {attend: {continuity: 'off'}}}}"), "the value the file holds stays");
+        assert_eq!(c.dropped[0].why, Why::Shape("harnesses.claude-code.extensions.attend.continuity".into(), "off".into()));
     }
 
     #[test]
@@ -572,27 +705,26 @@ mod tests {
         assert_eq!(carried("mods:\n  attend:\n    listening: active\n"), ("mods:\n  attend:\n    listening: active\n".to_string(), Carried::default()));
     }
 
-    /// The keepalive section is renamed in place at its own depth, `enabled`
-    /// becomes `keepalive`, and a key of the same name deeper down keeps its
-    /// name.
+    /// The keepalive section is renamed in place at its own depth when the
+    /// file holds it under the new name, `enabled` becomes `keepalive`, and
+    /// a key of the same name deeper down keeps its name.
     ///
     /// References:
     /// - ADR-417 item 1: the keepalive section moves to `mods.attend.continuity`.
     #[test]
     fn the_keepalive_section_is_renamed_in_place_with_enabled_renamed() {
-        let input = "mods:\n  attend:\n    keepalive:\n      # on here\n      enabled: true # inline\n      nested:\n        enabled: x\n    keepwarm: on\n";
-        let (text, c) = carried_by(&KEEPALIVE, input);
-        assert_eq!(text, "mods:\n  attend:\n    continuity:\n      # on here\n      keepalive: true # inline\n      nested:\n        enabled: x\n    keepwarm: on\n");
+        let input = format!("{HC}      attend:\n        keepalive:\n          # on here\n          enabled: true # inline\n          nested:\n            enabled: x\n        keepwarm: on\n");
+        let (text, c) = carried_by(&KEEPALIVE, &input);
+        assert_eq!(text, format!("{HC}      attend:\n        continuity:\n          # on here\n          keepalive: true # inline\n          nested:\n            enabled: x\n        keepwarm: on\n"));
         assert_eq!(c, Carried::default());
     }
 
     #[test]
     fn into_an_existing_continuity_the_new_value_stays() {
         let (text, c) = carried_by(&KEEPALIVE, "mods:\n  attend:\n    continuity:\n      keepalive: false\n    keepalive:\n      enabled: true\n      wrap: send\n");
-        let v: Value = serde_yaml::from_str(&text).unwrap();
-        assert_eq!(v, serde_yaml::from_str::<Value>("mods: {attend: {continuity: {keepalive: false, wrap: send}}}").unwrap());
+        assert_eq!(yaml(&text), yaml("harnesses: {claude-code: {extensions: {attend: {continuity: {keepalive: false, wrap: send}}}}}"));
         assert_eq!(names(&c), ["mods.attend.keepalive.enabled"]);
-        assert_eq!(c.dropped[0].why, Why::Held("mods.attend.continuity.keepalive".into()));
+        assert_eq!(c.dropped[0].why, Why::Held("harnesses.claude-code.extensions.attend.continuity.keepalive".into()));
     }
 
     /// A flow-style section cannot be renamed line by line, so it moves value
@@ -600,14 +732,13 @@ mod tests {
     #[test]
     fn a_flow_style_keepalive_section_moves_value_by_value() {
         let (text, c) = carried_by(&KEEPALIVE, "mods:\n  attend:\n    keepalive: {enabled: false, max_keepalives: 2}\n");
-        let v: Value = serde_yaml::from_str(&text).unwrap();
-        assert_eq!(v, serde_yaml::from_str::<Value>("mods: {attend: {continuity: {keepalive: false, max_keepalives: 2}}}").unwrap(), "{text}");
+        assert_eq!(yaml(&text), yaml("harnesses: {claude-code: {extensions: {attend: {continuity: {keepalive: false, max_keepalives: 2}}}}}"), "{text}");
         assert!(c.dropped.is_empty());
     }
 
     #[test]
-    fn each_move_names_where_its_values_merge() {
-        assert_eq!(ATTEND_MOD.merge_target(), "mods");
-        assert_eq!(KEEPALIVE.merge_target(), "mods.attend.continuity");
+    fn each_move_names_where_its_values_go() {
+        assert_eq!(ATTEND_MOD.new_name(), "harnesses.claude-code.extensions.attend");
+        assert_eq!(KEEPALIVE.new_name(), "harnesses.claude-code.extensions.attend.continuity");
     }
 }

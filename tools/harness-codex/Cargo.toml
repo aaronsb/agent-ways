@@ -1,0 +1,21 @@
+[package]
+name = "harness-codex"
+version = "0.1.0"
+edition = "2021"
+description = "The Codex adapter: decodes Codex's hook payloads into harness-api events and renders harness-api output into Codex's hook output"
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "harness_codex"
+path = "src/lib.rs"
+
+[dependencies]
+activation-core = { path = "../activation-core" }
+harness-api = { path = "../harness-api" }
+hook-host = { path = "../hook-host" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }

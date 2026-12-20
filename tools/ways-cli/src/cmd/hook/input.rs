@@ -9,42 +9,61 @@
 
 use serde_json::Value;
 
-/// The events `ways hook` serves. Each is one adapter script under
-/// `hooks/ways/`, named by what it does rather than by Claude Code's event,
-/// since some Claude Code events run more than one of them.
+/// The events `ways hook` serves. settings.json names each as
+/// `ways hook <event>`, named by what it does rather than by Claude Code's
+/// event, since some Claude Code events run more than one of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum HookEvent {
-    /// UserPromptSubmit: match the prompt (check-prompt.sh).
+    /// UserPromptSubmit: match the prompt.
     Prompt,
-    /// SessionStart and UserPromptSubmit: state triggers (check-state.sh).
+    /// SessionStart and UserPromptSubmit: state triggers.
     State,
-    /// PreToolUse Bash: match the command (check-bash-pre.sh).
+    /// PreToolUse Bash: match the command.
     Command,
-    /// PreToolUse Edit|Write: match the file (check-file-pre.sh).
+    /// PreToolUse Edit|Write: match the file.
     File,
-    /// PreToolUse Task: match the delegation, stash for SubagentStart (check-task-pre.sh).
+    /// PreToolUse Task: match the delegation, stash for SubagentStart.
     Task,
-    /// PostToolUse and PostToolUseFailure: run the postchecks (check-post.sh).
+    /// PostToolUse and PostToolUseFailure: run the postchecks.
     PostTool,
-    /// PostToolUse on `ways_read`: stamp the pull for the calling agent (check-pull.sh).
+    /// PostToolUse on `ways_read`: stamp the pull for the calling agent.
     Pull,
-    /// PostToolUse: match queued operator messages (check-queued.sh).
+    /// PostToolUse: match queued operator messages.
     Queued,
-    /// Stop: record the last response for the next prompt (check-response.sh).
+    /// Stop: record the last response for the next prompt.
     Stop,
-    /// SubagentStart: inject the stashed ways (inject-subagent.sh).
+    /// SubagentStart: inject the stashed ways.
     SubagentStart,
-    /// SessionStart: clear this session's state (clear-markers.sh).
+    /// SessionStart: clear this session's state.
     SessionStart,
-    /// PreToolUse TaskCreate: write the tasks-active marker (mark-tasks-active.sh). Nothing reads it today.
+    /// PreToolUse TaskCreate: write the tasks-active marker. Nothing reads it today.
     TasksActive,
     /// PreToolUse and PostToolUse on the tools the template wires: match the
-    /// tool name against `tool_name:` (check-tool.sh, ADR-704).
+    /// tool name against `tool_name:`.
+    ///
+    /// References:
+    /// - ADR-704: the tool-name trigger lane.
     Tool,
-    /// PreCompact: steer a compaction with the wrap's handoff. Wired as a
-    /// command, with no adapter script; it reads its own payload and never
-    /// reaches [`HookInput::request`].
+    /// PreCompact: steer a compaction with the wrap's handoff. It reads its
+    /// own payload and never reaches [`HookInput::request`].
     PreCompact,
+    /// Another harness's thin host runs the lanes of one neutral hook event
+    /// (ways-hooks' `Call`) and takes back their text and the disclosure to
+    /// record.
+    Inject,
+    /// That host records the disclosure once it has written the output.
+    Commit,
+}
+
+/// The ways-hooks lane `event`'s script runs, for the events whose payload
+/// is read as a neutral event ([`HookInput::neutral`]).
+pub fn lane_name(event: HookEvent) -> Option<&'static str> {
+    match event {
+        HookEvent::Prompt => Some("prompt"),
+        HookEvent::Command => Some("command"),
+        HookEvent::File => Some("file"),
+        _ => None,
+    }
 }
 
 /// What every event reads from the payload.
@@ -188,8 +207,34 @@ impl HookInput {
                 },
                 None => Request::Skip,
             },
-            HookEvent::PreCompact => Request::Skip,
+            HookEvent::PreCompact | HookEvent::Inject | HookEvent::Commit => Request::Skip,
         }
+    }
+
+    /// The payload as the neutral event the ways lanes read, for the hooks
+    /// that inject on a prompt or a tool: the prompt, or the tool with its
+    /// input as Claude Code sent it. The command hook is registered on
+    /// `Bash` and the file hook on `Edit|Write`, so the tool's name is the
+    /// one the engine's lane reads; a file payload naming no file tool is
+    /// read as an `Edit`. `None` for every other event.
+    pub fn neutral(&self, event: HookEvent, session: &str) -> Option<harness_api::HookEvent> {
+        use harness_api::HookEventKind;
+        let tool_input = || self.v.get("tool_input").cloned().unwrap_or_else(|| Value::Object(Default::default()));
+        let kind = match event {
+            HookEvent::Prompt => HookEventKind::PromptSubmit { prompt: self.text("/prompt").unwrap_or_default() },
+            HookEvent::Command => HookEventKind::PreTool { tool_name: "Bash".into(), tool_input: tool_input() },
+            HookEvent::File => {
+                let named = self.text("/tool_name").filter(|t| ways_hooks::FILE_TOOLS.contains(&t.as_str()));
+                HookEventKind::PreTool { tool_name: named.unwrap_or_else(|| "Edit".into()), tool_input: tool_input() }
+            }
+            _ => return None,
+        };
+        Some(harness_api::HookEvent {
+            session_id: harness_api::NativeId::new(session).ok()?,
+            cwd: self.text("/cwd").unwrap_or_default(),
+            turn_id: None,
+            kind,
+        })
     }
 }
 
@@ -362,6 +407,34 @@ mod tests {
             req(E::Tool, raw),
             Request::Tool { session: "s".into(), tool: "Workflow".into(), hook_event: "PostToolUseFailure".into() }
         );
+    }
+
+    /// The neutral event a Claude Code payload decodes to runs the lane its
+    /// script serves with the values the request carries, so the hook's
+    /// output is the one it gave before the neutral path.
+    #[test]
+    fn the_neutral_event_runs_the_lane_the_request_names() {
+        use ways_hooks::Lane;
+        let cases = [
+            (E::Prompt, r#"{"session_id":"s","prompt":"-Spawn A Thing\nÉtat"}"#),
+            (E::Prompt, r#"{"session_id":"s"}"#),
+            (E::Command, r#"{"session_id":"s","tool_input":{"command":"--Git Commit","description":"Commit It"}}"#),
+            (E::Command, r#"{"session_id":"s","tool_input":{"description":""}}"#),
+            (E::File, r#"{"session_id":"s","tool_name":"Write","tool_input":{"file_path":"/srv/p/README.md"}}"#),
+            (E::File, r#"{"session_id":"s","tool_input":{"file_path":"/srv/p/a.rs"}}"#),
+        ];
+        for (event, raw) in cases {
+            let input = HookInput::parse(raw);
+            let lane = input.neutral(event, "s").into_iter().flat_map(|n| ways_hooks::lanes(&n)).find(|l| Some(l.name()) == lane_name(event));
+            let want = match input.request(event) {
+                Request::Prompt { query, .. } => Lane::Prompt { query },
+                Request::Command { command, description, .. } => Lane::Command { command, description },
+                Request::File { path, .. } => Lane::File { path },
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(lane, Some(want), "{raw}");
+        }
+        assert!(HookInput::parse(r#"{"session_id":"s"}"#).neutral(E::Stop, "s").is_none());
     }
 
     #[test]

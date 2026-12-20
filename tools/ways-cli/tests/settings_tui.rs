@@ -72,7 +72,7 @@ impl Fx {
         self.file(&format!(".claude/projects/{slug}/sessions-index.json"), &format!("{{\"originalPath\": \"{path}\"}}"));
         for id in ways {
             let name = id.rsplit('/').next().unwrap();
-            self.file(&format!("{rel}/.claude/ways/{id}/{name}.md"), &format!("---\ndescription: the {name} way of {rel}\nvocabulary: {name}\n---\n"));
+            self.file(&format!("{rel}/.agents/ways/{id}/{name}.md"), &format!("---\ndescription: the {name} way of {rel}\nvocabulary: {name}\n---\n"));
         }
     }
 
@@ -175,6 +175,73 @@ fn goldens() -> Goldens {
 
 // ── the apply path writes what `set` writes ────────────────────
 
+const CODEX: &str = r#"# personal config
+model = "example"
+[plugins."agent-ways@agent-ways"]
+enabled = true
+[plugins."agent-ways@agent-ways".mcp_servers.agent-ways.tools.attend_send]
+approval_mode = "prompt" # ask before sending
+[hooks.state]
+user_hook = "keep"
+[mcp_servers.personal]
+command = "my-server"
+"#;
+
+#[test]
+fn approvals_review_one_tool_and_approve_only_the_missing_choices() {
+    let fx = Fx::new();
+    let file = ".codex/config.toml";
+    fx.file(file, CODEX);
+    let frame = fx.snap("approvals", "", "100x30", "none");
+    for (tool, _) in harness_api::MCP_TOOLS {
+        assert!(frame.contains(tool), "{frame}");
+    }
+    assert!(fx.snap("approvals", "p y w", "100x30", "none").contains("--approve-missing"));
+    assert_eq!(fx.read(file).as_deref(), Some(CODEX), "review grants nothing");
+    assert_eq!(fx.drive("approvals", "down enter down enter w a"), "nothing pending\n");
+    let (list, _, rc) = fx.run(&["settings", "approvals", "--list"]);
+    assert_eq!(rc, 0);
+    assert!(list.contains("attend_reply=approve"));
+    assert_eq!(list.matches("=inherit").count(), 6);
+    assert_eq!(fx.drive("approvals", "p y w a"), "nothing pending\n");
+    let after = fx.read(file).unwrap();
+    let (before, rest) = CODEX.split_once("[hooks.state]").unwrap();
+    assert!(after.starts_with(before) && after.ends_with(&format!("[hooks.state]{rest}")), "{after}");
+    assert_eq!(after.matches("approval_mode = \"approve\"").count(), 7);
+    assert_eq!(fx.run(&["settings", "approvals", "--approve-missing"]).2, 0);
+    assert_eq!(fx.read(file).unwrap(), after);
+    assert!(!fx.path("proj/.agents/ways.yaml").exists());
+}
+
+#[test]
+fn approvals_use_the_native_home_and_never_accept_arbitrary_config_paths() {
+    let fx = Fx::new();
+    let file = "alternate/config.toml";
+    fx.file(file, CODEX);
+    let home = fx.path("alternate");
+    let run = |args: &[&str]| fx.run_with(args, &[("CODEX_HOME", &home)]);
+    let set = |tool, mode| run(&["settings", "approvals", "--set", tool, mode]).2;
+    assert!(run(&["settings", "approvals", "--setup"]).0.contains("--approve-missing"));
+    assert_ne!(set("../../hooks", "approve"), 0);
+    assert_ne!(set("attend_send", "yes"), 0);
+    assert_eq!(fx.read(file).as_deref(), Some(CODEX));
+    for mode in ["approve", "prompt", "auto", "writes", "inherit"] {
+        assert_eq!(set("attend_send", mode), 0);
+        let text = run(&["settings", "approvals", "--list"]).0;
+        assert!(text.contains(&format!("attend_send={mode}")), "{text}");
+        if mode != "inherit" {
+            assert!(fx.read(file).unwrap().contains("# ask before sending"));
+        }
+    }
+    assert!(!fx.read(file).unwrap().contains("approval_mode"));
+    assert!(!fx.path(".codex/config.toml").exists());
+    for broken in ["bad = [", "[plugins.\"agent-ways@agent-ways\"]\nenabled = true\nmcp_servers = 3", "model = 'keep'"] {
+        fx.file(file, broken);
+        assert_ne!(set("ways_status", "approve"), 0);
+        assert_eq!(fx.read(file).as_deref(), Some(broken));
+    }
+}
+
 /// A user file with comments and a hand-set value, which both writers must
 /// keep as they are.
 const USER: &str = "# my settings, by hand\nsemantic_fire_probability: 0.5  # tuned\n\nlanguage: auto\n";
@@ -205,7 +272,7 @@ fn a_change_applied_in_the_screens_writes_the_bytes_set_writes() {
          / text:incident enter end enter enter w a",
     );
     assert_eq!(left, "nothing pending\n", "every change applied");
-    for rel in [".config/agent-ways/config.yaml", ".config/agent-ways/agent.yaml", "proj/.claude/ways.yaml"] {
+    for rel in [".config/agent-ways/config.yaml", ".config/agent-ways/agent.yaml", "proj/.agents/ways.yaml"] {
         let (a, b) = (cli.read(rel), tui.read(rel));
         assert!(a.is_some(), "{rel} was written by set");
         assert_eq!(b, a, "{rel}: the screens wrote other bytes than `ways settings set`");
@@ -232,14 +299,14 @@ fn a_multi_pick_applied_in_the_screens_writes_the_list_set_writes() {
 #[test]
 fn the_project_s_own_domain_is_picked_into_disabled_domains() {
     let fx = Fx::new();
-    fx.file("proj/.claude/ways/mine/mine.md", "---\ndescription: the mine way\nvocabulary: mine\n---\n");
-    fx.file("proj/.claude/ways.yaml", "enabled: true\n");
+    fx.file("proj/.agents/ways/mine/mine.md", "---\ndescription: the mine way\nvocabulary: mine\n---\n");
+    fx.file("proj/.agents/ways.yaml", "enabled: true\n");
     // itops, mine, softwaredev: the cursor on mine after one down.
     let left = fx.drive("ways", "down down down down down enter down space enter w a");
     assert_eq!(left, "nothing pending\n");
     let cli = Fx::new();
-    cli.file("proj/.claude/ways/mine/mine.md", "---\ndescription: the mine way\nvocabulary: mine\n---\n");
-    cli.file("proj/.claude/ways.yaml", "enabled: true\n");
+    cli.file("proj/.agents/ways/mine/mine.md", "---\ndescription: the mine way\nvocabulary: mine\n---\n");
+    cli.file("proj/.agents/ways.yaml", "enabled: true\n");
     let (_, err, code) = cli.run(&["settings", "set", "ways.disabled_domains", "mine"]);
     assert_eq!(code, 0, "{err}");
     let written = fx.read(".config/agent-ways/config.yaml");
@@ -744,7 +811,7 @@ fn after_an_apply_the_cursor_is_on_the_same_key() {
     let pane = tree_pane(&f).join("
 ");
     assert!(pane.find("itops").unwrap() < pane.find("softwaredev").unwrap(), "{pane}");
-    assert_eq!(fx.read("proj/.claude/ways.yaml").as_deref().map(|t| t.contains("softwaredev/code/testing: false")), Some(true));
+    assert_eq!(fx.read("proj/.agents/ways.yaml").as_deref().map(|t| t.contains("softwaredev/code/testing: false")), Some(true));
 }
 
 #[test]
@@ -902,8 +969,8 @@ fn golden_frames() {
     g.check_text("theme-nord-truecolor", &fx.snap("theme", "down down enter 1", "100x30", "truecolor"));
     // A project way with a macro: its switch above, what it is below.
     let way = Fx::new();
-    way.file("proj/.claude/ways/api/dual/dual.md", "---\ndescription: Two modes for every endpoint, read and write.\nvocabulary: endpoint read write mode\npattern: \\bapi\\b\nmacro: prepend\nrefire: normal\n---\nbody\n");
-    way.file("proj/.claude/ways/api/dual/macro.sh", "#!/bin/sh\n# lists the endpoints\nls src/routes\n");
+    way.file("proj/.agents/ways/api/dual/dual.md", "---\ndescription: Two modes for every endpoint, read and write.\nvocabulary: endpoint read write mode\npattern: \\bapi\\b\nmacro: prepend\nrefire: normal\n---\nbody\n");
+    way.file("proj/.agents/ways/api/dual/macro.sh", "#!/bin/sh\n# lists the endpoints\nls src/routes\n");
     g.check_text("ways-project-way", &way.snap("ways", "end right down down right down", "100x30", "16"));
     // Other projects Claude Code knows: hidden behind a row by default, a
     // group each in the all projects view (picked from the menu).
@@ -911,7 +978,7 @@ fn golden_frames() {
     projects.known("proj", &["api/dual"]);
     projects.known("Projects/gateway", &["api/auth", "api/rate-limit", "deploy/canary"]);
     projects.known("Projects/notes", &["writing/tone"]);
-    projects.file("Projects/gateway/.claude/ways.yaml", "ways:\n  api/rate-limit: false\n");
+    projects.file("Projects/gateway/.agents/ways.yaml", "ways:\n  api/rate-limit: false\n");
     g.check_text("ways-other-projects-hidden", &projects.snap("ways", "end right end", "100x30", "16"));
     let all = "end right a down enter down down down down down down down right down right down down";
     g.check_text("ways-all-projects", &projects.snap("ways", all, "100x30", "16"));
@@ -935,6 +1002,7 @@ fn golden_frames() {
     // config directory under the fixture home. One that is not there is an
     // error: the exit code and what the command printed on stderr.
     let planned = Fx::new();
+    planned.file(".local/share/agent-ways/skills/wrap/SKILL.md", "---\nx\n");
     planned.file("work-claude/settings.json", "{}\n");
     g.check_text("install-plan-report", &planned.snap("install", "p text:~/work-claude enter", "100x30", "16"));
     g.check_text("install-plan-error", &fx.snap("install", "p text:~/elsewhere enter", "100x30", "16"));
@@ -947,4 +1015,110 @@ fn golden_frames() {
     let env: Vec<(&str, &Path)> = env.iter().map(|(k, v)| (*k, v.as_path())).collect();
     g.check_text("install-apply-error", &failing.snap_with("install", "a down enter text:/tmp/x enter y w a", "100x30", "16", &env));
     g.finish();
+}
+
+#[test]
+fn approvals_belong_to_one_enabled_home_across_projects() {
+    let fx = Fx::new();
+    fx.file(
+        ".config/agent-ways/config.yaml",
+        r#"targets:
+  - path: ~/.claude
+  - path: ~/work claude
+    harness: claude-code
+  - path: ~/off
+    enabled: false
+  - path: ~/.codex
+    harness: codex
+  - path: ~/second
+    harness: codex
+"#,
+    );
+    let server = fx.path(".local/share/agent-ways/bin/ways-mcp");
+    let registration = serde_json::json!({"mcpServers":{"agent-ways":{"command":server,"args":[]}}}).to_string();
+    let settings = r#"{"user":"keep","permissions":{"allow":["Bash(ls)"],"deny":["mcp__agent-ways__attend_send"],"ask":["mcp__agent-ways__attend_reply"]}}"#;
+    for dir in [".claude", "work claude", "off", "other"] {
+        fx.file(&format!("{dir}/settings.json"), settings);
+        let prefix = if dir == ".claude" { String::new() } else { format!("{dir}/") };
+        fx.file(&format!("{prefix}.claude.json"), &registration);
+    }
+    for dir in [".codex", "second"] {
+        fx.file(&format!("{dir}/config.toml"), CODEX);
+    }
+    let (list, err, rc) = fx.run(&["manage", "approvals", "--list"]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(list.matches("user scope").count(), 4, "{list}");
+    assert!(!list.contains("/off") && !list.contains("/other"));
+    let set = |target: &str, mode: &str| fx.run(&["manage", "approvals", "--target", target, "--set", "ways_read", mode]);
+    for dir in ["~/off", "~/other"] {
+        assert_ne!(set(dir, "approve").2, 0);
+    }
+    for harness in ["codex", "claude-code"] {
+        assert_ne!(fx.run(&["settings", "approvals", "--harness", harness, "--approve-missing"]).2, 0);
+    }
+    assert_ne!(
+        fx.run(&["manage", "approvals", "--harness", "codex", "--target", "~/work claude", "--approve-missing"]).2,
+        0
+    );
+    assert_eq!(set("~/work claude", "approve").2, 0);
+    let from_other =
+        fx.cmd(&["settings", "approvals", "--target", "~/work claude", "--list"]).current_dir(fx.home()).output().unwrap();
+    assert!(String::from_utf8_lossy(&from_other.stdout).contains("ways_read=approve"));
+    assert_eq!(fx.run(&["manage", "approvals", "--target", "~/work claude", "--approve-missing"]).2, 0);
+    let text = fx.read("work claude/settings.json").unwrap();
+    assert_eq!(text.matches("mcp__agent-ways__ways_read").count(), 1);
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(doc["user"], "keep");
+    assert_eq!(doc["permissions"]["allow"][0], "Bash(ls)");
+    assert_eq!(doc["permissions"]["deny"][0], "mcp__agent-ways__attend_send");
+    assert_eq!(doc["permissions"]["ask"][0], "mcp__agent-ways__attend_reply");
+    assert_eq!(doc["permissions"]["allow"].as_array().unwrap().len(), 7);
+    assert_ne!(fx.run(&["manage", "approvals", "--target", "~/work claude", "--set", "attend_send", "approve"]).2, 0);
+    assert_eq!(set("~/work claude", "inherit").2, 0);
+    assert!(!fx.read("work claude/settings.json").unwrap().contains("ways_read"));
+    assert_eq!(set("~/second", "approve").2, 0);
+    assert!(fx.read("second/config.toml").unwrap().contains("ways_read"));
+    assert_eq!(fx.read(".codex/config.toml").unwrap(), CODEX);
+    let frame = fx.snap("approvals", "", "140x55", "none");
+    for dir in ["~/.claude", "~/work claude", "~/.codex", "~/second"] {
+        assert!(frame.contains(dir), "{frame}");
+    }
+    assert!(!frame.contains("~/off"));
+    for dir in [".claude", "off", "other"] {
+        assert_eq!(fx.read(&format!("{dir}/settings.json")).unwrap(), settings);
+    }
+    assert!(!fx.path("proj/.agents/ways.yaml").exists());
+}
+
+#[test]
+fn approval_review_never_accepts_piped_consent_or_an_unregistered_server() {
+    let fx = Fx::new();
+    fx.file(".codex/config.toml", CODEX);
+    for op in ["--review", "--review-hooks"] {
+        assert_ne!(fx.run(&["manage", "approvals", "--harness", "codex", op]).2, 0);
+    }
+    assert_eq!(fx.read(".codex/config.toml").unwrap(), CODEX);
+    fx.file(".claude/settings.json", "{}");
+    fx.file(".claude.json", r#"{"mcpServers":{"agent-ways":{"command":"/foreign/ways-mcp"}}}"#);
+    assert_ne!(fx.run(&["manage", "approvals", "--target", "~/.claude", "--approve-missing"]).2, 0);
+    assert_eq!(fx.read(".claude/settings.json").unwrap(), "{}");
+    fx.file(".config/agent-ways/config.yaml", "targets: []\n");
+    assert_ne!(fx.run(&["manage", "approvals", "--harness", "codex", "--approve-missing"]).2, 0);
+    assert_eq!(fx.read(".codex/config.toml").unwrap(), CODEX);
+}
+
+#[test]
+fn a_broken_or_aliased_home_never_redirects_an_approval() {
+    let fx = Fx::new();
+    fx.file(".codex/config.toml", CODEX);
+    fx.file("broken/config.toml", "malformed = [");
+    for other in ["~/broken", "~/.codex/.", "relative"] {
+        fx.file(
+            ".config/agent-ways/config.yaml",
+            &format!("targets:\n  - path: ~/.codex\n    harness: codex\n  - path: {other}\n    harness: codex\n"),
+        );
+        let (_, _, rc) = fx.run(&["manage", "approvals", "--harness", "codex", "--approve-missing"]);
+        assert_ne!(rc, 0, "{other}");
+        assert_eq!(fx.read(".codex/config.toml").unwrap(), CODEX);
+    }
 }

@@ -1,0 +1,43 @@
+{
+  "dest": "$HOME/.claude",
+  "roots": [
+    {
+      "rel": "skills",
+      "state": "linked",
+      "detail": "already ours"
+    },
+    {
+      "rel": "agents",
+      "state": "linked",
+      "detail": "already ours"
+    },
+    {
+      "rel": "commands",
+      "state": "linked",
+      "detail": "already ours"
+    }
+  ],
+  "retired": [],
+  "settings": {
+    "hooks_added": [
+      {
+        "event": "UserPromptSubmit",
+        "command": "\"$HOME/.local/share/agent-ways/bin/ways\" hook prompt"
+      }
+    ],
+    "hooks_replaced": [],
+    "hooks_refreshed": [
+      {
+        "event": "UserPromptSubmit",
+        "command": "\"$HOME/.local/share/agent-ways/bin/ways\" hook old"
+      }
+    ],
+    "hooks_removed": [],
+    "user_hooks_kept": 2,
+    "perms_added": [],
+    "deny_added": [],
+    "theme": null,
+    "unchanged": false
+  },
+  "blocked": false
+}

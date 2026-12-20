@@ -6,7 +6,7 @@
 //! then its description ([`ways_agent_core::judge::way_text`]).
 //!
 //! The scan reads `description:` from the way file's frontmatter, in the
-//! project's `.claude/ways/` first, then the user's ways, then the shipped
+//! project's `.agents/ways/` first, then the user's ways, then the shipped
 //! ways. A way `a/b/c` lives at `<root>/a/b/c/c.md`; a check, judged as
 //! `check:a/b`, at `<root>/a/b/b.check.md`. The corpus is read as it stands
 //! now, not as it stood when the request was recorded.

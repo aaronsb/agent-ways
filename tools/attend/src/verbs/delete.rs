@@ -236,10 +236,16 @@ pub(crate) struct Recipient {
     pub(crate) pending: HashSet<String>,
 }
 
-/// Every live recipient, with what it holds.
+/// Every live recipient, with what it holds: every session that may still
+/// read the bus, and the caller's own session, which runs.
 pub(crate) fn live_recipients(base: &Path) -> Vec<Recipient> {
     let marks = Marks::load(base);
-    live_sessions()
+    let mut sessions = live_sessions();
+    let me = crate::util::current_session();
+    if me.resolved() && me.refusal().is_none() && !sessions.iter().any(|(id, _)| *id == me.session_id) {
+        sessions.push((me.session_id.clone(), attend_presence::enrollment::is_enrolled(&me.session_id)));
+    }
+    sessions
         .into_iter()
         .map(|(id, enrolled)| {
             let pending = pending_for(base, &id, enrolled, &marks);

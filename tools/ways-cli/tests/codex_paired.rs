@@ -1,0 +1,817 @@
+// SPDX-FileCopyrightText: 2026 Aaron Bockelie
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// From agent-ways: https://github.com/aaronsb/agent-ways
+
+//! Paired fixtures: the same input through Claude Code's hooks and through
+//! Codex's host gives the same ways guidance.
+//!
+//! Each pair sends a Codex hook payload (the sanitized codex-cli 0.177.4
+//! captures in `harness-codex/tests/fixtures`) through Codex's host, and
+//! the payload Claude Code would send for the same act through `ways hook`,
+//! the hooks Claude Code runs. Codex's host is composed here in process as
+//! `agent-ways-codex` composes it: harness-codex decodes and renders, its
+//! tool mapping turns `apply_patch` into one file event per path, and
+//! ways-hooks runs the lanes in this crate's `ways` binary. Both sides read
+//! one small corpus under a home of their own, and each uses a session of
+//! its own, so neither sees the other's disclosure state.
+//!
+//! Claude Code runs one hook script per lane and hands the model each
+//! one's context; the Claude side joins those contexts in lane order with
+//! the separator Codex's host puts between lanes.
+//!
+//! References:
+//! - ADR-420 item 1: paired fixtures, one per harness, show the same shared
+//!   outcome from each host for the same input.
+//! - ADR-420 item 2, Inject: a tool that names several files is split into
+//!   one path per file before any file rule runs.
+
+use harness_api::{HookEvent, HookOutput};
+use hook_host::{Deadline, Operation, Part};
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+/// The operations of `agent-ways-codex`, as its `main.rs` lists them.
+static OPERATIONS: [Operation; 2] = [ways_guidance, attend_not_yet];
+
+fn ways_guidance(event: &HookEvent, deadline: &Deadline, budget: usize) -> Part {
+    ways_hooks::inject(harness_api::HarnessKind::Codex, &harness_codex::map_tools(event), deadline, budget)
+}
+
+fn attend_not_yet(_: &HookEvent, _: &Deadline, budget: usize) -> Part {
+    Part::new(HookOutput::new(budget))
+}
+
+/// One test's home, project, runtime directory and corpus, under a base
+/// directory of its own that is removed when the test ends. Codex's host
+/// runs in this process and reaches `ways` through the process's
+/// environment, so a fixture holds a lock for its test's whole run and sets
+/// the environment under it: the tests of this file run one at a time.
+struct Fixture {
+    _serial: std::sync::MutexGuard<'static, ()>,
+    base: PathBuf,
+    project: PathBuf,
+}
+
+/// The corpus: a core posture and one way per lane. `paired/txt` matches
+/// both files of the patch; `paired/one` and `paired/two` one each.
+/// `paired/chk` and its check match a `.chk` file.
+const WAYS: [(&str, &str); 6] = [
+    ("paired/probe", "pattern: \\bprobe\\b"),
+    ("paired/printenv", "commands: ^printenv\\b"),
+    ("paired/txt", "files: \\.txt$"),
+    ("paired/one", "files: one\\.txt$"),
+    ("paired/two", "files: two\\.txt$"),
+    ("paired/chk", "files: \\.chk$"),
+];
+
+const CORE: &str = "Paired fixture core posture.";
+
+/// What ends a core posture the engine cut to the budget.
+const CUT_NOTE: &str = "[Cut to fit this hook's size limit.]";
+
+/// The check beside `paired/chk`.
+const CHECK: &str = "Check marker chk.";
+
+impl Fixture {
+    /// The small fixture core and no macro.
+    fn new() -> Fixture {
+        Fixture::with_core(&format!("---\nname: core\n---\n{CORE}\n"), None)
+    }
+
+    /// `core` as `core.md`, and a `macro.sh` that prints `macro_bytes`
+    /// bytes, as the shipped one prints the ways table.
+    fn with_core(core: &str, macro_bytes: Option<usize>) -> Fixture {
+        static SERIAL: Mutex<()> = Mutex::new(());
+        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::temp_dir().join(format!("ways-codex-paired-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let project = base.join("project");
+        std::fs::create_dir_all(project.join(".agents")).unwrap();
+        std::fs::write(project.join(".agents/ways.yaml"), "").unwrap();
+        let ways = home.join(".local/share/agent-ways/hooks/ways");
+        std::fs::create_dir_all(&ways).unwrap();
+        std::fs::write(ways.join("core.md"), core).unwrap();
+        if let Some(n) = macro_bytes {
+            let script = ways.join("macro.sh");
+            std::fs::write(&script, format!("#!/bin/sh\nhead -c {n} /dev/zero | tr '\\0' 'm'\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        for (id, trigger) in WAYS {
+            let name = id.rsplit('/').next().unwrap();
+            let dir = ways.join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join(format!("{name}.md")),
+                format!("---\ndescription: {name} guidance\nvocabulary: {name} words\n{trigger}\nscope: agent\nrefire: 0.15\n---\n# Marker {id}\n"),
+            )
+            .unwrap();
+        }
+        std::fs::write(ways.join("paired/chk/chk.check.md"), format!("---\nfiles: \\.chk$\nscope: agent\n---\n## check\n{CHECK}\n")).unwrap();
+        let runtime = base.join("run");
+        std::fs::create_dir_all(&runtime).unwrap();
+        let vars = [
+            ("HOME", home.clone()),
+            ("CODEX_HOME", home.join("codex-work")),
+            ("USERPROFILE", home.clone()),
+            ("XDG_RUNTIME_DIR", runtime),
+            ("XDG_CACHE_HOME", home.join(".cache")),
+            ("XDG_STATE_HOME", home.join(".local/state")),
+            ("XDG_CONFIG_HOME", home.join(".config")),
+            ("XDG_DATA_HOME", home.join(".local/share")),
+            ("XDG_BIN_HOME", home.join(".local/bin")),
+            ("WAYS_BIN", PathBuf::from(env!("CARGO_BIN_EXE_ways"))),
+        ];
+        for (key, value) in vars {
+            std::env::set_var(key, value);
+        }
+        for var in ["CLAUDE_AGENT_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "WAYS_AGENT_SOCK", "WAYS_CLAUDE_BIN"] {
+            std::env::remove_var(var);
+        }
+        Fixture { _serial: serial, base, project }
+    }
+
+    /// Writes `body` as the corpus's core `macro.sh`.
+    #[cfg(unix)]
+    fn write_macro(&self, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = self.base.join("home/.local/share/agent-ways/hooks/ways/macro.sh");
+        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Replaces the corpus's `core.md`.
+    fn write_core(&self, core: &str) {
+        std::fs::write(self.base.join("home/.local/share/agent-ways/hooks/ways/core.md"), core).unwrap();
+    }
+
+    /// The way's fire count for Codex session `session`'s main agent, from
+    /// the counts its member id names.
+    fn fire_count(&self, session: &str, way: &str) -> u64 {
+        let path = self.state("refire-counts").join(member(session)).join("main.json");
+        let counts: Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+        counts[way].as_u64().unwrap_or(0)
+    }
+
+    /// The rows of the log `name` (`events` or `decisions`) about `session`.
+    fn rows(&self, name: &str, session: &str) -> Vec<Value> {
+        let path = self.base.join(format!("home/.local/state/agent-ways/{name}.jsonl"));
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| v["session"].as_str() == Some(session))
+            .collect()
+    }
+
+    /// The store `name` under the state root, such as `refire-counts`.
+    fn state(&self, name: &str) -> PathBuf {
+        self.base.join("home/.local/state/agent-ways").join(name)
+    }
+
+    /// The names of the entries in the store `name` under the state root.
+    fn state_entries(&self, name: &str) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.state(name))
+            .map(|d| d.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// The runtime folder named `name` under the sessions root.
+    fn folder(&self, name: &str) -> PathBuf {
+        self.base.join("run/agent-ways/sessions").join(name)
+    }
+
+    /// The names of the folders under the sessions root.
+    fn folders(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.base.join("run/agent-ways/sessions"))
+            .map(|d| d.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().to_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// The check's fire count for Codex session `session`'s main agent.
+    fn check_count(&self, session: &str, check: &str) -> u64 {
+        let path = self.folder(&member(session)).join(format!("check-fires/{check}/.value"));
+        std::fs::read_to_string(path).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+/// The member id of Codex thread `thread`: the name of its runtime folder.
+fn member(thread: &str) -> String {
+    harness_api::MemberId::derive(harness_api::HarnessKind::Codex, &harness_api::NativeId::new(thread).unwrap()).to_string()
+}
+
+/// A session id for one side of one pair.
+fn session(tag: &str) -> String {
+    format!("paired-{tag}")
+}
+
+/// A Codex fixture payload, in this fixture's project and `session`.
+fn codex_payload(f: &Fixture, name: &str, session: &str) -> Vec<u8> {
+    let path = format!("{}/../harness-codex/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let mut v: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    v["session_id"] = json!(session);
+    v["cwd"] = json!(f.project.to_str().unwrap());
+    serde_json::to_vec(&v).unwrap()
+}
+
+/// What Codex's host writes for `payload`, as Codex reads it.
+fn codex(payload: &[u8]) -> String {
+    let mut out = Vec::new();
+    harness_codex::host().run(payload, &mut out, &OPERATIONS).expect("the host answers");
+    String::from_utf8(out).unwrap()
+}
+
+/// The guidance in Codex's output: its `additionalContext`, empty for none.
+fn codex_context(payload: &[u8]) -> String {
+    let out = codex(payload);
+    if out.is_empty() {
+        return String::new();
+    }
+    let v: Value = serde_json::from_str(&out).unwrap();
+    v["hookSpecificOutput"]["additionalContext"].as_str().unwrap_or_default().to_string()
+}
+
+/// The guidance Claude Code receives from the hook `script` (a `ways hook`
+/// event) for `payload`, empty for none.
+fn claude_hook(f: &Fixture, script: &str, payload: Value) -> String {
+    let project = &f.project;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ways"))
+        .args(["hook", script])
+        .current_dir(project)
+        .env("PWD", project)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "ways hook {script}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| v["hookSpecificOutput"]["additionalContext"].as_str().map(str::to_string))
+        .collect::<Vec<_>>()
+        .join(ways_hooks::SEPARATOR)
+}
+
+/// The contexts of several Claude Code hooks, joined as Codex's host joins
+/// its lanes.
+fn claude(f: &Fixture, hooks: &[(&str, Value)]) -> String {
+    hooks.iter().map(|(script, payload)| claude_hook(f, script, payload.clone())).filter(|c| !c.is_empty()).collect::<Vec<_>>().join(ways_hooks::SEPARATOR)
+}
+
+/// A Claude Code payload for `session` in the fixture's project.
+fn claude_payload(f: &Fixture, session: &str, fields: Value) -> Value {
+    let mut v = json!({ "session_id": session, "cwd": f.project.to_str().unwrap() });
+    v.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    v
+}
+
+fn marker(id: &str) -> String {
+    format!("# Marker {id}")
+}
+
+fn count(text: &str, needle: &str) -> usize {
+    text.matches(needle).count()
+}
+
+#[test]
+fn a_session_start_shows_the_same_core_posture() {
+    let f = Fixture::new();
+    let (c, x) = (session("start-claude"), session("start-codex"));
+    let start = json!({ "hook_event_name": "SessionStart", "source": "startup" });
+    let claude = claude(&f, &[("session-start", claude_payload(&f, &c, start.clone())), ("state", claude_payload(&f, &c, start))]);
+    let codex = codex_context(&codex_payload(&f, "session-start", &x));
+    assert!(codex.contains(CORE), "{codex}");
+    assert_eq!(codex, claude);
+}
+
+#[test]
+fn each_host_reads_only_its_own_target_and_language_settings() {
+    let directive = "All file output (commit messages, comments, documentation, PR descriptions) must be in English regardless of interface language setting.";
+    let f = Fixture::with_core(&format!("---\nname: core\n---\n{directive}\n"), None);
+    let home = f.base.join("home");
+    let config = home.join(".config/agent-ways");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::create_dir_all(f.project.join(".claude")).unwrap();
+    std::fs::write(f.project.join(".claude/settings.json"), r#"{"language":"French"}"#).unwrap();
+    let start = |name| codex_context(&codex_payload(&f, "session-start", &session(name)));
+    let claude_start = |name| {
+        let payload = claude_payload(&f, &session(name), json!({"hook_event_name":"SessionStart", "source":"startup"}));
+        claude(&f, &[("session-start", payload.clone()), ("state", payload)])
+    };
+    // The user has both homes. Only Claude Code should consult its own
+    // project file when ways.language is auto.
+    assert!(claude_start("claude-auto").contains("must be in French"));
+    let auto = start("codex-auto");
+    assert!(auto.contains("All file output") && !auto.contains("must be in French"), "{auto}");
+
+    // Give the two targets distinct ways configurations. The Codex one
+    // uses the non-default home selected by its environment variable.
+    let targets = json!({"targets":[
+        {"path":"~/.claude", "config":"~/.config/agent-ways/claude.yaml"},
+        {"path":"~/codex-work", "harness":"codex", "config":"~/.config/agent-ways/codex.yaml"}
+    ]});
+    std::fs::write(config.join("config.yaml"), targets.to_string()).unwrap();
+    std::fs::write(config.join("claude.yaml"), "language: es\n").unwrap();
+    std::fs::write(config.join("codex.yaml"), "language: ja\n").unwrap();
+    let c = claude_start("claude-configured");
+    let x = start("codex-configured");
+    assert!(c.contains("must be in Spanish"), "{c}");
+    assert!(x.contains("must be in Japanese"), "{x}");
+}
+
+/// The shipped core posture, padded to within 100 bytes of Codex's 7,500,
+/// reaches Codex whole, as Claude Code shows it. The padding is part of the
+/// core's body, written here, so the test runs where no macro does.
+#[test]
+fn the_shipped_core_posture_reaches_codex_whole() {
+    let f = Fixture::with_core(&shipped_core(), None);
+    // The output without padding, measured on a session of its own.
+    let base = codex_context(&codex_payload(&f, "session-start", &session("shipped-measure"))).len();
+    let target = harness_codex::BUDGET_BYTES - 50;
+    assert!(base < target, "the shipped core alone takes {base} bytes");
+    f.write_core(&format!("{}{}", shipped_core(), padding(target - base)));
+    let (c, x) = (session("shipped-claude"), session("shipped-codex"));
+    let start = json!({ "hook_event_name": "SessionStart", "source": "startup" });
+    let claude = claude(&f, &[("session-start", claude_payload(&f, &c, start.clone())), ("state", claude_payload(&f, &c, start))]);
+    let codex = codex_context(&codex_payload(&f, "session-start", &x));
+    assert!(codex.contains("# Core Ways of Working") && !codex.contains(CUT_NOTE), "{codex}");
+    let len = codex.len();
+    assert!((harness_codex::BUDGET_BYTES - 100..=harness_codex::BUDGET_BYTES).contains(&len), "{len} bytes, not within 100 of the budget");
+    assert_eq!(codex, claude);
+}
+
+/// A core posture over Codex's budget is cut to it rather than dropped, and
+/// recorded as shown, so the next event does not try it again.
+#[test]
+fn a_core_posture_over_the_budget_is_cut_and_recorded() {
+    let f = Fixture::with_core(&format!("{}{}", shipped_core(), padding(3_000)), None);
+    let x = session("over-codex");
+    let start = codex_context(&codex_payload(&f, "session-start", &x));
+    assert!(start.starts_with("# Core Ways of Working"), "{start}");
+    assert!(start.ends_with(CUT_NOTE) && count(&start, CUT_NOTE) == 1, "{start}");
+    assert!(start.len() <= harness_codex::BUDGET_BYTES, "{} bytes", start.len());
+    let prompt = codex_context(&codex_payload(&f, "prompt-submit", &x));
+    assert!(!prompt.contains("# Core Ways of Working"), "core was recorded: {prompt}");
+    assert_eq!(count(&prompt, &marker("paired/probe")), 1, "the prompt has the room: {prompt}");
+}
+
+/// The core's macro output leads the core posture.
+#[cfg(unix)]
+#[test]
+fn the_core_macro_output_leads_the_core_posture() {
+    let f = Fixture::with_core(&format!("---\nname: core\n---\n{CORE}\n"), Some(40));
+    let start = codex_context(&codex_payload(&f, "session-start", &session("macro-codex")));
+    assert!(start.starts_with(&"m".repeat(40)) && start.contains(CORE), "{start}");
+}
+
+/// A Codex session's core macro gets `WAYS_SESSION_DIR`, the folder named
+/// by the thread's derived member id, not by the thread id.
+///
+/// References:
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id.
+#[cfg(unix)]
+#[test]
+fn a_codex_macro_gets_the_member_folder_as_its_session_dir() {
+    let f = Fixture::new();
+    f.write_macro("echo \"dir=$WAYS_SESSION_DIR\"");
+    let x = session("macro-dir-codex");
+    let start = codex_context(&codex_payload(&f, "session-start", &x));
+    let line = start.lines().find(|l| l.starts_with("dir=")).unwrap_or_else(|| panic!("the macro printed no dir: {start}"));
+    let want = format!("dir={}", f.folder(&member(&x)).display());
+    assert_eq!(line, want, "the macro's WAYS_SESSION_DIR is not the member folder");
+}
+
+/// A folder named by the thread id that holds no native file, as an
+/// earlier build left one or a commit made while the member folder had
+/// none, does not take the session's disclosures: each commit writes to
+/// the member folder the next inject reads, so the core posture is shown
+/// once. The folder either names Codex in its marker or holds nothing.
+///
+/// References:
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id.
+/// - ADR-420 item 3: another harness's member id is derived from its
+///   harness and native id.
+#[test]
+fn a_folder_named_by_the_thread_id_does_not_take_the_disclosures() {
+    let f = Fixture::new();
+    for (tag, marker) in [("marker", Some("codex")), ("bare", None)] {
+        let x = session(&format!("stale-{tag}"));
+        std::fs::create_dir_all(f.folder(&x)).unwrap();
+        if let Some(harness) = marker {
+            std::fs::write(f.folder(&x).join("harness"), harness).unwrap();
+        }
+        let prompt = codex_payload(&f, "prompt-submit", &x);
+        let (first, second) = (codex_context(&prompt), codex_context(&prompt));
+        assert_eq!(count(&first, CORE), 1, "{tag}: the first prompt shows the core posture: {first}");
+        assert_eq!(count(&second, CORE), 0, "{tag}: the core posture was shown twice: {second}");
+        assert!(f.folder(&member(&x)).join("core").exists(), "{tag}: the member folder holds no core record");
+    }
+}
+
+/// `n` bytes of filler lines, to append to a core body.
+fn padding(n: usize) -> String {
+    let mut out = String::from("\n");
+    while out.len() < n {
+        let line = (n - out.len()).min(80);
+        out.push_str(&"p".repeat(line.saturating_sub(1)));
+        out.push('\n');
+    }
+    out.truncate(n);
+    out
+}
+
+fn shipped_core() -> String {
+    std::fs::read_to_string(format!("{}/../../hooks/ways/core.md", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+#[test]
+fn the_prompt_lane_fires_the_same_way() {
+    let f = Fixture::new();
+    let (c, x) = (session("prompt-claude"), session("prompt-codex"));
+    let prompt = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "probe" });
+    let claude = claude(&f, &[("state", claude_payload(&f, &c, prompt.clone())), ("prompt", claude_payload(&f, &c, prompt))]);
+    let codex = codex_context(&codex_payload(&f, "prompt-submit", &x));
+    assert_eq!(count(&codex, &marker("paired/probe")), 1, "{codex}");
+    assert_eq!(codex, claude);
+}
+
+/// Each side's log rows name its harness and its member id: a Claude Code
+/// session's own id, and the id derived from a Codex thread's. Each side's
+/// runtime folder is named by that member id, and its hook records there
+/// its harness and its native id, where a process with no hook of its own
+/// reads them.
+///
+/// References:
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id,
+///   and each row of the event and decision logs carries `harness` and
+///   `member_id`.
+#[test]
+fn each_side_logs_its_harness_and_member_id() {
+    let f = Fixture::new();
+    let c = "6a6c93a6-4e04-4393-8b21-fc6fadddd562".to_string();
+    let x = session("rows-codex");
+    let prompt = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "probe" });
+    claude(&f, &[("state", claude_payload(&f, &c, prompt.clone())), ("prompt", claude_payload(&f, &c, prompt))]);
+    codex_context(&codex_payload(&f, "prompt-submit", &x));
+    let derived = member(&x);
+    for (session, harness, member) in [(c.as_str(), "claude-code", c.as_str()), (x.as_str(), "codex", derived.as_str())] {
+        for log in ["events", "decisions"] {
+            let rows = f.rows(log, session);
+            assert!(!rows.is_empty(), "{harness} wrote no {log} rows");
+            for row in rows {
+                assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some(harness), Some(member)), "{log}: {row}");
+            }
+        }
+        assert!(f.rows("events", session).iter().any(|r| r["event"] == "way_fired"), "{harness} logged no fire");
+        let recorded = std::fs::read_to_string(f.folder(member).join("harness")).unwrap_or_default();
+        assert_eq!(recorded, harness, "the runtime folder's record of {session}");
+        let native = std::fs::read_to_string(f.folder(member).join("native")).unwrap_or_default();
+        assert_eq!(native, session, "the runtime folder's native id of {session}");
+    }
+    let mut want = vec![c.clone(), derived];
+    want.sort();
+    assert_eq!(f.folders(), want, "no folder is named by the Codex thread id");
+}
+
+/// `ways session reset` run by hand, outside any Codex shell, takes either
+/// id of a Codex session and removes the one folder its member id names,
+/// and the refire counts that member id names.
+///
+/// References:
+/// - ADR-519 item 4: each session's state is keyed by member id.
+#[test]
+fn a_reset_by_thread_id_or_member_id_removes_the_member_folder() {
+    let f = Fixture::new();
+    let x = session("reset-codex");
+    let derived = member(&x);
+    for id in [x.as_str(), derived.as_str()] {
+        codex_context(&codex_payload(&f, "prompt-submit", &x));
+        assert!(f.folder(&derived).is_dir(), "the prompt made the member folder");
+        assert_eq!(f.fire_count(&x, "paired/probe"), 1, "the prompt counted the way's fire under the member id");
+        let out = Command::new(env!("CARGO_BIN_EXE_ways"))
+            .args(["session", "reset", "--session", id, "--confirm"])
+            .env_remove("CODEX_THREAD_ID")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "reset --session {id}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!f.folder(&derived).exists(), "reset --session {id} left the member folder");
+        assert!(f.folders().is_empty(), "reset --session {id}: {:?}", f.folders());
+        assert!(f.state_entries("refire-counts").is_empty(), "reset --session {id} left counts: {:?}", f.state_entries("refire-counts"));
+    }
+}
+
+/// A Codex session's refire counts, compaction epoch, subagent switch and
+/// judge state sit under its derived member id, beside its runtime folder,
+/// never under the thread id. The hooks write the counts and the epoch; a
+/// verb run by hand, outside any Codex shell, given either id, writes and
+/// reads the switch and the judge state there.
+///
+/// References:
+/// - ADR-519 item 4: each session's state is keyed by member id.
+#[test]
+fn a_codex_sessions_stores_are_named_by_its_member_id() {
+    let f = Fixture::new();
+    let x = session("stores-codex");
+    let derived = member(&x);
+    let ways = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(args).env_remove("CODEX_THREAD_ID").current_dir(&f.project).output().unwrap();
+        assert!(out.status.success(), "ways {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    codex_context(&codex_payload(&f, "prompt-submit", &x));
+    let mut compact: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
+    compact["source"] = json!("compact");
+    codex_context(&serde_json::to_vec(&compact).unwrap());
+    assert_eq!(f.fire_count(&x, "paired/probe"), 1);
+    let epoch = std::fs::read_to_string(f.state("refire-counts").join(&derived).join("compactions")).unwrap_or_default();
+    assert_eq!(epoch.trim(), "1", "the compaction epoch");
+    assert_eq!(f.state_entries("refire-counts"), vec![derived.clone()]);
+
+    ways(&["session", "subagents", "off", "--session", &x]);
+    assert_eq!(f.state_entries("subagent-switch"), vec![derived.clone()]);
+    let report: Value = serde_json::from_str(&ways(&["session", "subagents", "--session", &derived, "--json"])).unwrap();
+    assert_eq!(report["session_switch"], "off", "the member id reads the switch the thread id set: {report}");
+
+    ways(&["judge", "host", "--session", &x]);
+    assert_eq!(f.state_entries("judge"), vec![derived.clone()]);
+    assert!(f.state("judge").join(&derived).join("host").is_file(), "the host registration");
+    ways(&["judge", "host", "--session", &derived]);
+    assert_eq!(f.state_entries("judge"), vec![derived.clone()], "the member id registers in the same place");
+}
+
+/// With the runtime directory cleared, as a reboot or a logout clears it,
+/// a verb run by hand outside any Codex shell and handed the thread id
+/// still reaches the stores the session's member id names: the dry run of
+/// a reset reports the counts, the judge state and the subagent switch
+/// land beside them, and a confirmed reset removes the counts.
+///
+/// References:
+/// - ADR-519 item 4: each session's state is keyed by member id.
+#[test]
+fn a_thread_id_reaches_the_member_stores_without_the_runtime_folder() {
+    let f = Fixture::new();
+    let x = session("gone-codex");
+    let derived = member(&x);
+    let ways = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(args).env_remove("CODEX_THREAD_ID").current_dir(&f.project).output().unwrap();
+        assert!(out.status.success(), "ways {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    codex_context(&codex_payload(&f, "prompt-submit", &x));
+    assert_eq!(f.state_entries("refire-counts"), vec![derived.clone()]);
+    std::fs::remove_dir_all(f.base.join("run/agent-ways/sessions")).unwrap();
+
+    let counts = std::fs::read_dir(f.state("refire-counts").join(&derived)).unwrap().flatten().filter(|e| e.path().is_file()).count();
+    let dry = ways(&["session", "reset", "--session", &x]);
+    let short = &derived[..12];
+    assert!(dry.contains(&format!("Session {short}... ({counts} state files)")), "the dry run reports the counts: {dry}");
+    assert!(dry.contains(&format!("refire counts: {counts} files")), "{dry}");
+    assert_eq!(f.state_entries("refire-counts"), vec![derived.clone()], "the dry run removes nothing");
+
+    ways(&["judge", "host", "--session", &x]);
+    assert_eq!(f.state_entries("judge"), vec![derived.clone()], "the judge state is named by the member id");
+    ways(&["session", "subagents", "off", "--session", &x]);
+    assert_eq!(f.state_entries("subagent-switch"), vec![derived.clone()], "the switch is named by the member id");
+
+    let confirmed = ways(&["session", "reset", "--session", &x, "--confirm"]);
+    assert!(!confirmed.contains("Nothing to clear"), "{confirmed}");
+    assert!(f.state_entries("refire-counts").is_empty(), "reset --session {x} left counts: {:?}", f.state_entries("refire-counts"));
+}
+
+#[test]
+fn the_command_lane_fires_the_same_way() {
+    let f = Fixture::new();
+    let (c, x) = (session("command-claude"), session("command-codex"));
+    let bash = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "printenv CODEX_THREAD_ID" } });
+    let claude = claude(&f, &[("command", claude_payload(&f, &c, bash))]);
+    let codex = codex_context(&codex_payload(&f, "pre-exec-command", &x));
+    assert_eq!(count(&codex, &marker("paired/printenv")), 1, "{codex}");
+    assert_eq!(codex, claude);
+}
+
+/// Codex's `apply_patch` names two files; Claude Code would make one edit
+/// per file. Each path runs the file lane, so a way that matches only the
+/// second file fires, and a way that matches both fires once.
+#[test]
+fn a_two_file_patch_runs_the_file_lane_once_per_path() {
+    let f = Fixture::new();
+    let (c, x) = (session("file-claude"), session("file-codex"));
+    let edit = |name: &str| {
+        let path = f.project.join(name);
+        claude_payload(&f, &c, json!({ "hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": { "file_path": path.to_str().unwrap() } }))
+    };
+    let claude = claude(&f, &[("file", edit("one.txt")), ("file", edit("two.txt"))]);
+    let codex = codex_context(&codex_payload(&f, "pre-apply-patch", &x));
+    for (id, n) in [("paired/one", 1), ("paired/two", 1), ("paired/txt", 1)] {
+        assert_eq!(count(&codex, &marker(id)), n, "{id} in {codex}");
+    }
+    assert_eq!(codex, claude);
+}
+
+/// A check that matches both files of one patch is shown once in its
+/// output, with its way. Claude Code, which edits the two files in two
+/// tool calls, may show the check on each; one patch is one call.
+#[test]
+fn a_check_matching_both_paths_of_a_patch_appears_once() {
+    let f = Fixture::new();
+    let x = session("check-codex");
+    let mut v: Value = serde_json::from_slice(&codex_payload(&f, "pre-apply-patch", &x)).unwrap();
+    v["tool_input"]["command"] = json!("*** Begin Patch\n*** Add File: a.chk\n+a\n*** Add File: b.chk\n+b\n*** End Patch");
+    let codex = codex_context(&serde_json::to_vec(&v).unwrap());
+    assert_eq!(count(&codex, CHECK), 1, "{codex}");
+    assert_eq!(count(&codex, &marker("paired/chk")), 1, "{codex}");
+    assert_eq!(f.check_count(&x, "paired/chk"), 1);
+}
+
+/// Two hooks of parallel tool calls can both show a way and its check
+/// before either records them; their commits record each once. A commit applied twice
+/// records nothing the second time.
+#[test]
+fn overlapping_injects_and_a_replayed_commit_record_once() {
+    let f = Fixture::new();
+    let x = session("overlap-codex");
+    let call = ways_hooks::Call {
+        protocol: ways_hooks::PROTOCOL,
+        harness: harness_api::HarnessKind::Codex,
+        session_id: x.clone(),
+        project: f.project.to_str().unwrap().to_string(),
+        lanes: vec![ways_hooks::Lane::File { path: f.project.join("a.chk").to_str().unwrap().to_string() }],
+        budget_bytes: harness_codex::BUDGET_BYTES,
+        deadline_ms: 5_000,
+    };
+    let inject = || -> ways_hooks::Reply { serde_json::from_slice(&engine("inject", &serde_json::to_vec(&call).unwrap())).unwrap() };
+    let (first, second) = (inject(), inject());
+    for reply in [&first, &second] {
+        assert_eq!(count(reply.additional_context.as_deref().unwrap_or_default(), &marker("paired/chk")), 1, "{reply:?}");
+    }
+    let commit = |reply: &ways_hooks::Reply| engine("commit", &serde_json::to_vec(&reply.commit).unwrap());
+    commit(&first);
+    commit(&second);
+    assert_eq!(f.fire_count(&x, "paired/chk"), 1, "the way's fire is recorded once");
+    assert_eq!(f.check_count(&x, "paired/chk"), 1, "and the check's");
+    commit(&first);
+    assert_eq!(f.fire_count(&x, "paired/chk"), 1, "a replayed commit records no fire");
+    assert_eq!(f.check_count(&x, "paired/chk"), 1, "a replayed commit counts no check");
+}
+
+/// A detached judge a Codex hook starts runs with no hook of its own and no
+/// `CODEX_THREAD_ID`. Its rows still name Codex and the thread's derived
+/// member id, and its state lands in the member folder: from the harness
+/// its job carries, or, for a job that names none, from the records the
+/// session's Codex hooks left in that folder. A SessionStart clears the
+/// folder and writes those records again, so a judge started right after
+/// one finds them.
+///
+/// References:
+/// - ADR-519 item 4: each session's runtime folder is keyed by member id,
+///   and each log row carries `harness` and `member_id`.
+/// - ADR-420 item 3: another harness's member id is derived from its
+///   harness and native id.
+#[test]
+fn a_detached_judge_for_a_codex_session_logs_codex() {
+    let f = Fixture::new();
+    // An agent.yaml the gate cannot read: the judge logs a fallback row
+    // before its decision record.
+    let config = f.base.join("home/.config/agent-ways");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("agent.yaml"), "gate: [\n").unwrap();
+    for (tag, job_names_it, cleared) in [("job", true, false), ("marker", false, false), ("cleared", false, true)] {
+        let x = session(&format!("detached-{tag}"));
+        if !job_names_it {
+            codex_context(&codex_payload(&f, "prompt-submit", &x));
+        }
+        if cleared {
+            codex_context(&codex_payload(&f, "session-start", &x));
+        }
+        let mut job = json!({
+            "lane": {"surface": "file", "hook_event": "PreToolUse", "scope": "agent", "project_dir": f.project.to_str().unwrap(), "session_id": x},
+            "scan_id": format!("scan-{tag}"),
+            "agent": "main",
+            "turns": [],
+            "entries": [{"candidate": {"key": "paired/chk", "description": "chk guidance", "trigger": "declared", "channel": "files", "p": null, "open": true}, "result": "judged"}],
+            "slot": f.base.join(format!("slot-{tag}")),
+        });
+        if job_names_it {
+            job["harness"] = json!("codex");
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ways"))
+            .args(["judge", "detached"])
+            .env_remove("CODEX_THREAD_ID")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&serde_json::to_vec(&job).unwrap()).unwrap();
+        assert!(child.wait().unwrap().success(), "{tag}: ways judge detached");
+        let derived = member(&x);
+        assert!(!f.folder(&x).exists(), "{tag}: the judge made a folder named by the thread id");
+        for (log, detached) in [("events", json!("true")), ("decisions", json!(true))] {
+            let rows: Vec<Value> = f.rows(log, &x).into_iter().filter(|r| r["detached"] == detached).collect();
+            assert!(!rows.is_empty(), "{tag}: the judge wrote no {log} rows");
+            for row in rows {
+                assert_eq!((row["harness"].as_str(), row["member_id"].as_str()), (Some("codex"), Some(derived.as_str())), "{tag} {log}: {row}");
+            }
+        }
+    }
+}
+
+/// A host built before the harness was required sends a call of protocol 1
+/// with no harness. The engine reads the protocol first and answers with an
+/// empty reply naming its own, which the host refuses and logs; the call's
+/// lanes do not run, so no row without a harness is written.
+///
+/// References:
+/// - ADR-519 item 4: each log row carries `harness` and `member_id`.
+#[test]
+fn a_call_of_the_protocol_before_the_harness_is_refused() {
+    let f = Fixture::new();
+    let x = session("v1-codex");
+    let call = json!({
+        "protocol": 1,
+        "session_id": x,
+        "project": f.project.to_str().unwrap(),
+        "lanes": [{"lane": "prompt", "query": "probe"}],
+        "budget_bytes": harness_codex::BUDGET_BYTES,
+        "deadline_ms": 5_000,
+    });
+    let reply: ways_hooks::Reply = serde_json::from_slice(&engine("inject", &serde_json::to_vec(&call).unwrap())).unwrap();
+    assert_eq!(reply, ways_hooks::Reply { protocol: ways_hooks::PROTOCOL, ..Default::default() });
+    assert!(f.rows("events", &x).is_empty() && f.rows("decisions", &x).is_empty(), "the refused call logged rows");
+}
+
+/// Runs `ways hook <verb>` on `input` and returns its stdout.
+fn engine(verb: &str, input: &[u8]) -> Vec<u8> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ways")).args(["hook", verb]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "ways hook {verb}");
+    out.stdout
+}
+
+/// A Stop, a Stop that re-enters a continued turn and a finished tool get
+/// nothing from the ways: Codex's host writes `{}` for a Stop and nothing
+/// for the tool, whatever matched before.
+#[test]
+fn a_stop_a_reentry_and_a_finished_tool_inject_nothing() {
+    let f = Fixture::new();
+    let x = session("after-codex");
+    assert_eq!(codex(&codex_payload(&f, "stop-initial", &x)), "{}\n");
+    assert_eq!(codex(&codex_payload(&f, "stop-reentry", &x)), "{}\n");
+    assert_eq!(codex(&codex_payload(&f, "post-exec-command", &x)), "");
+}
+
+/// The host records a way as shown only once it has written the output: a
+/// failed write leaves the way to fire on the next prompt. A written way is
+/// held after that, and a compaction resets it, as for Claude Code.
+#[test]
+fn disclosure_is_recorded_after_the_write_and_reset_by_a_compaction() {
+    let f = Fixture::new();
+    let x = session("commit-codex");
+    struct Broken;
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let prompt = codex_payload(&f, "prompt-submit", &x);
+    assert!(harness_codex::host().run(&prompt[..], Broken, &OPERATIONS).is_err());
+    let probe = marker("paired/probe");
+    assert_eq!(count(&codex_context(&prompt), &probe), 1, "nothing was recorded for the failed write");
+    let again = codex_context(&prompt);
+    assert_eq!(count(&again, &probe), 0, "the written way is held: {again}");
+    assert!(!again.contains(CORE), "the core posture is held as well: {again}");
+
+    let mut compact: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
+    compact["source"] = json!("compact");
+    let after = codex_context(&serde_json::to_vec(&compact).unwrap());
+    assert!(after.contains(CORE), "a compaction shows the core posture again: {after}");
+    assert_eq!(count(&codex_context(&prompt), &probe), 1, "and lets the way fire again");
+}

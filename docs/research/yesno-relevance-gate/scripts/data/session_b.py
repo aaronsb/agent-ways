@@ -6,7 +6,7 @@ import json,re,os,collections,glob
 W=os.path.dirname(os.path.abspath(__file__)); D=W+'/../data/'
 cat=json.load(open(W+'/catalog.json'))
 title2id=collections.defaultdict(list)
-root=os.path.expanduser('~/.claude/hooks/ways')
+root=os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'),'agent-ways','hooks','ways')
 for dp,dn,fn in os.walk(root,followlinks=True):
     b=os.path.basename(dp)
     if b+'.md' in fn:

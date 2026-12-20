@@ -325,7 +325,7 @@ mod tests {
             path: Some("/d/agent-ways/attend/sensors/git.yaml".into()),
             overrides: vec![
                 Override { origin: Origin::User, how: How::Extends, path: "/c/attend/sensors/git.yaml".into() },
-                Override { origin: Origin::Project, how: How::Replaces, path: "/p/.claude/attend/sensors/git.yaml".into() },
+                Override { origin: Origin::Project, how: How::Replaces, path: "/p/.agents/attend/sensors/git.yaml".into() },
             ],
             source: Some("attend".into()),
             version: Some("0.33.0".into()),
@@ -337,7 +337,7 @@ mod tests {
             json(&git),
             concat!(
                 r#"{"family":"sensor","name":"git","kind":"crate","origin":"builtin","path":"/d/agent-ways/attend/sensors/git.yaml","#,
-                r#""overrides":[{"origin":"user","how":"extends","path":"/c/attend/sensors/git.yaml"},{"origin":"project","how":"replaces","path":"/p/.claude/attend/sensors/git.yaml"}],"#,
+                r#""overrides":[{"origin":"user","how":"extends","path":"/c/attend/sensors/git.yaml"},{"origin":"project","how":"replaces","path":"/p/.agents/attend/sensors/git.yaml"}],"#,
                 r#""source":"attend","version":"0.33.0","state":"not-compiled","detail":"this build leaves it out"}"#
             )
         );
