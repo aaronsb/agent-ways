@@ -89,7 +89,7 @@ Check the checksum result and preview. Close Claude Code, Codex and attend-chat,
 
 The upgrader selects the newest stable Ways 2.x tag on the installed origin, checks that the old commit is in its history on main, and downloads the exact component versions it names. All eight packages must pass checksum and version checks on your platform before anything switches. If a platform asset is late, retry later. The previous checkout and private settings backup stay beside the app in `agent-ways-v1.*`. Treat the backup as sensitive. Untracked files in the old checkout stay there. A failed activation attempts to restore 1.x. A power loss during the directory switch can require manual recovery from that backup.
 
-Claude Code keeps its targets. The upgrader leaves Codex inactive even when its CLI is installed. To add it later, close Codex, run `ways manage target add "${CODEX_HOME:-$HOME/.codex}" --harness codex --commit`, review its plugin hooks with `/hooks` in Codex and choose the desired tools in `ways settings approvals`.
+Claude Code keeps its targets. The upgrader leaves Codex inactive even when its CLI is installed. To add it later, close Codex, run `ways manage target add --commit --harness codex "${CODEX_HOME:-$HOME/.codex}"`, review its plugin hooks with `/hooks` in Codex and choose the desired tools in `ways settings approvals`.
 
 **For each existing project** run the following from its root. Review the preview before applying it.
 
