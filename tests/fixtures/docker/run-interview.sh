@@ -39,6 +39,11 @@ if [[ $mode == setup ]]; then
 fi
 
 cd "$project"
+if [[ $mode == review ]]; then
+    ways manage approvals --harness "$harness" --target "$target" --review-hooks
+    verify_review
+    exit
+fi
 events=$HOME/.local/state/agent-ways/events.jsonl
 # Independent fresh values. Neither is in the question or in the environment.
 probe=$app/hooks/ways/interview

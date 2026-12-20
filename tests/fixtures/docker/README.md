@@ -88,10 +88,11 @@ make test-interview HARNESS=codex MODE=live INTERVIEW_KEY_FILE="$HOME/.config/ag
 - With native providers, Claude Code defaults to `haiku` with three turns and a $0.50 CLI budget.
   Codex defaults to `gpt-6-luna`. Each scripted attempt times out after 150 seconds.
   Codex has no dollar cap here. Set `INTERVIEW_MODEL` to select another available model.
-- **Codex needs a terminal.** Review the five plugin hooks at startup or in `/hooks`.
-  Each should invoke the disposable home's `.local/share/agent-ways/bin/agent-ways-codex`.
-  In live mode, exit with `/quit` without sending a prompt. The runner verifies hook
-  trust through the native app server, approves `ways_read` in that home and runs
+- **Codex needs a terminal.** Ways lists the five plugin hooks for review before
+  the host sends a key. Check that each invokes the disposable home's
+  `.local/share/agent-ways/bin/agent-ways-codex`. Enter the numbers you trust,
+  separated by spaces. The runner verifies all five in a fresh Codex process.
+  In live mode it approves `ways_read` in that home and runs
   `codex exec` in read-only mode with low reasoning effort, web search disabled and
   image generation disabled. It stops before the scripted turn if review is incomplete.
 - If the scripted Codex command fails, the runner reports recognized error categories
@@ -123,7 +124,7 @@ For a harness supported by Ways, add `interview/<harness>.sh`. The host discover
 it by filename. Define `client`, `home_dir`, `native_provider`, `provider_file`,
 `default_model`, `router_model` (if the adapter supports OpenRouter) and
 `review` (whether live mode needs a terminal). Use `mount_client` for read-only CLI
-mounts and optional `client_path` for the guest PATH. Implement `simulate_prompt`
+mounts and optional `client_path` for the guest PATH. Implement `verify_review` if review is required, `simulate_prompt`
 to emit prompt context, `authenticate` to read one key on stdin, `chat` to open the
 CLI, `interview` to run `$question` and write the final reply to `$HOME/answer`,
 and `verify_lookup` to validate the native tool trace. Keep the synthetic ways,
@@ -169,9 +170,9 @@ Run the same fixture in a terminal with the optional review step.
 WAYS_BINARIES=tools/target/debug tests/fixtures/docker/test-activation.sh --review
 ```
 
-1. At the Codex startup prompt choose **Review hooks** or open `/hooks`. The test needs no login.
-2. Inspect the five `agent-ways@agent-ways` hooks. Each should run the installed `agent-ways-codex` binary. Trust them only if satisfied. The separate `echo USER` hook represents an existing user hook. Either review choice for that command is valid.
-3. Exit Codex with `/quit`. The fixture checks the review state before it starts a fresh thread.
+1. Inspect the five `agent-ways@agent-ways` hooks in the Ways terminal review. Each should run the installed `agent-ways-codex` binary. The test needs no login.
+2. Enter the numbers of the commands you trust, separated by spaces. The full test needs all five. An unrelated `echo USER` hook must remain untrusted.
+3. The fixture checks the review state from another working directory in a new process before starting a fresh thread.
 
 The new thread must receive Ways guidance and register through native hooks. MCP and the shell must report the same member. Claude Code sends a fresh message. Codex must receive it through exactly one Stop continuation before replying. The test repeats the exchange in a fresh thread after repair and compares hook approvals through repair, target removal and uninstall. Both model endpoints are scripted. The logged-in acceptance run in ADR-520 remains separate.
 

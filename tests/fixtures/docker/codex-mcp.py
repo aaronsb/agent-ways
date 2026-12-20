@@ -110,14 +110,13 @@ def check():
     pending = [h["eventName"] for h in ours if not h["enabled"] or h["trustStatus"] != expected]
     if pending:
         raise SystemExit(f"Expected {expected} plugin hooks before starting a turn. Check /hooks for {', '.join(pending)}")
-    # The operator can approve the seeded user hook alongside the plugin.
-    # Its command is fixed and only plugin completions count as evidence.
+    # Ways can review its own plugin only, even when other hooks are present.
     other = [h for h in hooks if h not in ours]
     assert [(h["source"], h["eventName"], h["command"]) for h in other] == [
         ("user", "sessionStart", "echo USER")
     ], other
-    if not reviewed and other[0]["trustStatus"] != "untrusted":
-        raise SystemExit("The seeded hook was already trusted before manual review")
+    if other[0]["trustStatus"] != "untrusted":
+        raise SystemExit("The seeded user hook must remain untrusted")
     print("Hook review state", expected, "for five plugin hooks, user hook", other[0]["trustStatus"])
     thread = request("thread/start", cwd=str(project), approvalPolicy="never", sandbox="read-only")["thread"]["id"]
     verify_turn(endpoint, lambda: turn(thread), events, reviewed)

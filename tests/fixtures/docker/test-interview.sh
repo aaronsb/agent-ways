@@ -82,6 +82,9 @@ container=$(docker run --rm -d --init --pull=never --cap-drop=ALL --security-opt
     "${ACTIVATION_IMAGE:-agent-ways-fixture:tier1-native-2.1.306}" sleep 1800)
 docker exec "$container" bash /fixture/run-interview.sh "$harness" setup
 if [[ $mode != check ]]; then
+    if [[ $review == yes ]]; then
+        docker exec -it "$container" bash /fixture/run-interview.sh "$harness" review
+    fi
     # Supply just this key to an unprivileged process via stdin. /dev/shm
     # belongs to the disposable container and the reader unlinks it.
     docker exec -i "$container" sh -ec 'umask 077; cat > /dev/shm/interview-key' < "$key_file"

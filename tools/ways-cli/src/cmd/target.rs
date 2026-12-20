@@ -134,12 +134,7 @@ fn resolve_dir(dir: &str) -> Result<(String, PathBuf)> {
 /// expanded path otherwise. Disable and remove must work on a deleted dir.
 fn find_target(list: &[Target], dir: &str) -> Option<usize> {
     let wanted = Target::new(dir).dir();
-    let wanted_c = std::fs::canonicalize(&wanted).unwrap_or(wanted.clone());
-    list.iter().position(|t| {
-        let d = t.dir();
-        let dc = std::fs::canonicalize(&d).unwrap_or(d.clone());
-        dc == wanted_c || d == wanted || t.path == dir
-    })
+    list.iter().position(|t| t.matches_dir(&wanted) || t.path == dir)
 }
 
 /// One target's plan in the lifecycle report shape (ADR-511): a section of

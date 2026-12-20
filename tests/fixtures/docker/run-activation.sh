@@ -78,7 +78,7 @@ ways manage target list --json | jq -e '[.targets[].harness] == ["claude-code","
 check_codex active
 grep -F 'Open Codex and review the agent-ways hooks in /hooks.' install.log
 grep -F 'ways settings approvals --approve-missing' install.log
-test "$(ways settings approvals --list | grep -c '=inherit$')" = 8
+test "$(ways settings approvals --harness codex --list | grep -c '=inherit$')" = 8
 # Exercise the installer's exact opt-in on a disposable terminal. The
 # first response declines, the second grants only this plugin's tools.
 python3 - <<'PY'
@@ -89,9 +89,9 @@ before = config.read_bytes()
 for answer in (b"\n", b"y\n"):
     master, slave = pty.openpty()
     try:
-        with subprocess.Popen(["ways", "settings", "approvals", "--setup"],
+        with subprocess.Popen(["ways", "settings", "approvals", "--harness", "codex", "--setup"],
                               stdin=slave, stdout=slave) as process:
-            os.write(master, answer)
+            os.write(master, b"\n" + answer)  # leave hooks pending, answer the MCP prompt
             assert process.wait(timeout=8) == 0
     finally:
         os.close(master)
@@ -99,7 +99,7 @@ for answer in (b"\n", b"y\n"):
     if answer == b"\n":
         assert config.read_bytes() == before
 PY
-test "$(ways settings approvals --list | grep -c '=approve$')" = 8
+test "$(ways settings approvals --harness codex --list | grep -c '=approve$')" = 8
 check_codex active
 for event in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop; do
     grep -F "$event of agent-ways@agent-ways awaits review in /hooks" install.log
@@ -113,13 +113,11 @@ check_codex active
 if [[ ${1:-} == --review ]]; then
     mkdir -p "$HOME/review/.agents"
     echo 'Manual review in the disposable container. No login or prompt needed.'
-    echo 'Choose Review hooks or /hooks and inspect the five agent-ways plugin hooks.'
-    echo 'The separate echo USER hook is optional. Exit with /quit after review.'
-    (
-        cd "$HOME/review"
-        codex -c 'model_provider="fixture"' -c 'model="fixture"' \
-            -c 'model_providers.fixture={name="Fixture",base_url="http://127.0.0.1:1/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}'
-    )
+    echo 'Review the five agent-ways hooks through Ways. The separate user hook stays untouched.'
+    ways manage approvals --target "$HOME/.codex" --review-hooks
+    # A new app server and a different working directory must see the same grants.
+    (cd "$HOME/review" && ways manage approvals --harness codex --hooks) >review.log
+    test "$(grep -c '  trusted  ' review.log)" = 5
     trust_snapshot > trust.json
     timeout 90 python3 -Bu "$app/tests/fixtures/docker/codex-mcp.py" --reviewed
     check_codex active
@@ -129,6 +127,25 @@ jq -e '.mcpServers.personal.command == "my-server" and (.mcpServers."agent-ways"
 jq -e '.hooks.UserPromptSubmit | length > 1' .claude/settings.json
 claude plugin list --json | jq -e 'any(.[]; .id == "attend@agent-ways")'
 sha256sum .claude/settings.json > claude.hash
+
+# A second home of the same harness has its own native permissions.
+alt="$HOME/claude-work"
+mkdir -p "$alt"
+ways manage target add --commit --harness claude-code "$alt"
+ways manage approvals --target "$alt" --set ways_read approve
+(cd "$app" && ways settings approvals --target "$alt" --list | grep -Fx 'ways_read=approve')
+jq -e '.permissions.allow | index("mcp__agent-ways__ways_read") != null' "$alt/settings.json"
+sha256sum -c claude.hash
+# Reproduce Claude treating the default home as project settings.
+test "$PWD" = "$HOME"
+ways manage target disable "$alt" --commit
+sha256sum -c claude.hash
+if ways manage approvals --target "$alt" --set ways_read prompt; then
+    echo 'Disabled Claude home unexpectedly accepted an approval' >&2
+    exit 1
+fi
+ways manage target remove "$alt" --commit
+sha256sum -c claude.hash
 
 sha256sum .codex/config.toml > installed.hash
 ways manage target plan "$HOME/.codex" --json | jq -e 'all(.steps[]; .state == "keep")'

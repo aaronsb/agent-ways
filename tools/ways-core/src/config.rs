@@ -540,6 +540,29 @@ impl Config {
         Self::targets_at(&crate::paths::user_config())
     }
 
+    /// Homes eligible for a user-scoped operation. An explicit list, even
+    /// an empty one, is authoritative. Legacy installs may have a home
+    /// selected by each harness's environment. Only offer those legacy
+    /// homes where the requested integration is already installed.
+    pub fn user_homes(installed: impl Fn(&Target) -> bool) -> Result<Vec<Target>, TargetsUnreadable> {
+        let rows = Self::user_targets()?.unwrap_or_else(|| {
+            harness_api::HarnessKind::ALL.into_iter().filter_map(|kind| {
+                current_home(kind).map(|p| Target::of(p.display().to_string(), kind))
+            }).filter(installed).collect()
+        });
+        let mut seen = std::collections::HashSet::new();
+        for row in &rows {
+            let dir = row.dir();
+            if !dir.is_absolute() || !seen.insert(dir.canonicalize().unwrap_or_else(|_| dir.clone())) {
+                return Err(TargetsUnreadable {
+                    path: crate::paths::user_config(),
+                    message: format!("Ambiguous or relative harness home {}", dir.display()),
+                });
+            }
+        }
+        Ok(rows.into_iter().filter(|t| t.enabled).collect())
+    }
+
     /// The targets the user file lists, read as the repair reads them: the
     /// list as written, or with no `targets` key the one implicit target
     /// the hooks read, and [`TargetsUnreadable`] when the file or the key

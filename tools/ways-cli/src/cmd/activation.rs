@@ -76,6 +76,9 @@ pub fn report(plan: &Plan) -> Vec<String> {
         lines.extend(s.notes.iter().map(|n| format!("  {n}")));
         lines.extend(s.review.iter().map(|n| format!("  {n}")));
     }
+    if plan.steps.iter().any(|s| !s.review.is_empty()) {
+        lines.push(format!("  Review in Ways with ways manage approvals --target {} --review", agent_tui::tree::quote(&plan.home)));
+    }
     lines
 }
 

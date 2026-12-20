@@ -23,6 +23,7 @@
 //!   within its size limit, and a multi-file tool split one path per file.
 
 pub mod activation;
+pub mod approvals;
 pub mod tools;
 #[cfg(target_os = "linux")]
 pub mod wake;

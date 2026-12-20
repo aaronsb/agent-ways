@@ -41,7 +41,20 @@ The plan lists every projected root as linked, to link, to relink, or refused, a
 
 Each target can carry its own configuration set, a `config.yaml` under `$XDG_CONFIG_HOME/agent-ways/targets/<key>/` with the same keys as the user config, layered over it for sessions under that directory. Two profiles on one machine can run different languages or disabled domains.
 
-Claude Code relocated through `CLAUDE_CONFIG_DIR` is a second config directory. It can be a second target once the hook commands stop naming `~/.claude` (issue #503); until then the honest target is the default directory.
+### Review each harness home
+
+One CLI can use several configuration directories. Each is a separate target. Run `ways manage target list` to find them. A user approval applies to future invocations in that home across projects. Selecting a different `CLAUDE_CONFIG_DIR` or `CODEX_HOME` selects that home's decisions. Enabling one home leaves the others alone. Disabling a target withdraws Ways and keeps the user's permissions for that home.
+
+```sh
+ways manage approvals --list
+ways manage approvals --harness codex --review
+ways manage approvals --target "$HOME/.claude-work" --review
+ways settings approvals --target "$HOME/.claude-work" --set ways_read approve
+```
+
+Use `--target` when more than one enabled home matches. The installer offers separate choices for each home. `ways settings approvals` groups the MCP tools by home. Existing choices stay in place with `--approve-missing`. Use `inherit` to remove an exact override. Restart the selected harness to load edits. Broader rules and managed policy still apply.
+
+Codex runs lifecycle commands outside the sandbox. Use `--hooks` to inspect them or `--review-hooks` to review just those commands. Verify each command, enter the numbers you trust or press Enter to skip. Codex records the decision for that home. Changes to the plugin can require another review. The command points to a stable binary path that updates can replace. Use Codex's `/hooks` for native controls or if the app server cannot verify the review. Claude Code configures hooks during activation.
 
 ## The relevance judge
 
@@ -89,7 +102,7 @@ Check the checksum result and preview. Close Claude Code, Codex and attend-chat,
 
 The upgrader selects the newest stable Ways 2.x tag on the installed origin, checks that the old commit is in its history on main, and downloads the exact component versions it names. All eight packages must pass checksum and version checks on your platform before anything switches. If a platform asset is late, retry later. The previous checkout and private settings backup stay beside the app in `agent-ways-v1.*`. Treat the backup as sensitive. Untracked files in the old checkout stay there. A failed activation attempts to restore 1.x. A power loss during the directory switch can require manual recovery from that backup.
 
-Claude Code keeps its targets. The upgrader leaves Codex inactive even when its CLI is installed. To add it later, close Codex, run `ways manage target add --commit --harness codex "${CODEX_HOME:-$HOME/.codex}"`, review its plugin hooks with `/hooks` in Codex and choose the desired tools in `ways settings approvals`.
+Claude Code keeps its targets. The upgrader leaves Codex inactive even when its CLI is installed. To add it later, close Codex, run `ways manage target add --commit --harness codex "${CODEX_HOME:-$HOME/.codex}"`, review its plugin hooks and tools with `ways manage approvals --target "${CODEX_HOME:-$HOME/.codex}" --review`.
 
 **For each existing project** run the following from its root. Review the preview before applying it.
 

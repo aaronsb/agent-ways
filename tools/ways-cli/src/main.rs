@@ -981,7 +981,7 @@ enum ShowCommand {
 
 #[derive(Subcommand)]
 enum SettingsCommand {
-    /// Edit per-tool MCP approvals in the harness user config
+    /// Review hooks and MCP permissions by harness home
     Approvals(cmd::settings::approvals::Args),
     /// Print a key's value in effect
     Get {
@@ -1163,6 +1163,8 @@ enum ThemeCommand {
 
 #[derive(Subcommand)]
 enum ManageCommand {
+    /// Review hooks and MCP permissions for one or more harness homes
+    Approvals(cmd::settings::approvals::Args),
     /// What an update would change; with --commit, pull, refresh, reproject
     ///
     /// Without --commit, fetch and report what the update would change:
@@ -1782,6 +1784,7 @@ fn run() -> Result<()> {
         Commands::Harness { what: HarnessCommand::Capabilities { json } } => cmd::harness::capabilities(json),
         Commands::Manage { action: None } => bare_group(&["manage"], || settings_screen("install")),
         Commands::Manage { action: Some(action) } => match action {
+            ManageCommand::Approvals(args) => cmd::settings::exit_with(cmd::settings::approvals::run(args)),
             ManageCommand::Update(args) => update(args),
             ManageCommand::Repair(args) => repair(args, false),
             ManageCommand::Uninstall(args) => uninstall(args),

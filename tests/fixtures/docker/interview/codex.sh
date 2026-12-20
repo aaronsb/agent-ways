@@ -92,9 +92,9 @@ PY
         "$app/tools/harness-codex/tests/fixtures/prompt-submit.json" | agent-ways-codex
 }
 chat() {
-    echo "Review the five agent-ways hooks in /hooks before asking the question."
     codex -m "$model"
 }
+verify_review() { check_hooks reviewed; }
 check_hooks() {
     timeout 30 python3 - "$1" <<'PY'
 import json
@@ -146,9 +146,6 @@ credits_block_codex() {
         test("cannot be used for Codex usage"; "i") and test("monthly API Credits benefit"; "i"))'
 }
 interview() {
-    check_hooks pending
-    echo "Review the five agent-ways hooks in /hooks, then /quit without sending a prompt."
-    codex -m "$model"
     # Check actual native trust before making a paid request.
     check_hooks reviewed
     ways settings approvals --set ways_read approve

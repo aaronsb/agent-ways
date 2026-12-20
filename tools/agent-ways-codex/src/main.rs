@@ -65,6 +65,19 @@ fn print_spec() -> Result<(), String> {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("approvals")) {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        let review = match args.as_slice() {
+            [op] if op == "list" => false,
+            [op] if op == "review" => true,
+            _ => { eprintln!("expected approvals list or review"); std::process::exit(2); }
+        };
+        if let Err(e) = harness_codex::approvals::run(review) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("candidates")) {
         if let Err(e) = harness_codex::wake::candidates() {

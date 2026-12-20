@@ -67,10 +67,31 @@ pub struct McpBinding {
 pub struct ToolPolicy {
     pub file: &'static str,
     pub format: crate::activation::Format,
-    pub enabled: &'static str,
-    pub tools: &'static str,
-    pub field: &'static str,
+    pub registration: ToolRegistration,
+    pub storage: ToolStorage,
+    pub hooks: HookReview,
     pub modes: &'static [&'static str],
+}
+
+/// Which installation check must pass before offering a grant.
+#[derive(Clone, Copy, Debug)]
+pub enum ToolRegistration {
+    Enabled(&'static str),
+    UserServer,
+}
+
+/// The shape of an individual user permission in the harness's document.
+#[derive(Clone, Copy, Debug)]
+pub enum ToolStorage {
+    Fields { tools: &'static str, field: &'static str },
+    Rules { prefix: &'static str, allow: &'static str, ask: &'static str, deny: &'static str },
+}
+
+/// Review belongs to one harness home. The adapter host owns any native RPC.
+#[derive(Clone, Copy, Debug)]
+pub enum HookReview {
+    Integrated,
+    Host { fallback: &'static str },
 }
 
 /// Expose only reviewed tools. A newly shipped tool gets no implicit grant.
@@ -95,6 +116,18 @@ pub struct Home {
     pub var: Option<&'static str>,
     pub var_subdir: Option<&'static str>,
     pub default: Option<&'static str>,
+}
+
+impl Home {
+    /// Inverse of Descriptor::home_dir for a process scoped to a selected home.
+    pub fn binding(self, dir: &std::path::Path) -> Option<(&'static str, &std::path::Path)> {
+        let base = match self.var_subdir {
+            None => dir,
+            Some(sub) if dir.ends_with(sub) => dir.ancestors().nth(std::path::Path::new(sub).components().count())?,
+            Some(_) => return None,
+        };
+        Some((self.var?, base))
+    }
 }
 
 impl Descriptor {
@@ -142,7 +175,19 @@ const CLAUDE_CODE: Descriptor = Descriptor {
     name: "Claude Code",
     session_var: "CLAUDE_CODE_SESSION_ID",
     mcp: None,
-    approvals: None,
+    approvals: Some(ToolPolicy {
+        file: "settings.json",
+        format: crate::activation::Format::Json,
+        registration: ToolRegistration::UserServer,
+        storage: ToolStorage::Rules {
+            prefix: "mcp__agent-ways__",
+            allow: "/permissions/allow",
+            ask: "/permissions/ask",
+            deny: "/permissions/deny",
+        },
+        hooks: HookReview::Integrated,
+        modes: &["approve", "prompt"],
+    }),
     program: "claude",
     package: "@anthropic-ai/claude-code",
     home: Home { var: Some("CLAUDE_CONFIG_DIR"), var_subdir: None, default: Some(".claude") },
@@ -160,9 +205,12 @@ const CODEX: Descriptor = Descriptor {
     approvals: Some(ToolPolicy {
         file: "config.toml",
         format: crate::activation::Format::Toml,
-        enabled: "/plugins/agent-ways@agent-ways/enabled",
-        tools: "/plugins/agent-ways@agent-ways/mcp_servers/agent-ways/tools",
-        field: "approval_mode",
+        registration: ToolRegistration::Enabled("/plugins/agent-ways@agent-ways/enabled"),
+        storage: ToolStorage::Fields {
+            tools: "/plugins/agent-ways@agent-ways/mcp_servers/agent-ways/tools",
+            field: "approval_mode",
+        },
+        hooks: HookReview::Host { fallback: "/hooks" },
         modes: &["approve", "prompt", "auto", "writes"],
     }),
     program: "codex",
@@ -232,6 +280,9 @@ mod tests {
         assert_eq!(claude.home_dir(user, |_| Some("  ".into())), Some(user.join(".claude")), "a blank variable is unset");
         let nested = Descriptor { home: Home { var: Some("X_HOME"), var_subdir: Some(".x"), default: Some(".x") }, ..CODEX };
         assert_eq!(nested.home_dir(user, |_| Some("/srv".into())), Some("/srv/.x".into()));
+        assert_eq!(nested.home.binding(Path::new("/srv/.x")), Some(("X_HOME", Path::new("/srv"))));
+        assert_eq!(nested.home.binding(Path::new("/srv/other")), None);
+        assert_eq!(claude.home.binding(user), Some(("CLAUDE_CONFIG_DIR", user)));
         let codex = HarnessKind::Codex.registered();
         assert_eq!(codex.home_dir(user, |_| None), Some(user.join(".codex")));
         assert_eq!(codex.home_dir(user, |v| (v == "CODEX_HOME").then(|| "/cfg/x".into())), Some("/cfg/x".into()));
