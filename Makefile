@@ -71,7 +71,7 @@ help:
 	@echo "  make test-lang    Validate active language coverage"
 	@echo "  make test-locales Check locale files for gaps and duplicates"
 	@echo "  make test-multilingual  Verify multilingual way matching (18 languages)"
-	@echo "  make test-interview HARNESS=codex|claude-code  Docker Ways probe (MODE=check|live|chat)"
+	@echo "  make test-interview HARNESS=codex|claude-code  Docker Ways probe (MODE=check|live|chat, optional PROVIDER=openrouter)"
 	@echo "  make test-live TIER=1  Live install fixture in Docker (ADR-186; FLAVOR=branch|release)"
 	@echo "  make test-live-matrix  Tier 2 over arms x models x trials (MATRIX_ARMS, MATRIX_MODELS, MATRIX_TRIALS,"
 	@echo "                         MATRIX_MODEL_TRIALS, MATRIX_JOBS, MATRIX_OUT)"

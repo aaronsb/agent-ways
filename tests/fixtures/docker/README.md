@@ -43,20 +43,49 @@ context, a second code absent from that context but available by direct MCP
 lookup, and a firing event for the selected harness. Use a live run to verify
 native Codex hook dispatch and model behavior.
 
-For a paid run, supply one key as a plain text file outside the checkout. Use
+### Use one OpenRouter key across harnesses
+
+Choose the CLI with `HARNESS`, the service with `PROVIDER`, and the model with
+`INTERVIEW_MODEL`. For OpenRouter, supply a full model ID. The defaults are
+`openai/gpt-6.3-astra` for Codex and `anthropic/claude-haiku-5.5` for Claude Code.
+Use the same key file with different models. Run only the commands you want to
+pay for. Omitting `MODE=live` runs the offline checks with a dummy credential.
+
+```bash
+export OPENROUTER_API_KEY_FILE="$HOME/.config/agent-ways/keys/openrouter"
+make test-interview PROVIDER=openrouter HARNESS=codex MODE=live
+make test-interview PROVIDER=openrouter HARNESS=claude-code MODE=live
+make test-interview PROVIDER=openrouter HARNESS=claude-code MODE=live INTERVIEW_MODEL=openai/gpt-oss-120b
+```
+
+The adapter configures [Codex Responses](https://openrouter.ai/blog/tutorials/codex-cli-openrouter/)
+or [Claude Code Messages](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration)
+inside the disposable container. Codex reads the key from private container memory
+through its provider auth command. Claude Code receives a bearer token. The offline
+gateway tests verify the requested model ID and bearer token at a loopback server.
+Live tests send synthetic context to OpenRouter and its upstream provider. The
+CLI's cost estimate can differ from OpenRouter billing. Pick a model that supports
+tool calls. A passing probe covers this one prompt and MCP interaction.
+
+### Use the native providers
+
+Omit `PROVIDER` for the native service, or select `openai` for Codex and
+`anthropic` for Claude Code. Supply one key as a plain text file outside the checkout. Use
 `INTERVIEW_KEY_FILE` for either harness, or set `ANTHROPIC_API_KEY_FILE` or
-`OPENAI_API_KEY_FILE` for its provider. The generic setting takes precedence.
+`OPENAI_API_KEY_FILE` for its provider. The generic setting takes precedence, including for OpenRouter.
 
 ```bash
 make test-interview HARNESS=claude-code MODE=live INTERVIEW_KEY_FILE="$HOME/.config/agent-ways/keys/anthropic"
 make test-interview HARNESS=codex MODE=live INTERVIEW_KEY_FILE="$HOME/.config/agent-ways/keys/openai"
 ```
 
+### Run and interpret the interview
+
 - `MODE=live` submits one scripted question. The answer must contain both fresh codes,
   the firing log must show `interview/automatic`, and the native client must record
   the `ways_read` call for `interview/lookup`. The runner reports usage and injected
   way IDs. It keeps the raw response in the disposable container.
-- Claude Code defaults to `haiku` with three turns and a $0.50 CLI budget.
+- With native providers, Claude Code defaults to `haiku` with three turns and a $0.50 CLI budget.
   Codex defaults to `gpt-6-luna`. Each scripted attempt times out after 150 seconds.
   Codex has no dollar cap here. Set `INTERVIEW_MODEL` to select another available model.
 - **Codex needs a terminal.** Review the five plugin hooks at startup or in `/hooks`.
@@ -91,7 +120,8 @@ is mounted. The wrapper removes the container on exit.
 ### Add an interview adapter
 
 For a harness supported by Ways, add `interview/<harness>.sh`. The host discovers
-it by filename. Define `client`, `home_dir`, `provider_file`, `default_model` and
+it by filename. Define `client`, `home_dir`, `native_provider`, `provider_file`,
+`default_model`, `router_model` (if the adapter supports OpenRouter) and
 `review` (whether live mode needs a terminal). Use `mount_client` for read-only CLI
 mounts and optional `client_path` for the guest PATH. Implement `simulate_prompt`
 to emit prompt context, `authenticate` to read one key on stdin, `chat` to open the

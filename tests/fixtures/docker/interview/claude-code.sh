@@ -91,7 +91,8 @@ interview() {
         --tools "" --allowedTools mcp__agent-ways__ways_read --verbose --output-format stream-json \
         -- "$question" </dev/null > "$HOME/result.jsonl" 2> "$HOME/stderr" || failed_run
     jq -er 'select(.type=="result" and .is_error==false) | .result' "$HOME/result.jsonl" > "$HOME/answer" || failed_run
-    jq -c 'select(.type=="result") | {model:(.modelUsage|keys),num_turns,total_cost_usd}' "$HOME/result.jsonl"
+    jq -c 'select(.type=="result") | {model:(.modelUsage|keys),num_turns,cli_cost_usd:.total_cost_usd,
+        input_tokens:.usage.input_tokens,output_tokens:.usage.output_tokens}' "$HOME/result.jsonl"
 }
 verify_lookup() {
     jq -es 'any(.[] | select(.type=="assistant") | .message.content[];

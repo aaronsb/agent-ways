@@ -21,8 +21,9 @@ provider=${PROVIDER:-$native_provider}
 case "$provider" in
     "$native_provider") model=${INTERVIEW_MODEL:-$default_model} ;;
     openrouter)
+        [[ -n ${router_model:-} ]] || { echo "OpenRouter is unavailable for $harness" >&2; exit 2; }
         provider_file=OPENROUTER_API_KEY_FILE
-        model=${INTERVIEW_MODEL:-${router_model:-}}
+        model=${INTERVIEW_MODEL:-$router_model}
         [[ $model =~ ^[a-zA-Z0-9@._~-]+/[a-zA-Z0-9._:~-]+$ ]] || {
             echo "Set INTERVIEW_MODEL to a full OpenRouter model ID (owner/model)" >&2
             exit 2
@@ -36,17 +37,16 @@ case "$mode" in
     check) runtime+=(--network none) ;;
     live|chat)
         key_file=${INTERVIEW_KEY_FILE:-${!provider_file:-}}
+        # Reject mixed files and gateway/native mix-ups before Docker starts.
         if [[ ! -f "$key_file" || ! -r "$key_file" || ! -s "$key_file" ]] ||
-            ! LC_ALL=C grep -Eq '[^[:space:]]' -- "$key_file"; then
-            echo "Set INTERVIEW_KEY_FILE or $provider_file to a readable, nonempty key file" >&2
-            exit 2
-        fi
-        # The generic key file must never send a native credential to the gateway or vice versa.
-        key_provider=native
-        if LC_ALL=C grep -q '^sk-or-' -- "$key_file"; then key_provider=openrouter; fi
-        if [[ $provider == openrouter && $key_provider != openrouter ||
-              $provider != openrouter && $key_provider == openrouter ]]; then
-            echo "Key file does not match the selected provider" >&2
+            ! LC_ALL=C awk -v provider="$provider" '
+                { sub(/\r$/, "") }
+                /^$/ { next }
+                /[[:space:]]/ || (++keys > 1) { bad = 1 }
+                (/^sk-or-/) != (provider == "openrouter") { bad = 1 }
+                END { exit (bad || keys != 1) }
+            ' < "$key_file"; then
+            echo "Set INTERVIEW_KEY_FILE or $provider_file to one readable $provider key" >&2
             exit 2
         fi
         if [[ $mode == chat || $review == yes ]]; then
