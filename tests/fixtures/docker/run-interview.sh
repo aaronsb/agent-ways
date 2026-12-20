@@ -8,7 +8,7 @@ set -euo pipefail
 trap 'echo "Interview stopped at line $LINENO" >&2' ERR
 umask 077
 harness=$1 mode=$2
-export HOME=/home/tester/interview
+export HOME="$HOME/interview"
 export PATH="$HOME/.local/bin:$PATH"
 app=$HOME/.local/share/agent-ways
 project=$HOME/project
