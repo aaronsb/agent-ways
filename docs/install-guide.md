@@ -1,23 +1,24 @@
 # Installation Guide
 
-Most installs are a straight line. The one-liner in the [README](../README.md#quick-start) stages the app, builds it, and projects it into `~/.claude`:
+For a fresh install, close active sessions and run the [Quick Start](../README.md#quick-start) command. Already using 1.x? Follow the [standalone upgrade procedure](#from-1x-to-2x) first.
 
 ```bash
 curl -sL https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/install.sh | bash -s -- --bootstrap
 ```
 
-This guide covers the paths that aren't straight: an existing `~/.claude` you care about, a previous install, or a fork you want to keep in sync. It also says what the relevance judge sends off your machine.
+This guide covers fresh installs, additional Claude Code and Codex homes, upgrades and forks. It also explains what the relevance judge sends off your machine.
 
 ## What an install touches
 
-agent-ways is an XDG application whose source lives in `$XDG_DATA_HOME/agent-ways`. The shipped ways, the hook scripts and the binaries stay there, and `~/.claude` holds only what Claude Code reads. The installer:
+agent-ways is an XDG application whose source lives in `$XDG_DATA_HOME/agent-ways`. The shipped ways, the hook scripts and the binaries stay there, and `~/.claude` holds only what Claude Code reads. The installer performs the following steps for enabled homes.
 
-- stages the app source in `$XDG_DATA_HOME/agent-ways` and builds or downloads the binaries;
-- links the suite binaries listed in `tools/suite-bins` into `~/.local/bin`;
-- symlinks the projected roots (`skills/`, `agents/`, `commands/`) into `~/.claude`;
-- three-way-merges its owned slices into your `settings.json`: the hooks block, its `permissions.allow` entries (its own binaries), and a `permissions.deny` secret-path baseline (`~/.ssh`, `~/.aws`, `.env`, … — [ADR-152](architecture/platform/ADR-152-framework-default-secret-path-deny-baseline.md); opt out with `ways settings set install.secret_path_deny false`);
-- registers the `agent-ways` MCP server in `~/.claude.json` through `claude mcp add-json`;
-- checks for a relevance-judge key and, on a terminal, offers to add one (see [The relevance judge](#the-relevance-judge)).
+- Stages the app source in `$XDG_DATA_HOME/agent-ways` and builds or downloads the binaries.
+- Links the suite binaries listed in `tools/suite-bins` into `~/.local/bin`.
+- For Claude Code, links `skills/`, `agents/` and `commands/` into `~/.claude` and registers the `agent-ways` MCP server in `~/.claude.json`.
+- Merges Claude hooks and permissions into `settings.json`. It allows the suite binaries and denies access to common secret paths such as `~/.ssh`, `~/.aws` and `.env`. To opt out of the deny list, use `ways settings set install.secret_path_deny false`.
+- For Codex, installs the local plugin with its hooks and MCP server and links shared skills under `~/.agents/skills`.
+- Offers [MCP tool choices for each home](#review-each-harness-home) and reports which Codex hooks need native review.
+- Checks for a [relevance judge](#the-relevance-judge) key and offers to add one on a terminal.
 
 Everything else in `~/.claude` (`settings.json` values you set, `.credentials.json`, `projects/`, `memory/`, `CLAUDE.md`) is preserved, because the install never replaces your directory. `settings.json` is backed up before the merge. `scripts/`, `tools/` and the rest of the app stay in `$XDG_DATA` and are not projected.
 
@@ -29,7 +30,7 @@ The one case that needs your attention: if a projected root path (`~/.claude/ski
 
 ## Activation is separate from installation
 
-Installing stages the app and builds the binaries. Activation is what puts the projection into a Claude Code config directory, and it is recorded as a **target** in your user config ([ADR-184](architecture/platform/ADR-184-installation-and-activation-are-separate-states-targets-as-the-unit-of-activation.md)). With no `targets` key the one target is `~/.claude`, enabled, which is what every install before this model behaved as; the next `ways manage repair --commit` or `ways manage update --commit` records it, and the install is explicit from then on.
+Installation puts the app and its binaries on disk. Activation connects a harness to the app. Each configured home is a **target**. With no `targets` key, the first repair includes `~/.claude` and also includes `~/.codex` when `codex` is on PATH or that directory exists. Once recorded, the target list controls activation. The standalone 1.x upgrader preserves your Claude Code targets and leaves Codex opt-in.
 
 Before activating a directory, ask what it would do:
 
@@ -193,5 +194,7 @@ If the embedding engine or model is missing, [Finishing an install](finish-insta
 
 ## References
 
+- [ADR-152](architecture/platform/ADR-152-framework-default-secret-path-deny-baseline.md) describes the default Claude Code deny list.
+- [ADR-184](architecture/platform/ADR-184-installation-and-activation-are-separate-states-targets-as-the-unit-of-activation.md) defines activation targets.
 - [ADR-142](architecture/platform/ADR-142-agent-ways-1-0-xdg-application-distribution.md): the app is an XDG application, and `~/.claude` links into it.
 - [ADR-519](architecture/platform/ADR-519-gen2-keeps-project-files-in-agents-attend-s-message-history-in-xdg-state-and-its-binaries-at-one-stable-path.md): `~/.claude` holds only what Claude Code reads, so the shipped ways, the hook scripts and the binaries stay in the app.
