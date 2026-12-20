@@ -21,6 +21,17 @@ pub struct Candidate {
 pub struct Discovery {
     pub native_id: crate::NativeId,
     pub attachment: String,
+    /// Optional local lifetime evidence independent of the wake transport.
+    #[serde(default)]
+    pub process: Option<TerminalProcess>,
+}
+
+/// The exact terminal process an adapter observed, including the OS start
+/// stamp so a reused PID cannot keep a departed session on the roster.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TerminalProcess {
+    pub pid: u32,
+    pub start: u64,
 }
 
 /// An adapter checks its attachment and optionally submits one framed batch.

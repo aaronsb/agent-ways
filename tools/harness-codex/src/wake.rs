@@ -201,7 +201,9 @@ pub fn discover() -> Result<()> {
                     if !reviewed(native_id.as_str())? {
                         break;
                     }
-                    found = Some(harness_api::Discovery { native_id, attachment: token });
+                    let (pid, stamp) = token.split_once(':').ok_or("invalid terminal token")?;
+                    let process = harness_api::TerminalProcess { pid: pid.parse()?, start: stamp.parse()? };
+                    found = Some(harness_api::Discovery { native_id, attachment: token, process: Some(process) });
                     break;
                 }
             }

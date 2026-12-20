@@ -18,6 +18,7 @@
 //! - ADR-420 item 4: the adapter registers from its harness's files and
 //!   corroborates; the roster never reads them.
 
+use attend_presence::process::own_pid_domain;
 use claude_sessions::SessionRecord;
 use harness_api::{Evidence, HarnessKind, Lifecycle, NativeId, Sighting};
 use std::path::PathBuf;
@@ -102,20 +103,6 @@ fn stamp_runs_in(stamp: &str, own: Option<&str>) -> Option<bool> {
     let (pid, start) = process.split_once('#')?;
     let pid: u32 = pid.parse().ok()?;
     Some(attend_presence::process::is_running(pid) && attend_presence::process::start_time(pid).as_deref() == Some(start))
-}
-
-/// This reader's pid namespace, named as Claude Code names it in a
-/// record's `pidDomain`: `linux:<machine id>:pid:[<namespace inode>]`.
-/// `None` where it cannot be read, and then no record is left out.
-fn own_pid_domain() -> Option<String> {
-    #[cfg(target_os = "linux")]
-    {
-        let machine = std::fs::read_to_string("/etc/machine-id").ok()?;
-        let ns = std::fs::read_link("/proc/self/ns/pid").ok()?;
-        Some(format!("linux:{}:{}", machine.trim(), ns.to_string_lossy()))
-    }
-    #[cfg(not(target_os = "linux"))]
-    None
 }
 
 impl Lifecycle for ClaudeSessions {

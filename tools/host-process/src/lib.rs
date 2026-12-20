@@ -25,6 +25,19 @@
 #[cfg(not(windows))]
 use std::process::Command;
 
+/// Local process namespace for comparing process identities. On Linux
+/// the machine ID and PID namespace distinguish containers and hosts.
+pub fn own_pid_domain() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let machine = std::fs::read_to_string("/etc/machine-id").ok()?;
+        let ns = std::fs::read_link("/proc/self/ns/pid").ok()?;
+        Some(format!("linux:{}:{}", machine.trim(), ns.to_string_lossy()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 /// Whether `/proc` is mounted. Without it (a minimal container), Linux
 /// asks `ps` like the other Unix systems.
 #[cfg(target_os = "linux")]

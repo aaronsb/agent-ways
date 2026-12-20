@@ -10,7 +10,7 @@ For replies alone, run `ways settings approvals --harness codex --set attend_rep
 
 A new interactive terminal can appear on the roster before you type anything. With the default `dormant` setting, messages wait for a turn boundary. Seeing a peer in the roster does not mean a message can start a turn or spend model credits. Run `ways settings get harnesses.codex.extensions.attend.listening` in each project to check its setting.
 
-To let Attend start a turn while Codex is idle, run this in the project before starting Codex.
+To let Attend start a turn while Codex is idle, run the command below in the project before starting Codex. For a new directory outside Git, create the project marker first with `mkdir -p .agents`.
 
 ```sh
 ways settings set harnesses.codex.extensions.attend.listening active --project "$PWD"

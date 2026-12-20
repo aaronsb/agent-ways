@@ -39,15 +39,18 @@ pub(crate) fn projects_dirs() -> Vec<std::path::PathBuf> {
     claude_sessions::sessions_dirs().iter().filter_map(|d| d.parent()).map(|root| claude_sessions::ClaudeDir::at(root).projects_dir()).collect()
 }
 
-/// Install the adapters this binary links: Claude Code's, which registers
-/// its running sessions in attend's registry and judges their processes.
-/// The roster and liveness then read the registry.
+/// Install the record reader and the terminal lifetime adapters used by
+/// the CLI, MCP server and chat roster.
 ///
 /// References:
 /// - ADR-420 item 1: only a binary's composition root chooses adapters.
 /// - ADR-420 item 4: the registry is the one record of every session.
 pub(crate) fn install_adapters() {
-    attend_presence::presence::install(vec![Box::new(harness_claude::ClaudeSessions::user())]);
+    let mut adapters: Vec<Box<dyn harness_api::Lifecycle>> = vec![Box::new(harness_claude::ClaudeSessions::user())];
+    for d in harness_api::DESCRIPTORS.iter().filter(|d| d.scheduled_wake) {
+        adapters.push(Box::new(attend_presence::process::TerminalSessions(d.harness)));
+    }
+    attend_presence::presence::install(adapters);
 }
 
 /// Register the Claude Code session this process runs in, or renew the

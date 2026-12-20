@@ -82,7 +82,12 @@ cp "$app/bin/ways-mcp" "$home/roster/"
 cat > "$home/roster/agent-ways-codex" <<'ADAPTER'
 #!/usr/bin/env bash
 [[ $1 == discover ]] || exit 1
-jq -cn --arg id "cold-${PWD##*/}" '{native_id:$id,attachment:$id}'
+# The test connection itself stands in for the local terminal.
+process=null
+if [[ -r /proc/$PPID/stat ]]; then
+    process=$(jq -cn --argjson pid "$PPID" --argjson start "$(awk '{print $22}' "/proc/$PPID/stat")" '{pid:$pid,start:$start}')
+fi
+jq -cn --arg id "cold-${PWD##*/}" --argjson proc "$process" '{native_id:$id,attachment:$id,process:$proc}'
 ADAPTER
 cat > "$home/roster/attend" <<'HOST'
 #!/usr/bin/env bash
@@ -117,6 +122,10 @@ with ExitStack() as stack:
         time.sleep(.05)
     assert projects <= seen, seen
     assert (home / "hosts").read_text().splitlines() == ["cold-active"]
+
+if Path("/etc/machine-id").exists() and Path("/proc/self/ns/pid").exists():
+    peers = json.loads(subprocess.check_output(["attend", "peer", "list", "--json"]))["peers"]
+    assert projects.isdisjoint(p["cwd"] for p in peers), peers
 PY
 
 # A second target shares the skills link. Removing the first leaves it.
