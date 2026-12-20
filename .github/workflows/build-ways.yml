@@ -6,7 +6,6 @@ on:
     tags: ['ways-v*']
     paths:
       - 'tools/ways-cli/**'
-      - 'scripts/upgrade-1-to-2'
       - 'tools/activation-core/**'
       - 'tools/agent-fmt/**'
       - 'tools/agent-identity/**'
@@ -31,6 +30,7 @@ on:
       - 'tools/ways-hooks/**'
       - 'attend/sensors/**'
       - 'hooks/memory-seed/**'
+      - 'scripts/upgrade-1-to-2'
       - 'tools/Cargo.toml'
       - 'tools/Cargo.lock'
       - '.github/workflows/build-ways.yml'
@@ -38,7 +38,6 @@ on:
   pull_request:
     paths:
       - 'tools/ways-cli/**'
-      - 'scripts/upgrade-1-to-2'
       - 'tools/activation-core/**'
       - 'tools/agent-fmt/**'
       - 'tools/agent-identity/**'
@@ -63,6 +62,7 @@ on:
       - 'tools/ways-hooks/**'
       - 'attend/sensors/**'
       - 'hooks/memory-seed/**'
+      - 'scripts/upgrade-1-to-2'
       - 'tools/Cargo.toml'
       - 'tools/Cargo.lock'
       - '.github/workflows/build-ways.yml'
