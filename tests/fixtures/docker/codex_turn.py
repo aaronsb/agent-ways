@@ -73,6 +73,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         provider = self.server
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if hasattr(provider, "expected_model") and (body["model"] != provider.expected_model or
+                self.headers.get("Authorization") != "Bearer offline-fixture"):
+            self.send_error(403)
+            return
         provider.inputs.append(body["input"])
         if getattr(provider, "hold", None) is not None:
             provider.hold.wait(timeout=15)

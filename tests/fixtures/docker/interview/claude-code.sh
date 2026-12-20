@@ -5,13 +5,21 @@
 
 # Sourced by the host and guest runners, which supply the probe and use these settings.
 # shellcheck disable=SC2034,SC2154
+native_provider=anthropic
 provider_file=ANTHROPIC_API_KEY_FILE
+router_model=anthropic/claude-haiku-5.5
 client=claude
 home_dir=.claude
 default_model=haiku
 review=no
 mount_client() { :; } # Native CLI in the tier 1 image.
 authenticate() {
+    if [[ $provider == openrouter ]]; then
+        ANTHROPIC_AUTH_TOKEN=$(tr -d '\r\n')
+        [[ -n $ANTHROPIC_AUTH_TOKEN ]]
+        export ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY="" ANTHROPIC_BASE_URL=https://openrouter.ai/api
+        return
+    fi
     ANTHROPIC_API_KEY=$(tr -d '\r\n')
     [[ -n $ANTHROPIC_API_KEY ]]
     export ANTHROPIC_API_KEY
@@ -19,7 +27,7 @@ authenticate() {
 simulate_prompt() {
     # Capture the first request before the scripted MCP response. No provider
     # credentials or network access are available in this mode.
-    PYTHONPATH="$app/tests/fixtures/docker" python3 - "$lookup" "$question" <<'PY'
+    PYTHONPATH="$app/tests/fixtures/docker" python3 - "$lookup" "$question" "$provider" "$model" <<'PY'
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -40,6 +48,10 @@ class Messages(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if sys.argv[3] == "openrouter" and (body["model"] != sys.argv[4] or
+                self.headers.get("Authorization") != "Bearer offline-fixture" or self.headers.get("x-api-key")):
+            self.send_error(403)
+            return
         requests.append(json.dumps(body["messages"]))
         step = len(requests)
         payload = stream(body["model"], step, tool=tool if step == 1 else None,
@@ -55,11 +67,13 @@ with HTTPServer(("127.0.0.1", 0), Messages) as server:
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
-        env = dict(os.environ, ANTHROPIC_API_KEY="offline-fixture",
+        env = dict(os.environ,
                    ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}",
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+        if sys.argv[3] != "openrouter":
+            env["ANTHROPIC_API_KEY"] = "offline-fixture"
         with (Path.home() / "result.jsonl").open("w") as log:
-            subprocess.run(["claude", "-p", "--max-turns", "3", "--tools", "", "--allowedTools",
+            subprocess.run(["claude", "-p", "--model", sys.argv[4], "--max-turns", "3", "--tools", "", "--allowedTools",
                             tool, "--verbose", "--output-format", "stream-json", "--", sys.argv[2]],
                            env=env, stdin=subprocess.DEVNULL, stdout=log, check=True, timeout=35)
     finally:

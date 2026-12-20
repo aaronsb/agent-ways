@@ -5,7 +5,9 @@
 
 # Sourced by the host and guest runners, which supply the probe and use these settings.
 # shellcheck disable=SC2034,SC2154
+native_provider=openai
 provider_file=OPENAI_API_KEY_FILE
+router_model=openai/gpt-6.3-astra
 client=codex
 home_dir=.codex
 default_model=gpt-6-luna
@@ -21,7 +23,31 @@ mount_client() {
     runtime+=(--mount "type=bind,src=$package,dst=/package,readonly")
 }
 client_path=/package/bin
-authenticate() { codex login --with-api-key; }
+authenticate() {
+    if [[ $provider != openrouter ]]; then
+        codex login --with-api-key
+        return
+    fi
+    # The auth command reads a private tmpfs file. Only its path enters TOML.
+    cat > /dev/shm/ways-openrouter-key
+    local config="$target/config.toml"
+    {
+        echo 'model_provider = "openrouter"'
+        if [[ -f $config ]]; then cat "$config"; fi
+        cat <<'TOML'
+
+[model_providers.openrouter]
+name = "OpenRouter"
+base_url = "https://openrouter.ai/api/v1"
+wire_api = "responses"
+
+[model_providers.openrouter.auth]
+command = "/usr/bin/cat"
+args = ["/dev/shm/ways-openrouter-key"]
+TOML
+    } > "$config.new"
+    mv "$config.new" "$config"
+}
 # Keep scripted offline and live turns on the same tool and sandbox settings.
 exec_options=(--sandbox read-only --json -c model_reasoning_effort=low
               -c web_search=disabled --disable image_generation)
@@ -39,7 +65,7 @@ simulate_prompt() {
     # Validate the CLI trace format against the existing local Responses
     # simulator. This calls MCP with the plugin hooks still unreviewed.
     ways settings approvals --set ways_read approve >&2
-    PYTHONPATH="$app/tests/fixtures/docker" python3 - "$lookup" "${exec_options[@]}" <<'PY'
+    PYTHONPATH="$app/tests/fixtures/docker" python3 - "$lookup" "$provider" "$model" "${exec_options[@]}" <<'PY'
 from pathlib import Path
 import subprocess
 import sys
@@ -49,7 +75,12 @@ from codex_turn import function, responses
 with responses() as endpoint, (Path.home() / "result.jsonl").open("w") as log:
     endpoint.script = [function("lookup", "ways_read", {"id": "interview/lookup"},
                                 namespace="mcp__agent_ways")]
-    subprocess.run(["codex", "exec", *endpoint.command()[2:], *sys.argv[2:], "fixture"],
+    options = endpoint.command()[2:]
+    if sys.argv[2] == "openrouter":
+        endpoint.expected_model = sys.argv[3]
+        options = ["--model", sys.argv[3], "-c",
+                   f'model_providers.openrouter.base_url="http://127.0.0.1:{endpoint.server_port}/v1"']
+    subprocess.run(["codex", "exec", *options, *sys.argv[4:], "fixture"],
                    stdin=subprocess.DEVNULL, stdout=log, check=True, timeout=35)
     if sys.argv[1] not in endpoint.output("lookup"):
         raise SystemExit("Codex did not receive the MCP lookup code")
@@ -142,7 +173,11 @@ interview() {
         if [[ $attempt == 3 ]]; then exit 1; fi
         echo "Retrying can incur more API charges. Enter a model name to retry or press Enter to stop."
         read -rt 300 retry || exit 1
-        [[ $retry =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || exit 1
+        if [[ $provider == openrouter ]]; then
+            [[ $retry =~ ^[a-zA-Z0-9@._~-]+/[a-zA-Z0-9._:~-]+$ ]] || exit 1
+        else
+            [[ $retry =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || exit 1
+        fi
         model=$retry
     done
     jq -c 'select(.type=="turn.completed") | .usage' "$HOME/result.jsonl"

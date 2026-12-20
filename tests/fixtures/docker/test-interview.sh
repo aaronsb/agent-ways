@@ -16,7 +16,20 @@ if [[ ! $harness =~ ^[a-z][a-z0-9-]*$ || ! -f "$fixture/interview/$harness.sh" ]
 fi
 # shellcheck source=/dev/null
 source "$fixture/interview/$harness.sh"
-: "${review:?}" "${provider_file:?}"
+: "${review:?}" "${provider_file:?}" "${native_provider:?}" "${default_model:?}"
+provider=${PROVIDER:-$native_provider}
+case "$provider" in
+    "$native_provider") model=${INTERVIEW_MODEL:-$default_model} ;;
+    openrouter)
+        provider_file=OPENROUTER_API_KEY_FILE
+        model=${INTERVIEW_MODEL:-${router_model:-}}
+        [[ $model =~ ^[a-zA-Z0-9@._~-]+/[a-zA-Z0-9._:~-]+$ ]] || {
+            echo "Set INTERVIEW_MODEL to a full OpenRouter model ID (owner/model)" >&2
+            exit 2
+        }
+        ;;
+    *) echo "Unsupported PROVIDER for $harness. Choose $native_provider or openrouter." >&2; exit 2 ;;
+esac
 runtime=()
 terminal=()
 case "$mode" in
@@ -26,6 +39,14 @@ case "$mode" in
         if [[ ! -f "$key_file" || ! -r "$key_file" || ! -s "$key_file" ]] ||
             ! LC_ALL=C grep -Eq '[^[:space:]]' -- "$key_file"; then
             echo "Set INTERVIEW_KEY_FILE or $provider_file to a readable, nonempty key file" >&2
+            exit 2
+        fi
+        # The generic key file must never send a native credential to the gateway or vice versa.
+        key_provider=native
+        if LC_ALL=C grep -q '^sk-or-' -- "$key_file"; then key_provider=openrouter; fi
+        if [[ $provider == openrouter && $key_provider != openrouter ||
+              $provider != openrouter && $key_provider == openrouter ]]; then
+            echo "Key file does not match the selected provider" >&2
             exit 2
         fi
         if [[ $mode == chat || $review == yes ]]; then
@@ -55,7 +76,7 @@ cp "$fixture/run-interview.sh" "$stage/"
 cp "$fixture/interview/$harness.sh" "$stage/adapter.sh"
 # Allow the container UID to traverse the mount. Keep the host parent private.
 chmod -R a+rX "$stage"
-echo "Interview $harness ($mode), source $(git rev-parse --short HEAD)"
+echo "Interview $harness ($mode, $provider, $model), source $(git rev-parse --short HEAD)"
 container=$(docker run --rm -d --init --pull=never --cap-drop=ALL --security-opt no-new-privileges \
     "${runtime[@]}" --mount "type=bind,src=$stage,dst=/fixture,readonly" \
     "${ACTIVATION_IMAGE:-agent-ways-fixture:tier1-native-2.1.306}" sleep 1800)
@@ -65,4 +86,4 @@ if [[ $mode != check ]]; then
     # belongs to the disposable container and the reader unlinks it.
     docker exec -i "$container" sh -ec 'umask 077; cat > /dev/shm/interview-key' < "$key_file"
 fi
-docker exec "${terminal[@]}" "$container" bash /fixture/run-interview.sh "$harness" "$mode" "${INTERVIEW_MODEL:-}"
+docker exec "${terminal[@]}" "$container" bash /fixture/run-interview.sh "$harness" "$mode" "$provider" "$model"

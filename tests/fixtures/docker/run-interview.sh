@@ -87,7 +87,10 @@ failed_run() {
     exit 1
 }
 
+provider=${3:?}
+model=${4:?}
 if [[ $mode == check ]]; then
+    if [[ $provider == openrouter ]]; then authenticate <<< 'offline-fixture'; fi
     simulate_prompt > "$HOME/context"
     grep -Fq "$automatic" "$HOME/context" || { echo "Missing automatic code in hook output" >&2; exit 1; }
     if grep -Fq "$lookup" "$HOME/context"; then echo "Lookup leaked into the prompt" >&2; exit 1; fi
@@ -96,8 +99,7 @@ if [[ $mode == check ]]; then
         ways-mcp | jq -es --arg code "$lookup" 'any(.[]; .id == 1 and (.result.structuredContent.body // "" | contains($code)))' >/dev/null || { echo "Direct ways_read failed" >&2; exit 1; }
     echo "Offline prompt, client MCP trace and direct lookup succeeded. No model ran."
 else
-    model=${3:-$default_model}
-    echo "Using $client with $model. This run spends API credit."
+    echo "Using $client with $model through $provider. This run spends API credit."
     authenticate < /dev/shm/interview-key
     rm -f /dev/shm/interview-key
     if [[ $mode == chat ]]; then
