@@ -74,7 +74,36 @@ If `~/.claude/` is your **own** git repo (you version-control your config), that
 
 ## Scenario: a previous agent-ways install
 
-**A projection install** (the app source is a git checkout in `$XDG_DATA_HOME/agent-ways`). Update in place:
+### From 1.x to 2.x
+
+Check `ways --version`. On a native 1.x install, use the standalone upgrader once. The 1.x updater can write literal `{app}` and `{bin}` into Claude hooks if a package refresh fails. Avoid `ways manage update --commit` and pulling the app checkout yourself during this transition.
+
+On Linux or macOS, use Python 3, Git, Bash and an authenticated GitHub CLI. Run the following in an empty directory. The download commands below are for the first published 2.0.0 release. For a later 2.x release substitute its Ways tag.
+
+```bash
+gh release download ways-v2.0.0 -R aaronsb/agent-ways -p upgrade-1-to-2 -p checksums.txt
+grep '  upgrade-1-to-2$' checksums.txt | shasum -a 256 -c - && python3 upgrade-1-to-2
+```
+
+Check the checksum result and preview. Close Claude Code, Codex and attend-chat, then run `python3 upgrade-1-to-2 --apply`. If you used `make dev-install`, run `make dev-restore` in your development checkout first.
+
+The upgrader selects the newest stable Ways 2.x tag on the installed origin, checks that the old commit is in its history on main, and downloads the exact component versions it names. All eight packages must pass checksum and version checks on your platform before anything switches. If a platform asset is late, retry later. The previous checkout and private settings backup stay beside the app in `agent-ways-v1.*`. Treat the backup as sensitive. Untracked files in the old checkout stay there. A failed activation attempts to restore 1.x. A power loss during the directory switch can require manual recovery from that backup.
+
+Claude Code keeps its targets. The upgrader leaves Codex inactive even when its CLI is installed. To add it later, close Codex, run `ways manage target add "${CODEX_HOME:-$HOME/.codex}" --harness codex --commit`, review its plugin hooks with `/hooks` in Codex and choose the desired tools in `ways settings approvals`.
+
+**For each existing project** run the following from its root. Review the preview before applying it.
+
+```bash
+migrate="${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/scripts/migrate-to-agents"
+"$migrate"
+"$migrate" --apply
+```
+
+2.x reads project ways, configuration, sensor specs and opt-out markers under `.agents/`. Review any skipped conflicts and the Git diff. Existing 1.x Attend history and session handoffs stay in their old locations. Start fresh sessions after the upgrade.
+
+### Updating within 2.x
+
+For a native install in `$XDG_DATA_HOME/agent-ways`, update in place.
 
 ```bash
 ways manage update                       # what would change; nothing is changed

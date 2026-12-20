@@ -6,6 +6,7 @@ on:
     tags: ['ways-v*']
     paths:
       - 'tools/ways-cli/**'
+      - 'scripts/upgrade-1-to-2'
       - 'tools/activation-core/**'
       - 'tools/agent-fmt/**'
       - 'tools/agent-identity/**'
@@ -37,6 +38,7 @@ on:
   pull_request:
     paths:
       - 'tools/ways-cli/**'
+      - 'scripts/upgrade-1-to-2'
       - 'tools/activation-core/**'
       - 'tools/agent-fmt/**'
       - 'tools/agent-identity/**'
@@ -89,5 +91,8 @@ jobs:
       release-notes: |-
         Pre-built ways CLI binaries for linux-x86_64 and linux-aarch64; the macOS binaries (darwin-x86_64, darwin-arm64) attach when their builds complete.
 
-        Install: `bash tools/scripts/download-prebuilt.sh ways`
-        Or build from source: `make ways`
+        **Already on 1.x?** Download `upgrade-1-to-2` and `checksums.txt` from this release. Verify the checksum and run `python3 upgrade-1-to-2` to preview. Close agents and repeat with `--apply`. The 1.x updater can break Claude hooks during a partial download.
+
+        [Upgrade and migrate each project](https://github.com/aaronsb/agent-ways/blob/main/docs/install-guide.md#scenario-a-previous-agent-ways-install). Project files now live under `.agents/`. Old Attend history and session handoffs stay in 1.x storage.
+
+        For a fresh installation, follow the [install guide](https://github.com/aaronsb/agent-ways/blob/main/docs/install-guide.md).

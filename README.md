@@ -394,7 +394,9 @@ For the attention mechanics: [context-decay.md](docs/hooks-and-ways/context-deca
 
 ## Updating
 
-The app source lives in `$XDG_DATA_HOME/agent-ways`. Update it with:
+**Coming from Ways 1.x?** Use the [standalone 1.x to 2.x upgrader](docs/install-guide.md#scenario-a-previous-agent-ways-install) before running a normal update. The old updater can write unusable Claude hooks if a download fails. Project guidance, settings and sensors need a separate move from `.claude/` to `.agents/`.
+
+Once on 2.x, update the app at `$XDG_DATA_HOME/agent-ways` with
 
 ```bash
 ways manage update                       # what would change; nothing is changed

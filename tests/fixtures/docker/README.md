@@ -18,6 +18,12 @@ The branch flavor clones the checkout, so it tests the committed HEAD. Commit be
 
 The release-asset downloads go through `gh`, so the wrapper exports `GH_TOKEN` from `gh auth token` when it is unset.
 
+## From a native 1.65.0 installation to 2.0.0
+
+Use the tier 1 Linux image above and binaries compatible with its C library. Set `WAYS_1_BINARIES` to a directory holding Ways 1.65.0 and its six-tool suite, `WAYS_BINARIES` to the candidate suite directory, and `WAY_EMBED_BIN` to the candidate matcher. Run `tests/fixtures/docker/test-upgrade.sh`. It uses the local `ways-v1.65.0` tag and committed HEAD. In the disposable container the origin and release assets are local, the CLI is real Claude Code, and the network is off.
+
+The fixture checks the installer guard, preview, missing checksums, a corrupted download, rollback after activation, the eight-package upgrade, a second invocation and repair. It checks that Claude hooks run executable paths, that user hooks and MCP entries survive, and that Codex stays unconfigured when its CLI appears on PATH.
+
 ## Gen 2 scheduled delivery
 
 Run `tests/fixtures/docker/test-activation.sh --idle` with a complete standalone Linux Codex package on PATH. This uses the committed source and release binaries. A private terminal runs against a scripted Responses endpoint in the offline image. The fixture replays SessionStart and Stop with the terminal's real thread ID, without changing hook trust. It checks busy delivery, quiet broadcast traffic, a direct message waking one turn, deduplication and shutdown. The separate review run exercises native plugin hook dispatch.

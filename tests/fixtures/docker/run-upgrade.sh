@@ -73,7 +73,7 @@ sha256sum "$app/bin/ways" .claude/settings.json .claude.json .cache/agent-ways/u
 test ! -e .codex
 # Simulate a recognized upstream for the bootstrap guard. No fetch is permitted.
 git -C "$app" remote set-url origin https://github.com/aaronsb/agent-ways.git
-if bash release/scripts/install.sh > log 2>&1; then exit 1; fi
+if (cd release && bash scripts/install.sh) > log 2>&1; then cat log; exit 1; fi
 grep 'Stopped before writing 2.x hooks' log
 git -C "$app" remote set-url origin "$HOME/release"
 python3 upgrade-1-to-2
