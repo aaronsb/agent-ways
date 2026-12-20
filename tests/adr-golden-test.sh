@@ -383,6 +383,15 @@ capture v1-new-multiline-lint lint docs/architecture/system/ADR-118-multiline-mo
 edit docs/architecture/system/ADR-115-stream-exports.md "s.replace('status: proposed', 'status: accepted')"
 capture v1-new-placeholder-accepted lint docs/architecture/system/ADR-115-stream-exports.md
 
+# An imported decision whose source cited nothing lints with a warning
+# (ADR-304 §7), in each empty form, but accept still refuses it (§11).
+fresh v1
+edit docs/architecture/system/ADR-114-open-concern.md "s.replace('basis:\n  - evidence: load test at 10x volume\n', 'basis: []\nimported: {from: old/ADR-114.md, format: v0}\n', 1)"
+capture v1-imported-no-basis-lint lint docs/architecture/system/ADR-114-open-concern.md
+capture v1-imported-no-basis-accept accept 114 --dry-run
+edit docs/architecture/system/ADR-114-open-concern.md "s.replace('basis: []\n', 'basis:\n', 1)"
+capture v1-imported-null-basis-lint lint docs/architecture/system/ADR-114-open-concern.md
+
 # The kind's schema, not its name, decides a new record's fields: a custom
 # kind that takes a verb, requires targets and has a Summary section.
 fresh v1

@@ -30,4 +30,4 @@ A command shown with [--dry-run] also takes it as --whatif: it prints the
 change and writes nothing.
 
 Configuration is loaded from docs/architecture/adr.yaml
-[exit 0]
+[exit 2]

@@ -1,5 +1,33 @@
 # Delivery — how a message reaches a session
 
+## Interactive Codex on Linux
+
+During a fresh interactive install you can approve the eight Ways and Attend MCP tools for your user. This includes sending new messages. Press Enter to skip. The installer preserves any per-tool choice you already made. Review plugin hooks with `ways manage approvals --harness codex --review-hooks` or Codex’s `/hooks`. Select `--target DIR` for a particular configuration home.
+
+Open `ways settings approvals` to change a tool. Select the Codex group to approve the remaining tools together. Press `w` to review and `a` to apply. The choices live in the plugin entry in `$CODEX_HOME/config.toml` (by default `~/.codex/config.toml`) and apply across projects. Restart Codex after editing.
+
+For replies alone, run `ways settings approvals --harness codex --set attend_reply approve`. Use `prompt` to ask each time or `inherit` to remove that override. Use `--list` to see the current overrides and `--approve-missing` for all eight tools without replacing explicit choices. These commands leave the shell sandbox unchanged.
+
+To let Attend start a turn while Codex is idle, run this in the project before starting Codex.
+
+```sh
+ways settings set harnesses.codex.extensions.attend.listening active --project "$PWD"
+```
+
+Launch `codex` in the project and leave the prompt empty. When the agent-ways MCP connection opens, the Codex adapter looks for a single new interactive thread created during the current terminal's lifetime. It excludes previously registered sessions, forks and ambiguous terminals. Attend registers the member and starts the sensor host. If discovery cannot establish that binding, the reviewed SessionStart hook can still register the session on its first turn.
+
+Leave `attend-chat` running when restarting Codex. The daemon can reuse its tool inventory without opening MCP again. The live chat roster checks for newly launched terminals every two seconds. This fallback requires the active project setting and verifies the local plugin's reviewed SessionStart and Stop hooks on the loaded thread. Discovery only considers terminals in their first minute. The chat and MCP paths share the same registration lock.
+
+Send a direct message or address the live member in `#open`. Peer messages arrive as data. The agent answers through the `attend_reply` MCP tool. It takes `message` and optionally the parent signal ID as `re`. Codex may ask for approval on the first call. The operator can approve that tool independently of `attend_send` or shell writes. The server derives the sender from each call's thread metadata. No agent polling loop is needed.
+
+The scheduler checks the inbox on a sensor cue or a timer. The default interval is five seconds, slowing to one minute after twenty quiet minutes. The same settings prefix accepts `poll_seconds`, `slow_poll_seconds` and `quiet_minutes`. In a dormant project the existing Stop hook still works.
+
+An eligible message opens a two-second batch. The adapter checks that the original terminal is present and asks the local Codex app server whether the registered thread is idle. Only an accepted `turn/start` marks the batch submitted. Ordinary undirected chatter in `#open` and event reports wait. Codex has no Claude prompt-cache gate. A busy thread receives messages at Stop, and an earlier Stop offer alone cannot trigger an idle wake.
+
+This path was tested with the standalone Codex 0.179.0 TUI and its default local socket. It needs one identifiable Codex terminal in the original directory at registration. An ambiguous terminal, a headless run or an unavailable socket leaves turn-boundary delivery in place. A fresh registration supersedes the old scheduler. Closing the terminal ends the attachment on the next check.
+
+## Claude Code
+
 A message written to the bus, or a system signal the sensor host wrote, reaches a Claude Code session only through the attend mod ([`mod.md`](mod.md)). The mod uses two conduits. Its poll wakes an idle session for a message addressed to it or any post in one of its named channels; other `#open` posts and event-lane reports wait for the next turn, and nothing wakes a session whose prompt cache has lapsed. The Stop-hook drain delivers at the end of a turn, so a busy session sees what is pending without waiting for the poll. Both read the same directories and record what they delivered in one seen-set, so each message is shown once. This page covers both conduits, which sessions they serve, and how a session opts out.
 
 A session without the mod gets no delivery at all: no idle wake, no turn-end drain and no sensor reports. That covers a `claude -p` run or an SDK host that loads no plugins, an install whose policy blocks plugins, and Claude Code before 2.1.296. Such a session can still read and send by hand: `attend message inbox`, `attend message unread`, `attend message send` and `attend message reply` work from any shell.

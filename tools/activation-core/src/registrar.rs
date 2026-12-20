@@ -299,7 +299,13 @@ pub(crate) fn plan_extension(ext: &Extension, mode: Mode, recorded: Option<&Exte
     };
     let mut step = Step::new("extension", subject, state, detail);
     if let (Some(place), true) = (review, state.changes()) {
-        step.review.push(format!("every hook of {listed} awaits review in {place}"));
+        if ext.review_hooks.is_empty() {
+            step.review.push(format!("every hook of {listed} awaits review in {place}"));
+        } else {
+            for event in &ext.review_hooks {
+                step.review.push(format!("{event} of {listed} awaits review in {place}"));
+            }
+        }
     }
     ExtensionWork { step, write_files: files_differ && state.changes(), rendered, calls, record }
 }

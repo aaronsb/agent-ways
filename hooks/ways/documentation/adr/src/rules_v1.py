@@ -178,9 +178,18 @@ def rule_v1_required_fields(adr, ctx):
     schema = v1_kind_schema(adr, ctx)
     if not is_v1_record(adr, ctx) or schema is None:
         return
+    imported = 'imported' in adr.frontmatter
     for name in v1_requires(schema):
         if adr.frontmatter.get(name) in (None, '', [], {}):
-            v1_issue(adr, f"a {v1_record_kind(adr)} record requires '{name}'")
+            if name == 'basis' and imported:
+                # ADR-304 §7: an imported record whose source cites nothing
+                # migrates with no basis, and lint warns until one is found.
+                # Acceptance still requires one (cmd_accept blocks on the code).
+                adr.issues.append(Issue(
+                    "imported record has no 'basis' yet; its source cited none. "
+                    "Add one when it is found", 'warning', 'imported-no-basis'))
+            else:
+                v1_issue(adr, f"a {v1_record_kind(adr)} record requires '{name}'")
 
 @file_rule(contract=V1)
 def rule_v1_capability(adr, ctx):

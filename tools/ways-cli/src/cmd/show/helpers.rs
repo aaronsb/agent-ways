@@ -115,35 +115,14 @@ impl MacroFacts for LiveFacts {
     }
 
     fn enabled_plugins(&self, run: &MacroRun) -> Vec<String> {
-        let project = Path::new(run.project_dir).join(".claude");
-        enabled_plugins(&[
-            crate::paths::current_config_dir().join("settings.json"),
-            project.join("settings.json"),
-            project.join("settings.local.json"),
-        ])
+        crate::cmd::harness::settings()
+            .map(|settings| settings.enabled_plugins(Path::new(run.project_dir)))
+            .unwrap_or_default()
     }
 
     fn project_tool(&self, run: &MacroRun, name: &str) -> Option<String> {
         project_tool(Path::new(run.project_dir), name)
     }
-}
-
-/// Plugins enabled across Claude Code's settings layers, later layers
-/// overriding earlier ones per plugin: the `enabledPlugins` map, whose `true`
-/// entries are what `claude plugin list` reports as enabled. Read from the
-/// files, so no macro spawns the Node CLI to ask.
-pub(crate) fn enabled_plugins(layers: &[std::path::PathBuf]) -> Vec<String> {
-    let mut state = std::collections::BTreeMap::new();
-    for layer in layers {
-        let Ok(text) = std::fs::read_to_string(layer) else { continue };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
-        if let Some(map) = v.get("enabledPlugins").and_then(|m| m.as_object()) {
-            for (id, on) in map {
-                state.insert(id.clone(), on.as_bool() == Some(true));
-            }
-        }
-    }
-    state.into_iter().filter(|(_, on)| *on).map(|(id, _)| id).collect()
 }
 
 /// The first executable `docs/scripts/<name>`, `scripts/<name>` or
@@ -256,7 +235,7 @@ fn macro_way_name(macro_file: &Path) -> String {
 
 /// Check whether a project directory is in the trusted-project-macros list.
 pub(crate) fn is_project_trusted(project_dir: &str) -> bool {
-    let trust_file = crate::paths::trusted_project_macros();
+    let trust_file = harness_claude::trusted_project_macros();
     if let Ok(content) = std::fs::read_to_string(&trust_file) {
         content.lines().any(|line| line.trim() == project_dir)
     } else {
@@ -395,19 +374,6 @@ mod tests {
         // Named but absent: removed, never inherited from the hook's environment.
         assert!(env.iter().any(|(n, v)| *n == "WAYS_DOC_TOOL" && v.is_none()));
         assert_eq!(*fake.reads.borrow(), vec!["context", "plugins", "tool", "tool"]);
-    }
-
-    #[test]
-    fn enabled_plugins_layer_later_files_over_earlier() {
-        let dir = std::env::temp_dir().join(format!("ways-plugins-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let user = dir.join("user.json");
-        let project = dir.join("project.json");
-        std::fs::write(&user, r#"{"enabledPlugins":{"a@m":true,"b@m":true,"c@m":false}}"#).unwrap();
-        std::fs::write(&project, r#"{"enabledPlugins":{"b@m":false,"c@m":true}}"#).unwrap();
-        let got = enabled_plugins(&[user, dir.join("missing.json"), project]);
-        assert_eq!(got, vec!["a@m".to_string(), "c@m".to_string()]);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[cfg(unix)]

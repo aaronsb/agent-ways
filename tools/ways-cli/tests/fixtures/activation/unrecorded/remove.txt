@@ -1,0 +1,27 @@
+ways manage target remove: what-if
+
+── Record ──────────────────────────────────────────────────────
+  → withdraw from $HOME/.claude and drop it from the targets list
+
+── Reconcile ───────────────────────────────────────────────────
+would unlink skills (unlink)
+would unlink agents (unlink)
+would unlink commands (unlink)
+
+· Nothing changed. Run `ways manage target remove ~/.claude --commit` to apply.
+--- stderr ---
+would withdraw 3 of 3 roots — $HOME/.local/share/agent-ways → $HOME/.claude
+mcp: would remove agent-ways
+attend mod: would run `claude plugin uninstall attend@agent-ways --scope user`
+attend mod: would run `claude plugin marketplace remove agent-ways`
+--- commit ---
+unlinked skills (unlinked)
+unlinked agents (unlinked)
+unlinked commands (unlinked)
+--- stderr ---
+withdrew 3 of 3 roots — $HOME/.local/share/agent-ways → $HOME/.claude
+withdrew our hooks and permissions from settings.json; backup at $HOME/.claude/settings.json.bak
+mcp: removed agent-ways
+attend mod: uninstalled attend@agent-ways
+attend mod: removed the agent-ways marketplace
+target removed from $HOME/.config/agent-ways/config.yaml

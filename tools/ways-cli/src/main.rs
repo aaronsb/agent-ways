@@ -177,8 +177,8 @@ enum Commands {
     /// Update, repair, reinstall or remove agent-ways (ADR-509)
     ///
     /// The install's lifecycle: update, repair, uninstall, reinstall, the
-    /// config directories agent-ways is active in, and the Claude Code mods
-    /// it ships. Run bare on a terminal, it
+    /// harness homes agent-ways is active in, and the Claude Code mods it
+    /// ships. Run bare on a terminal, it
     /// opens the settings screens on their install tab; in a pipe, it prints
     /// this help.
     Manage {
@@ -189,6 +189,17 @@ enum Commands {
     /// (ADR-509 §4): the same code as `ways manage repair`, with no notice.
     #[command(hide = true)]
     Reconcile(RepairArgs),
+    /// The fixed name the installer's clobber mode runs on the installed
+    /// app's binary before it removes the app: withdraw from every target
+    /// in the list, leaving none active and the list as it is. A target
+    /// whose harness this build cannot activate is reported and left as it
+    /// is.
+    #[command(hide = true)]
+    Withdraw {
+        /// Suppress the summary line (still prints any changes)
+        #[arg(long)]
+        quiet: bool,
+    },
     /// The fixed name an updater runs on the newly installed binary after it
     /// reprojects: one line per settings section a rename moved
     /// that a file still holds, with the command that moves it. Prints
@@ -970,6 +981,8 @@ enum ShowCommand {
 
 #[derive(Subcommand)]
 enum SettingsCommand {
+    /// Review hooks and MCP permissions by harness home
+    Approvals(cmd::settings::approvals::Args),
     /// Print a key's value in effect
     Get {
         key: String,
@@ -1150,6 +1163,8 @@ enum ThemeCommand {
 
 #[derive(Subcommand)]
 enum ManageCommand {
+    /// Review hooks and MCP permissions for one or more harness homes
+    Approvals(cmd::settings::approvals::Args),
     /// What an update would change; with --commit, pull, refresh, reproject
     ///
     /// Without --commit, fetch and report what the update would change:
@@ -1188,14 +1203,15 @@ enum ManageCommand {
     /// Which harnesses this host has: program, version, home and target
     ///
     /// For each harness agent-ways knows: whether its program is on PATH and
-    /// at which version, whether its home exists, and whether a target
-    /// records that home. Reads only; changes nothing.
+    /// at which version, whether its home exists, whether a target records
+    /// that home, and, where this build has no activation for the harness,
+    /// that it has none. Reads only; changes nothing.
     Detect {
         /// One JSON array, an object per harness
         #[arg(long)]
         json: bool,
     },
-    /// Claude Code config directories agent-ways is active in (ADR-184)
+    /// The harness homes agent-ways is active in: Claude Code config directories, and other harnesses' homes
     ///
     /// Run bare on a terminal, it opens the settings screens on their install
     /// tab; in a pipe, it prints this help.
@@ -1330,7 +1346,8 @@ struct RepairArgs {
     /// Source checkout (default: $XDG_DATA/agent-ways)
     #[arg(long)]
     source: Option<String>,
-    /// Projection target (default: ~/.claude)
+    /// One directory to converge alone, outside the target list (default:
+    /// every target in the list)
     #[arg(long)]
     dest: Option<String>,
     /// Materialization: symlink (default) or copy
@@ -1368,16 +1385,24 @@ enum TargetCommand {
     ///
     /// Every root it would link, merge, refuse or remove. Nothing is touched.
     Plan {
-        /// Claude Code config directory (e.g. ~/.claude, or what CLAUDE_CONFIG_DIR names)
+        /// Harness home such as ~/.claude or ~/.codex
         dir: String,
         #[arg(long)]
         json: bool,
     },
-    /// Record a config directory as a target and reconcile into it
+    /// Record a harness home as a target and activate agent-ways there
     ///
-    /// Stops on a blocked plan unless --force.
+    /// With --commit, activate Claude Code or install the Codex plugin.
+    /// Close Codex before installation, then review its hooks in /hooks.
+    /// A target without an installed host is recorded as unsupported.
+    /// Remove a listed target before assigning it to another harness.
     Add {
         dir: String,
+        /// The harness whose home this is: claude-code or codex. Default:
+        /// the harness whose default home the directory is (~/.claude for
+        /// claude-code, ~/.codex for codex), else claude-code
+        #[arg(long)]
+        harness: Option<String>,
         /// Move real paths at projection roots aside and proceed past a blocked plan
         #[arg(long)]
         force: bool,
@@ -1535,7 +1560,7 @@ fn target(action: Option<TargetCommand>) -> Result<()> {
     match action {
         TargetCommand::List { json } => cmd::target::list(json),
         TargetCommand::Plan { dir, json } => cmd::target::plan(&dir, json),
-        TargetCommand::Add { dir, force, apply, json } => cmd::target::add(&dir, force, apply.mode(true), json),
+        TargetCommand::Add { dir, harness, force, apply, json } => cmd::target::add(&dir, harness.as_deref(), force, apply.mode(true), json),
         TargetCommand::Enable { dir, apply } => cmd::target::enable(&dir, apply.mode(true)),
         TargetCommand::Disable { dir, apply } => cmd::target::disable(&dir, apply.mode(true)),
         TargetCommand::Remove { dir, apply } => cmd::target::remove(&dir, apply.mode(true)),
@@ -1599,6 +1624,7 @@ fn run() -> Result<()> {
         Commands::Init { project } => cmd::init::run(project.as_deref()),
         Commands::Manifest { source, json } => cmd::manifest::run(json, source),
         Commands::Reconcile(args) => repair(args, true),
+        Commands::Withdraw { quiet } => cmd::reconcile::withdraw_all(quiet),
         Commands::RetiredSettings => {
             for h in cmd::settings::retired::files_holding(None) {
                 println!("{}", h.moved_line());
@@ -1611,6 +1637,15 @@ fn run() -> Result<()> {
             // environment, before the config is first read.
             if let Some(p) = project {
                 std::env::set_var("CLAUDE_PROJECT_DIR", p);
+            }
+            // A lookup runs in a fresh process. Use the harness the hook
+            // recorded for this member, without deriving a second member id.
+            let member = match &what {
+                LookupCommand::Search { session, .. } | LookupCommand::Read { session, .. }
+                | LookupCommand::Neighbors { session, .. } => session.as_deref(),
+            };
+            if let Some(harness) = member.and_then(session::recorded_harness) {
+                session::set_hook_harness(harness, None);
             }
             cmd::lookup::emit(match what {
                 LookupCommand::Search { query, session, top } => {
@@ -1717,6 +1752,7 @@ fn run() -> Result<()> {
             cmd::settings::exit_with(match action {
                 None if tab.is_none() && project.is_none() && keys.is_empty() && snap.is_none() => st::bare(),
                 None => st::tui::open(&st::tui::Open { tab, project, keys, snap, depth }),
+                Some(SettingsCommand::Approvals(args)) => st::approvals::run(args),
                 Some(SettingsCommand::Get { key, json, file, project }) => st::get(&key, json, file.as_deref(), project.as_deref()),
                 Some(SettingsCommand::Set { key, value, project }) => st::set(&key, &value, project.as_deref()),
                 Some(SettingsCommand::Unset { key, project }) => st::unset(&key, project.as_deref()),
@@ -1748,6 +1784,7 @@ fn run() -> Result<()> {
         Commands::Harness { what: HarnessCommand::Capabilities { json } } => cmd::harness::capabilities(json),
         Commands::Manage { action: None } => bare_group(&["manage"], || settings_screen("install")),
         Commands::Manage { action: Some(action) } => match action {
+            ManageCommand::Approvals(args) => cmd::settings::exit_with(cmd::settings::approvals::run(args)),
             ManageCommand::Update(args) => update(args),
             ManageCommand::Repair(args) => repair(args, false),
             ManageCommand::Uninstall(args) => uninstall(args),

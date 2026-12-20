@@ -1,0 +1,11 @@
+ways manage repair: what-if
+source $HOME/.local/share/agent-ways
+
+── settings.json — $HOME/.claude ───
+  = kept      2 hook entries of yours
+  + add       UserPromptSubmit: "$HOME/.local/share/agent-ways/bin/ways" hook prompt
+  ↑ refresh   UserPromptSubmit: "$HOME/.local/share/agent-ways/bin/ways" hook old  (ours, from a prior version)
+
+· Nothing changed. Run `ways manage repair --commit` to apply.
+--- stderr ---
+projection up to date (3 roots) — $HOME/.claude

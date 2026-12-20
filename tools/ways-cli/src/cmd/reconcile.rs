@@ -149,10 +149,17 @@ pub fn repair(source: Option<String>, dest: Option<String>, mode: Option<String>
         return run(source, dest, mode, false, quiet, force);
     }
     let app: PathBuf = source.clone().map(PathBuf::from).unwrap_or_else(paths::data_root);
-    // The targets the repair converges: --dest alone, else every enabled one.
+    // The targets the repair converges: --dest alone, else every enabled
+    // Claude Code target of the list the repair reads.
     let converging: Vec<PathBuf> = match &dest {
-        Some(d) => vec![PathBuf::from(d)],
-        None => crate::config::global().targets().into_iter().filter(|t| t.enabled).map(|t| t.dir()).collect(),
+        Some(d) => {
+            check_dest(&Env::from_process(), Path::new(d))?;
+            vec![PathBuf::from(d)]
+        }
+        None => match repair_list(&Env::from_process()) {
+            Ok((list, _)) => list.into_iter().filter(crate::config::Target::is_active_claude_code).map(|t| t.dir()).collect(),
+            Err(e) => bail!(stopped(&e)),
+        },
     };
     let p = lifecycle::stdout_painter();
     let mut head = Report::new("ways manage repair: what-if");
@@ -219,47 +226,301 @@ pub fn run(
     }
 
     // An explicit --dest is a single-target run against that directory, with
-    // the base that directory has always used. The targets list is not
-    // consulted and not changed.
+    // the base that directory has always used. The targets list is read
+    // only to refuse a directory it records under another harness, and is
+    // not changed.
     if let Some(d) = dest {
         let dest_root = PathBuf::from(d);
+        check_dest(&Env::from_process(), &dest_root)?;
         let base = base_path_for(&paths::state_root(), &dest_root);
         return converge_one(&cc, &dest_root, &base, dry_run, quiet, force);
     }
 
-    let cfg = crate::config::global();
-    let targets = cfg.targets();
-    run_targets_in(&paths::state_root(), &cc, &targets, dry_run, quiet, force)?;
+    run_list_in(&Env::from_process(), &cc, dry_run, quiet, force).map(|_| ())
+}
 
-    // Migration (ADR-184 item 2): an install from before the targets key has
-    // just converged its implicit default. Record it, so the install is
-    // explicit from here and `ways manage target list` reads the truth.
-    if !cfg.targets_explicit() && !dry_run {
-        // Under the lock, and only if the key is still absent: an operator's
-        // `target add` that landed meanwhile wins.
-        let implicit = targets.clone();
-        match crate::config::Config::edit_user_targets(|current| if current.is_none() { Some(implicit) } else { None }) {
-            Ok((path, _)) if !quiet => eprintln!(
-                "recorded {} as the active target in {}",
-                targets.iter().map(|t| t.path.as_str()).collect::<Vec<_>>().join(", "),
-                path.display()
-            ),
-            Ok(_) => {}
-            Err(e) => eprintln!("could not record the target in the user config: {e}"),
-        }
+/// Refuse a `--dest` run into `dest` when the target list records `dest`
+/// under a harness other than [`IN_PROCESS`]: the run is Claude Code's
+/// activation, and that home is another harness's. A list that does not
+/// parse stops the run, as it stops the repair.
+///
+/// References:
+/// - ADR-520 item 4: a target names its harness.
+pub(crate) fn check_dest(env: &Env, dest: &Path) -> Result<()> {
+    let list = crate::config::Config::targets_at(&env.user_config).map_err(|e| anyhow::anyhow!(stopped(&e)))?.unwrap_or_default();
+    if let Some(t) = list.iter().find(|t| same_path(&t.dir(), dest) && t.harness_kind() != Some(IN_PROCESS)) {
+        bail!(
+            "{} is recorded in {} as a {} target, so a {} repair does not run there; nothing was changed. \
+             `ways manage target remove {} --commit` drops the record if the directory is not that harness's home.",
+            dest.display(),
+            env.user_config.display(),
+            t.harness_name(),
+            IN_PROCESS,
+            crate::cmd::lifecycle::shell_word(&dest.display().to_string())
+        );
     }
     Ok(())
+}
+
+/// Reads an environment variable by name.
+pub(crate) type VarReader<'a> = Box<dyn Fn(&str) -> Option<String> + 'a>;
+
+/// What a repair reads and detects: the state root its bases live under,
+/// the user file its `targets` key is in, the harness registry, and the
+/// host's `PATH`, home folder and environment. The process's own in
+/// production; a test's sandbox otherwise, so a test changes no process
+/// environment.
+pub(crate) struct Env<'a> {
+    pub state_root: PathBuf,
+    pub user_config: PathBuf,
+    pub registry: &'a [harness_api::Descriptor],
+    pub path: Option<std::ffi::OsString>,
+    pub user_home: PathBuf,
+    pub var: VarReader<'a>,
+}
+
+impl Env<'static> {
+    pub(crate) fn from_process() -> Env<'static> {
+        Env {
+            state_root: paths::state_root(),
+            user_config: paths::user_config(),
+            registry: harness_api::REGISTRY,
+            path: std::env::var_os("PATH"),
+            user_home: crate::util::home_dir(),
+            var: Box::new(|name: &str| std::env::var(name).ok()),
+        }
+    }
+}
+
+/// The harness whose activation `ways` runs in process: `ways` is Claude
+/// Code's host, so its spec is the one this build has. Every other harness
+/// reaches activation through its own host, which card C adds for Codex.
+///
+/// References:
+/// - ADR-520 item 3: `ways manage` links the Claude Code adapter and asks
+///   any other harness's host for its spec.
+pub(crate) const IN_PROCESS: harness_api::HarnessKind = harness_api::HarnessKind::ClaudeCode;
+
+/// What one repair did beyond its targets' own reports.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Ran {
+    /// The bootstrap ran: no `targets` key was written, so the repair
+    /// built the default list.
+    pub bootstrapped: bool,
+    /// The targets left untouched because this build has no activation
+    /// for their harness.
+    pub unsupported: Vec<PathBuf>,
+}
+
+/// The default target list and what the bootstrap can only guess.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Defaults {
+    /// The default home of each harness whose host the suite ships and
+    /// which this host has, each enabled, in the registry's order. Claude
+    /// Code's is always there, whether or not `claude` is on `PATH`.
+    pub list: Vec<crate::config::Target>,
+    /// A home a harness's variable names that is not its default home:
+    /// the bootstrap names it with the command that adds it and activates
+    /// nothing there unasked.
+    pub guesses: Vec<(harness_api::HarnessKind, PathBuf)>,
+}
+
+/// The default target list, from the registry rows that name a host the
+/// suite ships. A harness joins when its program is on `PATH` or its
+/// default home exists; [`IN_PROCESS`] always does, as the single default
+/// directory before it did.
+///
+/// References:
+/// - ADR-184 item 2: the single default directory.
+/// - ADR-520 item 2: the default list replaces it, and a harness joins it
+///   in the release that ships its host.
+pub(crate) fn default_list(env: &Env) -> Defaults {
+    homes(env, true)
+}
+
+/// The default home of each harness whose host the suite ships and which
+/// this host has: its program on `PATH`, found without running it, or its
+/// default home present. With `always`, [`IN_PROCESS`]'s home is there
+/// whether or not the host has it. Each home a harness's variable names
+/// that is not its default home is a guess.
+fn homes(env: &Env, always: bool) -> Defaults {
+    let mut out = Defaults::default();
+    for d in env.registry.iter().filter(|d| d.host.is_some()) {
+        let Some(home) = d.home.default.map(|h| env.user_home.join(h)) else { continue };
+        let found = (always && d.harness == IN_PROCESS)
+            || activation_core::detect::find_program(d.program, env.path.as_deref()).is_some()
+            || home.is_dir();
+        if !found {
+            continue;
+        }
+        out.list.push(crate::config::Target::of(home.to_string_lossy().to_string(), d.harness));
+        if let Some(named) = d.home_dir(&env.user_home, &*env.var).filter(|h| !same_path(h, &home)) {
+            out.guesses.push((d.harness, named));
+        }
+    }
+    out
+}
+
+/// The list a repair runs over: the user file's `targets` as written, or,
+/// with no key, the default list and what the bootstrap guessed. A key or
+/// a file that does not parse is an error, and nothing runs.
+pub(crate) fn repair_list(env: &Env) -> std::result::Result<(Vec<crate::config::Target>, Option<Defaults>), crate::config::TargetsUnreadable> {
+    match crate::config::Config::targets_at(&env.user_config)? {
+        Some(list) => Ok((list, None)),
+        None => {
+            let defaults = default_list(env);
+            Ok((defaults.list.clone(), Some(defaults)))
+        }
+    }
+}
+
+/// The error a repair stops with when the `targets` key does not parse.
+fn stopped(e: &crate::config::TargetsUnreadable) -> String {
+    format!(
+        "{e}\nthe repair stopped before any target: nothing was converged or withdrawn, and the file was not written. \
+         Fix the targets key by hand, then run the repair again."
+    )
+}
+
+/// The error a command other than the repair stops with when the
+/// `targets` key does not parse: it acts on no target, as the repair acts
+/// on none, rather than fall back to the default directory.
+///
+/// References:
+/// - ADR-520 item 2: a `targets` key that does not parse counts as
+///   present.
+pub(crate) fn unreadable(e: &crate::config::TargetsUnreadable) -> anyhow::Error {
+    anyhow::anyhow!("{e}\nthe targets key does not parse, so no target was read or changed. Fix the key by hand, then run this again.")
+}
+
+/// The command that adds a home of `harness` as a target.
+fn add_command(harness: harness_api::HarnessKind, home: &Path) -> String {
+    let flag = if harness == crate::config::DEFAULT_HARNESS { String::new() } else { format!(" --harness {harness}") };
+    format!("ways manage target add {}{flag} --commit", home.display())
+}
+
+/// The repair over the target list.
+///
+/// With no `targets` key, the bootstrap runs: it builds the default list,
+/// names each guessed home with the command that adds it, converges the
+/// list and then writes it, so it runs once, in the first repair of an
+/// install. A key that does not parse stops the repair before any target,
+/// and nothing writes over it. A later repair converges the list as
+/// written and names each detected home the list lacks.
+///
+/// References:
+/// - ADR-184 item 2: the migration that records the default target.
+/// - ADR-520 item 2: the bootstrap runs only while no `targets` key exists,
+///   and an unparseable key counts as present.
+pub(crate) fn run_list_in(env: &Env, cc: &ClaudeCode, dry_run: bool, quiet: bool, force: bool) -> Result<Ran> {
+    let (targets, defaults) = repair_list(env).map_err(|e| anyhow::anyhow!(stopped(&e)))?;
+    let mut ran = Ran { bootstrapped: defaults.is_some(), ..Ran::default() };
+    if let Some(d) = &defaults {
+        if !quiet {
+            eprintln!(
+                "bootstrap: no targets list yet; the default list is {}",
+                d.list.iter().map(|t| format!("{} ({})", t.path, t.harness_name())).collect::<Vec<_>>().join(", ")
+            );
+        }
+        for (h, home) in &d.guesses {
+            eprintln!("bootstrap: {h} also names {}, which is not added unasked; `{}` adds it", home.display(), add_command(*h, home));
+        }
+    }
+    ran.unsupported = run_targets_in(&env.state_root, cc, &targets, dry_run, quiet, force)?;
+
+    match defaults {
+        // Record the list, so the install is explicit from here and `ways
+        // manage target list` reads the truth. Under the lock, and only if
+        // the key is still absent: an operator's `target add` that landed
+        // meanwhile wins.
+        Some(_) if !dry_run => {
+            let list = targets.clone();
+            match crate::config::Config::edit_targets_at(&env.user_config, |current| if current.is_none() { Some(list) } else { None }) {
+                Ok(_) if !quiet => eprintln!(
+                    "recorded {} as the target list in {}",
+                    targets.iter().map(|t| t.path.as_str()).collect::<Vec<_>>().join(", "),
+                    env.user_config.display()
+                ),
+                Ok(_) => {}
+                Err(e) => eprintln!("could not record the target list in the user config: {e}"),
+            }
+        }
+        Some(_) => {}
+        None if !quiet => {
+            for line in unlisted(env, &targets) {
+                eprintln!("{line}");
+            }
+        }
+        None => {}
+    }
+    Ok(ran)
+}
+
+/// A line for each home of a harness the suite activates that this host
+/// has and the list lacks, with the command that adds it. Nothing
+/// activates it unasked.
+pub(crate) fn unlisted(env: &Env, targets: &[crate::config::Target]) -> Vec<String> {
+    let d = homes(env, false);
+    let listed = |h: &Path| targets.iter().any(|t| same_path(&t.dir(), h));
+    let homes = d.list.iter().map(|t| (t.harness_kind().unwrap_or(crate::config::DEFAULT_HARNESS), t.dir())).chain(d.guesses);
+    homes
+        .filter(|(_, h)| !listed(h))
+        .map(|(k, h)| format!("{k} at {} is not a target; `{}` activates it", h.display(), add_command(k, &h)))
+        .collect()
+}
+
+/// The fixed name the installer's clobber mode runs before it removes the
+/// app: withdraw from every target in the list and leave none active, as
+/// `ways manage target disable` withdraws one, without editing the list,
+/// so the install that follows activates the same targets again. A target
+/// whose harness this build cannot activate is reported and left as it is.
+/// A key that does not parse is an error, and nothing is withdrawn.
+///
+/// References:
+/// - ADR-520 card A2: the clobber mode withdraws through the installed
+///   app's `ways` under a fixed name, and moves no harness home aside.
+pub fn withdraw_all(quiet: bool) -> Result<()> {
+    let env = Env::from_process();
+    let source = paths::data_root();
+    if !source.is_dir() {
+        bail!("source checkout not found: {}", source.display());
+    }
+    let cc = claude_code(&source);
+    withdraw_all_in(&env, &cc, quiet).map(|_| ())
+}
+
+/// [`withdraw_all`] over `env`. With no `targets` key the list is the one
+/// the hooks read, the implicit default directory: no default list was
+/// ever written, so nothing else can hold agent-ways.
+pub(crate) fn withdraw_all_in(env: &Env, cc: &ClaudeCode, quiet: bool) -> Result<Vec<PathBuf>> {
+    let list = match crate::config::Config::listed_targets_at(&env.user_config) {
+        Ok(list) => list,
+        Err(e) => bail!("{e}\nnothing was withdrawn. Fix the targets key by hand, then run this again."),
+    };
+    let withdrawn: Vec<crate::config::Target> = list.into_iter().map(|t| crate::config::Target { enabled: false, ..t }).collect();
+    run_targets_in(&env.state_root, cc, &withdrawn, false, quiet, false)
 }
 
 /// Converge every enabled target and withdraw from every disabled one
 /// (ADR-184). Each target is attempted; the first error is returned after the
 /// rest have run, so one refused directory never blocks the others.
 pub(crate) fn run_targets(cc: &ClaudeCode, targets: &[crate::config::Target], dry_run: bool, quiet: bool, force: bool) -> Result<()> {
-    run_targets_in(&paths::state_root(), cc, targets, dry_run, quiet, force)
+    // A single-target command must still account for links shared by
+    // enabled targets outside this run.
+    let mut active = crate::config::Config::listed_targets()?;
+    active.retain(|t| !targets.iter().any(|changed| changed.matches_dir(&t.dir())));
+    active.extend_from_slice(targets);
+    run_selected(&paths::state_root(), cc, targets, &active, dry_run, quiet, force).map(|_| ())
 }
 
 /// `run_targets` with the state root explicit, so tests keep their merge
-/// bases in a sandbox without touching the process environment.
+/// bases in a sandbox without touching the process environment. Returns
+/// the targets it left untouched because this build has no activation for
+/// their harness.
+///
+/// References:
+/// - ADR-520 item 3: external hosts supply their activation spec through
+///   the versioned protocol. The driver accounts for shared links.
 pub(crate) fn run_targets_in(
     state_root: &Path,
     cc: &ClaudeCode,
@@ -267,7 +528,19 @@ pub(crate) fn run_targets_in(
     dry_run: bool,
     quiet: bool,
     force: bool,
-) -> Result<()> {
+) -> Result<Vec<PathBuf>> {
+    run_selected(state_root, cc, targets, targets, dry_run, quiet, force)
+}
+
+fn run_selected(
+    state_root: &Path,
+    cc: &ClaudeCode,
+    targets: &[crate::config::Target],
+    active: &[crate::config::Target],
+    dry_run: bool,
+    quiet: bool,
+    force: bool,
+) -> Result<Vec<PathBuf>> {
     if targets.is_empty() {
         if !quiet {
             eprintln!(
@@ -276,13 +549,25 @@ pub(crate) fn run_targets_in(
                  `ways manage target list` lists them."
             );
         }
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut first_err: Option<anyhow::Error> = None;
+    let mut unsupported = Vec::new();
     for t in targets {
         let dest_root = t.dir();
+        if !crate::cmd::activation::available(&cc.source, state_root, t) {
+            eprintln!("{}", unsupported_line(t));
+            unsupported.push(dest_root);
+            continue;
+        }
         let base = base_path_for(state_root, &dest_root);
-        let result = if t.enabled {
+        let result = if !t.is_claude_code() {
+            crate::cmd::activation::run(&cc.source, state_root, t, active, !dry_run, force).map(|plan| {
+                if !quiet {
+                    eprintln!("{}", crate::cmd::activation::report(&plan).join("\n"));
+                }
+            })
+        } else if t.enabled {
             converge_one(cc, &dest_root, &base, dry_run, quiet, force)
         } else {
             withdraw_one(cc, &dest_root, &base, dry_run, quiet)
@@ -296,8 +581,17 @@ pub(crate) fn run_targets_in(
     }
     match first_err {
         Some(e) => Err(e),
-        None => Ok(()),
+        None => Ok(unsupported),
     }
+}
+
+/// The report of a target this build cannot activate.
+pub(crate) fn unsupported_line(t: &crate::config::Target) -> String {
+    format!(
+        "target {}: unsupported: this build has no activation for harness {}; nothing was converged or withdrawn there",
+        t.dir().display(),
+        t.harness_name()
+    )
 }
 
 /// Resolve the source and roots once and run the given targets. The config
@@ -323,7 +617,7 @@ pub fn plan_target(dest_root: &Path) -> Result<Plan> {
 /// the path every install before ADR-184 wrote, so an existing base is honored;
 /// every other target gets its own under `state/targets/<key>/`.
 pub(crate) fn base_path_for(state_root: &Path, dest_root: &Path) -> PathBuf {
-    if same_path(dest_root, &paths::projection_root()) {
+    if same_path(dest_root, &harness_claude::projection_root()) {
         state_root.join("settings-applied.json")
     } else {
         let key = ways_core::util::encode_project_key(dest_root);
@@ -425,7 +719,7 @@ fn plan_with(state_root: &Path, cc: &ClaudeCode, dest_root: &Path, want_theme: b
             Some(p) => p.merged.settings.clone(),
             None => sm::read_json_or_empty(&dest_settings)?,
         },
-        mcp: crate::cmd::mcp_register::registered_after(Some(&cc.mcp_server()), dest_root, &paths::projection_root()),
+        mcp: crate::cmd::mcp_register::registered_after(Some(&cc.mcp_server()), dest_root, &harness_claude::projection_root()),
     };
     let retired = gen1_links(cc, dest_root, &left)
         .into_iter()
@@ -588,7 +882,7 @@ fn converge_one(
     // A dry run names only the theme change it would make; the write is
     // backed up + self-audited inside apply_to_files.
     let src_settings = cc.settings();
-    let default_root = paths::projection_root();
+    let default_root = harness_claude::projection_root();
     if dry_run && !quiet && src_settings.exists() {
         for line in theme_plan(&src_settings, &cc.hooks, dest_root, base_path, theme_claim_ahead(dest_root))? {
             eprintln!("{line}");
@@ -689,7 +983,7 @@ fn merge_settings_for(src_settings: &Path, hooks: &HookPaths, dest_root: &Path, 
     let file = theme_file(dest_root);
     if claim && !file.exists() {
         std::fs::create_dir_all(dest_root.join("themes")).with_context(|| format!("creating {}", dest_root.join("themes").display()))?;
-        std::fs::write(&file, crate::cmd::settings_merge::DEFAULT_THEME_FILE).with_context(|| format!("writing {}", file.display()))?;
+        std::fs::write(&file, harness_claude::activation::DEFAULT_THEME_FILE).with_context(|| format!("writing {}", file.display()))?;
     }
     let owned = holds_theme(base_path, &dest_root.join("settings.json"));
     let summary = crate::cmd::settings_merge::apply_to_files(src_settings, hooks, &dest_root.join("settings.json"), base_path, claim)?;
@@ -780,8 +1074,8 @@ fn withdraw_one(
     }
     // The MCP registration and the mods go before the links, so none names a
     // removed path. Every mod goes, whatever its setting (ADR-512 item 3).
-    let mcp_line = crate::cmd::mcp_register::withdraw(dest_root, &paths::projection_root(), dry_run);
-    let mod_lines = crate::cmd::attend_mod::withdraw_target(&cc.source, dest_root, &paths::projection_root(), dry_run);
+    let mcp_line = crate::cmd::mcp_register::withdraw(dest_root, &harness_claude::projection_root(), dry_run);
+    let mod_lines = crate::cmd::attend_mod::withdraw_target(&cc.source, dest_root, &harness_claude::projection_root(), dry_run);
     let mut outcomes = Vec::new();
     for root in &cc.roots {
         let src = cc.source.join(&root.rel);
@@ -838,7 +1132,7 @@ impl Left {
     fn now(dest_root: &Path) -> Left {
         Left {
             settings: crate::cmd::settings_merge::read_json_or_empty(&dest_root.join("settings.json")).unwrap_or_default(),
-            mcp: crate::cmd::mcp_register::status(dest_root, &paths::projection_root()),
+            mcp: crate::cmd::mcp_register::status(dest_root, &harness_claude::projection_root()),
         }
     }
 
@@ -852,7 +1146,7 @@ impl Left {
         } else {
             crate::cmd::settings_merge::read_json_or_empty(&dest_settings)?
         };
-        let mcp = crate::cmd::mcp_register::registered_after(Some(&cc.mcp_server()), dest_root, &paths::projection_root());
+        let mcp = crate::cmd::mcp_register::registered_after(Some(&cc.mcp_server()), dest_root, &harness_claude::projection_root());
         Ok(Left { settings, mcp })
     }
 
@@ -865,7 +1159,7 @@ impl Left {
         } else {
             serde_json::Value::Object(serde_json::Map::new())
         };
-        let mcp = crate::cmd::mcp_register::registered_after(None, dest_root, &paths::projection_root());
+        let mcp = crate::cmd::mcp_register::registered_after(None, dest_root, &harness_claude::projection_root());
         Ok(Left { settings, mcp })
     }
 }
@@ -1186,7 +1480,8 @@ fn report(outcomes: &[Outcome], source: &Path, dest: &Path, dry_run: bool, quiet
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd::hook_command::portable;
+    use crate::cmd::hook_command::RenderHooks;
+    use activation_core::template::portable;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static SEQ: AtomicU32 = AtomicU32::new(0);
@@ -1223,7 +1518,7 @@ mod tests {
     }
 
     fn target(dst: &Path, enabled: bool) -> crate::config::Target {
-        crate::config::Target { path: dst.to_string_lossy().to_string(), enabled, observe: None, config: None }
+        crate::config::Target { path: dst.to_string_lossy().to_string(), enabled, harness: None, observe: None, config: None }
     }
 
     fn hook_commands(settings: &serde_json::Value, event: &str) -> Vec<String> {
@@ -1548,7 +1843,7 @@ mod tests {
         // Installed: claimed, and the default file laid down.
         with_plugin(true);
         merge_settings_for(&src, &HookPaths::of_app(&dir), &dir, &base, true).unwrap();
-        assert_eq!(theme(), Some(serde_json::json!(crate::cmd::settings_merge::WAYS_THEME)));
+        assert_eq!(theme(), Some(serde_json::json!(harness_claude::activation::WAYS_THEME)));
         assert!(theme_file(&dir).exists());
         // Gone from Claude Code while still wanted: given back.
         with_plugin(false);
@@ -1576,7 +1871,7 @@ mod tests {
     fn default_root_keeps_the_legacy_base_path() {
         let state = Path::new("/tmp/ways-state-test");
         let legacy = state.join("settings-applied.json");
-        assert_eq!(base_path_for(state, &paths::projection_root()), legacy);
+        assert_eq!(base_path_for(state, &harness_claude::projection_root()), legacy);
         let other = base_path_for(state, Path::new("/tmp/some-other-claude"));
         assert_ne!(other, legacy);
         assert!(other.to_string_lossy().contains("targets"));
@@ -1733,7 +2028,7 @@ mod tests {
     /// whole: quoted, through the `${HOME}` projection, with a user hook
     /// among them.
     fn gen1_settings() -> String {
-        let shipped: serde_json::Value = serde_json::from_str(include_str!("gen1-hooks.json")).unwrap();
+        let shipped: serde_json::Value = harness_claude::activation::gen1_hooks();
         let quoted = |entry: &serde_json::Value| {
             let mut e = entry.clone();
             for h in e["hooks"].as_array_mut().unwrap() {
@@ -2199,6 +2494,243 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dst.join("skills/mine/SKILL.md")).unwrap(), "mine\n");
         assert!(!dst.join("hooks/ways").exists());
         assert!(backups_of(&dst, "skills").is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // ── The target list ─────────────────────────────────────────
+
+    /// A stub program in `bin` that prints `version` for any argument.
+    fn stub(bin: &Path, name: &str, version: &str) {
+        std::fs::create_dir_all(bin).unwrap();
+        let p = bin.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    const WITHOUT_HOST: &[harness_api::Descriptor] = &[harness_api::REGISTRY[0], harness_api::Descriptor { host: None, ..harness_api::REGISTRY[1] }];
+    const TEST_REGISTRY: &[harness_api::Descriptor] = harness_api::REGISTRY;
+
+    /// A repair environment in `base`: home, user config and state in the
+    /// sandbox, `PATH` the sandbox's `bin`, and no variable set.
+    fn env_in(base: &Path, registry: &'static [harness_api::Descriptor]) -> Env<'static> {
+        Env {
+            state_root: base.join("state"),
+            user_config: base.join("config/agent-ways/config.yaml"),
+            registry,
+            path: Some(base.join("bin").into_os_string()),
+            user_home: base.join("home"),
+            var: Box::new(|_| None),
+        }
+    }
+
+    /// The names in `dir`, sorted; empty when it is absent.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    fn is_link(p: &Path) -> bool {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+    }
+
+    #[test]
+    fn the_default_list_holds_codex_only_under_a_descriptor_that_names_a_host() {
+        let base = sandbox("defaults");
+        stub(&base.join("bin"), "claude", "2.1.300 (Claude Code)");
+        stub(&base.join("bin"), "codex", "codex-cli 0.178.0");
+        let home = base.join("home");
+        let claude = home.join(".claude").to_string_lossy().to_string();
+        let codex = home.join(".codex").to_string_lossy().to_string();
+
+        // A registry where Codex declares its home but names no host,
+        // so it joins no list and no repair names it, whether or not its
+        // program and its home are there.
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        assert_eq!(harness_api::REGISTRY[1].home.default, Some(".codex"));
+        let d = default_list(&env_in(&base, WITHOUT_HOST));
+        assert_eq!(d.list, vec![crate::config::Target::of(claude.clone(), harness_api::HarnessKind::ClaudeCode)]);
+        assert!(d.guesses.is_empty());
+        let lines = unlisted(&env_in(&base, WITHOUT_HOST), &[]);
+        assert!(!lines.is_empty() && lines.iter().all(|l| !l.contains("codex")), "{lines:?}");
+
+        let d = default_list(&env_in(&base, TEST_REGISTRY));
+        assert_eq!(
+            d.list,
+            vec![
+                crate::config::Target::of(claude.clone(), harness_api::HarnessKind::ClaudeCode),
+                crate::config::Target::of(codex, harness_api::HarnessKind::Codex),
+            ]
+        );
+        assert!(d.guesses.is_empty());
+
+        // Neither program on PATH and no home: Claude Code's home stays,
+        // as the single default directory did; Codex's does not join.
+        let bare = sandbox("defaults-bare");
+        let d = default_list(&env_in(&bare, TEST_REGISTRY));
+        assert_eq!(d.list, vec![crate::config::Target::of(bare.join("home").join(".claude").to_string_lossy().to_string(), harness_api::HarnessKind::ClaudeCode)]);
+
+        // A home a variable names is a guess, never added unasked.
+        let mut env = env_in(&base, TEST_REGISTRY);
+        env.var = Box::new(|v| (v == "CODEX_HOME").then(|| "/srv/codex-work".to_string()));
+        let d = default_list(&env);
+        assert_eq!(d.list.len(), 2);
+        assert_eq!(d.guesses, vec![(harness_api::HarnessKind::Codex, PathBuf::from("/srv/codex-work"))]);
+        assert_eq!(add_command(harness_api::HarnessKind::Codex, Path::new("/srv/codex-work")), "ways manage target add /srv/codex-work --harness codex --commit");
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&bare);
+    }
+
+    #[test]
+    fn the_first_repair_bootstraps_and_leaves_a_target_of_another_harness_untouched() {
+        let base = sandbox("bootstrap");
+        let src = base.join("data");
+        fake_source(&src);
+        fake_settings(&src);
+        let cc = claude_code(&src);
+        stub(&base.join("bin"), "claude", "2.1.300 (Claude Code)");
+        stub(&base.join("bin"), "codex", "codex-cli 0.178.0");
+        let env = env_in(&base, TEST_REGISTRY);
+        let claude = env.user_home.join(".claude");
+        let codex = env.user_home.join(".codex");
+        std::fs::create_dir_all(&codex).unwrap();
+        std::fs::write(codex.join("config.toml"), "# mine\nmodel = \"o5\"\n").unwrap();
+        std::fs::create_dir_all(env.user_config.parent().unwrap()).unwrap();
+        std::fs::write(&env.user_config, "# mine\nlanguage: es\n").unwrap();
+
+        let ran = run_list_in(&env, &cc, false, true, false).unwrap();
+        assert!(ran.bootstrapped, "no targets key: the bootstrap runs");
+        assert_eq!(ran.unsupported, vec![codex.clone()], "Codex has no spec in this build");
+        // A fresh home is created with its links.
+        assert!(is_link(&claude.join("skills")), "Claude Code's home is activated");
+        // The Codex home is as the user left it.
+        assert_eq!(names(&codex), ["config.toml"]);
+        assert_eq!(std::fs::read_to_string(codex.join("config.toml")).unwrap(), "# mine\nmodel = \"o5\"\n");
+        // The list is written after the file's own keys, each target naming
+        // its harness.
+        let written = std::fs::read_to_string(&env.user_config).unwrap();
+        assert!(written.starts_with("# mine\nlanguage: es\n"), "{written}");
+        let list = crate::config::Config::targets_at(&env.user_config).unwrap().unwrap();
+        assert_eq!(list.iter().map(|t| (t.dir(), t.harness_name().to_string())).collect::<Vec<_>>(), vec![
+            (claude.clone(), "claude-code".to_string()),
+            (codex.clone(), "codex".to_string()),
+        ]);
+
+        // The second repair reads the list it wrote: no bootstrap, the
+        // file as it was, the Codex home still untouched.
+        let ran = run_list_in(&env, &cc, false, true, false).unwrap();
+        assert!(!ran.bootstrapped, "the bootstrap runs once");
+        assert_eq!(ran.unsupported, vec![codex.clone()]);
+        assert_eq!(std::fs::read_to_string(&env.user_config).unwrap(), written);
+        assert_eq!(names(&codex), ["config.toml"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_configuration_from_before_the_card_reads_every_target_as_claude_code_and_is_not_rewritten() {
+        let base = sandbox("pre-card");
+        let src = base.join("data");
+        fake_source(&src);
+        fake_settings(&src);
+        let cc = claude_code(&src);
+        let env = env_in(&base, TEST_REGISTRY);
+        let work = base.join("work/.claude-work");
+        std::fs::create_dir_all(&work).unwrap();
+        let text = format!("# mine\nlanguage: es\ntargets:\n  - path: {}\n    enabled: true\n", work.display());
+        std::fs::create_dir_all(env.user_config.parent().unwrap()).unwrap();
+        std::fs::write(&env.user_config, &text).unwrap();
+
+        let list = crate::config::Config::targets_at(&env.user_config).unwrap().unwrap();
+        assert!(list.iter().all(|t| t.harness.is_none() && t.is_claude_code()), "{list:?}");
+        let ran = run_list_in(&env, &cc, false, true, false).unwrap();
+        assert_eq!(ran, Ran::default(), "no bootstrap, nothing unsupported");
+        assert!(is_link(&work.join("skills")), "the target converged as Claude Code's");
+        assert_eq!(std::fs::read_to_string(&env.user_config).unwrap(), text, "the file is byte-identical");
+        // A later repair names a home the host has and the list lacks, and
+        // adds nothing; a home the host lacks is not named.
+        assert!(unlisted(&env, &list).is_empty(), "no ~/.claude, no claude on PATH: nothing to name");
+        std::fs::create_dir_all(env.user_home.join(".codex")).unwrap();
+        let claude = env.user_home.join(".claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        assert_eq!(
+            unlisted(&env, &list),
+            vec![
+                format!("claude-code at {} is not a target; `ways manage target add {} --commit` activates it", claude.display(), claude.display()),
+                format!("codex at {0} is not a target; `ways manage target add {0} --harness codex --commit` activates it", env.user_home.join(".codex").display()),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_targets_key_that_does_not_parse_stops_the_repair_and_is_never_written() {
+        let base = sandbox("unparseable");
+        let src = base.join("data");
+        fake_source(&src);
+        fake_settings(&src);
+        let cc = claude_code(&src);
+        let env = env_in(&base, TEST_REGISTRY);
+        let claude = env.user_home.join(".claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        std::fs::create_dir_all(env.user_config.parent().unwrap()).unwrap();
+        for text in ["language: es\ntargets: not-a-list\n", "targets:\n  - path: /x\n    enabled: maybe\n", "targets: [\n"] {
+            std::fs::write(&env.user_config, text).unwrap();
+            let err = run_list_in(&env, &cc, false, true, false).unwrap_err().to_string();
+            assert!(err.contains(&env.user_config.display().to_string()), "names the file: {err}");
+            assert!(err.contains("nothing was converged or withdrawn"), "{err}");
+            assert_eq!(std::fs::read_to_string(&env.user_config).unwrap(), text, "the file is byte-identical");
+            assert!(names(&claude).is_empty(), "no target is touched");
+            // The what-if stops the same way, and so do the withdrawal and
+            // the writer every target verb goes through.
+            assert!(run_list_in(&env, &cc, true, true, false).is_err());
+            assert!(withdraw_all_in(&env, &cc, true).is_err());
+            assert!(crate::config::Config::edit_targets_at(&env.user_config, |_| Some(Vec::new())).is_err());
+            assert_eq!(std::fs::read_to_string(&env.user_config).unwrap(), text);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn withdrawing_every_target_leaves_none_active_and_the_list_as_written() {
+        let base = sandbox("withdraw-all");
+        let src = base.join("data");
+        fake_source(&src);
+        fake_settings(&src);
+        let cc = claude_code(&src);
+        let env = env_in(&base, TEST_REGISTRY);
+        let (a, b, codex) = (base.join("a/.claude"), base.join("b/.claude"), env.user_home.join(".codex"));
+        for d in [&a, &b, &codex] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(a.join("settings.json"), user_settings()).unwrap();
+        let text = format!(
+            "targets:\n  - path: {}\n    enabled: true\n  - path: {}\n    enabled: false\n    harness: claude-code\n  - path: {}\n    enabled: true\n    harness: codex\n",
+            a.display(),
+            b.display(),
+            codex.display()
+        );
+        std::fs::create_dir_all(env.user_config.parent().unwrap()).unwrap();
+        std::fs::write(&env.user_config, &text).unwrap();
+        run_list_in(&env, &cc, false, true, false).unwrap();
+        assert!(is_link(&a.join("skills")));
+        // A disabled target that still holds a link of ours, as one disabled
+        // by hand in the file does, is withdrawn too.
+        run_targets_in(&env.state_root, &cc, &[target(&b, true)], false, true, false).unwrap();
+        assert!(is_link(&b.join("skills")));
+
+        let unsupported = withdraw_all_in(&env, &cc, true).unwrap();
+        assert_eq!(unsupported, vec![codex.clone()]);
+        for d in [&a, &b] {
+            assert!(!is_link(&d.join("skills")), "{} withdrawn", d.display());
+        }
+        let live: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(a.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(hook_commands(&live, "SessionStart"), vec!["echo user-start".to_string()], "no hook of ours is left");
+        assert!(names(&codex).is_empty(), "the Codex home is untouched");
+        assert_eq!(std::fs::read_to_string(&env.user_config).unwrap(), text, "the list stays as written");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

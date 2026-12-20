@@ -10,6 +10,8 @@ name = "harness_claude"
 path = "src/lib.rs"
 
 [dependencies]
+agent-fmt = { path = "../agent-fmt" }
+anyhow = "1"
 # The record walk, the process inspection and the identity tuple, until
 # they move here (ADR-420 increment 3).
 attend-presence = { path = "../attend-presence" }

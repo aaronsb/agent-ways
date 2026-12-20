@@ -19,7 +19,16 @@ fn run(stdin: &[u8]) -> Output {
 
 /// Runs the host with `ways` as the ways engine.
 fn run_with(stdin: &[u8], ways: &str) -> Output {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!("ways-host-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir(&home).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_agent-ways-codex"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("XDG_RUNTIME_DIR", &home)
         .env("WAYS_BIN", ways)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -27,7 +36,9 @@ fn run_with(stdin: &[u8], ways: &str) -> Output {
         .spawn()
         .expect("the host starts");
     child.stdin.take().unwrap().write_all(stdin).unwrap();
-    child.wait_with_output().unwrap()
+    let out = child.wait_with_output().unwrap();
+    std::fs::remove_dir_all(home).unwrap();
+    out
 }
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -92,4 +103,18 @@ fn the_ways_text_is_rendered_and_its_commit_runs_after_the_write() {
     }
     assert!(!log.exists(), "no engine ran for a Stop or a finished tool");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn protocol_returns_the_adapters_own_spec_and_rejects_skew() {
+    let app = std::env::temp_dir().join("app with $paces");
+    let user = app.join("someone");
+    let home = user.join("custom");
+    let query = |version| Command::new(env!("CARGO_BIN_EXE_agent-ways-codex"))
+        .env("HOME", &user).env("CODEX_HOME", &home).env("WAYS_ACTIVATION_APP", &app)
+        .args(["activation", "spec", "--protocol", version]).output().unwrap();
+    let got: harness_api::ActivationSpec = serde_json::from_slice(&query("1").stdout).unwrap();
+    assert_eq!(got, harness_codex::activation::spec(&app, &home, &user));
+    let bad = query("2");
+    assert!(!bad.status.success() && bad.stdout.is_empty());
 }

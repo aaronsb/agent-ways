@@ -10,8 +10,13 @@ def cmd_archive(args):
     today = date.today().isoformat()
 
     # Validate status against config
-    archive_status = args.status or 'Superseded'
     valid_statuses = get_statuses()
+    archive_status = args.status or next(
+        (s for s in sorted(valid_statuses) if s.lower() == 'superseded'), None)
+    if archive_status is None:
+        print("Error: adr.yaml declares no superseded status; pass --status "
+              f"(valid: {', '.join(sorted(valid_statuses))})", file=sys.stderr)
+        return 1
     if archive_status not in valid_statuses:
         print(f"Error: status '{archive_status}' not in adr.yaml "
               f"(valid: {', '.join(sorted(valid_statuses))})", file=sys.stderr)
@@ -175,6 +180,6 @@ def cmd_archive(args):
           + ("" if moved_by_git else "  (plain rename — git mv unavailable or failed)"))
     print(f"  status: {archive_status}"
           + (f", superseded by: {', '.join(sup_refs)}" if sup_refs else ""))
-    print(f"\nRegenerate the index: {sys.argv[0]} index -y")
+    print_index_hint()
     return 0
 

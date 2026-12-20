@@ -44,9 +44,11 @@ pub fn session_dirs() -> Vec<std::path::PathBuf> {
     dirs
 }
 
-/// The directories of the enabled targets.
+/// The directories of the enabled Claude Code targets, where the ways-judge
+/// mod is installed. These readers only report, so a `targets` key that
+/// does not parse reads as no target, never as the default directory.
 fn enabled_targets() -> Vec<std::path::PathBuf> {
-    crate::config::global().targets().into_iter().filter(|t| t.enabled).map(|t| t.dir()).collect()
+    crate::config::Config::claude_targets().unwrap_or_default().into_iter().map(|t| t.dir()).collect()
 }
 
 /// Why the judge cannot gate, and the fix. None when it gates or the operator
@@ -85,7 +87,7 @@ pub(crate) fn reason(state: &Readiness) -> Option<(String, String)> {
 /// that holds it disabled, naming that target's config dir when it is not
 /// the default.
 pub(crate) fn enable_command() -> String {
-    let projection = crate::paths::projection_root();
+    let projection = harness_claude::projection_root();
     let disabled = enabled_targets()
         .into_iter()
         .find(|dir| attend_mod::listed_in(&JUDGE, dir) && !attend_mod::enabled_in(&JUDGE, dir));
@@ -373,7 +375,7 @@ fn repair_judge() {
 /// Whether this host can run the ways-judge mod, judged against the first
 /// enabled target.
 fn mod_host() -> Result<(), String> {
-    let projection = crate::paths::projection_root();
+    let projection = harness_claude::projection_root();
     let dest = enabled_targets().into_iter().next().unwrap_or_else(|| projection.clone());
     attend_mod::host_can_load(&JUDGE, &dest, &projection)
 }

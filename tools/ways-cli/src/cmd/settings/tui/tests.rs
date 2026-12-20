@@ -1011,7 +1011,8 @@ fn child_writes_how_this_project_starts() {
     assert_ne!(install.file, project_file, "install is set in the user or a target's file, never a project's");
     let listening = store_of("listening");
     ways.write(&project_file, &[Write { store: &listening, value: "active", loaded: "dormant" }]).expect("the project's file takes it");
-    assert!(std::fs::read_to_string(&project_file).unwrap().ends_with("mods:\n  attend:\n    listening: active\n"));
+    // Under the mod's harnesses name, which gen2 writes.
+    assert!(std::fs::read_to_string(&project_file).unwrap().ends_with("harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n"));
     assert_eq!(std::fs::read_to_string(&user).unwrap(), "# the user's own\n", "the user file is untouched");
 }
 
@@ -1213,7 +1214,17 @@ fn the_mod_tab_has_a_node_per_mod_with_its_state_targets_settings_and_actions() 
     let fx = Fixture::home();
     let tab = mod_tab(&fx, mod_states);
     let names: Vec<&str> = tab.children.iter().map(|n| n.name.as_str()).collect();
-    assert_eq!(names, ["attend", "ways-judge", "ways-theme", "images"]);
+    assert_eq!(names, ["attend", "ways-judge", "ways-theme", "images", "harnesses"]);
+    // The harnesses section after the mods: a group per registered harness,
+    // drawn from the schema with no code per harness.
+    let harnesses = tab.children.last().unwrap();
+    assert_eq!(harnesses.children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["claude-code", "codex"]);
+    // Headed by their own names, not the tab's, and open.
+    assert_eq!((harnesses.heading.as_deref(), harnesses.open), (Some("harnesses"), true));
+    assert_eq!(harnesses.children[1].heading.as_deref(), Some("harnesses.codex"));
+    let shipped = |h: &Node| h.children.iter().find(|n| n.name == "extensions").and_then(|n| n.setting.as_ref()).map(|s| s.value.clone());
+    assert_eq!(shipped(&harnesses.children[0]).as_deref(), Some("attend, ways-judge, ways-theme, images"));
+    assert_eq!(shipped(&harnesses.children[1]).as_deref(), Some("agent-ways"));
     let attend = &tab.children[0];
     assert_eq!(attend.columns, Some((String::new(), "0.29.0  removed".to_string())));
     // A read-only row per enabled target, first, then the settings.
@@ -1349,8 +1360,9 @@ fn the_background_notice_follows_the_read_that_landed() {
 fn a_mod_whose_state_was_not_read_says_so() {
     let fx = Fixture::home();
     let tab = mod_tab(&fx, Vec::new);
-    assert_eq!(tab.children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["attend", "ways-judge", "ways-theme", "images"]);
-    assert!(tab.children.iter().all(|n| n.columns == Some((String::new(), "state not read".to_string())) && labels(n) == ["check"]));
+    let mods: Vec<&Node> = tab.children.iter().filter(|n| n.name != "harnesses").collect();
+    assert_eq!(mods.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["attend", "ways-judge", "ways-theme", "images"]);
+    assert!(mods.iter().all(|n| n.columns == Some((String::new(), "state not read".to_string())) && labels(n) == ["check"]));
 }
 
 #[test]
@@ -1412,14 +1424,14 @@ fn the_mod_tab_reads_its_state_in_the_background() {
 fn target_rows_carry_the_actions_and_install_rows_name_their_mod() {
     let fx = Fixture::home();
     let tab = mod_tab(&fx, mod_states);
-    for m in &tab.children {
+    for m in tab.children.iter().filter(|n| n.name != "harnesses") {
         let row = &m.children[0];
         assert_eq!(labels(row), labels(m), "{}: {}", m.name, row.name);
         let install = leaf(m, "install").unwrap();
         assert_eq!(install.heading.as_deref(), Some(format!("mods.{}.install", m.name).as_str()));
     }
     let unread = mod_tab(&fx, Vec::new);
-    assert!(unread.children.iter().all(|n| labels(n) == ["check"]), "check needs no read");
+    assert!(unread.children.iter().filter(|n| n.name != "harnesses").all(|n| labels(n) == ["check"]), "check needs no read");
 }
 
 static SLOW_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

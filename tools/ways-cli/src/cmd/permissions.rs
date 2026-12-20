@@ -12,7 +12,7 @@ use std::path::Path;
 /// Run `ways author permissions`.
 pub fn audit(global: bool) -> Result<()> {
     let ways_dir = crate::paths::shipped_ways_root();
-    let settings_path = crate::paths::settings_json();
+    let settings_path = harness_claude::settings_json();
 
     // Every root the engine reads; --global leaves the project's out.
     let project_dir = if global { None } else { crate::util::project_root() };
@@ -47,7 +47,7 @@ pub fn audit(global: bool) -> Result<()> {
     let results = permissions::audit(&requirements, &grants);
 
     // Check for trusted-project-macros deprecation
-    let tpm_path = crate::paths::trusted_project_macros();
+    let tpm_path = harness_claude::trusted_project_macros();
     let has_tpm = tpm_path.is_file();
 
     // Display results

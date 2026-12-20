@@ -38,12 +38,12 @@ const USER_CONTEXT_STUB: &str = "<!-- user / feedback / reference entries only -
 /// binary without touching any `tools/` path. `tools/embedded-assets`, which
 /// `ways manage update`'s rebuild classifier reads, lists `hooks/memory-seed/` for
 /// exactly this reason; without it a seed edit would ship without a rebuild.
-const SEED_BODY_V2: &str = include_str!("../../../../hooks/memory-seed/seed-v2.md");
+const SEED_BODY_V2: &str = include_str!("../../../hooks/memory-seed/seed-v2.md");
 
 /// The canonical body of `seed-version: 1`, which names `.claude/ways/`. A
 /// `MEMORY.md` that carries it untouched is an earlier release's seed, not
 /// drift, and is rewritten to the current version.
-const SEED_BODY_V1: &str = include_str!("../../../../hooks/memory-seed/seed-v1.md");
+const SEED_BODY_V1: &str = include_str!("../../../hooks/memory-seed/seed-v1.md");
 
 /// Canonical body trimmed of leading/trailing newlines. Using this in both
 /// the write path and the verification path means the round-trip through
@@ -126,7 +126,7 @@ fn reconcile(memory_dir: &Path) -> Result<Outcome> {
 }
 
 fn project_memory_dir(project_dir: &str) -> PathBuf {
-    harness_claude::claude_dir().project_dir(project_dir).join("memory")
+    crate::claude_dir().project_dir(project_dir).join("memory")
 }
 
 fn write_seed(path: &Path, user_context: Option<&str>) -> Result<()> {
@@ -158,7 +158,7 @@ struct ParsedSeededMemory {
 }
 
 fn parse_seeded_memory(content: &str) -> Option<ParsedSeededMemory> {
-    let (frontmatter, rest) = crate::frontmatter::split(content)?;
+    let (frontmatter, rest) = ways_core::frontmatter::split(content)?;
     let lines = rest.lines();
 
     let mut body_lines: Vec<&str> = Vec::new();
@@ -180,8 +180,8 @@ fn parse_seeded_memory(content: &str) -> Option<ParsedSeededMemory> {
     let body_bytes = body_joined.trim_matches('\n').to_string();
 
     Some(ParsedSeededMemory {
-        frontmatter_seed: crate::frontmatter::field(&frontmatter, "seed"),
-        frontmatter_version: crate::frontmatter::field(&frontmatter, "seed-version")
+        frontmatter_seed: ways_core::frontmatter::field(&frontmatter, "seed"),
+        frontmatter_version: ways_core::frontmatter::field(&frontmatter, "seed-version")
             .and_then(|v| v.parse().ok()),
         body_bytes,
         user_context: user_context_lines.join("\n"),

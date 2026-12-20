@@ -874,11 +874,11 @@ mod tests {
             std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into()),
         )
         .join("../../settings.json");
-        let Ok(raw) = std::fs::read_to_string(&repo_settings) else { return }; // not a source checkout
-        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        if !repo_settings.exists() { return } // not a source checkout
+        let hooks = crate::cmd::settings_merge::shipped_templates(&repo_settings).unwrap();
         let wait = Duration::from_millis(profile::MAX_TIMEOUT_MS) + ways_agent_core::client::START_WAIT + READ_GRACE;
         let mut seen = HashSet::new();
-        for entries in v["hooks"].as_object().unwrap().values() {
+        for entries in hooks.as_object().unwrap().values() {
             for cmd in entries.as_array().unwrap().iter().flat_map(|e| e["hooks"].as_array().unwrap()) {
                 let command = cmd["command"].as_str().unwrap_or("");
                 let Some(script) = ["{bin}/ways hook prompt", "{bin}/ways hook queued"].into_iter().find(|s| command == *s) else { continue };

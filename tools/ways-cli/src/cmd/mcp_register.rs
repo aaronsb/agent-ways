@@ -146,8 +146,14 @@ pub(crate) const CLAUDE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Run the `claude` CLI under `config_dir` (unset for the default target) and
 /// answer its stdout, or its stderr when it fails or times out.
 pub(crate) fn claude_stdout(claude: &Path, config_dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(claude);
-    cmd.args(args);
+    // Claude also inspects the caller's project during plugin removal.
+    // From $HOME that project includes ~/.claude/settings.json, even
+    // when CLAUDE_CONFIG_DIR names another home. Run user operations
+    // from the installed binary directory, outside the caller's project.
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bin = exe.parent().ok_or("Cannot locate Ways binary directory")?;
+    let mut cmd = Command::new(std::path::absolute(claude).map_err(|e| e.to_string())?);
+    cmd.current_dir(bin).args(args);
     match config_dir {
         Some(d) => cmd.env("CLAUDE_CONFIG_DIR", d),
         None => cmd.env_remove("CLAUDE_CONFIG_DIR"),

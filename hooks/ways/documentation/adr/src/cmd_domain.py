@@ -102,7 +102,7 @@ def _write_rewrites(relocation: Relocation, root: Path, changes: list) -> None:
 
 def _refresh_index(root: Path) -> None:
     """Regenerate INDEX.md when the project keeps one."""
-    if (root / 'docs' / 'architecture' / 'INDEX.md').exists():
+    if index_path(root).exists():
         cmd_index(argparse.Namespace(yes=True))
 
 

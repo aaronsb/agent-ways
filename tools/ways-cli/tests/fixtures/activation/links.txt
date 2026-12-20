@@ -1,0 +1,3 @@
+agents -> $HOME/.local/share/agent-ways/agents
+commands -> $HOME/.local/share/agent-ways/commands
+skills -> $HOME/.local/share/agent-ways/skills

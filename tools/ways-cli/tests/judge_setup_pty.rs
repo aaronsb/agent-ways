@@ -84,11 +84,21 @@ impl Fx {
     /// The mod wanted, as `gate.engine: claude-code` wants it (ADR-512 item 4).
     fn want_judge(&self) {
         let text = std::fs::read_to_string(self.user_config()).unwrap_or_default();
-        write(&self.user_config(), &format!("{text}mods:\n  ways-judge:\n    install: true\n"));
+        write(&self.user_config(), &format!("{text}harnesses:\n  claude-code:\n    extensions:\n      ways-judge:\n        install: true\n"));
     }
 
+    /// Whether the user config wants the mod, read under the new name
+    /// only: every writer writes `harnesses.claude-code.extensions`, and the
+    /// file holds no `mods` key.
+    ///
+    /// References:
+    /// - ADR-520 item 4: gen2 writes the new key.
     fn judge_wanted(&self) -> bool {
-        std::fs::read_to_string(self.user_config()).unwrap_or_default().contains("ways-judge:\n    install: true")
+        let text = std::fs::read_to_string(self.user_config()).unwrap_or_default();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&text).unwrap_or_default();
+        assert!(doc.get("mods").is_none(), "a writer wrote the old name: {text}");
+        let new = doc.get("harnesses").and_then(|h| h.get("claude-code")).and_then(|c| c.get("extensions")).and_then(|e| e.get("ways-judge"));
+        new.and_then(|m| m.get("install")).and_then(serde_yaml::Value::as_bool) == Some(true)
     }
 
     fn agent_yaml(&self) -> String {
@@ -229,7 +239,8 @@ fn an_old_claude_code_gets_three_choices_and_a_key_choice_names_its_engine() {
     fx.want_judge();
     let shown = fx.setup("2.1.296", Some("Choice [1-3"), "1\n");
     assert!(!fx.judge_wanted(), "a key engine chosen: the mod is no longer wanted");
-    assert!(std::fs::read_to_string(fx.user_config()).unwrap().contains("ways-judge:\n    install: false"));
+    // Written under the mod's harnesses name.
+    assert!(std::fs::read_to_string(fx.user_config()).unwrap().contains("ways-judge:\n        install: false"));
     // The line wraps at 80 columns.
     for line in shown.lines() {
         assert!(line.chars().count() <= 80, "{line:?}");

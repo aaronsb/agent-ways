@@ -370,6 +370,15 @@ impl<'a> Prepared<'a> {
             let runs = w.step.state.changes() && !w.calls.is_empty();
             let rule = running_rule(spec, runs.then_some(()).and(ext.writes.as_deref()), ctx);
             block(&mut w.step, &rule, spec);
+            if w.step.state == State::Blocked {
+                // A blocked install has no new hooks to review yet.
+                w.step.review.clear();
+            } else if let Some(place) = review.filter(|_| !w.step.review.is_empty()) {
+                w.step.notes.push(format!(
+                    "Open {} and review the {} hooks in {place}. Trust only the commands you approve.",
+                    registered.name, ext.id
+                ));
+            }
             ext_units.push(ExtensionUnit { work: w, ext: ext.clone(), mode: m });
         }
         prepared.named = named_units;

@@ -89,6 +89,7 @@ fn area_of_scope(scope: &str) -> Option<&'static str> {
         "ways-agent" | "agent" | "judge" | "gate" => "ways-agent",
         "attend" => "attend",
         "attend-chat" | "chat" => "attend-chat",
+        "agent-ways-codex" | "codex" | "harness-codex" => "agent-ways-codex",
         "way-embed" | "embed" => "way-embed",
         // `mod`, `plugin` and `plugins` name no one mod, so the paths decide.
         "attend-mod" => "attend mod",
@@ -109,6 +110,7 @@ pub fn area_of_path(path: &str) -> &'static str {
             "ways-mcp" => "ways-mcp",
             "ways-agent" | "ways-agent-core" => "ways-agent",
             "attend-chat" => "attend-chat",
+            "agent-ways-codex" | "harness-codex" => "agent-ways-codex",
             "way-embed" => "way-embed",
             c if c.starts_with("attend") || c.starts_with("sensor-") => "attend",
             _ => "shared crates",

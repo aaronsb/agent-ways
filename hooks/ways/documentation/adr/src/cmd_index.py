@@ -115,12 +115,12 @@ def cmd_index(args):
     content = '\n'.join(lines)
 
     # Check against existing index
-    index_path = get_project_root() / 'docs' / 'architecture' / 'INDEX.md'
+    target = index_path()
 
-    if index_path.exists():
-        existing = index_path.read_text()
+    if target.exists():
+        existing = target.read_text()
         if existing == content:
-            print(f"Index is up to date: {relative_path(index_path)}")
+            print(f"Index is up to date: {relative_path(target)}")
             print(f"  {len(adrs)} ADRs across {len(domains)} domains")
             return 0
 
@@ -131,7 +131,7 @@ def cmd_index(args):
         added = len([l for l in new_lines if l not in existing_lines])
         removed = len([l for l in existing_lines if l not in new_lines])
 
-        print(f"Index needs updating: {relative_path(index_path)}")
+        print(f"Index needs updating: {relative_path(target)}")
         print(f"  {len(adrs)} ADRs across {len(domains)} domains")
         print(f"  Changes: +{added} -{removed} lines")
 
@@ -145,7 +145,7 @@ def cmd_index(args):
                 print("\nSkipped.")
                 return 0
 
-    index_path.write_text(content)
-    print(f"Updated: {relative_path(index_path)}")
+    target.write_text(content)
+    print(f"Updated: {relative_path(target)}")
     return 0
 

@@ -27,25 +27,8 @@ use crate::paths;
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
-/// Subtrees projected wholesale; contents enumerated via `git ls-files`.
-const PROJECTED_TREES: &[&str] = &["skills", "agents", "commands"];
-
-/// What gen1 projected and gen2 no longer does: the shipped ways, the
-/// update-check hook script, and the binary links. Activation removes a
-/// link left at one of these only when it points into the app.
-///
-/// References:
-/// - ADR-519 item 1: `~/.claude` holds only what Claude Code itself manages.
-pub const RETIRED_ROOTS: &[&str] = &[
-    "hooks/ways",
-    "hooks/check-config-updates.sh",
-    "bin/ways",
-    "bin/ways-mcp",
-    "bin/ways-agent",
-    "bin/attend",
-    "bin/attend-chat",
-    "bin/way-embed",
-];
+pub use harness_claude::activation::RETIRED_ROOTS;
+use harness_claude::activation::PROJECTED_TREES;
 
 /// One materialization unit: a whole subtree linked as one directory link,
 /// so a `git pull` in the app appears live underneath it, the zero-step
@@ -64,10 +47,8 @@ pub struct ProjectionRoot {
 /// The projection roots that exist at `source_root` — the link units the
 /// reconciler operates on. Filters the allowlist to what's actually present.
 pub fn projection_roots(source_root: &Path) -> Vec<ProjectionRoot> {
-    PROJECTED_TREES
-        .iter()
-        .filter(|t| source_root.join(t).is_dir())
-        .map(|t| ProjectionRoot { rel: (*t).to_string() })
+    harness_claude::activation::projected_trees(source_root)
+        .map(|t| ProjectionRoot { rel: t.to_string() })
         .collect()
 }
 
@@ -120,7 +101,7 @@ pub fn build_manifest(source_root: &Path) -> Result<Vec<ManifestEntry>> {
 /// `ways manifest` — print the desired-state manifest for inspection.
 pub fn run(json_output: bool, source: Option<String>) -> Result<()> {
     let source_root: PathBuf = source.map(PathBuf::from).unwrap_or_else(paths::data_root);
-    let projection_root = paths::projection_root();
+    let projection_root = harness_claude::projection_root();
     let entries = build_manifest(&source_root)?;
 
     if json_output {

@@ -17,6 +17,7 @@
 //! on `agent-tui` (ADR-504 §8). This module holds what they share: the
 //! registry, the layers, where a key is written, and the one write path.
 
+pub mod approvals;
 pub mod engine;
 mod help;
 pub mod items;
@@ -439,8 +440,17 @@ pub(super) fn edit_checked(
     if sensor && attend_config::sensors::file_at(path).is_none() {
         return Err(fail(exit::USAGE, format!("{} is not a sensor file; nothing written", path.display())));
     }
+    // A key with a second name is written under its new one, and cleared
+    // under the other, so the file holds it once.
+    //
+    // References:
+    // - ADR-520 item 4: gen2 writes the new key.
+    let edits: Vec<(Vec<String>, Option<Value>)> = match sensor {
+        true => edits.to_vec(),
+        false => edits.iter().flat_map(|(k, v)| agent_settings::Alias::edits(ways_core::settings::ALIASES, k, v.clone())).collect(),
+    };
     let apply = |d: &mut agent_settings::yaml_edit::Doc| -> Result<(), agent_settings::yaml_edit::EditError> {
-        for (k, v) in edits {
+        for (k, v) in &edits {
             match v {
                 Some(v) => d.set(k, v)?,
                 None => d.unset(k).map(|_| ())?,

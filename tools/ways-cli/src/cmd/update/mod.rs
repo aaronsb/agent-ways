@@ -754,6 +754,9 @@ pub(super) fn source_targets(app: &Path) -> Vec<&'static str> {
         let at = targets.iter().position(|t| *t == "attend-rebuild").unwrap_or(targets.len());
         targets.insert(at, "ways-agent-rebuild");
     }
+    if has_make_target(app, "agent-ways-codex-rebuild") {
+        targets.push("agent-ways-codex-rebuild");
+    }
     targets
 }
 

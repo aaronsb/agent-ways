@@ -85,7 +85,8 @@ pub fn path_key(path: &str) -> String {
     s
 }
 
-fn portable(path: &Path) -> String {
+/// A path as a shell command names it, including Git Bash on Windows.
+pub fn portable(path: &Path) -> String {
     let s = path.to_string_lossy();
     if cfg!(windows) {
         path_key(&s)

@@ -14,7 +14,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// The components a release can name.
-pub const COMPONENTS: &[&str] = &["ways", "ways-audit", "ways-mcp", "ways-agent", "attend", "attend-chat", "way-embed"];
+pub const COMPONENTS: &[&str] = &["ways", "ways-audit", "ways-mcp", "ways-agent", "attend", "attend-chat", "agent-ways-codex", "way-embed"];
 
 /// The delta areas whose changes a component's release carries.
 pub fn areas_of(component: &str) -> Option<&'static [&'static str]> {
@@ -25,6 +25,7 @@ pub fn areas_of(component: &str) -> Option<&'static [&'static str]> {
         "ways-mcp" => &["ways-mcp"],
         "ways-agent" => &["ways-agent"],
         "attend-chat" => &["attend-chat"],
+        "agent-ways-codex" => &["agent-ways-codex"],
         "way-embed" => &["way-embed"],
         _ => return None,
     })
@@ -244,6 +245,7 @@ mod tests {
         commit(&dir, &git, "fix(audit): the audit", &["tools/ways-audit/src/a.rs"]);
         commit(&dir, &git, "fix(mcp): the server", &["tools/ways-mcp/src/a.rs"]);
         commit(&dir, &git, "fix(gate): the agent", &["tools/ways-agent/src/a.rs"]);
+        commit(&dir, &git, "fix(codex): the host", &["tools/agent-ways-codex/src/main.rs"]);
         commit(&dir, &git, "fix(embed): the embedder", &["tools/way-embed/src/a.cpp"]);
         commit(&dir, &git, "fix(docs): a page", &["docs/x.md"]);
         commit(&dir, &git, "fix: a shared crate", &["tools/agent-theme/src/a.rs"]);
@@ -259,6 +261,7 @@ mod tests {
         assert_eq!(notes("ways-audit"), (none.clone(), vec!["the audit".to_string()]));
         assert_eq!(notes("ways-mcp"), (none.clone(), vec!["the server".to_string()]));
         assert_eq!(notes("ways-agent"), (none.clone(), vec!["the agent".to_string()]));
+        assert_eq!(notes("agent-ways-codex"), (none.clone(), vec!["the host".to_string()]));
         assert_eq!(notes("way-embed"), (none, vec!["the embedder".to_string()]));
         assert!(collect(&dir, "nope", "start", "HEAD").is_err());
     }

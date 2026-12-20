@@ -41,7 +41,7 @@ fn log_switched_off(request: &Request, project: Option<&str>, transcript: Option
         Request::Tool { session, tool, hook_event } => project_off(OffSurface::Tool { tool, hook_event }, session, project),
         Request::Task { session, query, team, subagent_type } => {
             let defined = subagent_type.as_deref().zip(project).is_some_and(|(t, p)| {
-                subagent::is_defined_agent(t, std::path::Path::new(p), &crate::paths::projection_root())
+                subagent::is_defined_agent(t, std::path::Path::new(p), &harness_claude::projection_root())
             });
             if !defined {
                 project_off(OffSurface::Task { query, team: team.as_deref() }, session, project);
@@ -129,7 +129,7 @@ pub fn run(event: HookEvent) -> Result<()> {
 
     // A Task naming a defined agent injects nothing, whatever the switches say.
     if let Request::Task { subagent_type: Some(t), .. } = &request {
-        if subagent::is_defined_agent(t, std::path::Path::new(&project_dir), &crate::paths::projection_root()) {
+        if subagent::is_defined_agent(t, std::path::Path::new(&project_dir), &harness_claude::projection_root()) {
             return Ok(());
         }
     }
@@ -327,10 +327,10 @@ mod deadline_tests {
             std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into()),
         )
         .join("../../settings.json");
-        let Ok(raw) = std::fs::read_to_string(&repo_settings) else { return }; // not a source checkout
-        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        if !repo_settings.exists() { return } // not a source checkout
+        let hooks = crate::cmd::settings_merge::shipped_templates(&repo_settings).unwrap();
         let mut seen = std::collections::HashSet::new();
-        for entries in v["hooks"].as_object().unwrap().values() {
+        for entries in hooks.as_object().unwrap().values() {
             for cmd in entries.as_array().unwrap().iter().flat_map(|e| e["hooks"].as_array().unwrap()) {
                 let words: Vec<&str> = cmd["command"].as_str().unwrap_or("").split_whitespace().collect();
                 let ["{bin}/ways", "hook", name] = words[..] else { continue };

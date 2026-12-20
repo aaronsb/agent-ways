@@ -8,8 +8,8 @@
 #   CLAUDE_VERSION  expected `claude --version`; `latest` skips the exact match
 #   GH_TOKEN        for the release-asset downloads
 #
-# Mounts: /src (the checkout, branch flavor), /binaries (ways, ways-audit,
-# attend, attend-chat built for the same commit), /fixture (this directory).
+# Mounts: /src (branch checkout), /binaries (suite built for the same
+# commit), /fixture (this directory).
 
 set -uo pipefail
 
@@ -106,7 +106,8 @@ if [[ -z "${GH_TOKEN:-}" ]]; then
 fi
 if [[ "$FLAVOR" == "branch" ]]; then
   assert "checkout mounted at /src" test -f /src/hooks/check-config-updates.sh
-  for b in ways ways-audit attend attend-chat; do
+  mapfile -t suite < <(awk '/^[a-z]/ {print $1}' /src/tools/suite-bins)
+  for b in "${suite[@]}"; do
     assert "binary mounted: $b" test -x "/binaries/$b"
   done
 fi
@@ -133,7 +134,9 @@ case "$FLAVOR" in
     # to hooks or scripts are not under test until they are committed.
     git clone -q /src "$APP_DIR"
     mkdir -p "$APP_DIR/bin"
-    cp /binaries/ways /binaries/ways-audit /binaries/attend /binaries/attend-chat "$APP_DIR/bin/"
+    for name in "${suite[@]}"; do
+      cp "/binaries/$name" "$APP_DIR/bin/" || exit 1
+    done
     chmod +x "$APP_DIR"/bin/*
     # The installer takes the working directory as the source when run bare.
     (cd "$APP_DIR" && bash scripts/install.sh < /dev/null) > "$HOME/install.out" 2>&1

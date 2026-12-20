@@ -27,6 +27,10 @@ pub struct Descriptor {
     /// The environment variable the harness sets in a tool shell, naming
     /// the session's native id.
     pub session_var: &'static str,
+    /// How a shared MCP connection identifies the session for each call.
+    pub mcp: Option<McpBinding>,
+    /// The user-owned policy for the suite's bundled MCP server.
+    pub approvals: Option<ToolPolicy>,
     /// The name of the harness's executable: a process whose program has
     /// this file name runs the harness.
     pub program: &'static str,
@@ -41,11 +45,66 @@ pub struct Descriptor {
     /// activation driver asks for its spec; `None` while the suite ships
     /// none, and then the harness joins no default target list.
     pub host: Option<&'static str>,
+    /// The host supports the wake protocol driven by Attend's sensor loop.
+    pub scheduled_wake: bool,
     /// The facility table: each facility's support in this harness. A
     /// function with one exhaustive match, so a new facility forces an
     /// answer from every harness at compile time.
     pub facilities: fn(Facility) -> Support,
 }
+
+/// The MCP client's name at initialize and the key in tools/call's
+/// params._meta holding a native session id. Tool arguments are model input.
+#[derive(Clone, Copy, Debug)]
+pub struct McpBinding {
+    pub client: &'static str,
+    pub meta_key: &'static str,
+}
+
+/// Pointers into a native harness document. These settings are edited
+/// only at the user's request, never projected from a project or by repair.
+#[derive(Clone, Copy, Debug)]
+pub struct ToolPolicy {
+    pub file: &'static str,
+    pub format: crate::activation::Format,
+    pub registration: ToolRegistration,
+    pub storage: ToolStorage,
+    pub hooks: HookReview,
+    pub modes: &'static [&'static str],
+}
+
+/// Which installation check must pass before offering a grant.
+#[derive(Clone, Copy, Debug)]
+pub enum ToolRegistration {
+    Enabled(&'static str),
+    UserServer,
+}
+
+/// The shape of an individual user permission in the harness's document.
+#[derive(Clone, Copy, Debug)]
+pub enum ToolStorage {
+    Fields { tools: &'static str, field: &'static str },
+    Rules { prefix: &'static str, allow: &'static str, ask: &'static str, deny: &'static str },
+}
+
+/// Review belongs to one harness home. The adapter host owns any native RPC.
+#[derive(Clone, Copy, Debug)]
+pub enum HookReview {
+    Integrated,
+    Host { fallback: &'static str },
+}
+
+/// Expose only reviewed tools. A newly shipped tool gets no implicit grant.
+pub const MCP_TOOLS: &[(&str, &str)] = &[
+    ("attend_reply", "Reply to a peer or person in the parent message's conversation."),
+    ("attend_send", "Send a new direct message or post to a channel, including #open."),
+    ("attend_peers", "See live peers and their channels."),
+    ("attend_inbox", "Read messages addressed to this session and its rooms."),
+    ("ways_search", "Search the Ways corpus."),
+    ("ways_read", "Read a way by ID."),
+    ("ways_neighbors", "List related ways."),
+    ("ways_status", "Inspect the current session and loaded server modules."),
+];
 
 /// Where a harness keeps its configuration: the variable that names it,
 /// the folder under that variable's value where a harness puts its home
@@ -57,6 +116,18 @@ pub struct Home {
     pub var: Option<&'static str>,
     pub var_subdir: Option<&'static str>,
     pub default: Option<&'static str>,
+}
+
+impl Home {
+    /// Inverse of Descriptor::home_dir for a process scoped to a selected home.
+    pub fn binding(self, dir: &std::path::Path) -> Option<(&'static str, &std::path::Path)> {
+        let base = match self.var_subdir {
+            None => dir,
+            Some(sub) if dir.ends_with(sub) => dir.ancestors().nth(std::path::Path::new(sub).components().count())?,
+            Some(_) => return None,
+        };
+        Some((self.var?, base))
+    }
 }
 
 impl Descriptor {
@@ -103,27 +174,51 @@ const CLAUDE_CODE: Descriptor = Descriptor {
     harness: HarnessKind::ClaudeCode,
     name: "Claude Code",
     session_var: "CLAUDE_CODE_SESSION_ID",
+    mcp: None,
+    approvals: Some(ToolPolicy {
+        file: "settings.json",
+        format: crate::activation::Format::Json,
+        registration: ToolRegistration::UserServer,
+        storage: ToolStorage::Rules {
+            prefix: "mcp__agent-ways__",
+            allow: "/permissions/allow",
+            ask: "/permissions/ask",
+            deny: "/permissions/deny",
+        },
+        hooks: HookReview::Integrated,
+        modes: &["approve", "prompt"],
+    }),
     program: "claude",
     package: "@anthropic-ai/claude-code",
     home: Home { var: Some("CLAUDE_CONFIG_DIR"), var_subdir: None, default: Some(".claude") },
     version_args: &["--version"],
     host: Some("ways"),
+    scheduled_wake: false,
     facilities: capability::claude_code,
 };
 
-/// Codex's home fields and host come with its activation.
-///
-/// References:
-/// - ADR-520 card C: Codex's home fields, its host and its activation.
 const CODEX: Descriptor = Descriptor {
     harness: HarnessKind::Codex,
     name: "Codex",
     session_var: "CODEX_THREAD_ID",
+    mcp: Some(McpBinding { client: "codex-mcp-client", meta_key: "threadId" }),
+    approvals: Some(ToolPolicy {
+        file: "config.toml",
+        format: crate::activation::Format::Toml,
+        registration: ToolRegistration::Enabled("/plugins/agent-ways@agent-ways/enabled"),
+        storage: ToolStorage::Fields {
+            tools: "/plugins/agent-ways@agent-ways/mcp_servers/agent-ways/tools",
+            field: "approval_mode",
+        },
+        hooks: HookReview::Host { fallback: "/hooks" },
+        modes: &["approve", "prompt", "auto", "writes"],
+    }),
     program: "codex",
     package: "@openai/codex",
-    home: Home { var: None, var_subdir: None, default: None },
+    home: Home { var: Some("CODEX_HOME"), var_subdir: None, default: Some(".codex") },
     version_args: &["--version"],
-    host: None,
+    host: Some("agent-ways-codex"),
+    scheduled_wake: cfg!(target_os = "linux"),
     facilities: capability::codex,
 };
 
@@ -185,7 +280,12 @@ mod tests {
         assert_eq!(claude.home_dir(user, |_| Some("  ".into())), Some(user.join(".claude")), "a blank variable is unset");
         let nested = Descriptor { home: Home { var: Some("X_HOME"), var_subdir: Some(".x"), default: Some(".x") }, ..CODEX };
         assert_eq!(nested.home_dir(user, |_| Some("/srv".into())), Some("/srv/.x".into()));
-        assert_eq!(HarnessKind::Codex.registered().home_dir(user, |_| Some("/x".into())), None, "not declared yet");
+        assert_eq!(nested.home.binding(Path::new("/srv/.x")), Some(("X_HOME", Path::new("/srv"))));
+        assert_eq!(nested.home.binding(Path::new("/srv/other")), None);
+        assert_eq!(claude.home.binding(user), Some(("CLAUDE_CONFIG_DIR", user)));
+        let codex = HarnessKind::Codex.registered();
+        assert_eq!(codex.home_dir(user, |_| None), Some(user.join(".codex")));
+        assert_eq!(codex.home_dir(user, |v| (v == "CODEX_HOME").then(|| "/cfg/x".into())), Some("/cfg/x".into()));
     }
 
     #[test]

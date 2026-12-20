@@ -73,6 +73,11 @@ pub fn register(harness: &str, native_id: &str, cwd: &str) -> Result<Registered,
         return Err(SessionError::RelativeCwd(cwd.to_string()));
     }
     let (record, generation) = Registry::user().register(harness, native_id, cwd).map_err(SessionError::Registry)?;
+    registered(record, generation)
+}
+
+pub(crate) fn registered(record: attend_presence::registry::Record, generation: u64) -> Result<Registered, SessionError> {
+    let harness = record.harness;
     let member_id = record.member_id.to_string();
     // Live before the allocator runs, so its own registration and any other
     // registry call that judges it see it holding its name.

@@ -281,6 +281,9 @@ pub(crate) enum ChannelCmd {
 /// - ADR-420 items 2 to 4: the registry, member ids, generations.
 #[derive(Subcommand)]
 pub(crate) enum SessionCmd {
+    /// The hook host's request and acknowledgement protocol.
+    #[command(hide = true)]
+    Hook,
     /// Give a session a member id and a name, and take a new connection generation
     ///
     /// A Claude Code session's member id is its session id; a session of any
@@ -422,6 +425,9 @@ pub(crate) enum SensorCmd {
 
 #[derive(Args)]
 pub(crate) struct HostArgs {
+    /// Run for an existing adapter attachment instead of registering a mod.
+    #[arg(long, hide = true, conflicts_with_all = ["moved_from", "parent"])]
+    pub(crate) generation: Option<u64>,
     /// The session the signals are addressed to
     #[arg(long)]
     pub(crate) session: String,

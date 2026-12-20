@@ -263,6 +263,14 @@ fn closed(keys: &[&KeySpec], scope: LayerScope, path: &[String], raw: &Value) ->
 pub fn check(schema: &Schema, file: &str, scope: LayerScope, doc: &Value, only: Option<&[&str]>) -> Checked {
     trace_sections(schema, file, only);
     let mut out = Checked::default();
+    let aliases = schema.file(file).map(|f| f.aliases).unwrap_or(&[]);
+    let folded;
+    let doc = if aliases.is_empty() {
+        doc
+    } else {
+        folded = fold_aliases(aliases, doc);
+        &folded
+    };
     let Some(root) = doc.as_mapping() else { return out };
     let keys = file_keys(schema, file);
     let retired = schema.file(file).map(|f| f.retired).unwrap_or(&[]);
@@ -430,6 +438,67 @@ pub fn check(schema: &Schema, file: &str, scope: LayerScope, doc: &Value, only: 
         out.accepted.insert(k, c);
     }
     out
+}
+
+/// `doc` with each alias's subtree folded into the subtree it is read as:
+/// the leaves under `path` laid over those under `reads_as`, so where both
+/// set a leaf the one under `path` wins, and `path` then removed, with any
+/// mapping it leaves empty. A value under `path` that is not a mapping
+/// replaces the one under `reads_as` whole.
+///
+/// References:
+/// - ADR-520 item 4: the new key wins when both are set.
+pub fn fold_aliases(aliases: &[crate::schema::Alias], doc: &Value) -> Value {
+    let mut out = doc.clone();
+    for a in aliases {
+        let new: Vec<String> = a.path.iter().map(|s| s.to_string()).collect();
+        let Some(v) = yaml_edit::value_at(&out, &new).cloned() else { continue };
+        remove_path(&mut out, &new);
+        let old: Vec<String> = a.reads_as.iter().map(|s| s.to_string()).collect();
+        let merged = match yaml_edit::value_at(&out, &old) {
+            Some(under) => overlay(under, &v),
+            None => v,
+        };
+        if let Some(root) = out.as_mapping_mut() {
+            set_in(root, &old, merged);
+        }
+    }
+    out
+}
+
+/// `top` laid over `base`: mappings merge key by key, and anything else in
+/// `top` replaces what `base` has.
+fn overlay(base: &Value, top: &Value) -> Value {
+    match (base, top) {
+        (Value::Mapping(b), Value::Mapping(t)) => {
+            let mut m = b.clone();
+            for (k, tv) in t {
+                let v = match m.get(k) {
+                    Some(bv) => overlay(bv, tv),
+                    None => tv.clone(),
+                };
+                m.insert(k.clone(), v);
+            }
+            Value::Mapping(m)
+        }
+        _ => top.clone(),
+    }
+}
+
+/// Remove `path` from `v`, then each mapping above it the removal left empty.
+fn remove_path(v: &mut Value, path: &[String]) {
+    let Some((first, rest)) = path.split_first() else { return };
+    let Some(m) = v.as_mapping_mut() else { return };
+    if rest.is_empty() {
+        m.remove(first.as_str());
+        return;
+    }
+    if let Some(child) = m.get_mut(first.as_str()) {
+        remove_path(child, rest);
+        if child.as_mapping().is_some_and(Mapping::is_empty) {
+            m.remove(first.as_str());
+        }
+    }
 }
 
 /// `v`, the value of the top-level key `top`, with each retired key below
@@ -607,6 +676,9 @@ pub struct Layer {
     pub findings: Vec<Finding>,
     /// Whether a file was there to read.
     pub present: bool,
+    /// The file kind's aliases: a read of a path under one reads the path
+    /// it is read as, where [`check`] folded it.
+    pub aliases: &'static [crate::schema::Alias],
 }
 
 impl Layer {
@@ -629,10 +701,21 @@ impl Layer {
             }
             Err(f) => (closed_file(schema, file, scope, None), vec![*f]),
         };
-        Layer { name: name.into(), file, scope, path: path.map(Path::to_path_buf), accepted, findings, present: true }
+        let aliases = schema.file(file).map(|f| f.aliases).unwrap_or(&[]);
+        Layer { name: name.into(), file, scope, path: path.map(Path::to_path_buf), accepted, findings, present: true, aliases }
     }
 
+    /// The value at `path` in what the file holds after its check. A path
+    /// under an alias reads the path it is read as, so both names read the
+    /// same value.
     pub fn get(&self, path: &[String]) -> Option<&Value> {
+        if let Some(old) = self.aliases.iter().find_map(|a| a.old_form(path)) {
+            return self.get_at(&old);
+        }
+        self.get_at(path)
+    }
+
+    fn get_at(&self, path: &[String]) -> Option<&Value> {
         let (first, rest) = path.split_first()?;
         let v = self.accepted.get(first.as_str())?;
         yaml_edit::value_at(v, rest)
@@ -829,7 +912,7 @@ mod tests {
         KeySpec { name: "matching.presets.*", section: "matching", path: &["presets", "*"], kind: Kind::Float { min: 0.0, max: 1.0 }, instances: &["normal"], default: DefaultValue::Yaml("0.15"), ..BASE },
         KeySpec { name: "ways.project.*", section: "toggles", path: &["ways", "*"], kind: Kind::Toggle, scope: Scope::Project, default: DefaultValue::Yaml("true"), ..BASE },
     ];
-    const SCHEMA: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[("old_key", "old_key was retired; use prob"), ("presets.old", "presets.old was retired; use presets.normal")], explain: None }], sections: SECTIONS, keys: KEYS };
+    const SCHEMA: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[("old_key", "old_key was retired; use prob"), ("presets.old", "presets.old was retired; use presets.normal")], explain: None, aliases: &[] }], sections: SECTIONS, keys: KEYS };
 
     fn layer(name: &str, scope: LayerScope, text: &str) -> Layer {
         Layer::from_text(&SCHEMA, name, "cfg", scope, Some(Path::new(&format!("/{name}.yaml"))), text)
@@ -938,7 +1021,7 @@ mod tests {
             let keys: Vec<String> = v.as_mapping().map(|m| m.keys().filter_map(|k| k.as_str().map(str::to_string)).collect()).unwrap_or_default();
             keys.into_iter().map(|k| (vec![top.to_string(), k.clone()], format!("write {k} elsewhere ({scope:?})"))).collect()
         }
-        static S: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[("old_key", "old_key was retired")], explain: Some(explain) }], sections: SECTIONS, keys: KEYS };
+        static S: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[("old_key", "old_key was retired")], explain: Some(explain), aliases: &[] }], sections: SECTIONS, keys: KEYS };
         let l = Layer::from_text(&S, "user", "cfg", LayerScope::User, Some(Path::new("/u.yaml")), "prob: 0.4\nold_key:\n  a: 1\n  b: 2\n");
         let got: Vec<(Option<usize>, String)> = l.findings.iter().map(|f| (f.line, f.to_string())).collect();
         assert_eq!(got, vec![(Some(3), "/u.yaml:3: old_key.a: write a elsewhere (User)".to_string()), (Some(4), "/u.yaml:4: old_key.b: write b elsewhere (User)".to_string())]);
@@ -960,7 +1043,7 @@ mod tests {
         }];
         const P: KeySpec = KeySpec { name: "gate.profiles.*.threshold", section: "gate.profiles", path: &["profiles", "*", "threshold"], kind: Kind::Float { min: 0.0, max: 1.0 }, ..BASE };
         static KEYS: &[KeySpec] = &[P, KeySpec { name: "gate.profiles.*.judgements.continuance.max_tokens", path: &["profiles", "*", "judgements", "continuance", "max_tokens"], kind: Kind::Int { min: 1, max: 9 }, ..P }];
-        static S: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[], explain: None }], sections: SECTIONS, keys: KEYS };
+        static S: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[], explain: None, aliases: &[] }], sections: SECTIONS, keys: KEYS };
         let read = |text: &str| Layer::from_text(&S, "user", "cfg", LayerScope::User, None, text);
         let at = |l: &Layer, p: &[&str]| l.get(&p.iter().map(|s| s.to_string()).collect::<Vec<_>>()).cloned();
         let max = ["profiles", "a", "judgements", "continuance", "max_tokens"];
@@ -1060,7 +1143,7 @@ mod tests {
             KeySpec { name: "general.on", path: &["on"], kind: Kind::Bool, default: DefaultValue::Yaml("true"), fail_closed: Some(|v| (v != &Value::Bool(true)).then_some(Value::Bool(false))), ..BASE },
             KeySpec { name: "matching.prob", section: "matching", path: &["prob"], kind: Kind::Float { min: 0.0, max: 1.0 }, ..BASE },
         ];
-        static S: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[], explain: None }], sections: SECTIONS, keys: SW };
+        static S: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[], explain: None, aliases: &[] }], sections: SECTIONS, keys: SW };
         // Every value the text holds is dropped, readable or not; the switch is off.
         let l = Layer::from_text(&S, "p", "cfg", LayerScope::Project, None, "on: true\nprob: 0.2\nx: [\n");
         assert_eq!(l.accepted, serde_yaml::from_str::<Mapping>("on: false").unwrap());
@@ -1118,7 +1201,7 @@ mod tests {
             KeySpec { name: "cleanup.enabled", section: "cleanup", path: &["cleanup", "enabled"], kind: Kind::Bool, default: DefaultValue::Yaml("true"), fail_closed: Some(closed_off), ..BASE },
             KeySpec { name: "cleanup.interval", section: "cleanup", path: &["cleanup", "interval"], kind: Kind::Int { min: 1, max: 60 }, ..BASE },
         ];
-        static S: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[], explain: None }], sections: SECTIONS, keys: KEYS };
+        static S: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[], explain: None, aliases: &[] }], sections: SECTIONS, keys: KEYS };
 
         fn read(text: &str) -> Layer {
             Layer::from_text(&S, "p", "cfg", LayerScope::Project, Some(Path::new("/p.yaml")), text)

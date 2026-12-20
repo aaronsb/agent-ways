@@ -64,8 +64,8 @@ pub struct Running {
     /// The documents the harness writes while it runs.
     #[serde(default)]
     pub writes: Vec<String>,
-    /// Program names of the harness's processes to leave out, such as a
-    /// helper that never writes configuration.
+    /// Helper program names to ignore. A name followed by space-separated
+    /// arguments excludes only that exact invocation of the program.
     #[serde(default)]
     pub exclude: Vec<String>,
 }
@@ -301,6 +301,9 @@ pub enum Read {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Extension {
+    /// Hook names to list for operator review when this bundle changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_hooks: Vec<String>,
     pub id: String,
     pub marketplace: String,
     pub bundle: Bundle,

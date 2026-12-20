@@ -233,6 +233,7 @@ fn main() {
     // quit, opens in the compose box, on that draft's own tab.
     // A panic keeps what waits and the draft, as the unasked end does, and
     // so does a forced exit, which ends the process without that end.
+    attend::watch_startups();
     attend_chat::app::keep_on_panic();
     attend_chat::app::keep_on_forced_exit();
     let code = match agent_tui::run(chat.reopen_last_tab(attend_chat::hidden::state_dir()).restore_unsent().into_app()) {

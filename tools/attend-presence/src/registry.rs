@@ -461,7 +461,13 @@ impl Registered {
         Self { sensor_started, ..self }
     }
 
-    /// What harness `harness`'s shell variable, holding `native`, binds to.
+    /// Resolve an MCP call against the same records as a tool shell.
+    /// Missing or malformed metadata must never borrow a parent session.
+    pub fn resolve_mcp(&self, harness: HarnessKind, native: Option<&str>) -> Resolution {
+        self.bind(harness, "MCP metadata", native.unwrap_or_default())
+    }
+
+    /// Resolve a native id from a shell variable or MCP metadata.
     fn bind(&self, harness: HarnessKind, var: &str, native: &str) -> Resolution {
         let unbound = |reason: String| Resolution::Unbound { harness, reason };
         let Ok(native_id) = NativeId::new(native) else { return unbound(format!("{var} holds no session id")) };
@@ -471,7 +477,7 @@ impl Registered {
         }
         match self.registry.read(id.as_str()) {
             None => unbound(format!(
-                "this shell is {harness} session {native_id} ({var}), which has not registered with attend; run `attend session register --harness {harness} --session {native_id} --cwd <dir>` first"
+                "this is {harness} session {native_id} ({var}), which has not registered with attend; run `attend session register --harness {harness} --session {native_id} --cwd <dir>` first"
             )),
             Some(r) if !r.names(harness, &native_id) => Resolution::Stale { harness, reason: format!("member id {id} is mapped to {} session {}", r.harness, r.native_id) },
             Some(r) if r.ended.is_some() || self.registry.lease(&id).ended => Resolution::Stale {

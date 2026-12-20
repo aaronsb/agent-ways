@@ -32,58 +32,12 @@
 //! from the backup — turning a botched merge into a loud failure, not silent
 //! corruption.
 
-use crate::cmd::hook_command::{path_key, HookPaths};
+use crate::cmd::hook_command::{HookPaths, RenderHooks};
+use activation_core::template::{exe_token, path_key, quote_first_token, roots_for};
+use harness_claude::activation::{gen1_hooks, WAYS_DENY, WAYS_PERMS, WAYS_THEME};
 use anyhow::{bail, Context, Result};
 use serde_json::{Map, Value};
 use std::path::Path;
-
-/// The permission strings agent-ways owns in `permissions.allow`.
-///
-/// This is the framework's operational baseline (ADR-169): the *core binaries*
-/// agent-ways ships and needs the agent to invoke directly, plus `Edit(~/.claude/**)`.
-/// It is deliberately **minimal** — adjacent or optional tooling (mermaid, the ADR
-/// CLI, knowledge-graph / thinking-strategies MCP servers, etc.) is user-scoped and
-/// owned by the operator (or a dotfiles config tool), not claimed here. Keeping this
-/// set minimal is what lets a peer writer prove disjointness by set-subtraction.
-///
-/// `Edit(~/.claude/**)` covers the Write and NotebookEdit tools too (a single
-/// `Edit(path)` rule governs all three per the Claude Code tools reference) and also
-/// grants Read, so no separate `Write(~/.claude/**)` entry is needed — it was inert.
-pub const WAYS_PERMS: &[&str] = &[
-    "Bash(ways:*)",
-    "Bash(attend:*)",
-    "Bash(attend-chat:*)",
-    "Bash(way-embed:*)",
-    "Edit(~/.claude/**)",
-];
-
-/// The framework-default secret-path `permissions.deny` baseline (ADR-152).
-/// Set-unioned into `permissions.deny` unless `config.secret_path_deny` is false.
-/// A hard block on the agent's file tools reaching credential material — narrow
-/// and high-confidence (paths with essentially no legitimate agent read target).
-/// `.env.example` / `.env.sample` are intentionally NOT denied. Bash-path access
-/// is out of scope (see the ADR). No separate `Write(...)` entries: an
-/// `Edit(path)` deny also governs the Write and NotebookEdit tools, so
-/// `Edit(~/.ssh/**)` already blocks writes.
-pub const WAYS_DENY: &[&str] = &[
-    "Read(~/.ssh/**)",
-    "Edit(~/.ssh/**)",
-    "Read(~/.aws/**)",
-    "Read(~/.gnupg/**)",
-    "Read(~/.config/gcloud/**)",
-    "Read(~/.kube/config)",
-    "Read(~/.netrc)",
-    "Read(./.env)",
-    "Read(./.env.local)",
-];
-
-/// The Claude Code theme the ways-theme mod keeps current: one custom theme
-/// file, `themes/ways.json`, whose colours follow `theme.active` (ADR-514).
-pub const WAYS_THEME: &str = "custom:ways";
-
-/// That file before the mod first writes it, and whenever no agent-ways theme
-/// is active: Claude Code's own dark preset, unchanged.
-pub const DEFAULT_THEME_FILE: &str = "{\n  \"name\": \"ways\",\n  \"base\": \"dark\"\n}\n";
 
 /// Whether the last-applied base at `base_path` holds the `theme` key, so a
 /// give-back is ours to clean up after.
@@ -540,16 +494,6 @@ fn quote_entry_commands(entry: &Value) -> Value {
     e
 }
 
-fn quote_first_token(cmd: &str) -> String {
-    if cmd.starts_with('"') {
-        return cmd.to_string();
-    }
-    match cmd.find(' ') {
-        None => format!("\"{cmd}\""),
-        Some(i) => format!("\"{}\"{}", &cmd[..i], &cmd[i..]),
-    }
-}
-
 /// The hook entries in a live settings document that are structurally ours,
 /// per event, for seeding a first-apply base. Events with none of ours are
 /// omitted, so the base records exactly what the merge may replace.
@@ -609,31 +553,19 @@ pub(crate) fn hook_executables(settings: &Value) -> Vec<std::path::PathBuf> {
 /// the guessed root's `bin/ways` with other arguments stays the user's.
 fn rendered_roots(live: &Value, templates: &Value) -> Vec<String> {
     let shipped = commands_of(templates);
-    let installed = crate::paths::data_root();
+    let installed = HookPaths::installed();
     let mut out: Vec<String> = Vec::new();
     for cmd in commands_of(live.get("hooks").unwrap_or(&Value::Null)) {
         let exe = exe_token(&cmd);
         for t in &shipped {
-            let Some(root) = root_for(t, &exe) else { continue };
-            let r = Path::new(&root);
-            if HookPaths::of_app(r).render(t) == cmd && r != installed && !out.contains(&root) {
+            let Some(candidate) = roots_for(t, &exe, &installed) else { continue };
+            let root = candidate.app.to_string_lossy().into_owned();
+            if candidate.command(t) == cmd && candidate.app != installed.app && !out.contains(&root) {
                 out.push(root);
             }
         }
     }
     out
-}
-
-/// The root `template` names if its executable rendered to `exe`: `exe`
-/// less the template's path after `{app}`, or after `{bin}` with `/bin`.
-fn root_for(template: &str, exe: &str) -> Option<String> {
-    let (tail, under_bin) = match template.strip_prefix("{bin}") {
-        Some(rest) => (rest, true),
-        None => (template.strip_prefix("{app}")?, false),
-    };
-    let tail = tail.split(char::is_whitespace).next().unwrap_or(tail);
-    let suffix = if under_bin { format!("/bin{tail}") } else { tail.to_string() };
-    path_key(exe).strip_suffix(&suffix).filter(|r| !r.is_empty()).map(String::from)
 }
 
 /// True if a hook *command*'s executable is one agent-ways ships: the app's
@@ -665,31 +597,6 @@ fn command_is_ours(cmd: &str, roots: &[String]) -> bool {
     std::iter::once(installed.as_str()).chain(roots.iter().map(String::as_str)).any(runs)
         || exe.contains(".claude/hooks/")
         || exe.contains(".claude/bin/")
-}
-
-/// The executable token of a hook command: the leading `"`-quoted span when the
-/// command is quoted (the form the merge writes, e.g.
-/// `"/home/u/.local/share/agent-ways/bin/ways" hook prompt`), read as a shell
-/// reads double quotes, else the run up to the first whitespace. Mirrors the
-/// tokenization `quote_first_token` and
-/// [`HookPaths::render`](crate::cmd::hook_command::HookPaths::render) produce.
-fn exe_token(cmd: &str) -> String {
-    if let Some(rest) = cmd.strip_prefix('"') {
-        let mut out = String::new();
-        let mut chars = rest.chars().peekable();
-        while let Some(c) = chars.next() {
-            match c {
-                '"' => break,
-                // A backslash escapes only these inside double quotes; before
-                // anything else, a Windows separator among them, it is literal.
-                '\\' if matches!(chars.peek(), Some('"' | '\\' | '$' | '`')) => out.extend(chars.next()),
-                c => out.push(c),
-            }
-        }
-        out
-    } else {
-        cmd.split_whitespace().next().unwrap_or(cmd).to_string()
-    }
 }
 
 /// True if a hook *entry* is one agent-ways ships: it runs at least one command
@@ -960,16 +867,8 @@ pub fn surviving_ours_not_shipped(after: &Value, shipped_hooks: &Value, roots: &
 /// that [`HookPaths::render_hooks`] renders into what the merge writes.
 pub fn shipped_templates(source_settings: &Path) -> Result<Value> {
     let shipped = read_json_or_empty(source_settings)?;
-    Ok(shipped.get("hooks").cloned().unwrap_or(Value::Object(Map::new())))
-}
-
-/// gen1's shipped hooks block, as settings.json held it before activation
-/// stopped projecting `~/.claude/hooks/ways` and `~/.claude/bin`. Withdrawal
-/// removes these entries, raw or quoted as gen1's merge wrote them, so a
-/// target disabled while still in gen1 shape keeps no hook that runs a link
-/// the withdrawal removes.
-fn gen1_hooks() -> Value {
-    serde_json::from_str(include_str!("gen1-hooks.json")).unwrap_or(Value::Object(Map::new()))
+    let hooks = shipped.get("hooks").cloned().unwrap_or(Value::Object(Map::new()));
+    Ok(harness_claude::activation::hook_templates(hooks))
 }
 
 /// Every hook entry withdrawal removes: the shipped `templates` rendered for
@@ -1605,7 +1504,7 @@ mod tests {
         let app = HookPaths::of_app(&dir.join("A B/agent-ways"));
         apply_to_files(&source, &app, &dest, &base, false).unwrap();
         let after = read_json_or_empty(&dest).unwrap();
-        let want = format!("\"{}\" hook stop", crate::cmd::hook_command::portable(&dir.join("A B/agent-ways/bin/ways")));
+        let want = format!("\"{}\" hook stop", activation_core::template::portable(&dir.join("A B/agent-ways/bin/ways")));
         assert_eq!(after["hooks"]["Stop"][0]["hooks"][0]["command"], want.as_str());
         // A second apply finds it current.
         assert_eq!(apply_to_files(&source, &app, &dest, &base, false).unwrap(), "settings.json already up to date");
@@ -1624,8 +1523,8 @@ mod tests {
         // Windows backslash form of our path.
         assert!(command_is_ours("\"C:\\Users\\j\\.claude\\hooks\\ways\\c.sh\"", &[]));
         // gen2: a binary or a script under the installed app, as rendered.
-        assert!(command_is_ours(&hp().render("{bin}/ways hook prompt"), &[]));
-        assert!(command_is_ours(&hp().render("{app}/hooks/ways/check-setup.sh"), &[]));
+        assert!(command_is_ours(&hp().command("{bin}/ways hook prompt"), &[]));
+        assert!(command_is_ours(&hp().command("{app}/hooks/ways/check-setup.sh"), &[]));
         // NOT ours: another binary of the app's, the operator's own hook.
         assert!(!command_is_ours(&format!("\"{}\" notify --quiet", crate::paths::bin_root().join("attend").display()), &[]));
         assert!(!command_is_ours(&format!("{} x", crate::paths::data_root().join("tools/x.sh").display()), &[]));
@@ -1689,9 +1588,14 @@ mod tests {
     fn shipped_templates() -> Option<serde_json::Map<String, Value>> {
         let repo_settings =
             std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into())).join("../../settings.json");
-        let raw = std::fs::read_to_string(&repo_settings).ok()?;
-        let v: Value = serde_json::from_str(&raw).expect("repo settings.json parses");
-        v.get("hooks").and_then(|h| h.as_object()).cloned()
+        if !repo_settings.exists() {
+            return None;
+        }
+        let raw = std::fs::read_to_string(&repo_settings).unwrap();
+        for placeholder in ["{bin}", "{app}"] {
+            assert!(!raw.contains(placeholder), "1.x would install a literal {placeholder} on a failed update");
+        }
+        super::shipped_templates(&repo_settings).unwrap().as_object().cloned()
     }
 
     /// The shipped hooks rendered for the installed app, as the merge writes them.

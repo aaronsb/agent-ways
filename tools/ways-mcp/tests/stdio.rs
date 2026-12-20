@@ -35,7 +35,7 @@ fn handshake_list_and_call_over_stdio() {
     assert_eq!(ids, [1, 2, 3]);
     assert!(replies[0]["result"]["capabilities"]["experimental"]["claude/channel"].is_object());
     let listed: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(listed, ["ways_status", "ways_search", "ways_read", "ways_neighbors"]);
+    assert_eq!(listed, ["ways_status", "ways_search", "ways_read", "ways_neighbors", "attend_reply", "attend_send", "attend_inbox", "attend_peers"]);
     assert_eq!(replies[2]["result"]["structuredContent"]["server"], "agent-ways");
 }
 

@@ -1637,7 +1637,11 @@ fn a_file_holding_attend_mod_is_linted_with_its_fix_and_moved_by_fix() {
     assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nattend_mod:\n  listening: active\n", "lint writes nothing");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend"]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nmods:\n  attend:\n    listening: active\n");
+    // The fix writes the new key.
+    //
+    // References:
+    // - ADR-520 item 4: gen2 writes the new key.
+    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n");
     assert_eq!(f.run(&["settings", "get", "mods.attend.listening"]).0, "active\n");
     assert_eq!(f.run(&["settings", "lint"]).2, 0);
 }
@@ -1653,8 +1657,12 @@ fn fix_keeps_a_value_already_under_mods_attend_and_names_the_one_it_dropped() {
     assert!(out.contains("<ROOT>/proj/.agents/ways.yaml:4: attend_mod: ") && out.contains(&fix), "{out}");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend", "--project", p.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
-    assert!(err.contains("dropped attend_mod.listening: mods.attend.listening already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"), "{err}");
-    assert_eq!(parsed(&std::fs::read_to_string(f.overlay()).unwrap()), parsed("mods: {attend: {listening: dormant, keepwarm: 'off'}}"));
+    assert!(
+        err.contains("dropped attend_mod.listening: harnesses.claude-code.extensions.attend.listening already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"),
+        "{err}"
+    );
+    // The file's `mods` moved to the new name with it.
+    assert_eq!(parsed(&std::fs::read_to_string(f.overlay()).unwrap()), parsed("harnesses: {claude-code: {extensions: {attend: {listening: dormant, keepwarm: 'off'}}}}"));
 }
 
 #[test]
@@ -1682,7 +1690,7 @@ fn lint_names_every_target_and_known_project_holding_attend_mod() {
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend", "--target", target.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(err, "target: <ROOT>/tcfg/config.yaml\n");
-    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "mods:\n  attend:\n    install: false\n");
+    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        install: false\n");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend", "--project", other.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(f.run(&["settings", "lint"]).2, 0);
@@ -1718,13 +1726,14 @@ fn fix_moves_the_section_with_its_comments() {
     // - ADR-417 item 1: the keepalive section moves to `mods.attend.continuity`.
     assert_eq!(
         std::fs::read_to_string(f.user()).unwrap(),
-        "# top\nmods:\n  attend:\n    # why active\n    listening: active # inline\n    continuity:\n      # weekdays only\n      windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n",
+        "# top\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        # why active\n        listening: active # inline\n        continuity:\n          # weekdays only\n          windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n",
         "{err}"
     );
 }
 
-/// Finding 4, the other case: where `mods` exists the values move one by
-/// one, the comments inside the old section go with it, and fix says so.
+/// Finding 4, the other case: where the new section exists the values move
+/// one by one, the comments inside the old section go with it, and fix says
+/// so. The file's `mods` moves to its new name first.
 #[test]
 fn fix_into_an_existing_mods_section_drops_the_comments_and_says_so() {
     let f = Fx::new();
@@ -1733,8 +1742,8 @@ fn fix_into_an_existing_mods_section_drops_the_comments_and_says_so() {
     assert_eq!(code, 0, "{err}");
     let text = std::fs::read_to_string(f.user()).unwrap();
     assert!(!text.contains("# why active"), "{text}");
-    assert_eq!(parsed(&text), parsed("mods: {ways-judge: {install: false}, attend: {listening: active}}\nother: 1"));
-    assert!(err.contains("the comments inside attend_mod"), "{err}");
+    assert_eq!(parsed(&text), parsed("harnesses: {claude-code: {extensions: {ways-judge: {install: false}, attend: {listening: active}}}}\nother: 1"));
+    assert!(err.contains("the comments inside attend_mod") && err.contains("already has a harnesses section"), "{err}");
 }
 
 /// Findings 6 and 7: each dropped value says why.
@@ -1747,7 +1756,7 @@ fn fix_says_why_each_value_was_dropped() {
     assert!(err.contains("dropped attend_mod: it is `true`, not a section of keys") && !err.contains("already holds"), "{err}");
     f.write(&f.user(), "mods:\n  attend:\n    continuity: off\nattend_mod:\n  continuity:\n    keepalive: true\n");
     let (_, err, _) = f.run(&["settings", "fix", "mods.attend"]);
-    assert!(err.contains("dropped attend_mod.continuity.keepalive: mods.attend.continuity is `off`"), "{err}");
+    assert!(err.contains("dropped attend_mod.continuity.keepalive: harnesses.claude-code.extensions.attend.continuity is `off`"), "{err}");
 }
 
 /// Finding 9: a mod the app does not ship is no section to fix.
@@ -1769,12 +1778,12 @@ fn the_retired_settings_report_names_each_file_and_its_fix() {
     f.write(&f.user(), "attend_mod:\n  listening: active\n");
     let (out, _, code) = f.run(&["retired-settings"]);
     assert_eq!(code, 0);
-    assert_eq!(out, "<ROOT>/xdg/config/agent-ways/config.yaml:1 holds attend_mod, now mods.attend; nothing reads it: `ways settings fix mods.attend` moves it\n");
+    assert_eq!(out, "<ROOT>/xdg/config/agent-ways/config.yaml:1 holds attend_mod, now harnesses.claude-code.extensions.attend; nothing reads it: `ways settings fix mods.attend` moves it\n");
     f.write(&f.user(), "mods:\n  attend:\n    keepalive:\n      enabled: true\n");
     let (out, _, _) = f.run(&["retired-settings"]);
     assert_eq!(
         out,
-        "<ROOT>/xdg/config/agent-ways/config.yaml:3 holds mods.attend.keepalive, now mods.attend.continuity; it is still read: `ways settings fix mods.attend.continuity` moves it\n"
+        "<ROOT>/xdg/config/agent-ways/config.yaml:3 holds mods.attend.keepalive, now harnesses.claude-code.extensions.attend.continuity; it is still read: `ways settings fix mods.attend.continuity` moves it\n"
     );
 }
 
@@ -1813,7 +1822,7 @@ fn fix_moves_the_keepalive_section_to_continuity_with_its_comments() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         std::fs::read_to_string(f.user()).unwrap(),
-        "mods:\n  attend:\n    listening: active\n    # the idle path\n    continuity:\n      # on for this host\n      keepalive: true # inline\n      windows: [\"Mon-Fri 08:00-19:00\"]\n    keepwarm: on\n",
+        "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n        # the idle path\n        continuity:\n          # on for this host\n          keepalive: true # inline\n          windows: [\"Mon-Fri 08:00-19:00\"]\n        keepwarm: on\n",
         "{err}"
     );
     assert_eq!(f.run(&["settings", "get", "mods.attend.continuity.keepalive"]).0, "true\n");
@@ -1838,12 +1847,14 @@ fn fix_keeps_a_continuity_value_and_names_the_keepalive_one_it_dropped() {
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend.continuity", "--project", p.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert!(
-        err.contains("dropped mods.attend.keepalive.enabled: mods.attend.continuity.keepalive already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"),
+        err.contains(
+            "dropped mods.attend.keepalive.enabled: harnesses.claude-code.extensions.attend.continuity.keepalive already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"
+        ),
         "{err}"
     );
-    assert!(err.contains("the comments inside mods.attend.keepalive"), "{err}");
+    assert!(err.contains("the comments inside harnesses.claude-code.extensions.attend.keepalive"), "{err}");
     let text = std::fs::read_to_string(f.overlay()).unwrap();
-    assert_eq!(parsed(&text), parsed("mods: {attend: {continuity: {keepalive: false, margin_minutes: 5}}}"), "{text}");
+    assert_eq!(parsed(&text), parsed("harnesses: {claude-code: {extensions: {attend: {continuity: {keepalive: false, margin_minutes: 5}}}}}"), "{text}");
 }
 
 /// A target's config is named with `--target`, and the fix moves it there.
@@ -1860,7 +1871,7 @@ fn lint_names_a_target_holding_the_keepalive_section() {
     assert!(out.contains("<ROOT>/tcfg/config.yaml:3: mods.attend.keepalive: warning: ") && out.contains(&fix), "{out}");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend.continuity", "--target", target.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "mods:\n  attend:\n    continuity:\n      wrap: send\n");
+    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        continuity:\n          wrap: send\n");
 }
 
 /// `unset` of a renamed key removes it in that layer under both names, so
@@ -1885,4 +1896,34 @@ fn unset_removes_a_renamed_key_under_its_old_name_too() {
     assert_eq!(f.run(&["settings", "unset", "mods.attend.continuity.margin_minutes", "--project", p.to_str().unwrap()]).2, 0);
     let text = std::fs::read_to_string(f.overlay()).unwrap();
     assert!(!text.contains("margin_minutes"), "{text}");
+}
+
+/// `mods.<name>` and `harnesses.claude-code.extensions.<name>` read the
+/// same, with nothing set as with a value, for every shipped mod: the new
+/// name binds the mod's own key and its default, never the generic
+/// `harnesses.*.extensions.*.install`.
+///
+/// References:
+/// - ADR-520 item 4: the two names read the same.
+#[test]
+fn a_mod_s_two_names_read_the_same_with_nothing_set() {
+    let f = Fx::new();
+    let get = |name: &str| {
+        let (out, err, code) = f.run(&["settings", "get", name, "--json"]);
+        assert_eq!(code, 0, "{name}: {err}");
+        let mut v: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{name}: {e}: {out}"));
+        v.as_object_mut().unwrap().remove("key");
+        v
+    };
+    for (m, _) in ways_core::settings::MODS {
+        let (old, new) = (format!("mods.{m}.install"), format!("harnesses.claude-code.extensions.{m}.install"));
+        let (o, n) = (get(&old), get(&new));
+        assert!(o["value"].is_boolean(), "{old} has a default: {o}");
+        assert_eq!(o, n, "{m}");
+        let plain = |name: &str| f.run(&["settings", "get", name]).0;
+        assert_eq!(plain(&old), plain(&new), "{m}");
+    }
+    // Another harness's extension still binds the key every harness shares.
+    let (_, err, code) = f.run(&["settings", "get", "harnesses.codex.extensions.agent-ways.install"]);
+    assert_eq!(code, 0, "{err}");
 }

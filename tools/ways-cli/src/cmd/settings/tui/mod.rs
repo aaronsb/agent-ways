@@ -145,6 +145,7 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// The adapter between the registry and the shell.
 pub struct Ways {
     pub ctx: Ctx,
+    approvals: Vec<super::approvals::Target>,
     reg: Registry,
     /// The files the tree was read from, for the change watch: found when
     /// the tree is built, so the watch reads metadata only.
@@ -181,6 +182,7 @@ impl Ways {
     pub fn new(ctx: Ctx) -> Ways {
         let mods = RefCell::new(modread::ModRead::new(ctx.mods, MODS_FRESH));
         Ways {
+            approvals: super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect(),
             ctx,
             reg: registry(),
             watched: RefCell::default(),
@@ -251,6 +253,7 @@ impl Ways {
         let mut paths: Vec<PathBuf> = layers.iter().filter_map(|l| l.path.clone()).collect();
         paths.push(ways_agent_core::profile::user_layer_path());
         paths.push(ways_core::paths::config_root().join("keys"));
+        paths.extend(self.approvals.iter().map(|t| t.path.clone()));
         // The cached model lists the model keys offer: `ways agent models`
         // run while the screen is open reloads the picker.
         paths.extend(model_caches());
@@ -416,6 +419,9 @@ impl Adapter for Ways {
     /// `ways settings set` parses its argument. A file that does not parse,
     /// or a key that changed on disk since it was read, takes no write.
     fn write(&mut self, file: &Path, values: &[Write]) -> Result<(), String> {
+        if let Some(t) = self.approvals.iter().find(|t| t.path == file) {
+            return t.write(file, values);
+        }
         // gate.engine goes through the engine choice, which writes the judge
         // mod's wanted state with it (ADR-512 item 4).
         if let Some(engine) = values.iter().find(|w| w.store.key == "gate.engine") {
@@ -615,6 +621,12 @@ impl Adapter for Ways {
     /// Every tab names the files its keys write, by layer; the ways tab
     /// names the view it shows too.
     fn title(&self, tab: &str) -> Option<String> {
+        if tab == "approvals" {
+            return Some(match self.approvals.as_slice() {
+                [target] => format!("writes user — {}", build::tilde(&target.path, &self.ctx.home)),
+                targets => format!("writes user — {} harness homes", targets.len()),
+            });
+        }
         let view = (tab == "ways").then_some(if self.all_projects.get() { "all projects" } else { "this project" });
         let writes = self.writes.borrow_mut().entry(tab.to_string()).or_insert_with(|| self.tab_writes(tab)).clone();
         Some(title(&self.ctx, view, &writes))
@@ -868,7 +880,7 @@ pub fn app(ways: Ways, tab: Option<&str>, depth: ColorDepth) -> Result<App, Fail
     let shape = ways.value("theme.shape", &layers).and_then(|v| v.as_str().map(Shape::named)).unwrap_or(Shape::PLAIN);
     let waypoints = ways.value("theme.waypoints", &layers).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "theme".into());
     let themes = themes(&ways, &layers, depth);
-    let names = tab_names();
+    let names: Vec<_> = roots.iter().map(|n| n.name.as_str()).chain(["theme"]).collect();
     let at = match tab {
         None => 0,
         Some(t) => names.iter().position(|n| *n == t).ok_or_else(|| fail(exit::USAGE, format!("no tab {t}; the tabs are {}", names.join(", "))))?,
@@ -879,11 +891,20 @@ pub fn app(ways: Ways, tab: Option<&str>, depth: ColorDepth) -> Result<App, Fail
 
 /// Open the screens: on the terminal, or headless with `keys` and `snap`.
 pub fn open(o: &Open) -> Out {
+    open_with(o, None)
+}
+
+pub(super) fn open_approvals(o: &Open, targets: Vec<super::approvals::Target>) -> Out {
+    open_with(o, Some(targets))
+}
+
+fn open_with(o: &Open, approvals: Option<Vec<super::approvals::Target>>) -> Out {
     let headless = !o.keys.is_empty() || o.snap.is_some();
     if !headless && !(std::io::stdout().is_terminal() && std::io::stdin().is_terminal()) {
         return Err(fail(exit::USAGE, "the settings screens need a terminal; `ways settings list` prints the values"));
     }
-    let ways = Ways::new(Ctx::from_env(o.project.as_deref()));
+    let mut ways = Ways::new(Ctx::from_env(o.project.as_deref()));
+    if let Some(targets) = approvals { ways.approvals = targets; }
     let depth = depth_of(o.depth.as_deref())?;
     let mut app = app(ways, o.tab.as_deref(), depth)?;
     if !headless {

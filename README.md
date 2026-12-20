@@ -213,6 +213,7 @@ For the complete system guide — trigger flow, state machines, the pipeline fro
 | attend | Tune attend's rate limits, its cleanup and the chat. |
 | sensors | See every awareness sensor, shipped or your own, its state and what to do when one needs attention. |
 | mod | Install, check and repair the Claude Code mods agent-ways ships. |
+| approvals | Choose which Ways and Attend MCP tools Codex can run across projects. Appears when the Codex plugin is enabled. |
 | theme | Pick a theme; the arrows preview it over the whole screen first. |
 
 <img src="docs/images/ways/settings-ways.png" alt="The ways tab of ways settings in the Terra theme: the shipped domains in a tree, documentation open with a switch per way, and on the right the selected adr way's switch, the file it writes, and the way's description, file, vocabulary and patterns" width="800" />
@@ -393,7 +394,9 @@ For the attention mechanics: [context-decay.md](docs/hooks-and-ways/context-deca
 
 ## Updating
 
-The app source lives in `$XDG_DATA_HOME/agent-ways`. Update it with:
+**Coming from Ways 1.x?** Use the [standalone 1.x to 2.x upgrader](docs/install-guide.md#scenario-a-previous-agent-ways-install) before running a normal update. The old updater can write unusable Claude hooks if a download fails. Project guidance, settings and sensors need a separate move from `.claude/` to `.agents/`.
+
+Once on 2.x, update the app at `$XDG_DATA_HOME/agent-ways` with
 
 ```bash
 ways manage update                       # what would change; nothing is changed

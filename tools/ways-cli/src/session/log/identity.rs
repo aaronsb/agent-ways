@@ -55,15 +55,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// The hook this process serves: a hook of `harness` for `session`, when
-/// the payload names one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Hook {
-    harness: HarnessKind,
-    session: Option<String>,
-}
-
-static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
+use ways_core::hook::{current as hook, Hook};
 
 /// What [`resolve`] found this process, by sessions root and id. A
 /// session's member id does not change, so an answer holds for the life of
@@ -93,17 +85,13 @@ pub fn set_hook_harness(harness: HarnessKind, session: Option<&str>) {
 /// Sets the hook this process serves and drops [`resolve`]'s answers,
 /// which were found without it.
 fn name_hook(hook: Option<Hook>) {
-    *HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    ways_core::hook::bind(hook);
     *RESOLVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// The harness of the hook this process serves, if it serves one.
 pub fn hook_harness() -> Option<HarnessKind> {
     hook().map(|h| h.harness)
-}
-
-fn hook() -> Option<Hook> {
-    HOOK.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Writes the hook's harness and native id to its session's runtime

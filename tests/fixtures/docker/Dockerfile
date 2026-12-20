@@ -23,12 +23,13 @@ ARG CLAUDE_INSTALLER
 
 # Installer prerequisites (git, jq, make), the download helpers' tools (gh,
 # curl), what docs/prerequisites-debian.md lists, and PyYAML for the vendored
-# adr tool that tier 2 scenarios run. No C++ toolchain: the
+# adr tool that tier 2 scenarios run. Codex checks for bwrap at startup
+# even when Docker supplies the sandbox. No C++ toolchain: the
 # way-embed binary has to arrive as a release download, and the runner
 # asserts that it did. A source-build fallback is the defect under test.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bash ca-certificates curl wget git jq make bc gzip python3 python3-yaml procps unzip gh \
+      bash bubblewrap ca-certificates curl wget git jq make bc gzip python3 python3-yaml procps unzip gh \
  && rm -rf /var/lib/apt/lists/*
 
 # Declared here, before the first installer layer: a changed value misses the

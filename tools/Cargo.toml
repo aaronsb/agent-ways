@@ -10,6 +10,7 @@ members = [
     "harness-codex",
     "agent-ways-codex",
     "ways-hooks",
+    "attend-hooks",
     "harness-claude",
     "sensor-trait",
     "sensor-spec",

@@ -1,0 +1,10 @@
+unset|mcp add-json --scope user agent-ways {"type":"stdio","command":"$HOME/.local/share/agent-ways/bin/ways-mcp","args":[]}
+unset|plugin marketplace list --json
+unset|plugin list --json
+unset|--version
+unset|plugin marketplace add $HOME/.local/share/agent-ways/plugins --scope user
+unset|plugin install attend@agent-ways --scope user
+unset|plugin marketplace list --json
+unset|plugin list --json
+unset|plugin marketplace list --json
+unset|plugin list --json

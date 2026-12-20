@@ -48,7 +48,10 @@ fn line(d: &Detected) -> String {
         None => "not declared yet".to_string(),
     };
     let target = if d.target { "a target records it" } else { "no target records it" };
-    format!("{}: program {program}; home {home}; {target}", d.name)
+    // A harness whose host this build does not ship is detected and never
+    // activated: no default list holds it, and a target of it is unsupported.
+    let host = if d.harness.registered().host.is_some() { "" } else { "; this build has no activation for it" };
+    format!("{}: program {program}; home {home}; {target}{host}", d.name)
 }
 
 #[cfg(test)]
@@ -63,10 +66,15 @@ mod tests {
             name: "Codex",
             program: Some(PathBuf::from("/usr/bin/codex")),
             version: Some("codex-cli 0.178.0".into()),
-            home: None,
-            home_exists: false,
+            home: Some(PathBuf::from("/home/u/.codex")),
+            home_exists: true,
             target: false,
         };
-        assert_eq!(line(&d), "Codex: program /usr/bin/codex (codex-cli 0.178.0); home not declared yet; no target records it");
+        assert_eq!(
+            line(&d),
+            "Codex: program /usr/bin/codex (codex-cli 0.178.0); home /home/u/.codex (present); no target records it"
+        );
+        let d = Detected { harness: harness_api::HarnessKind::ClaudeCode, name: "Claude Code", program: None, version: None, home: None, home_exists: false, target: true };
+        assert_eq!(line(&d), "Claude Code: program not on PATH; home not declared yet; a target records it");
     }
 }

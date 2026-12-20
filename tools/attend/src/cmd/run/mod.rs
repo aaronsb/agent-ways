@@ -20,3 +20,4 @@ pub(crate) mod host;
 mod sink;
 mod stamps;
 mod tick;
+pub(crate) mod wake;

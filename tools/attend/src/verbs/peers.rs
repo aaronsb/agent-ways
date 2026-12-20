@@ -85,12 +85,15 @@ pub struct Peers {
 
 /// This session, the channels it is in, and every live peer session.
 pub fn peers() -> Peers {
+    peers_as(current_session())
+}
+
+pub fn peers_as(session: crate::util::Session) -> Peers {
     let registry = attend_instances::Registry::new();
     // Self: identity from our origin path (issue #378) so the name matches
     // what peers see when they render a signal from us, including when the
     // shell's cwd has drifted. The instance suffix comes from the registry
     // the session's sensor host writes at startup.
-    let session = current_session();
     let cwd = session.origin_path.clone();
     let self_sid = session.session_resolved.then(|| session.session_id.clone());
     let self_instance = self_sid.as_deref().and_then(|sid| registry.lookup(&cwd, sid));

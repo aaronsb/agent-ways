@@ -93,6 +93,6 @@ def cmd_rename(args):
         print(f"  Title: {args.title}")
     if new_path != old_path:
         print(f"  File:  {relative_path(old_path)} → {relative_path(new_path)}")
-    print("Run `adr index -y` to refresh INDEX.md.")
+    print_index_hint()
     return 0
 

@@ -125,7 +125,7 @@ test: $(BIN)
 # Publish pre-built binaries + model to GitHub Releases
 # Run on each platform, then create release with all artifacts.
 # Usage: make release VERSION=v0.1.0
-VERSION ?= v0.1.0
+VERSION ?= v$(shell awk '/^.define VERSION / {gsub(/"/,"",$$3);print $$3;exit}' way-embed.cpp)
 RELEASE_TAG = way-embed-$(VERSION)
 GH_REPO = $(shell git -C ../.. remote get-url origin | sed 's|.*github.com[:/]||;s|\.git$$||')
 

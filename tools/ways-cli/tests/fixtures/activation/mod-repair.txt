@@ -1,0 +1,2 @@
+unset|plugin marketplace list --json
+unset|plugin list --json

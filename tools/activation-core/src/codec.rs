@@ -184,7 +184,15 @@ fn update(item: &mut toml_edit::Item, value: &Value, inline: bool) {
                 *item = merged;
             }
         }
-        _ => *item = json_to_item(value, inline),
+        _ => {
+            let mut next = json_to_item(value, inline);
+            // An inline comment belongs to the setting even when the
+            // user chooses a different value in the settings screens.
+            if let (Some(old), Some(new)) = (item.as_value(), next.as_value_mut()) {
+                *new.decor_mut() = old.decor().clone();
+            }
+            *item = next;
+        }
     }
 }
 

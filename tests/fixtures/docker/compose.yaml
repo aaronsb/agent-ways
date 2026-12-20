@@ -9,7 +9,7 @@
 #   CLAUDE_INSTALLER  native or npm; test-live.sh sets it
 #   CACHE_BUST        installer-layer cache key; test-live.sh sets it to the
 #                     date for CLAUDE_VERSION=latest, empty otherwise
-#   WAYS_BINARIES     host dir holding ways, ways-audit, attend, attend-chat
+#   WAYS_BINARIES     host dir holding the executables in tools/suite-bins
 #                     (an empty scratch dir in the release flavor)
 #   GH_TOKEN          for the release-asset downloads through gh
 #   ANTHROPIC_API_KEY tier 2 only; test-live.sh reads it from the environment

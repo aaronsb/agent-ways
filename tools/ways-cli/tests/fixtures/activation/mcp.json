@@ -1,0 +1,1 @@
+{"mcpServers":{"personal":{"command":"my-server"},"agent-ways":{"type":"stdio","command":"$HOME/.local/share/agent-ways/bin/ways-mcp","args":[]}}}
