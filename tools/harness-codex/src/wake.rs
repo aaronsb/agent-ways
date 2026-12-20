@@ -167,7 +167,7 @@ pub fn candidates() -> Result<()> {
     Ok(())
 }
 
-// A roster probe does not itself prove plugin activation. Require the
+// Neither an MCP handshake nor a roster probe proves hook trust. Require the
 // running thread to have the operator-reviewed local integration.
 fn reviewed(id: &str) -> Result<bool> {
     let hooks = Client::connect()?.rpc(2, "hooks/list", json!({"threadId":id}))?;
@@ -198,7 +198,7 @@ pub fn discover() -> Result<()> {
                     break;
                 }
                 if let Some(native_id) = find(&cwd, start)? {
-                    if pin.is_some() && !reviewed(native_id.as_str())? {
+                    if !reviewed(native_id.as_str())? {
                         break;
                     }
                     found = Some(harness_api::Discovery { native_id, attachment: token });
