@@ -44,6 +44,8 @@ fn attachment(cwd: &Path, pinned: Option<&str>) -> Option<String> {
     matches.next().is_none().then_some(token)
 }
 
+const CLIENT_NAME: &str = "agent_ways_attend";
+
 struct Client {
     ws: WebSocket<UnixStream>,
     deadline: Instant,
@@ -80,7 +82,7 @@ impl Client {
             1,
             "initialize",
             json!({
-                "clientInfo":{"name":"agent_ways_attend","version":env!("CARGO_PKG_VERSION")},
+                "clientInfo":{"name":CLIENT_NAME,"version":env!("CARGO_PKG_VERSION")},
                 "capabilities":{"experimentalApi":true}
             }),
         )?;
@@ -89,9 +91,31 @@ impl Client {
     }
 }
 
-fn interactive(thread: &Value, id: &str) -> bool {
+fn bare_codex(argv: &[u8]) -> bool {
+    let Some(exe) = argv.strip_suffix(&[0]) else { return false };
+    !exe.contains(&0) && exe.rsplit(|b| *b == b'/').next() == Some(b"codex")
+}
+
+fn bare_terminal(token: &str) -> bool {
+    let Some(pid) = token.split_once(':').and_then(|(p, _)| p.parse::<u32>().ok()) else { return false };
+    fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|argv| bare_codex(&argv))
+}
+
+fn top_level(thread: &Value, id: &str) -> bool {
+    thread["sessionId"] == id
+        && thread["forkedFromId"].is_null()
+        && thread["parentThreadId"].is_null()
+        && thread["attachedToThreadId"].is_null()
+}
+
+fn interactive(thread: &Value, id: &str, bare: bool) -> bool {
+    // On daemon startup Codex 0.179 can report this observer's client
+    // name for threads created by codex-tui. Only recognize that specific
+    // fallback for a bare terminal and a top-level session of its own.
+    let tui = thread["originator"] == "codex-tui"
+        || (bare && thread["originator"] == CLIENT_NAME && thread["source"] == "vscode" && top_level(thread, id));
     thread["id"] == id
-        && thread["originator"] == "codex-tui"
+        && tui
         && thread["ephemeral"] == false
         && thread["threadSource"] == "user"
         && thread["canAcceptDirectInput"] == true
@@ -115,7 +139,7 @@ fn fresh(id: &str, start: u64) -> bool {
         && id.get(..13).and_then(|s| u64::from_str_radix(&s.replace('-', ""), 16).ok()).is_some_and(|t| t >= start)
 }
 
-fn find(cwd: &Path, start: u64) -> Result<Option<harness_api::NativeId>> {
+fn find(cwd: &Path, start: u64, token: &str) -> Result<Option<harness_api::NativeId>> {
     let mut client = Client::connect()?;
     let loaded = client.rpc(2, "thread/loaded/list", json!({}))?;
     if !loaded["nextCursor"].is_null() {
@@ -132,16 +156,14 @@ fn find(cwd: &Path, start: u64) -> Result<Option<harness_api::NativeId>> {
     {
         let view = client.rpc(3 + i as u32, "thread/read", json!({"threadId":id,"includeTurns":false}))?;
         let t = &view["thread"];
-        if !interactive(t, id) || t["cwd"].as_str().map(Path::new) != Some(cwd) {
+        if t["cwd"].as_str().map(Path::new) != Some(cwd) {
             continue;
         }
-        if found.is_some()
+        if !interactive(t, id, bare_terminal(token))
+            || found.is_some()
             || t["preview"] != ""
             || t["status"]["type"] != "idle"
-            || t["sessionId"] != id
-            || !t["forkedFromId"].is_null()
-            || !t["parentThreadId"].is_null()
-            || !t["attachedToThreadId"].is_null()
+            || !top_level(t, id)
         {
             return Err("no unique untouched thread".into());
         }
@@ -197,7 +219,7 @@ pub fn discover() -> Result<()> {
                 if attachment(&cwd, None).as_ref() != Some(&token) {
                     break;
                 }
-                if let Some(native_id) = find(&cwd, start)? {
+                if let Some(native_id) = find(&cwd, start, &token)? {
                     if !reviewed(native_id.as_str())? {
                         break;
                     }
@@ -223,7 +245,9 @@ fn check(req: WakeRequest) -> Result<WakeResult> {
     let mut client = Client::connect()?;
     let thread = client.rpc(2, "thread/read", json!({"threadId":id,"includeTurns":false}))?;
     let thread = &thread["thread"];
-    if !interactive(thread, id) {
+    if !interactive(thread, id, bare_terminal(&token))
+        || (thread["originator"] == CLIENT_NAME && thread["cwd"].as_str().map(Path::new) != Some(cwd))
+    {
         return Ok(WakeResult::Gone);
     }
     if thread["status"]["type"] != "idle" {
@@ -268,10 +292,35 @@ mod tests {
     }
 
     #[test]
+    fn a_cold_daemon_can_label_a_bare_tui_with_the_observer_name() {
+        assert!(bare_codex(b"codex\0"));
+        assert!(bare_codex(b"/opt/bin/codex\0"));
+        for argv in [b"codex\0exec\0".as_slice(), b"codex\0app-server\0", b"codex\0resume\0", b"other\0", b""] {
+            assert!(!bare_codex(argv));
+        }
+        let t = json!({"id":"one","sessionId":"one","originator":CLIENT_NAME,"source":"vscode",
+            "ephemeral":false,"threadSource":"user","canAcceptDirectInput":true});
+        assert!(interactive(&t, "one", true));
+        assert!(!interactive(&t, "one", false));
+        for (key, value) in [
+            ("source", json!("exec")),
+            ("originator", json!("other-client")),
+            ("sessionId", json!("other")),
+            ("parentThreadId", json!("other")),
+            ("forkedFromId", json!("other")),
+            ("attachedToThreadId", json!("other")),
+        ] {
+            let mut changed = t.clone();
+            changed[key] = value;
+            assert!(!interactive(&changed, "one", true));
+        }
+    }
+
+    #[test]
     fn only_the_loaded_interactive_user_thread() {
         let t = json!({"id":"one","originator":"codex-tui","ephemeral":false,"threadSource":"user","canAcceptDirectInput":true});
-        assert!(interactive(&t, "one"));
-        assert!(!interactive(&t, "two"));
+        assert!(interactive(&t, "one", false));
+        assert!(!interactive(&t, "two", false));
         for (key, value) in [
             ("ephemeral", json!(true)),
             ("originator", json!("exec")),
@@ -280,7 +329,7 @@ mod tests {
         ] {
             let mut changed = t.clone();
             changed[key] = value;
-            assert!(!interactive(&changed, "one"));
+            assert!(!interactive(&changed, "one", true));
         }
     }
 }
