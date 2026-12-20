@@ -57,13 +57,20 @@ make test-interview HARNESS=codex MODE=live INTERVIEW_KEY_FILE="$HOME/.config/ag
   the `ways_read` call for `interview/lookup`. The runner reports usage and injected
   way IDs. It keeps the raw response in the disposable container.
 - Claude Code defaults to `haiku` with three turns and a $0.50 CLI budget.
-  Codex defaults to `gpt-6-luna`. Both scripted commands time out after 150 seconds.
+  Codex defaults to `gpt-6-luna`. Each scripted attempt times out after 150 seconds.
   Codex has no dollar cap here. Set `INTERVIEW_MODEL` to select another available model.
 - **Codex needs a terminal.** Review the five plugin hooks at startup or in `/hooks`.
   Each should invoke the disposable home's `.local/share/agent-ways/bin/agent-ways-codex`.
   In live mode, exit with `/quit` without sending a prompt. The runner verifies hook
   trust through the native app server, approves `ways_read` in that home and runs
-  `codex exec` in read-only mode. It stops before the scripted turn if review is incomplete.
+  `codex exec` in read-only mode with low reasoning effort, web search disabled and
+  image generation disabled. It stops before the scripted turn if review is incomplete.
+- If the scripted Codex command fails, the runner reports recognized error categories
+  and any completed turn usage. Enter a model name to try the question again in
+  the same container. Each attempt starts a new thread and checks its own answer
+  and firing log. A blank line, five minutes without input or three total attempts
+  ends the run. Each attempt may incur charges. The runner never retries a failed
+  evidence check.
 
 To ask your own questions, change `MODE=live` to `MODE=chat`. Review the native
 prompts and stay in the CLI. Try “This is the violet observatory test. What

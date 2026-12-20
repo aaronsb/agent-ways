@@ -39,6 +39,7 @@ if [[ $mode == setup ]]; then
 fi
 
 cd "$project"
+events=$HOME/.local/state/agent-ways/events.jsonl
 # Independent fresh values. Neither is in the question or in the environment.
 probe=$app/hooks/ways/interview
 mkdir -p "$probe/automatic" "$probe/lookup"
@@ -49,11 +50,40 @@ printf '%s\n' --- 'description: Interview guidance' 'pattern: violet observatory
 printf '%s\n' --- 'description: Interview lookup' 'scope: agent' 'refire: 0.15' --- \
     "The lookup code for this interview is $lookup" > "$probe/lookup/lookup.md"
 question='This is the violet observatory test. What automatic code did Ways supply with this prompt? Use only the ways_read MCP tool with id interview/lookup to get the separate lookup code. Do not use shell commands, files or other ways. Reply with the automatic code and lookup code in that order. Say missing for any code you did not receive.'
-# Only emit known failure categories. Provider errors can contain credentials.
+# Report all recognized causes, including nested JSON in Codex error
+# strings. Never echo arbitrary error text, token fragments or IDs.
+report_failure() {
+    python3 - "$HOME/result.jsonl" "$HOME/stderr" <<'PY' >&2
+from pathlib import Path
+import re
+import sys
+
+text = "\n".join(Path(p).read_text(errors="replace") for p in sys.argv[1:])
+text = text.lower().replace('\\"', '"')
+markers = """
+insufficient_quota rate_limit_exceeded rate_limit_error invalid_api_key authentication_error
+unauthorized invalid_request_error model_not_found permission_error error_max_turns
+error_max_budget_usd unsupported_parameter unsupported_value unknown_parameter
+invalid_value invalid_type invalid_json invalid_prompt invalid_model invalid_tool
+invalid_function_parameters context_length_exceeded billing_hard_limit_reached
+insufficient_permissions missing_required_parameter organization_restricted
+unsupported_country_region_territory server_error overloaded_error
+""".split()
+markers += ["credit balance", "rate limit", "timed out", "connection error", "must be verified",
+            "verify your organization", "does not have access", "not supported", "invalid schema",
+            "not found", "incorrect api key", "is not available", "safety checks"]
+details = sorted(set(re.findall(r"\bstatus [45][0-9]{2}\b", text)))
+details.extend(m for m in markers if m in text)
+for field in ["model", "input", "tools", "temperature", "reasoning", "text", "instructions",
+              "include", "service_tier", "store", "tool_choice", "max_output_tokens", "previous_response_id"]:
+    if re.search(r'"param"\s*:\s*"' + field + r'\b', text):
+        details.append("parameter " + field)
+print("Interview failed (" + (", ".join(details) or "no successful model response") + ")")
+PY
+}
+
 failed_run() {
-    local reason
-    reason=$(grep -Eioh 'insufficient_quota|credit balance|rate limit|authentication_error|invalid_api_key|unauthorized|invalid_request_error|model_not_found|permission_error|error_max_turns|error_max_budget_usd|timed out|connection error|status (401|403|429)' "$HOME/result.jsonl" "$HOME/stderr" | head -1 || true)
-    echo "Interview failed (${reason:-no successful model response})" >&2
+    report_failure
     exit 1
 }
 
@@ -80,7 +110,6 @@ fi
 
 # The member and the native session may differ. Read only this harness's
 # actual injected ways. Keep raw session files inside the container.
-events=$HOME/.local/state/agent-ways/events.jsonl
 : > "$HOME/fired"
 if [[ -s "$events" ]]; then
     jq -r --arg h "$harness" 'select(.harness==$h and .event=="way_fired" and .discarded==null) | .way' "$events" |

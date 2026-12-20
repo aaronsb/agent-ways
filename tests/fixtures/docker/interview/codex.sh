@@ -22,12 +22,15 @@ mount_client() {
 }
 client_path=/package/bin
 authenticate() { codex login --with-api-key; }
+# Keep scripted offline and live turns on the same tool and sandbox settings.
+exec_options=(--sandbox read-only --json -c model_reasoning_effort=low
+              -c web_search=disabled --disable image_generation)
 simulate_prompt() {
     check_hooks pending >&2
     # Validate the CLI trace format against the existing local Responses
     # simulator. This calls MCP with the plugin hooks still unreviewed.
     ways settings approvals --set ways_read approve >&2
-    PYTHONPATH="$app/tests/fixtures/docker" python3 - "$lookup" <<'PY'
+    PYTHONPATH="$app/tests/fixtures/docker" python3 - "$lookup" "${exec_options[@]}" <<'PY'
 from pathlib import Path
 import subprocess
 import sys
@@ -37,9 +40,8 @@ from codex_turn import function, responses
 with responses() as endpoint, (Path.home() / "result.jsonl").open("w") as log:
     endpoint.script = [function("lookup", "ways_read", {"id": "interview/lookup"},
                                 namespace="mcp__agent_ways")]
-    subprocess.run(["codex", "exec", *endpoint.command()[2:], "--json",
-                    "--sandbox", "read-only", "fixture"], stdin=subprocess.DEVNULL,
-                   stdout=log, check=True, timeout=35)
+    subprocess.run(["codex", "exec", *endpoint.command()[2:], *sys.argv[2:], "fixture"],
+                   stdin=subprocess.DEVNULL, stdout=log, check=True, timeout=35)
     if sys.argv[1] not in endpoint.output("lookup"):
         raise SystemExit("Codex did not receive the MCP lookup code")
 PY
@@ -103,8 +105,25 @@ interview() {
     # Check actual native trust before making a paid request.
     check_hooks reviewed
     ways settings approvals --set ways_read approve
-    timeout 150 codex exec --model "$model" --sandbox read-only --json \
-        --output-last-message "$HOME/answer" "$question" </dev/null > "$HOME/result.jsonl" 2> "$HOME/stderr" || failed_run
+    # Each retry requires an explicit choice. Keep native review valid in
+    # this home, but never accept an earlier attempt's reply or firing log.
+    local attempt retry
+    for attempt in 1 2 3; do
+        : > "$HOME/answer"
+        if [[ -f $events ]]; then mv "$events" "$events.before-$attempt"; fi
+        echo "Codex interview attempt $attempt with $model"
+        if timeout 150 codex exec --model "$model" "${exec_options[@]}" \
+            --output-last-message "$HOME/answer" "$question" </dev/null > "$HOME/result.jsonl" 2> "$HOME/stderr"; then
+            break
+        fi
+        report_failure
+        jq -c 'select(.type=="turn.completed") | .usage' "$HOME/result.jsonl"
+        if [[ $attempt == 3 ]]; then exit 1; fi
+        echo "Retrying can incur more API charges. Enter a model name to retry or press Enter to stop."
+        read -rt 300 retry || exit 1
+        [[ $retry =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || exit 1
+        model=$retry
+    done
     jq -c 'select(.type=="turn.completed") | .usage' "$HOME/result.jsonl"
 }
 verify_lookup() {
