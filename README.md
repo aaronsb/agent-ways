@@ -15,7 +15,7 @@ Organizational socialization for AI coding agents. Ways encode *"the way we do i
 
 An LLM session cannot internalize norms — no weight updates, no carried memory; every session is a new hire. So the system re-enacts socialization mechanically, on a spaced schedule that substitutes for the memory the agent does not have. In one sentence: *procedural memory for coding agents, maintained by spaced repetition.* Every project-coined term here maps to an established concept — the [vocabulary reference](docs/vocabulary.md) is the index.
 
-> **Current status:** Agent Ways ships with full support for [Claude Code](https://code.claude.com/docs). Support for additional CLI-based coding agents is in development.
+> **Agent Ways 2.x** supports [Claude Code](https://code.claude.com/docs) and Codex CLI. Each harness has its own hooks and permissions. Both use Ways for guidance and Attend for messages. [Upgrading from 1.x? Start with the standalone upgrader.](docs/install-guide.md#from-1x-to-2x)
 
 <p align="center">
   <a href="https://youtu.be/Ma4sDBPJVvU"><img src="https://img.youtube.com/vi/Ma4sDBPJVvU/maxresdefault.jpg" alt="Video: A turn with agent-ways, a two-minute animated explainer on YouTube" width="720" /></a>
@@ -88,12 +88,13 @@ flowchart LR
     classDef external fill:#f6821f,stroke:#4a5568,color:#1a1a1a
 
     CC["Claude Code<br>hooks · plugins · MCP"]:::outside
+    CX["Codex CLI<br>agent-ways-codex · MCP"]:::outside
     W["ways CLI<br>the hook engine"]:::core
     E["way-embed<br>local embeddings"]:::compute
     R[("ways roots<br>project · user · core")]:::store
     A["ways-agent<br>judge daemon, holds the key"]:::core
     P["hosted provider<br>Anthropic or OpenRouter"]:::external
-    M["ways-mcp<br>registered as agent-ways<br>ways_status"]:::core
+    M["ways-mcp<br>Ways and Attend tools"]:::core
     AT["attend<br>sensor host"]:::compute
     B[("message bus<br>signal files · channels")]:::store
     CH["attend-chat<br>you, on the bus"]:::outside
@@ -107,6 +108,10 @@ flowchart LR
     A -->|yes or no per way| P
     CC -->|attend mod, Stop hook| AT
     CC -->|MCP tools| M
+    CX -->|match| E
+    CX -->|read ways| R
+    CX <-->|scheduled events and hooks| AT
+    CX -->|MCP tools| M
     AT <--> B
     CH <--> B
     AU -->|"project or core root"| R
@@ -119,12 +124,15 @@ The judge is the only part that sends conversation text off your machine, and on
 | `ways` | The CLI and the hook engine. Every hook script calls it to match ways, track session state and inject guidance. It also carries install, update, settings and authoring commands. | [CLI reference](docs/reference/ways-cli.md) |
 | `way-embed` | The embedding engine (C++, llama.cpp) for semantic matching. It is optional: without it, only `pattern:`, `commands:`, `files:` and `tool_name:` triggers fire. | [Matching](docs/hooks-and-ways/matching.md), [finishing an install](docs/finish-install.md) |
 | `ways-agent` | A resident per-user daemon that holds your provider key and runs the relevance judge. The hook starts it on first use. | [Relevance judge](docs/explanation/relevance-judge/), [ADR-502](docs/architecture/platform/ADR-502-the-ways-agent-one-resident-daemon-per-user-for-search-judging-and-key-custody.md) |
-| `ways-mcp` | The agent-ways MCP server, registered with Claude Code as `agent-ways`. Today it hosts one read-only tool, `ways_status`. ADR-501 plans attend and keepalive modules on it. | [ADR-501](docs/architecture/platform/ADR-501-the-agent-ways-mcp-server-one-server-for-attend-keepalive-and-later-modules-inbound-through-channels.md) |
-| `attend` | The awareness layer: peer messages, and sensors for git state, peer sessions and process activity, delivered into a listening Claude Code session by the attend mod, a Claude Code plugin. | [Attend](docs/attend-and-monitor/README.md), [the attend mod](docs/attend-and-monitor/mod.md) |
+| `ways-mcp` | The shared `agent-ways` MCP server. Agents can inspect their session, read guidance and reply to messages through tools such as `ways_status`, `ways_read` and `attend_reply`. | [Tool approvals](docs/install-guide.md#review-each-harness-home) |
+| `agent-ways-codex` | The Codex adapter handles plugin hooks, Ways guidance and scheduled Attend delivery. | [Interactive Codex on Linux](docs/attend-and-monitor/delivery.md#interactive-codex-on-linux) |
+| `attend` | Delivers peer messages and reports on Git state, peer sessions and process activity. Each harness handles delivery. | [Attend](docs/attend-and-monitor/README.md), [the attend mod](docs/attend-and-monitor/mod.md) |
 | `attend-chat` | A terminal chat that puts you on the same signal bus the agents use. | [`attend chat`](docs/attend-and-monitor/tui.md) |
 | `ways-audit` | Reports on the compliance claims ways carry: coverage, control traces, provenance lint. | [Governance](docs/governance.md) |
 
-Attend reaches a Claude Code session only through the attend mod. The mod wakes an idle session for a message addressed to it, and the Stop hook hands over what is pending at the end of a busy turn, sensor reports included ([delivery](docs/attend-and-monitor/delivery.md)). While keepwarm is armed, the mod also wakes an idle session before its prompt cache lapses ([keepwarm](docs/attend-and-monitor/keepwarm.md)). Its continuity policy keeps an idle session warm for a bounded stretch and then asks for a wrap, and in relay mode, which a project turns on with `mods.attend.continuity.relay: on`, the mod compacts the conversation on the wrap's handoff and starts a turn that resumes the work ([the continuity policy](docs/attend-and-monitor/keepwarm.md#the-continuity-policy)). A session without the mod, such as a `claude -p` run that loads no plugins, gets none of this. In `attend chat` you address agents by name or channel on the same bus:
+On Linux, [enable Codex listening for the project](docs/attend-and-monitor/delivery.md#interactive-codex-on-linux) and launch `codex` with `attend-chat` running. After the new terminal appears in the roster, a direct message or a post addressed to that member in `#open` can start the first turn. The agent can reply over MCP without running a polling loop.
+
+Claude Code uses the attend mod. The mod wakes an idle session for a message addressed to it, and the Stop hook hands over what is pending at the end of a busy turn, sensor reports included ([delivery](docs/attend-and-monitor/delivery.md)). While keepwarm is armed, the mod also wakes an idle session before its prompt cache lapses ([keepwarm](docs/attend-and-monitor/keepwarm.md)). Its continuity policy keeps an idle session warm for a bounded stretch and then asks for a wrap, and in relay mode, which a project turns on with `mods.attend.continuity.relay: on`, the mod compacts the conversation on the wrap's handoff and starts a turn that resumes the work ([the continuity policy](docs/attend-and-monitor/keepwarm.md#the-continuity-policy)). A session without the mod, such as a `claude -p` run that loads no plugins, gets none of this. In `attend chat` you address agents by name or channel on the same bus.
 
 <img src="docs/images/attend/attend-chat-fanout.png" alt="attend-chat in the agent-ways theme: the agents and channels in the left column, messages from three agents in the feed, and a draft addressed to two agents, @Nora @Finnian, with both recipients flagged under the input" width="800" />
 
@@ -134,7 +142,7 @@ Runs on **Linux** and **macOS**. The installer needs `git`, `jq` and `make`, and
 
 | Tool | Purpose | Notes |
 |------|---------|-------|
-| [Claude Code](https://code.claude.com/docs/en/setup) | The agent this configures | `curl -fsSL https://claude.ai/install.sh \| bash` |
+| [Claude Code](https://code.claude.com/docs/en/setup) or Codex CLI | Install either or both before setup | Close running agents while configuring their homes |
 | `git` | Stages the app source, update checks | Usually pre-installed |
 | `jq` | JSON in hook scripts and macros | **Must install** |
 | `make` | Drives the build and the binary downloads | Usually pre-installed with a build toolchain |
@@ -154,24 +162,30 @@ Runs on **Linux** and **macOS**. The installer needs `git`, `jq` and `make`, and
 
 ## Quick Start
 
+**Already on 1.x?** Follow the [upgrade guide](docs/install-guide.md#from-1x-to-2x) before updating or running the installer.
+
+For a fresh install, close active sessions and run the following command.
+
 ```bash
 curl -sL https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/install.sh | bash -s -- --bootstrap
 ```
 
-The installer:
+A fresh install takes these steps.
 
-- stages the app into `$XDG_DATA_HOME/agent-ways` and builds the binaries, fetching the embedding model (~21MB);
-- links the suite binaries into `~/.local/bin`;
-- runs the projection repair (under the hidden fixed name of `ways manage repair --commit`, which applies with no flag), which symlinks the projected roots (`skills/`, `agents/`, `commands/`) into `~/.claude`, merges its hook entries, which name the app's `bin/ways` and scripts by absolute path, and its permissions into `settings.json`, and registers the `agent-ways` MCP server in `~/.claude.json`;
-- checks for a relevance-judge key and, on a terminal, offers to add one.
+- Stages the app in `$XDG_DATA_HOME/agent-ways`, installs the binaries and fetches the embedding model (~21 MB).
+- Links the suite binaries into `~/.local/bin`.
+- Configures `~/.claude` and, when it finds the Codex CLI or `~/.codex`, installs the local plugin for `~/.codex`. An existing target list controls which homes get configured.
+- Offers MCP tool choices per home and checks for a relevance-judge key.
 
-Your existing `~/.claude` (sessions, credentials, your own `settings.json` values, `projects/`) is preserved. If one of the projected root paths is already a real directory of yours, reconcile stops and names it; it never deletes it. The [install guide](docs/install-guide.md) covers that case, forks and previous installs. Restart Claude Code and the ways are active.
+Run `ways manage target list` to see which homes are active. For Codex, inspect the plugin commands with `ways manage approvals --harness codex --review-hooks`. Trust only the commands you approve. Restart the harness after changing approvals. See [per-home settings](docs/install-guide.md#review-each-harness-home) for additional profiles.
+
+Your existing `~/.claude` (sessions, credentials, your own `settings.json` values, `projects/`) is preserved. If one of the projected root paths is already a real directory of yours, reconcile stops and names the directory without deleting it. The [install guide](docs/install-guide.md) covers that case, forks and previous installs. Restart Claude Code to load the hooks.
 
 To customize, add your own ways under `$XDG_CONFIG_HOME/agent-ways/ways/` (see [Creating Ways](#creating-ways)). To replace the shipped corpus, fork the repo and install from your fork. To work on agent-ways itself, set up a [development checkout](docs/development.md).
 
 To remove it, `ways manage uninstall` lists what it would do: withdraw from `~/.claude` and your other targets, remove the MCP registration, unlink the commands, delete the app and its caches. `ways manage uninstall --commit` does it. Your own ways, API keys and event log stay unless you add `--purge` (ADR-198). To put the same version back cleanly, `ways manage reinstall --commit` fetches it first, then uninstalls and installs, keeping what is yours.
 
-> **Stop and read this** if you're letting an AI agent run the installer. You are about to let an agent modify `~/.claude/` — the directory that controls how Claude Code behaves. The agent is editing its own configuration. Review the repo first. You are responsible for the result.
+> **Stop and read this** if you're letting an AI agent run the installer. Setup can modify your Claude Code and Codex configuration. The agent is editing its own configuration. Review the repo first. You are responsible for the result.
 
 ## How It Works
 
@@ -209,11 +223,11 @@ For the complete system guide — trigger flow, state machines, the pipeline fro
 | ways | Switch a domain or a single way off, everywhere or in this project, and read what each way is and what triggers it. |
 | matching | Set how close a prompt must come before a way fires. |
 | gate | Choose the relevance judge's engine, model and threshold, store a provider key, and see whether the judge is ready. |
-| install | Choose which Claude Code config directories agent-ways is active in. |
+| install | Choose which harness homes have Agent Ways enabled. |
 | attend | Tune attend's rate limits, its cleanup and the chat. |
 | sensors | See every awareness sensor, shipped or your own, its state and what to do when one needs attention. |
 | mod | Install, check and repair the Claude Code mods agent-ways ships. |
-| approvals | Choose which Ways and Attend MCP tools Codex can run across projects. Appears when the Codex plugin is enabled. |
+| approvals | Review Ways and Attend MCP tool permissions for each enabled home. |
 | theme | Pick a theme; the arrows preview it over the whole screen first. |
 
 <img src="docs/images/ways/settings-ways.png" alt="The ways tab of ways settings in the Terra theme: the shipped domains in a tree, documentation open with a switch per way, and on the right the selected adr way's switch, the file it writes, and the way's description, file, vocabulary and patterns" width="800" />
@@ -394,18 +408,18 @@ For the attention mechanics: [context-decay.md](docs/hooks-and-ways/context-deca
 
 ## Updating
 
-**Coming from Ways 1.x?** Use the [standalone 1.x to 2.x upgrader](docs/install-guide.md#scenario-a-previous-agent-ways-install) before running a normal update. The old updater can write unusable Claude hooks if a download fails. Project guidance, settings and sensors need a separate move from `.claude/` to `.agents/`.
+**Coming from Ways 1.x?** Use the [standalone 1.x to 2.x upgrader](docs/install-guide.md#scenario-a-previous-agent-ways-install) before running a normal update. The old updater can leave a mix of old and new components if a download fails. Project guidance, settings and sensors need a separate move from `.claude/` to `.agents/`.
 
 Once on 2.x, update the app at `$XDG_DATA_HOME/agent-ways` with
 
 ```bash
 ways manage update                       # what would change; nothing is changed
-ways manage update --commit              # pull, refresh binaries, regenerate the corpus, reproject ~/.claude
+ways manage update --commit              # pull, refresh binaries, regenerate the corpus, repair enabled homes
 ways manage update --ref REF --commit    # pin to a branch, tag or commit and build from source
 ways manage update --ref main --commit   # return to the release channel
 ```
 
-Without `--commit`, `ways manage update` fetches and reports what the update would change: each component's version, the release notes in between, the commits grouped by area, local changes in the app dir, the actions it would take, and any binary links a `make dev-install` left. With `--commit` it pulls the app source, prefers prebuilt binaries over a source build, regenerates the corpus, relinks, reprojects `~/.claude` through the repair, and ends with the judge key check. `ways settings set install.manage_mode commit` makes it apply without the flag. Re-running the installer one-liner also updates and is idempotent. The [install guide](docs/install-guide.md#scenario-a-previous-agent-ways-install) covers the flags and older installs.
+Without `--commit`, `ways manage update` fetches and reports the proposed changes. The preview lists each component's version, the release notes in between, the commits grouped by area, local changes in the app dir, the actions it would take, and any binary links a `make dev-install` left. With `--commit` it pulls the app source, prefers prebuilt binaries over a source build, regenerates the corpus, relinks, repairs enabled homes, and ends with the judge key check. `ways settings set install.manage_mode commit` makes it apply without the flag. Re-running the installer one-liner also updates and is idempotent. The [install guide](docs/install-guide.md#scenario-a-previous-agent-ways-install) covers the flags and older installs.
 
 A fork fetches and merges upstream in the app dir (`git fetch upstream && git merge upstream/main`), then runs `make update-binaries && ways manage repair --commit`. The corpus rebuilds itself at the next session start.
 
