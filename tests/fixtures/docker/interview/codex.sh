@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Aaron Bockelie
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# From agent-ways: https://github.com/aaronsb/agent-ways
+
+# Sourced by the host and guest runners, which supply the probe and use these settings.
+# shellcheck disable=SC2034,SC2154
+provider_file=OPENAI_API_KEY_FILE
+client=codex
+home_dir=.codex
+default_model=gpt-6-luna
+review=yes
+mount_client() {
+    local exe package
+    exe=${CODEX_BIN:-$(command -v codex || true)}
+    [[ -x "$exe" ]] || { echo "Set CODEX_BIN to the standalone Linux CLI" >&2; exit 2; }
+    package=$(dirname "$(dirname "$(realpath "$exe")")")
+    [[ -f "$package/codex-package.json" && -x "$package/bin/codex" ]] || {
+        echo "Expected the standalone Codex package with its helpers" >&2; exit 2;
+    }
+    runtime+=(--mount "type=bind,src=$package,dst=/package,readonly")
+}
+client_path=/package/bin
+authenticate() { codex login --with-api-key; }
+simulate_prompt() {
+    check_hooks pending >&2
+    # Validate the CLI trace format against the existing local Responses
+    # simulator. This calls MCP with the plugin hooks still unreviewed.
+    ways settings approvals --set ways_read approve >&2
+    PYTHONPATH="$app/tests/fixtures/docker" python3 - "$lookup" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+from codex_turn import function, responses
+
+with responses() as endpoint, (Path.home() / "result.jsonl").open("w") as log:
+    endpoint.script = [function("lookup", "ways_read", {"id": "interview/lookup"},
+                                namespace="mcp__agent_ways")]
+    subprocess.run(["codex", "exec", *endpoint.command()[2:], "--json",
+                    "--sandbox", "read-only", "fixture"], stdin=subprocess.DEVNULL,
+                   stdout=log, check=True, timeout=35)
+    if sys.argv[1] not in endpoint.output("lookup"):
+        raise SystemExit("Codex did not receive the MCP lookup code")
+PY
+    verify_lookup
+    jq --arg cwd "$project" '.cwd=$cwd' "$app/tools/harness-codex/tests/fixtures/session-start.json" |
+        agent-ways-codex >/dev/null
+    jq --arg cwd "$project" --arg prompt "$question" '.cwd=$cwd | .prompt=$prompt' \
+        "$app/tools/harness-codex/tests/fixtures/prompt-submit.json" | agent-ways-codex
+}
+chat() {
+    echo "Review the five agent-ways hooks in /hooks before asking the question."
+    codex -m "$model"
+}
+check_hooks() {
+    timeout 30 python3 - "$1" <<'PY'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+server = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+
+
+def request(seq, method, **params):
+    print(json.dumps(dict(id=seq, method=method, params=params)), file=server.stdin, flush=True)
+    for line in server.stdout:
+        msg = json.loads(line)
+        if msg.get("id") == seq:
+            if "error" in msg:
+                raise SystemExit(f"{method} failed")
+            return msg["result"]
+    raise SystemExit("Codex closed the connection")
+
+
+try:
+    request(1, "initialize", clientInfo=dict(name="ways-check", version="1"),
+            capabilities=dict(experimentalApi=True))
+    print('{"method":"initialized"}', file=server.stdin, flush=True)
+    hooks = request(2, "hooks/list", cwds=[str(Path.cwd())])["data"][0]["hooks"]
+    ours = [h for h in hooks if h["pluginId"] == "agent-ways@agent-ways"]
+    expected = ["postToolUse", "preToolUse", "sessionStart", "stop", "userPromptSubmit"]
+    if sorted(h["eventName"] for h in ours) != expected:
+        raise SystemExit("Expected all five agent-ways hooks")
+    binary = Path.home() / ".local/share/agent-ways/bin/agent-ways-codex"
+    for hook in ours:
+        if hook["command"] not in (str(binary), f'"{binary}"'):
+            raise SystemExit("Unexpected hook command")
+        print(hook["eventName"], hook["trustStatus"], hook["command"])
+        if sys.argv[1] == "reviewed" and (not hook["enabled"] or hook["trustStatus"] != "trusted"):
+            raise SystemExit("Review all five agent-ways hooks in /hooks before testing")
+finally:
+    server.stdin.close()
+    server.wait(timeout=6)
+PY
+}
+interview() {
+    check_hooks pending
+    echo "Review the five agent-ways hooks in /hooks, then /quit without sending a prompt."
+    codex -m "$model"
+    # Check actual native trust before making a paid request.
+    check_hooks reviewed
+    ways settings approvals --set ways_read approve
+    timeout 150 codex exec --model "$model" --sandbox read-only --json \
+        --output-last-message "$HOME/answer" "$question" </dev/null > "$HOME/result.jsonl" 2> "$HOME/stderr" || failed_run
+    jq -c 'select(.type=="turn.completed") | .usage' "$HOME/result.jsonl"
+}
+verify_lookup() {
+    jq -es 'any(.[] | select(.type=="item.completed") | .item;
+        .type=="mcp_tool_call" and .server=="agent-ways" and .tool=="ways_read" and
+        .arguments.id=="interview/lookup" and .status=="completed")' \
+        "$HOME/result.jsonl" >/dev/null || { echo "Missing successful ways_read call" >&2; exit 1; }
+}

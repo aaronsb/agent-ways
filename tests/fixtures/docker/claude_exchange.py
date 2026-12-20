@@ -13,17 +13,19 @@ import threading
 import uuid
 
 
-def stream(model, step, command):
-    """One scripted Bash call or an assistant turn ending at the Stop hook."""
+def stream(model, step, command=None, *, tool=None, arguments=None):
+    """One scripted tool call or an assistant turn ending at the Stop hook."""
     message = dict(type="message", id=f"msg_{step}", role="assistant", content=[],
                    model=model, usage=dict(input_tokens=10, output_tokens=1), stop_reason=None)
     if command:
-        block = dict(type="tool_use", id=f"toolu_{step}", name="Bash", input={})
-        delta = dict(type="input_json_delta", partial_json=json.dumps(dict(command=command)))
+        tool, arguments = "Bash", dict(command=command)
+    if tool:
+        block = dict(type="tool_use", id=f"toolu_{step}", name=tool, input={})
+        delta = dict(type="input_json_delta", partial_json=json.dumps(arguments))
     else:
         block = dict(type="text", text="")
         delta = dict(type="text_delta", text="finished")
-    stop = dict(stop_reason="tool_use" if command else "end_turn", stop_sequence=None)
+    stop = dict(stop_reason="tool_use" if tool else "end_turn", stop_sequence=None)
     events = [
         dict(type="message_start", message=message),
         dict(type="content_block_start", index=0, content_block=block),

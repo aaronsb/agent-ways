@@ -18,6 +18,77 @@ The branch flavor clones the checkout, so it tests the committed HEAD. Commit be
 
 The release-asset downloads go through `gh`, so the wrapper exports `GH_TOKEN` from `gh auth token` when it is unset.
 
+## Interview one Gen 2 harness
+
+Use the Linux image and suite build from [Gen 2 activation](#gen-2-activation-with-both-clis).
+Set `WAYS_BINARIES=tools/target/debug` if you followed that debug build. The default
+is `tools/target/release`. Codex also needs the standalone Linux package on PATH.
+Each invocation creates a disposable home and Git project, installs the committed
+corpus and local binaries, and activates just the requested target with
+`ways manage target add`. The runner and its selected adapter come from the working tree.
+
+Start with the network off. These commands require no keys.
+
+```bash
+make test-interview HARNESS=claude-code
+make test-interview HARNESS=codex
+```
+
+The default `MODE=check` runs the real CLI against a scripted loopback provider.
+It checks the native MCP trace and the lookup result that reached the client.
+Claude Code runs its hooks during that turn. Codex leaves hook trust untouched,
+so its adapter separately replays captured startup and prompt events through the
+installed hook host. The shared checks require a fresh automatic code in prompt
+context, a second code absent from that context but available by direct MCP
+lookup, and a firing event for the selected harness. Use a live run to verify
+native Codex hook dispatch and model behavior.
+
+For a paid run, supply one key as a plain text file outside the checkout. Use
+`INTERVIEW_KEY_FILE` for either harness, or set `ANTHROPIC_API_KEY_FILE` or
+`OPENAI_API_KEY_FILE` for its provider. The generic setting takes precedence.
+
+```bash
+make test-interview HARNESS=claude-code MODE=live INTERVIEW_KEY_FILE="$HOME/.config/agent-ways/keys/anthropic"
+make test-interview HARNESS=codex MODE=live INTERVIEW_KEY_FILE="$HOME/.config/agent-ways/keys/openai"
+```
+
+- `MODE=live` submits one scripted question. The answer must contain both fresh codes,
+  the firing log must show `interview/automatic`, and the native client must record
+  the `ways_read` call for `interview/lookup`. The runner reports usage and injected
+  way IDs. It keeps the raw response in the disposable container.
+- Claude Code defaults to `haiku` with three turns and a $0.50 CLI budget.
+  Codex defaults to `gpt-6-luna`. Both scripted commands time out after 150 seconds.
+  Codex has no dollar cap here. Set `INTERVIEW_MODEL` to select another available model.
+- **Codex needs a terminal.** Review the five plugin hooks at startup or in `/hooks`.
+  Each should invoke the disposable home's `.local/share/agent-ways/bin/agent-ways-codex`.
+  In live mode, exit with `/quit` without sending a prompt. The runner verifies hook
+  trust through the native app server, approves `ways_read` in that home and runs
+  `codex exec` in read-only mode. It stops before the scripted turn if review is incomplete.
+
+To ask your own questions, change `MODE=live` to `MODE=chat`. Review the native
+prompts and stay in the CLI. Try “This is the violet observatory test. What
+automatic code did you receive? Call ways_read with id interview/lookup and
+give me the lookup code.” On exit the runner prints the two expected codes and
+the observed injections for comparison. Chat has no automated verdict or spending
+cap. The container lifetime is 30 minutes including setup and review.
+
+Live and chat runs enable networking and send prompts and context to the provider.
+Use a trusted build and a limited test key. The host streams just that file over
+stdin after activation. The key is available to processes in the disposable home
+through the client's authentication mechanism. No host login directory or key file
+is mounted. The wrapper removes the container on exit.
+
+### Add an interview adapter
+
+For a harness supported by Ways, add `interview/<harness>.sh`. The host discovers
+it by filename. Define `client`, `home_dir`, `provider_file`, `default_model` and
+`review` (whether live mode needs a terminal). Use `mount_client` for read-only CLI
+mounts and optional `client_path` for the guest PATH. Implement `simulate_prompt`
+to emit prompt context, `authenticate` to read one key on stdin, `chat` to open the
+CLI, `interview` to run `$question` and write the final reply to `$HOME/answer`,
+and `verify_lookup` to validate the native tool trace. Keep the synthetic ways,
+question, event checks and answer checks in `run-interview.sh`.
+
 ## From a native 1.65.0 installation to 2.0.0
 
 Use the tier 1 Linux image above and binaries compatible with its C library. Set `WAYS_1_BINARIES` to a directory holding Ways 1.65.0 and its six-tool suite, `WAYS_BINARIES` to the candidate suite directory, and `WAY_EMBED_BIN` to the candidate matcher. Run `tests/fixtures/docker/test-upgrade.sh`. It uses the local `ways-v1.65.0` tag and committed HEAD. In the disposable container the origin and release assets are local, the CLI is real Claude Code, and the network is off.

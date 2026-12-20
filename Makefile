@@ -11,7 +11,7 @@
 #   ways manage update | ways manage repair | ways manage uninstall | make cut-release
 
 .DEFAULT_GOAL := help
-.PHONY: site site-serve explainer-video explainer-stills setup link relink install update sync-to-home update-binaries dev-install dev-restore _dev_swap _unix_only clean help deps way-embed-rebuild lint test test-unit test-sim test-adr test-statusline test-hooks test-plugins test-lang test-locales test-multilingual test-live test-live-matrix purge-attend-state tldr-data
+.PHONY: site site-serve explainer-video explainer-stills setup link relink install update sync-to-home update-binaries dev-install dev-restore _dev_swap _unix_only clean help deps way-embed-rebuild lint test test-unit test-sim test-adr test-statusline test-hooks test-plugins test-lang test-locales test-multilingual test-live test-live-matrix test-interview purge-attend-state tldr-data
 
 ifeq ($(OS),Windows_NT)
     SHELL := C:/Program Files/Git/usr/bin/bash.exe
@@ -71,6 +71,7 @@ help:
 	@echo "  make test-lang    Validate active language coverage"
 	@echo "  make test-locales Check locale files for gaps and duplicates"
 	@echo "  make test-multilingual  Verify multilingual way matching (18 languages)"
+	@echo "  make test-interview HARNESS=codex|claude-code  Docker Ways probe (MODE=check|live|chat)"
 	@echo "  make test-live TIER=1  Live install fixture in Docker (ADR-186; FLAVOR=branch|release)"
 	@echo "  make test-live-matrix  Tier 2 over arms x models x trials (MATRIX_ARMS, MATRIX_MODELS, MATRIX_TRIALS,"
 	@echo "                         MATRIX_MODEL_TRIALS, MATRIX_JOBS, MATRIX_OUT)"
@@ -475,6 +476,10 @@ test-locales:
 
 test-multilingual: ways
 	@bash tests/test-multilingual.sh
+
+# One harness per fresh home. Only explicit live and chat modes take a key.
+test-interview:
+	@bash tests/fixtures/docker/test-interview.sh
 
 # Live integration fixture (ADR-186): a Debian container with Claude Code,
 # a seeded home, and the installer run unattended. TIER=1 needs no API key.
