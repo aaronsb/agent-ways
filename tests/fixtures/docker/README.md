@@ -8,10 +8,10 @@ make test-live TIER=1 FLAVOR=release     # the documented one-liner against the 
 make test-live TIER=1 CLAUDE_VERSION=latest CLAUDE_INSTALLER=npm
 ```
 
-The branch flavor needs the four suite binaries under `tools/target/release`:
+The branch flavor needs the suite binaries under `tools/target/release`:
 
 ```bash
-cargo build --release --manifest-path tools/Cargo.toml -p ways -p ways-audit -p attend -p attend-chat
+make build-suite
 ```
 
 The branch flavor clones the checkout, so it tests the committed HEAD. Commit before running to test an edit to a hook or a script. The mounted binaries are whatever is on disk.

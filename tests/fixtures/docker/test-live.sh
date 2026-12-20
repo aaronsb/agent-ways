@@ -10,7 +10,7 @@
 #                     one place it is set; compose.yaml and the Dockerfile
 #                     take it from here.
 #   CLAUDE_INSTALLER  native (default) or npm
-#   WAYS_BINARIES     dir with ways, ways-audit, attend, attend-chat (branch flavor)
+#   WAYS_BINARIES     dir with every executable in tools/suite-bins (branch flavor)
 #   GH_TOKEN          taken from `gh auth token` when unset
 #   ANTHROPIC_API_KEY       tier 2 key; or set ANTHROPIC_API_KEY_FILE to a file
 #   ANTHROPIC_API_KEY_FILE  holding it. The key is exported, never printed.
@@ -51,14 +51,14 @@ export GH_TOKEN="${GH_TOKEN:-}"
 
 if [[ "$FLAVOR" == "branch" ]]; then
   export WAYS_BINARIES="${WAYS_BINARIES:-$REPO_ROOT/tools/target/release}"
-  for b in ways ways-audit attend attend-chat; do
+  while read -r b; do
     if [[ ! -x "$WAYS_BINARIES/$b" ]]; then
       echo "missing $WAYS_BINARIES/$b" >&2
       echo "build the suite first:" >&2
-      echo "  cargo build --release --manifest-path tools/Cargo.toml -p ways -p ways-audit -p attend -p attend-chat" >&2
+      echo "  make build-suite" >&2
       exit 2
     fi
-  done
+  done < <(awk '/^[a-z]/ {print $1}' "$REPO_ROOT/tools/suite-bins")
 else
   # The release flavor downloads its binaries. Mount an empty scratch dir so
   # compose never creates tools/target/release on the host (root-owned under

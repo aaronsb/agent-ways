@@ -227,9 +227,12 @@ dev-install dev-restore _dev_swap: _unix_only
 _unix_only:
 	@[ "$(OS)" != Windows_NT ] || { echo "error: dev-install and dev-restore are Unix only"; exit 1; }
 
-dev-install:
+.PHONY: build-suite
+build-suite:
 	@bash scripts/check-rust.sh
 	cargo build --release --manifest-path tools/Cargo.toml $(SUITE_BINS:%=-p %)
+
+dev-install: build-suite
 	@mkdir -p bin
 	@for b in $(SUITE_BINS); do ln -sf "$(CURDIR)/tools/target/release/$$b" bin/$$b; done
 	@$(MAKE) -s --no-print-directory _dev_swap
