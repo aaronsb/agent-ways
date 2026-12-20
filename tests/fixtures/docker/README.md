@@ -91,7 +91,7 @@ make test-interview HARNESS=codex MODE=live INTERVIEW_KEY_FILE="$HOME/.config/ag
 - **Codex needs a terminal.** Ways lists the five plugin hooks for review before
   the host sends a key. Check that each invokes the disposable home's
   `.local/share/agent-ways/bin/agent-ways-codex`. Enter the numbers you trust,
-  separated by spaces. The runner verifies all five in a fresh Codex process.
+  separated by commas or spaces. The runner verifies all five in a fresh Codex process.
   In live mode it approves `ways_read` in that home and runs
   `codex exec` in read-only mode with low reasoning effort, web search disabled and
   image generation disabled. It stops before the scripted turn if review is incomplete.
@@ -171,7 +171,7 @@ WAYS_BINARIES=tools/target/debug tests/fixtures/docker/test-activation.sh --revi
 ```
 
 1. Inspect the five `agent-ways@agent-ways` hooks in the Ways terminal review. Each should run the installed `agent-ways-codex` binary. The test needs no login.
-2. Enter the numbers of the commands you trust, separated by spaces. The full test needs all five. An unrelated `echo USER` hook must remain untrusted.
+2. Enter the numbers of the commands you trust, separated by commas or spaces. The full test needs all five. An unrelated `echo USER` hook must remain untrusted.
 3. The fixture checks the review state from another working directory in a new process before starting a fresh thread.
 
 The new thread must receive Ways guidance and register through native hooks. MCP and the shell must report the same member. Claude Code sends a fresh message. Codex must receive it through exactly one Stop continuation before replying. The test repeats the exchange in a fresh thread after repair and compares hook approvals through repair, target removal and uninstall. Both model endpoints are scripted. The logged-in acceptance run in ADR-520 remains separate.

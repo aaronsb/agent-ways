@@ -172,6 +172,42 @@ fn edits(before: &Snapshot, now: &Snapshot, selected: &[usize]) -> Result<Value>
         "expectedVersion":before.version,"reloadUserConfig":true}))
 }
 
+/// Reject the entire line on a typo, before opening a client to write trust.
+fn selection(line: &str, count: usize) -> Option<Vec<usize>> {
+    if line.trim().is_empty() {
+        return Some(vec![]);
+    }
+    let mut selected = Vec::new();
+    for group in line.split(',') {
+        if group.trim().is_empty() {
+            return None;
+        }
+        for word in group.split_whitespace() {
+            let n = word.parse::<usize>().ok()?.checked_sub(1)?;
+            if n >= count {
+                return None;
+            }
+            if !selected.contains(&n) {
+                selected.push(n);
+            }
+        }
+    }
+    Some(selected)
+}
+
+fn read_selection(mut input: impl BufRead, mut output: impl Write, count: usize) -> io::Result<Vec<usize>> {
+    loop {
+        write!(output, "Enter the hook numbers you trust, separated by commas or spaces, or Enter to skip: ")?;
+        output.flush()?;
+        let mut line = String::new();
+        input.read_line(&mut line)?;
+        if let Some(selected) = selection(&line, count) {
+            return Ok(selected);
+        }
+        writeln!(output, "Nothing saved. Enter numbers from 1 to {count}, such as 1,3 or 1 3.")?;
+    }
+}
+
 /// Both input and output must belong to the operator. No bulk approval
 /// option, replayable token or CLI argument can stand in for this prompt.
 pub fn run(review: bool) -> Result<()> {
@@ -200,14 +236,7 @@ pub fn run(review: bool) -> Result<()> {
         return Ok(());
     }
     println!("These commands can run outside the sandbox across projects in this home. Updates can replace the binary at this path.");
-    print!("Enter the hook numbers you trust, separated by spaces, or Enter to skip: ");
-    io::stdout().flush().map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
-    let selected = line
-        .split_whitespace()
-        .map(|s| s.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).ok_or("Invalid hook number"))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let selected = read_selection(io::stdin().lock(), io::stdout().lock(), before.hooks.len()).map_err(|e| e.to_string())?;
     if selected.is_empty() {
         return Ok(());
     }
@@ -233,6 +262,28 @@ pub fn run(review: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_one_line_with_spaces_commas_or_both() {
+        for line in ["1,2,3,4,5", "1 2 3 4 5", " 1, 2 3,4, 5,5\r\n"] {
+            assert_eq!(selection(line, 5), Some(vec![0, 1, 2, 3, 4]));
+        }
+        assert_eq!(selection("4", 5), Some(vec![3]));
+        assert_eq!(selection("  ", 5), Some(vec![]));
+    }
+
+    #[test]
+    fn a_bad_line_retries_without_carrying_over_any_choices() {
+        for bad in ["0", "1,6", "1,x", "1-3", "1,,2", "1, ", ",1"] {
+            let input = format!("{bad}\n3,5\n");
+            let mut output = Vec::new();
+            assert_eq!(read_selection(input.as_bytes(), &mut output, 5).unwrap(), vec![2, 4]);
+            assert!(String::from_utf8(output).unwrap().contains("Nothing saved"));
+        }
+        for input in ["", "1,x\n", "1,0\n\n"] {
+            assert!(read_selection(input.as_bytes(), io::sink(), 5).unwrap().is_empty());
+        }
+    }
 
     fn sample() -> Vec<Value> {
         [

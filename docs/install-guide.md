@@ -54,7 +54,7 @@ ways settings approvals --target "$HOME/.claude-work" --set ways_read approve
 
 Use `--target` when more than one enabled home matches. The installer offers separate choices for each home. `ways settings approvals` groups the MCP tools by home. Existing choices stay in place with `--approve-missing`. Use `inherit` to remove an exact override. Restart the selected harness to load edits. Broader rules and managed policy still apply.
 
-Codex runs lifecycle commands outside the sandbox. Use `--hooks` to inspect them or `--review-hooks` to review just those commands. Verify each command, enter the numbers you trust or press Enter to skip. Codex records the decision for that home. Changes to the plugin can require another review. The command points to a stable binary path that updates can replace. Use Codex's `/hooks` for native controls or if the app server cannot verify the review. Claude Code configures hooks during activation.
+Codex runs lifecycle commands outside the sandbox. Use `--hooks` to inspect them or `--review-hooks` to review just those commands. Verify each command, enter the numbers you trust on one line with commas or spaces, or press Enter to skip. Codex records the decision for that home. Changes to the plugin can require another review. The command points to a stable binary path that updates can replace. Use Codex's `/hooks` for native controls or if the app server cannot verify the review. Claude Code configures hooks during activation.
 
 ## The relevance judge
 
