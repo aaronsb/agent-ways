@@ -74,6 +74,60 @@ if grep -E '^  (mcp|mod):' "$home/status"; then
 fi
 fixture ways status --json | jq -e '.install.targets | length==1 and .[0].harness=="codex" and .[0].state=="active" and .[0].mods==null'
 fixture bash tests/fixtures/docker/exercise-codex.sh
+# Start two MCP connections without sending a prompt or firing any hooks.
+# The adapter vouches for a different terminal in each directory. Only the
+# active project should ask for an idle-delivery host.
+mkdir -p "$home/roster" "$home/active/.agents" "$home/dormant"
+cp "$app/bin/ways-mcp" "$home/roster/"
+cat > "$home/roster/agent-ways-codex" <<'ADAPTER'
+#!/usr/bin/env bash
+[[ $1 == discover ]] || exit 1
+# The test connection itself stands in for the local terminal.
+process=null
+if [[ -r /proc/$PPID/stat ]]; then
+    process=$(jq -cn --argjson pid "$PPID" --argjson start "$(awk '{print $22}' "/proc/$PPID/stat")" '{pid:$pid,start:$start}')
+fi
+jq -cn --arg id "cold-${PWD##*/}" --argjson proc "$process" '{native_id:$id,attachment:$id,process:$proc}'
+ADAPTER
+cat > "$home/roster/attend" <<'HOST'
+#!/usr/bin/env bash
+[[ $1 == sensor && $2 == host ]] || exit 1
+echo "$ATTEND_WAKE_ATTACHMENT" >> "$HOME/hosts"
+HOST
+chmod +x "$home/roster/agent-ways-codex" "$home/roster/attend"
+fixture ways settings set harnesses.codex.extensions.attend.listening active --project "$home/active"
+fixture python3 - <<'PY'
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import subprocess
+import time
+
+home = Path.home()
+projects = {str(home / name) for name in ("active", "dormant")}
+with ExitStack() as stack:
+    for cwd in projects:
+        child = stack.enter_context(subprocess.Popen(
+            [home / "roster/ways-mcp"], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+        print(json.dumps(dict(jsonrpc="2.0", method="initialize", id=1,
+                              params=dict(clientInfo=dict(name="codex-mcp-client", version="0.179.0")))),
+              file=child.stdin, flush=True)
+        assert "result" in json.loads(child.stdout.readline())
+        print(json.dumps(dict(jsonrpc="2.0", method="notifications/initialized")), file=child.stdin, flush=True)
+    for _ in range(100):
+        peers = json.loads(subprocess.check_output(["attend", "peer", "list", "--json"]))["peers"]
+        seen = {p["cwd"] for p in peers if p["harness"] == "codex"}
+        if projects <= seen and (home / "hosts").exists():
+            break
+        time.sleep(.05)
+    assert projects <= seen, seen
+    assert (home / "hosts").read_text().splitlines() == ["cold-active"]
+
+if Path("/etc/machine-id").exists() and Path("/proc/self/ns/pid").exists():
+    peers = json.loads(subprocess.check_output(["attend", "peer", "list", "--json"]))["peers"]
+    assert projects.isdisjoint(p["cwd"] for p in peers), peers
+PY
+
 # A second target shares the skills link. Removing the first leaves it.
 mkdir "$home/profile"
 fixture ways manage target add "$home/profile" --harness codex --commit

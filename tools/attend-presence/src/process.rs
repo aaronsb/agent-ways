@@ -13,6 +13,51 @@
 //!   and the readers that know Claude Code stay here.
 
 pub use host_process::*;
+use harness_api::{Evidence, HarnessKind, Lifecycle, Sighting, TerminalProcess};
+
+/// An adapter that relies on terminal discovery for sightings. Reading
+/// the roster checks the lease directly, even without an idle scheduler.
+pub struct TerminalSessions(pub HarnessKind);
+
+impl TerminalSessions {
+    pub fn stamp(process: &TerminalProcess) -> Option<String> {
+        Some(format!("{}#{}|{}", process.pid, process.start, own_pid_domain()?))
+    }
+
+    fn inspect(stamp: &str) -> Option<Evidence> {
+        let (process, domain) = stamp.split_once('|')?;
+        if own_pid_domain()? != domain {
+            return None;
+        }
+        let (pid, start) = process.split_once('#')?;
+        let pid = pid.parse::<u32>().ok()?;
+        let expected = start.parse::<u64>().ok()?;
+        match start_stamp(pid) {
+            Some(actual) if actual == expected => Some(Evidence::Running),
+            Some(_) => Some(Evidence::Exited),
+            None if !is_running(pid) => Some(Evidence::Exited),
+            None => None,
+        }
+    }
+}
+
+impl Lifecycle for TerminalSessions {
+    fn harness(&self) -> HarnessKind {
+        self.0
+    }
+
+    fn evidence(&self, _: &str, process: Option<&str>) -> Evidence {
+        process.and_then(Self::inspect).unwrap_or(Evidence::Unknown)
+    }
+
+    fn exited(&self, process: &str) -> bool {
+        Self::inspect(process) == Some(Evidence::Exited)
+    }
+
+    fn running(&self) -> Vec<Sighting> {
+        Vec::new()
+    }
+}
 
 /// Whether `pid` is alive and running the Claude Code program itself, by
 /// its command line ([`is_claude_argv`]). The full line is read, not `comm`:
@@ -94,6 +139,19 @@ mod tests {
         assert!(!host_name().is_empty() && !host_name().contains('@'));
     }
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_the_original_terminal_is_live_and_only_in_its_pid_domain() {
+        let Some(domain) = own_pid_domain() else { return };
+        let pid = std::process::id();
+        let start = start_stamp(pid).unwrap();
+        let stamp = TerminalSessions::stamp(&TerminalProcess { pid, start }).unwrap();
+        assert_eq!(TerminalSessions::inspect(&stamp), Some(Evidence::Running));
+        assert_eq!(TerminalSessions::inspect(&format!("{pid}#{}|{domain}", start + 1)), Some(Evidence::Exited));
+        assert_eq!(TerminalSessions::inspect(&format!("{pid}#0|foreign")), None);
+        assert_eq!(TerminalSessions::inspect("bad stamp"), None);
+    }
 
     #[test]
     fn procargs_keep_an_argument_with_spaces_whole() {

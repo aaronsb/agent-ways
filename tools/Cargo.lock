@@ -241,7 +241,6 @@ dependencies = [
  "attend-state",
  "claude-sessions",
  "harness-api",
- "harness-claude",
  "libc",
  "notify",
  "serde_json",

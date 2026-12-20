@@ -97,7 +97,7 @@ pub fn watch_startups() {
 fn probe(harness: harness_api::HarnessKind, cwd: &Path, pin: Option<&str>) -> Result<bool> {
     use agent_settings::writer::Lock;
     use attend_presence::registry::member_id;
-    if !cwd.is_absolute() || schedule(harness, cwd).is_none() {
+    if !cwd.is_absolute() || !harness.registered().scheduled_wake {
         return Ok(true);
     }
     let output = Command::new(adapter(harness)?).current_dir(cwd).arg("discover").args(pin).stdin(Stdio::null()).output()?;
@@ -115,13 +115,20 @@ fn probe(harness: harness_api::HarnessKind, cwd: &Path, pin: Option<&str>) -> Re
     if registry.read(id.as_str()).is_some() {
         return Ok(true);
     }
-    let (record, generation) =
-        registry.register(harness, found.native_id.as_str(), cwd.to_str().ok_or("invalid cwd")?).map_err(|e| e.to_string())?;
+    let process = found.process.as_ref().and_then(attend_presence::process::TerminalSessions::stamp);
+    let (record, generation) = registry
+        .register_in(harness, found.native_id.as_str(), cwd.to_str().ok_or("invalid cwd")?, process.as_deref())
+        .map_err(|e| e.to_string())?;
     let session = record.session();
     let ident = attend_presence::session::identity_of(&harness_api::Resolution::Bound(session.clone()), std::process::id());
     crate::util::enroll_as(&ident, enrollment::Source::Listen, None)?;
     crate::verbs::session::registered(record, generation).map_err(|e| e.to_string())?;
-    launch(&session, generation, Some(found.attachment))?;
+    // Like the first SessionStart, discovery makes the session addressable
+    // and eligible for delivery at Stop. Only an active schedule may start
+    // a host that can submit a turn while the terminal is idle.
+    if schedule(harness, cwd).is_some() {
+        launch(&session, generation, Some(found.attachment))?;
+    }
     Ok(true)
 }
 

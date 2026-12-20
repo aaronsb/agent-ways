@@ -37,10 +37,8 @@ attend-groups = { path = "../attend-groups" }
 # The add and the invitation, as every surface makes them (ADR-404 D1).
 attend-membership = { path = "../attend-membership" }
 attend-presence = { path = "../attend-presence" }
-# The value types of the roster, and Claude Code's adapter, which the
-# binary's composition root installs (ADR-420 item 1).
+# Roster types. Attend installs the lifecycle adapters.
 harness-api = { path = "../harness-api" }
-harness-claude = { path = "../harness-claude" }
 attend-instances = { path = "../attend-instances" }
 attend-state = { path = "../attend-state" }
 claude-sessions = { path = "../claude-sessions" }

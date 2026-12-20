@@ -54,7 +54,17 @@ pub(crate) fn hook() -> Result<()> {
     let native = event.session_id.as_str();
     let fresh = registry.read(sid).is_none();
     let (record, generation) = match event.kind {
-        HookEventKind::SessionStart { .. } => registry.register(harness, native, &event.cwd).map_err(|e| e.to_string())?,
+        HookEventKind::SessionStart { source } => {
+            // The first turn supersedes discovery's scheduler but still
+            // belongs to that terminal. A resume can be in another one.
+            let process = if !fresh && source == harness_api::StartSource::Startup {
+                let lease = registry.lease(&id);
+                lease.process.filter(|_| !lease.ended)
+            } else {
+                None
+            };
+            registry.register_in(harness, native, &event.cwd, process.as_deref()).map_err(|e| e.to_string())?
+        }
         HookEventKind::Stop { .. } => {
             let (r, g, _) = registry.ensure(harness, native, &event.cwd, None).map_err(|e| e.to_string())?;
             (r, g)
