@@ -119,10 +119,9 @@ pub fn list(json: bool) -> Result<()> {
 fn resolve_dir(dir: &str) -> Result<(String, PathBuf)> {
     let expanded = Target::new(dir).dir();
     if !expanded.is_dir() {
-        bail!(
-            "{} is not a directory. A target is a harness home such as ~/.claude or ~/.codex.",
-            expanded.display()
-        );
+        let examples = harness_api::REGISTRY.iter().filter_map(|d| d.home.default)
+            .map(|home| format!("~/{home}")).collect::<Vec<_>>().join(" or ");
+        bail!("{} is not a directory. A target is a harness home such as {examples}.", expanded.display());
     }
     let canonical = std::fs::canonicalize(&expanded).unwrap_or(expanded);
     let stored = if dir.starts_with('~') { dir.to_string() } else { canonical.to_string_lossy().to_string() };

@@ -17,6 +17,8 @@ attend-config/src/sensors.rs | settings.json in include_str! | 2 | #1479 | shipp
 attend-presence/src/session.rs | .claude | 1 | #1479 | the fixture temp folder refuses a Claude Code managed worktree; the Claude Code readers move to the adapter (ADR-420 item 1)
 harness-api/src/descriptor.rs | .claude | 1 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
 harness-api/src/descriptor.rs | .codex | 1 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
+harness-api/src/descriptor.rs | config.toml | 1 | ADR-520 item 4 | the Codex descriptor names its native approval document
+harness-api/src/descriptor.rs | settings.json | 1 | ADR-520 item 4 | the Claude Code descriptor names its native approval document
 harness-api/src/descriptor.rs | CLAUDE_ | 2 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
 harness-api/src/descriptor.rs | CODEX_ | 2 | ADR-520 item 2 | the harness registry, where each harness's home variable, default home and session variable live as data; no issue removes it
 harness-api/src/project.rs | .claude | 2 | #1479 | attend's project key folds a Claude Code worktree under .claude/worktrees into its project; the worktree path comes from the adapter
@@ -58,8 +60,7 @@ ways-cli/src/cmd/show/helpers.rs | CLAUDE_ | 2 | #1497 | the ways engine reads a
 ways-cli/src/cmd/show/metrics.rs | .claude | 3 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/show/mod.rs | .claude | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/subagents.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
-ways-cli/src/cmd/target.rs | .claude | 4 | #1530 | target verbs name Claude Code's home and settings.json; card B renders the one plan shape
-ways-cli/src/cmd/target.rs | CLAUDE_ | 1 | #1530 | target verbs name Claude Code's home and settings.json; card B renders the one plan shape
+ways-cli/src/cmd/target.rs | .claude | 3 | #1530 | target verbs name Claude Code's home and settings.json; card B renders the one plan shape
 ways-cli/src/cmd/target.rs | settings.json | 1 | #1530 | target verbs name Claude Code's home and settings.json; card B renders the one plan shape
 ways-cli/src/cmd/update/whatif.rs | .claude | 2 | #1530 | the update preview reads the Claude Code plugin manifests the app ships
 ways-cli/src/session.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
