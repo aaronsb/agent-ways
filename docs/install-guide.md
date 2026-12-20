@@ -89,7 +89,7 @@ If `~/.claude/` is your **own** git repo (you version-control your config), that
 
 ### From 1.x to 2.x
 
-Check `ways --version`. On a native 1.x install, use the standalone upgrader once. The 1.x updater can write literal `{app}` and `{bin}` into Claude hooks if a package refresh fails. Avoid `ways manage update --commit` and pulling the app checkout yourself during this transition.
+Check `ways --version`. On a native 1.x install, use the standalone upgrader once. The 1.x updater can report success with a mixture of new source and old binaries if a download fails. The compatibility hook commands keep 1.65.0 working in this case. Run the standalone upgrader to finish the upgrade. Avoid `ways manage update --commit` and pulling the app checkout yourself during this transition.
 
 On Linux or macOS, use Python 3, Git, Bash and an authenticated GitHub CLI. Run the following in an empty directory. The download commands below are for the first published 2.0.0 release. For a later 2.x release substitute its Ways tag.
 

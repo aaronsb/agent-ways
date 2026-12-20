@@ -89,6 +89,28 @@ pub fn gen1_hooks() -> Value {
     serde_json::from_str(include_str!("gen1-hooks.json")).unwrap_or(Value::Object(Map::new()))
 }
 
+/// The 1.x updater pulls settings.json before refreshing its binaries.
+/// If that fails it still quotes the executable and writes these commands
+/// verbatim (#1521). Keep that file runnable under 1.x. Only translate
+/// leading executable paths in the shipped source, never live user hooks.
+pub fn hook_templates(mut hooks: Value) -> Value {
+    const APP: &str = "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/";
+    for entries in hooks.as_object_mut().into_iter().flat_map(|map| map.values_mut()) {
+        for entry in entries.as_array_mut().into_iter().flatten() {
+            for handler in entry.get_mut("hooks").and_then(Value::as_array_mut).into_iter().flatten() {
+                let Some(Value::String(command)) = handler.get_mut("command") else { continue };
+                let Some(path) = command.strip_prefix(APP) else { continue };
+                if let Some(bin) = path.strip_prefix("bin/") {
+                    *command = format!("{{bin}}/{bin}");
+                } else if path.starts_with("hooks/") {
+                    *command = format!("{{app}}/{path}");
+                }
+            }
+        }
+    }
+    hooks
+}
+
 /// Link only directories present in this build of the app.
 pub fn projected_trees(app: &Path) -> impl Iterator<Item = &'static str> + '_ {
     PROJECTED_TREES.iter().copied().filter(move |tree| app.join(tree).is_dir())
@@ -113,7 +135,7 @@ pub fn file_items(app: &Path, home: &Path, hooks: &Value, deny_secrets: bool, cl
     items.push(ItemKind::HookEntries(HookEntries {
         document: document.clone(),
         pointer: "/hooks".into(),
-        events: events(hooks)?,
+        events: events(&hook_templates(hooks.clone()))?,
         earlier: events(&gen1_hooks())?,
         source: Some(Source { path: "settings.json".into(), pointer: "/hooks".into() }),
         handlers: "/hooks".into(),

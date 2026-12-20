@@ -327,10 +327,10 @@ mod deadline_tests {
             std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into()),
         )
         .join("../../settings.json");
-        let Ok(raw) = std::fs::read_to_string(&repo_settings) else { return }; // not a source checkout
-        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        if !repo_settings.exists() { return } // not a source checkout
+        let hooks = crate::cmd::settings_merge::shipped_templates(&repo_settings).unwrap();
         let mut seen = std::collections::HashSet::new();
-        for entries in v["hooks"].as_object().unwrap().values() {
+        for entries in hooks.as_object().unwrap().values() {
             for cmd in entries.as_array().unwrap().iter().flat_map(|e| e["hooks"].as_array().unwrap()) {
                 let words: Vec<&str> = cmd["command"].as_str().unwrap_or("").split_whitespace().collect();
                 let ["{bin}/ways", "hook", name] = words[..] else { continue };

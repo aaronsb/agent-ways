@@ -36,6 +36,35 @@ cd "$HOME"
 ways --version | grep '^ways 1\.65\.0'
 claude --version
 if command -v codex; then exit 1; fi
+# The published updater runs reconcile even after a failed refresh (#1521).
+if [[ ${1:-} == --failed-refresh ]]; then
+    git -C "$app" fetch -q origin
+    git -C "$app" branch --set-upstream-to=origin/main main
+    printf '#!/bin/sh\nexit 1\n' > .local/bin/gh
+    chmod +x .local/bin/gh
+    timeout 180 ways manage update --commit </dev/null >log 2>&1
+    grep 'ways binary refresh failed' log
+    test "$(git -C "$app" rev-parse HEAD)" = "$(git -C release rev-parse HEAD)"
+    ways --version | grep '^ways 1\.65\.0'
+    python3 - <<'CHECK'
+import json, os, subprocess
+from pathlib import Path
+hooks = json.loads(Path(".claude/settings.json").read_text())["hooks"]
+commands = [h["command"] for rows in hooks.values() for row in rows for h in row["hooks"]]
+ours = [cmd for cmd in commands if "USER-HOOK" not in cmd]
+assert len(commands) == 40 and len(ours) == 37
+app = Path.home() / ".local/share/agent-ways"
+for cmd in ours:
+    assert "{app}" not in cmd and "{bin}" not in cmd, cmd
+    exe = subprocess.check_output(["sh", "-c", 'set -- ' + cmd + '; printf %s "$1"'], text=True)
+    assert Path(exe).is_relative_to(app) and os.access(exe, os.X_OK), cmd
+prompt = next(cmd for cmd in ours if cmd.endswith(" hook prompt"))
+subprocess.run(["sh", "-c", prompt], input=json.dumps(dict(session_id="probe", prompt="hi", cwd=str(Path.home()))),
+               text=True, check=True, timeout=15)
+CHECK
+    echo '1.65.0 hooks work after a failed binary refresh'
+    exit 0
+fi
 mkdir -p .cache/agent-ways/user
 echo old > .cache/agent-ways/user/way-embed
 cat > .local/bin/gh <<'GH'

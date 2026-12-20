@@ -24,6 +24,8 @@ cp -L "${WAY_EMBED_BIN:-$new/way-embed}" "$stage/new/way-embed"
 cp tests/fixtures/docker/seed/claude/settings.json "$stage/seed.json"
 cp tests/fixtures/docker/run-upgrade.sh "$stage/"
 chmod -R a+rX "$stage"
-docker run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
-    --mount "type=bind,src=$stage,dst=/fixture,readonly" \
-    "${ACTIVATION_IMAGE:-agent-ways-fixture:tier1-native-2.1.306}" bash /fixture/run-upgrade.sh
+for scenario in --failed-refresh --upgrade; do
+    docker run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+        --mount "type=bind,src=$stage,dst=/fixture,readonly" \
+        "${ACTIVATION_IMAGE:-agent-ways-fixture:tier1-native-2.1.306}" bash /fixture/run-upgrade.sh "$scenario"
+done

@@ -163,12 +163,11 @@ mod tests {
         let manifest = std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into());
         let repo = Path::new(&manifest).join("../..");
         let schema = load(&repo.join("hooks/ways/frontmatter-schema.yaml")).unwrap();
-        let settings: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(repo.join("settings.json")).unwrap()).unwrap();
+        let hooks = crate::cmd::settings_merge::shipped_templates(&repo.join("settings.json")).unwrap();
 
         let mut events = BTreeSet::new();
         let mut tools = BTreeSet::new();
-        for (event, entries) in settings["hooks"].as_object().unwrap() {
+        for (event, entries) in hooks.as_object().unwrap() {
             for entry in entries.as_array().unwrap() {
                 let runs_lane = entry["hooks"].as_array().unwrap().iter().any(|h| {
                     h["command"].as_str().is_some_and(|c| c == "{bin}/ways hook tool")

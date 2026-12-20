@@ -196,6 +196,8 @@ def upgrade():
     require(current.startswith("1."), f"Expected Ways 1.x, found {current}")
     require(not (APP / "bin/.dev-installed").exists(), "Run make dev-restore before upgrading")
     before = targets()
+    require(all(t.get("harness", "claude-code") == "claude-code" for t in before["targets"]),
+            "Found a multi-harness development installation. Use the 2.x development update path.")
     require(before["explicit"] or (len(before["targets"]) == 1 and before["targets"][0]["enabled"]), "Cannot determine the previous Claude target")
     for name in TOOLS:
         link = BIN / name

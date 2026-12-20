@@ -134,7 +134,7 @@ question, event checks and answer checks in `run-interview.sh`.
 
 Use the tier 1 Linux image above and binaries compatible with its C library. Set `WAYS_1_BINARIES` to a directory holding Ways 1.65.0 and its six-tool suite, `WAYS_BINARIES` to the candidate suite directory, and `WAY_EMBED_BIN` to the candidate matcher. Run `tests/fixtures/docker/test-upgrade.sh`. It uses the local `ways-v1.65.0` tag and committed HEAD. In the disposable container the origin and release assets are local, the CLI is real Claude Code, and the network is off.
 
-The fixture checks the installer guard, preview, missing checksums, a corrupted download, rollback after activation, the eight-package upgrade, a second invocation and repair. It checks that Claude hooks run executable paths, that user hooks and MCP entries survive, and that Codex stays unconfigured when its CLI appears on PATH.
+The fixture runs the published 1.65.0 updater with all downloads failing and checks all 37 hook executables and a real prompt. A second clean installation checks the installer guard, preview, missing checksums, a corrupted download, rollback after activation, the eight-package upgrade, a second invocation and repair. It checks that Claude hooks run executable paths, that user hooks and MCP entries survive, and that Codex stays unconfigured when its CLI appears on PATH.
 
 ## Gen 2 scheduled delivery
 

@@ -867,7 +867,8 @@ pub fn surviving_ours_not_shipped(after: &Value, shipped_hooks: &Value, roots: &
 /// that [`HookPaths::render_hooks`] renders into what the merge writes.
 pub fn shipped_templates(source_settings: &Path) -> Result<Value> {
     let shipped = read_json_or_empty(source_settings)?;
-    Ok(shipped.get("hooks").cloned().unwrap_or(Value::Object(Map::new())))
+    let hooks = shipped.get("hooks").cloned().unwrap_or(Value::Object(Map::new()));
+    Ok(harness_claude::activation::hook_templates(hooks))
 }
 
 /// Every hook entry withdrawal removes: the shipped `templates` rendered for
@@ -1587,9 +1588,14 @@ mod tests {
     fn shipped_templates() -> Option<serde_json::Map<String, Value>> {
         let repo_settings =
             std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into())).join("../../settings.json");
-        let raw = std::fs::read_to_string(&repo_settings).ok()?;
-        let v: Value = serde_json::from_str(&raw).expect("repo settings.json parses");
-        v.get("hooks").and_then(|h| h.as_object()).cloned()
+        if !repo_settings.exists() {
+            return None;
+        }
+        let raw = std::fs::read_to_string(&repo_settings).unwrap();
+        for placeholder in ["{bin}", "{app}"] {
+            assert!(!raw.contains(placeholder), "1.x would install a literal {placeholder} on a failed update");
+        }
+        super::shipped_templates(&repo_settings).unwrap().as_object().cloned()
     }
 
     /// The shipped hooks rendered for the installed app, as the merge writes them.
