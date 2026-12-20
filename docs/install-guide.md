@@ -56,6 +56,8 @@ Use `--target` when more than one enabled home matches. The installer offers sep
 
 Codex runs lifecycle commands outside the sandbox. Use `--hooks` to inspect them or `--review-hooks` to review just those commands. Verify each command, enter the numbers you trust on one line with commas or spaces, or press Enter to skip. Codex records the decision for that home. Changes to the plugin can require another review. The command points to a stable binary path that updates can replace. Use Codex's `/hooks` for native controls or if the app server cannot verify the review. Claude Code configures hooks during activation.
 
+If repair reports a running Codex process, close active sessions first. On a machine running the managed Codex app server, stop it with `codex app-server daemon stop`, run `ways manage repair --commit`, then restart it with `codex app-server daemon start`. A plugin update keeps the existing MCP choices. Check `ways manage approvals --harness codex --hooks` for any hooks that need review.
+
 ## The relevance judge
 
 The judge decides which of the ways matched on your prompt are injected ([ADR-196](architecture/ways/ADR-196-a-yes-no-relevance-gate-on-way-injection-judged-by-a-hosted-model.md)). It runs in `ways-agent`, a per-user daemon that holds the key, and it calls a hosted model.

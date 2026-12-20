@@ -42,8 +42,13 @@ impl Processes for HostProcesses {
 
 /// Whether `p` runs one of `programs` and none of `exclude`.
 pub fn runs_harness(p: &Proc, programs: &[Program], exclude: &[String]) -> bool {
-    let named = |prog: &str| host_process::base_name(prog);
-    if p.argv.first().is_some_and(|a| exclude.iter().any(|x| named(a) == *x)) {
+    let Some((exe, args)) = p.argv.split_first() else { return false };
+    let name = host_process::base_name(exe);
+    if exclude.iter().any(|rule| {
+        rule == &name || rule.split_once(' ').is_some_and(|(program, tail)| {
+            name == program && args.iter().map(String::as_str).eq(tail.split_whitespace())
+        })
+    }) {
         return false;
     }
     programs.iter().any(|prog| host_process::runs_program(&p.argv, &prog.program, &prog.package))
@@ -122,6 +127,11 @@ mod tests {
         assert!(runs_harness(&p(&["node", "/x/node_modules/@acme/tool/bin/t.js"]), &programs, &[]));
         assert!(!runs_harness(&p(&["/usr/bin/tool-helper"]), &programs, &[]));
         assert!(!runs_harness(&p(&["/usr/bin/tool"]), &programs, &["tool".into()]));
+        let helpers = ["tool daemon updater".into()];
+        assert!(!runs_harness(&p(&["/usr/bin/tool", "daemon", "updater"]), &programs, &helpers));
+        assert!(runs_harness(&p(&["tool", "daemon"]), &programs, &helpers));
+        assert!(runs_harness(&p(&["tool", "daemon updater"]), &programs, &helpers));
+        assert!(runs_harness(&p(&["tool", "daemon", "updater", "run"]), &programs, &helpers));
     }
 
     #[cfg(unix)]

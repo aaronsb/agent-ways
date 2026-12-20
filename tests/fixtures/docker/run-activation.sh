@@ -100,6 +100,18 @@ for answer in (b"\n", b"y\n"):
         assert config.read_bytes() == before
 PY
 test "$(ways settings approvals --harness codex --list | grep -c '=approve$')" = 8
+# Exercise an actual version change. A remove/add cycle loses native
+# choices, including explicit prompts. Keep both choices across repair.
+manifest=$(find .local/state/agent-ways/targets -path '*/.codex-plugin/plugin.json' -type f)
+version=$(jq -er '.version' "$manifest")
+sed -i 's/"version":"[^"]*"/"version":"1.0.0-fixture"/' "$manifest"
+codex plugin add agent-ways@agent-ways --json | jq -e '.version == "1.0.0-fixture"'
+ways manage approvals --harness codex --set attend_send prompt
+ways manage approvals --harness codex --list > choices
+ways manage repair --commit
+codex plugin list --marketplace agent-ways --json | jq -e --arg v "$version" 'any(.installed[]; .version == $v)'
+ways manage approvals --harness codex --list | cmp - choices
+ways manage approvals --harness codex --set attend_send approve
 check_codex active
 for event in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop; do
     grep -F "$event of agent-ways@agent-ways awaits review in /hooks" install.log

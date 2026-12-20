@@ -57,7 +57,10 @@ pub fn spec(app: &Path, home: &Path, user: &Path) -> ActivationSpec {
         // unfiltered list. This local plugin only needs its own scope.
         list: Listing { args: args("plugin list --marketplace {marketplace} --json"), array: "/installed".into(), key: "/pluginId".into(), value: "/version".into() },
         markets: Listing { args: args("plugin marketplace list --json"), array: "/marketplaces".into(), key: "/name".into(), value: "/root".into() },
-        add: args("plugin add {listed}"), remove: args("plugin remove {listed}"), update: None,
+        // Adding an installed plugin updates it in place. Removing first
+        // makes Codex delete the user's per-tool choices with the plugin.
+        add: args("plugin add {listed}"), remove: args("plugin remove {listed}"),
+        update: Some(args("plugin add {listed}")),
         market_add: args("plugin marketplace add {dir}"), market_remove: args("plugin marketplace remove {marketplace}"),
         writes: Some(config.clone()), floor: None,
         review_hooks: EVENTS.iter().map(|s| s.to_string()).collect(),
@@ -72,7 +75,10 @@ pub fn spec(app: &Path, home: &Path, user: &Path) -> ActivationSpec {
         ],
         running: Running {
             programs: vec![Program { program: descriptor.program.into(), package: descriptor.package.into() }],
-            writes: vec![config], exclude: Vec::new(),
+            writes: vec![config],
+            // This package updater survives `codex app-server daemon stop`.
+            // The actual server and interactive clients still block writes.
+            exclude: vec![format!("{} app-server daemon pid-update-loop", descriptor.program)],
         },
         review: Some("/hooks".into()),
     }

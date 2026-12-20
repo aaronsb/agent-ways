@@ -64,8 +64,8 @@ pub struct Running {
     /// The documents the harness writes while it runs.
     #[serde(default)]
     pub writes: Vec<String>,
-    /// Program names of the harness's processes to leave out, such as a
-    /// helper that never writes configuration.
+    /// Helper program names to ignore. A name followed by space-separated
+    /// arguments excludes only that exact invocation of the program.
     #[serde(default)]
     pub exclude: Vec<String>,
 }
