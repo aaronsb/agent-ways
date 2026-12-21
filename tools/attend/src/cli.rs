@@ -722,6 +722,12 @@ pub(crate) struct InboxFlags {
 
 #[derive(Args)]
 pub(crate) struct WhoamiArgs {
+    /// Look up a registered session for a status line without assuming its identity
+    #[arg(long, requires_all = ["session", "display"])]
+    pub(crate) harness: Option<harness_api::HarnessKind>,
+    /// Native session ID supplied by the status line host
+    #[arg(long, requires = "harness")]
+    pub(crate) session: Option<String>,
     /// Emit the stable key as `key=value` lines for scripts/hooks
     /// (session_id, origin_path, resolved) instead of the
     /// human-readable table. Downstream state must key on these

@@ -35,7 +35,7 @@ The counts cover the shipped rows only; proposed and retired rows are listed bel
 | Harness | Checked against | yes | partial | planned | no | unknown |
 |---|---|---|---|---|---|---|
 | Claude Code | 2.1.347 | 72 | 3 | 0 | 0 | 0 |
-| Codex | not yet checked | 0 | 0 | 0 | 0 | 75 |
+| Codex | not yet checked | 1 | 0 | 0 | 0 | 74 |
 
 ## Harness facilities
 
@@ -67,7 +67,7 @@ Each row's Relies on column names facilities from this list. The Features column
 | `agents-dir` | The harness loads subagent definitions from a folder that agent-ways links into | 4 |
 | `commands-dir` | The harness loads slash commands from a folder that agent-ways links into | 5 |
 | `themes-dir` | The harness loads custom display themes from a folder | 1 |
-| `statusline` | The harness runs a configured command and shows its output as the status line | 1 |
+| `statusline` | The harness displays a configured command or status line provider | 1 |
 | `task-list` | The harness's task list and the files it keeps it in | 4 |
 | `memory-dir` | The harness's per-project auto-memory folder and its MEMORY.md index | 1 |
 | `harness-tools` | Built-in tools and commands of the harness that a skill or mod names, such as Agent, AskUserQuestion, Monitor, ScheduleWakeup, Workflow, /goal and /compact | 6 |
@@ -247,4 +247,4 @@ The reference status line script.
 
 | Feature | What it does | Capability | ADRs | Relies on | Status | Claude Code | Codex |
 |---|---|---|---|---|---|---|---|
-| Reference status line<br>`statusline` | statusline.sh prints the session's attend name, the directory, the git branch and remote and the time; the operator opts in, and agent-ways never sets the status line itself. | cli | 169 | `statusline` | shipped | yes | unknown |
+| Reference status line<br>`statusline` | The shared script displays the Attend name, directory, Git branch, remote and time. Operators can apply a shared or per-harness renderer to each home. | cli | 169 | `statusline` | shipped | yes | yes |

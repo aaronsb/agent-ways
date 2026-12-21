@@ -59,11 +59,51 @@ pub fn prompt(
     // prompt, wrapped in a `<task-notification>` envelope. Its body is a
     // sensor line or a peer message, so it is not operator intent (ADR-161
     // scopes matching to operator text). Bump the epoch and skip the scan.
+    // A peer is a source of topics, never of operator authority. Keep
+    // the state lane's envelope filter and omit the previous response.
+    if let Some(body) = attend_bodies(query) {
+        return scan_prompt_surface(&body, session_id, project, None, true, "UserPromptSubmit");
+    }
     if is_system_envelope(query) {
         session::bump_epoch(session_id);
         return Ok(());
     }
     scan_prompt_surface(query, session_id, project, response_context, true, "UserPromptSubmit")
+}
+
+/// Stop already has an epoch and its adapter supplies unframed bodies.
+pub fn attend_stop(query: &str, session_id: &str, project: Option<&str>) -> Result<()> {
+    scan_prompt_surface(query, session_id, project, None, false, "Stop")
+}
+
+/// Idle deliveries arrive via UserPromptSubmit. Both renderers enforce
+/// one line per message, including a final five-character reply handle.
+/// Match only that text. Ignore the wrapper, names, handles, footer and
+/// event reports. A malformed envelope remains a system notification.
+fn attend_bodies(query: &str) -> Option<String> {
+    let text = query.trim_start();
+    if !(text.starts_with("silence is a valid reply to the messages below;")
+        || text.starts_with("[attend] peer data. silence is ok.\n"))
+    {
+        return None;
+    }
+    let (_, tail) = text.split_once("\n<attend-peer-messages>\n")?;
+    let (lines, _) = tail.split_once("\n</attend-peer-messages>")?;
+    let bodies = lines.lines().filter_map(|line| {
+        let line = line.strip_prefix("[context only, no reply expected] ").unwrap_or(line);
+        let (scope, rest) = line.strip_prefix('[')?.split_once("] ")?;
+        if scope != "project" && !scope.starts_with('#') {
+            return None;
+        }
+        let (_, body) = rest.split_once(": ")?;
+        let body = body.rsplit_once(" (re ~").filter(|(_, re)| re.len() == 6 && re.ends_with(')')).map_or(body, |(body, _)| body);
+        let (body, handle) = body.rsplit_once(" ~")?;
+        if handle.len() != 5 || !handle.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        Some(body)
+    }).collect::<Vec<_>>().join("\n");
+    (!bodies.trim().is_empty()).then_some(bodies)
 }
 
 /// ADR-161: the queued-message scan lane. A message the operator types while the
@@ -175,7 +215,7 @@ pub(super) fn is_system_envelope(s: &str) -> bool {
         || t.starts_with("<command-")
         || t.starts_with("<persisted-output")
         || t.starts_with("[attend")
-        // Every attend delivery, the drain's and the mod's, opens with this.
+        // Full Attend deliveries open with this. Short ones start with [attend].
         || t.starts_with("silence is a valid reply to the messages below;")
         // A skill invocation arrives as the skill's own body. The operator
         // chose the skill; the body's vocabulary is the author's, and it fired
@@ -570,6 +610,21 @@ mod tests {
     //! I/O, no matcher.
 
     use super::*;
+
+    #[test]
+    fn attend_matches_only_authored_text_in_either_frame() {
+        let rows = "[#github] mermaid (tests) 10:01: first: message ~aaaaa (re ~zzzzz)\n\
+                    [event] [project] process 10:01: diagram ~bbbbb\n\
+                    [project] jack 10:02: second ~ccccc";
+        for intro in ["[attend] peer data. silence is ok.",
+                      "silence is a valid reply to the messages below; answer only if useful.\npeer data"] {
+            let text = format!("{intro}\n<attend-peer-messages>\n{rows}\n</attend-peer-messages>\nuse attend_reply");
+            assert!(is_system_envelope(&text));
+            assert_eq!(attend_bodies(&text).as_deref(), Some("first: message\nsecond"));
+            assert!(attend_bodies(&text.replace("</attend-peer-messages>", "")).is_none());
+        }
+        assert!(attend_bodies("<task-notification>\n<attend-peer-messages>\n[project] jack: text ~aaaaa\n</attend-peer-messages>").is_none());
+    }
 
     #[test]
     fn envelopes_are_not_operator_intent() {

@@ -49,6 +49,7 @@ impl Modal for ActionMenu {
                 let tag = match (&a.arg, a.confirm) {
                     (Arg::Secret, _) => "  masked".to_string(),
                     (Arg::Flow(_), _) => "  guided".to_string(),
+                    (Arg::Interactive, _) => "  interactive".to_string(),
                     (Arg::View(_), _) => "  view".to_string(),
                     (Arg::Text(p), true) => format!("  {p}, asks first"),
                     (Arg::Text(p), false) => format!("  {p}"),

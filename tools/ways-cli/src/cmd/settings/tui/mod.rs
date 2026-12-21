@@ -17,6 +17,7 @@ pub mod card;
 pub mod flows;
 pub mod judge;
 pub mod mods;
+mod homes;
 pub mod modread;
 pub mod others;
 pub mod sensors;
@@ -69,7 +70,7 @@ pub struct Ctx {
     /// User themes; none means nothing saves.
     pub themes: Option<PathBuf>,
     pub xdg_config: PathBuf,
-    pub claude_config_dir: Option<PathBuf>,
+    pub discovery: homes::Discovery,
     /// The Claude config directory whose projects the setup flow offers.
     pub claude: PathBuf,
     /// What the gate tab's judge section shows, read at each build of the
@@ -120,7 +121,7 @@ impl Ctx {
             corpus: ways_core::paths::shipped_ways_root(),
             user_ways: ways_core::paths::user_ways_root(),
             themes: agent_theme::user_dir(),
-            claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from),
+            discovery: homes::Discovery::live(&home),
             claude: harness_claude::claude_dir().root().to_path_buf(),
             judge: judge::JudgeState::live,
             mods: crate::cmd::mods::overview,
@@ -146,6 +147,8 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 pub struct Ways {
     pub ctx: Ctx,
     approvals: Vec<super::approvals::Target>,
+    scoped_approvals: bool,
+    search: RefCell<homes::Search>,
     reg: Registry,
     /// The files the tree was read from, for the change watch: found when
     /// the tree is built, so the watch reads metadata only.
@@ -182,6 +185,8 @@ impl Ways {
     pub fn new(ctx: Ctx) -> Ways {
         let mods = RefCell::new(modread::ModRead::new(ctx.mods, MODS_FRESH));
         Ways {
+            scoped_approvals: false,
+            search: RefCell::default(),
             approvals: super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect(),
             ctx,
             reg: registry(),
@@ -254,6 +259,16 @@ impl Ways {
         paths.push(ways_agent_core::profile::user_layer_path());
         paths.push(ways_core::paths::config_root().join("keys"));
         paths.extend(self.approvals.iter().map(|t| t.path.clone()));
+        // A home's status line can also change outside the TUI, including
+        // when its target settings override the shared renderer.
+        for target in self.env(&layers).targets.iter().filter(|t| t.enabled) {
+            if let Some(path) = super::statusline::native_path(target) {
+                paths.push(target.config_path());
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+        }
         // The cached model lists the model keys offer: `ways agent models`
         // run while the screen is open reloads the picker.
         paths.extend(model_caches());
@@ -277,18 +292,19 @@ impl Ways {
 
     /// The flow environment: discovery roots, the recorded targets, and the
     /// real read-only plan.
-    fn env(&self) -> flows::Env {
-        let targets = self
-            .value("install.targets", &self.layers())
-            .and_then(|v| v.as_sequence().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|t| Some((t.get("path")?.as_str()?.to_string(), t.get("enabled").and_then(Value::as_bool).unwrap_or(true))))
-            .collect();
+    fn env(&self, layers: &[Layer]) -> flows::Env {
+        // A fresh configuration has no targets key. Show only verified
+        // implicit registrations as installed, and allow first-time setup
+        // of every other home, including the default Claude directory.
+        let targets = match self.value("install.targets", layers) {
+            Some(v) => serde_yaml::from_value(v).unwrap_or_default(),
+            None => self.approvals.iter().map(|t| t.home_target()).collect(),
+        };
         flows::Env {
             home: self.ctx.home.clone(),
             xdg_config: self.ctx.xdg_config.clone(),
-            claude_config_dir: self.ctx.claude_config_dir.clone(),
+            discovery: self.ctx.discovery.clone(),
+            extra: self.search.borrow().found.clone(),
             targets,
             claude: self.ctx.claude.clone(),
             project: self.ctx.project.clone(),
@@ -410,6 +426,21 @@ impl Ways {
 }
 
 impl Adapter for Ways {
+    fn interactive(&mut self, command: &str) -> Result<(), String> {
+        let argv = split(command)?;
+        let Some(args) = argv.strip_prefix(&["ways".into(), "manage".into(), "approvals".into()]) else {
+            return Err("Unknown review".into());
+        };
+        let status = Command::new(Self::runner()?).args(["manage", "approvals"]).args(args).status().map_err(|e| format!("Could not start review · {e}"))?;
+        println!("\nPress Enter to return to Ways.");
+        let _ = std::io::stdin().read_line(&mut String::new());
+        if status.success() {
+            Ok(())
+        } else {
+            Err("Review incomplete".into())
+        }
+    }
+
     fn validate(&self, store: &Store, text: &str) -> Option<Result<String, String>> {
         let b = self.reg.lookup(&store.key)?;
         Some(b.spec.parse_cli(text, &live_layers(self.ctx.project_layer()), &b.bound).map(|v| display(Some(&v), b.spec.kind)))
@@ -565,12 +596,18 @@ impl Adapter for Ways {
         if self.ran.replace(false) || self.files.get().is_some_and(|f| f != files) {
             self.mods.borrow_mut().owe();
         }
+        if !self.scoped_approvals {
+            self.approvals = super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect();
+        }
         self.files.set(Some(files));
         Some(self.roots())
     }
 
-    /// A stamp that moved with the files unchanged moved for a mod read.
+    /// Background discovery and mod reads also move the tree stamp.
     fn stamp_moved(&mut self) -> Option<String> {
+        if let Some(note) = self.search.get_mut().notice.take() {
+            return Some(note);
+        }
         if !self.ctx.mods_background || self.files.get() != Some(self.files_stamp()) {
             return None;
         }
@@ -578,6 +615,10 @@ impl Adapter for Ways {
             Some(why) => format!("mod state read failed: {why}"),
             None => "mod state updated".to_string(),
         })
+    }
+
+    fn poll_background(&mut self) {
+        self.search.get_mut().poll();
     }
 
     /// The size and time of each file the tree was read from, and the names
@@ -592,11 +633,11 @@ impl Adapter for Ways {
         if self.ctx.mods_background {
             m.pump();
         }
-        Some(files ^ m.finished().wrapping_mul(0x9e37_79b9_7f4a_7c15))
+        Some(files ^ self.search.borrow().generation ^ m.finished().wrapping_mul(0x9e37_79b9_7f4a_7c15))
     }
 
     fn flow(&self, name: &str) -> Option<Flow> {
-        flows::flow(&self.env(), name)
+        flows::flow(&self.env(&self.layers()), name)
     }
 
     /// `projects` switches the ways tab between this project's ways and
@@ -604,6 +645,9 @@ impl Adapter for Ways {
     /// edit to another project's file is pending, which it would drop.
     /// Either way the other projects are found again.
     fn view(&mut self, name: &str, pending: &[&Store]) -> Result<Option<String>, String> {
+        if name == "search-homes" {
+            return self.search.borrow_mut().toggle(&self.ctx.home, &self.ctx.xdg_config).map(Some);
+        }
         if name != "projects" {
             return Ok(None);
         }
@@ -774,14 +818,14 @@ impl Drop for Proc {
     }
 }
 
-/// `ways manage target plan <dir>`, read-only, from this binary.
-fn run_plan(dir: &Path) -> String {
+/// Match the harness and mode of the actual add, including for a custom home.
+fn run_plan(dir: &Path, kind: harness_api::HarnessKind) -> String {
     let Ok(exe) = std::env::current_exe() else { return "could not locate the ways binary".into() };
-    match Command::new(exe).args(["manage", "target", "plan"]).arg(dir).env("NO_COLOR", "1").output() {
+    match Command::new(exe).args(["manage", "target", "add", "--what-if", "--harness", kind.as_str()]).arg(dir).env("NO_COLOR", "1").output() {
         // A blocked plan exits non-zero and still prints everything.
         Ok(o) if !o.stdout.is_empty() => String::from_utf8_lossy(&o.stdout).into_owned(),
         Ok(o) => String::from_utf8_lossy(&o.stderr).into_owned(),
-        Err(e) => format!("could not run `ways manage target plan`: {e}"),
+        Err(e) => format!("could not preview activation: {e}"),
     }
 }
 
@@ -904,7 +948,7 @@ fn open_with(o: &Open, approvals: Option<Vec<super::approvals::Target>>) -> Out 
         return Err(fail(exit::USAGE, "the settings screens need a terminal; `ways settings list` prints the values"));
     }
     let mut ways = Ways::new(Ctx::from_env(o.project.as_deref()));
-    if let Some(targets) = approvals { ways.approvals = targets; }
+    if let Some(targets) = approvals { ways.approvals = targets; ways.scoped_approvals = true; }
     let depth = depth_of(o.depth.as_deref())?;
     let mut app = app(ways, o.tab.as_deref(), depth)?;
     if !headless {

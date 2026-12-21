@@ -96,9 +96,50 @@ fn bare_codex(argv: &[u8]) -> bool {
     !exe.contains(&0) && exe.rsplit(|b| *b == b'/').next() == Some(b"codex")
 }
 
-fn bare_terminal(token: &str) -> bool {
-    let Some(pid) = token.split_once(':').and_then(|(p, _)| p.parse::<u32>().ok()) else { return false };
-    fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|argv| bare_codex(&argv))
+#[derive(Debug, PartialEq)]
+enum Launch {
+    Bare,
+    Resume(String),
+    Other,
+}
+
+impl Launch {
+    fn parse(argv: &[u8]) -> Self {
+        if bare_codex(argv) {
+            return Self::Bare;
+        }
+        let Some(argv) = argv.strip_suffix(&[0]) else { return Self::Other };
+        let mut args = argv.split(|b| *b == 0);
+        if args.next().and_then(|p| p.rsplit(|b| *b == b'/').next()) != Some(b"codex")
+            || args.next() != Some(b"resume")
+        {
+            return Self::Other;
+        }
+        let Some(id) = args.next().and_then(|s| std::str::from_utf8(s).ok()) else { return Self::Other };
+        // Never infer what a picker, --last or a session name selected.
+        if args.next().is_some() || id.len() != 36 || !id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() }
+        }) {
+            return Self::Other;
+        }
+        Self::Resume(id.to_owned())
+    }
+
+    fn read(token: &str) -> Option<Self> {
+        let pid = token.split_once(':')?.0.parse::<u32>().ok()?;
+        Some(Self::parse(&fs::read(format!("/proc/{pid}/cmdline")).ok()?))
+    }
+
+    fn identifies(&self, id: &str) -> bool {
+        matches!(self, Self::Bare) || matches!(self, Self::Resume(expected) if expected == id)
+    }
+
+    fn candidate(&self, id: &str, start: u64) -> bool {
+        match self {
+            Self::Resume(expected) => expected == id,
+            _ => fresh(id, start),
+        }
+    }
 }
 
 fn top_level(thread: &Value, id: &str) -> bool {
@@ -108,12 +149,12 @@ fn top_level(thread: &Value, id: &str) -> bool {
         && thread["attachedToThreadId"].is_null()
 }
 
-fn interactive(thread: &Value, id: &str, bare: bool) -> bool {
+fn interactive(thread: &Value, id: &str, identified: bool) -> bool {
     // On daemon startup Codex 0.179 can report this observer's client
     // name for threads created by codex-tui. Only recognize that specific
-    // fallback for a bare terminal and a top-level session of its own.
+    // fallback for a bare launch or an exact resume of this top-level session.
     let tui = thread["originator"] == "codex-tui"
-        || (bare && thread["originator"] == CLIENT_NAME && thread["source"] == "vscode" && top_level(thread, id));
+        || (identified && thread["originator"] == CLIENT_NAME && thread["source"] == "vscode" && top_level(thread, id));
     thread["id"] == id
         && tui
         && thread["ephemeral"] == false
@@ -139,7 +180,7 @@ fn fresh(id: &str, start: u64) -> bool {
         && id.get(..13).and_then(|s| u64::from_str_radix(&s.replace('-', ""), 16).ok()).is_some_and(|t| t >= start)
 }
 
-fn find(cwd: &Path, start: u64, token: &str) -> Result<Option<harness_api::NativeId>> {
+fn find(cwd: &Path, start: u64, launch: &Launch) -> Result<Option<harness_api::NativeId>> {
     let mut client = Client::connect()?;
     let loaded = client.rpc(2, "thread/loaded/list", json!({}))?;
     if !loaded["nextCursor"].is_null() {
@@ -151,7 +192,7 @@ fn find(cwd: &Path, start: u64, token: &str) -> Result<Option<harness_api::Nativ
         .ok_or("missing loaded threads")?
         .iter()
         .filter_map(Value::as_str)
-        .filter(|id| fresh(id, start))
+        .filter(|id| launch.candidate(id, start))
         .enumerate()
     {
         let view = client.rpc(3 + i as u32, "thread/read", json!({"threadId":id,"includeTurns":false}))?;
@@ -159,9 +200,9 @@ fn find(cwd: &Path, start: u64, token: &str) -> Result<Option<harness_api::Nativ
         if t["cwd"].as_str().map(Path::new) != Some(cwd) {
             continue;
         }
-        if !interactive(t, id, bare_terminal(token))
+        if !interactive(t, id, launch.identifies(id))
             || found.is_some()
-            || t["preview"] != ""
+            || (!matches!(launch, Launch::Resume(_)) && t["preview"] != "")
             || t["status"]["type"] != "idle"
             || !top_level(t, id)
         {
@@ -213,19 +254,24 @@ pub fn discover() -> Result<()> {
     let mut found = None;
     if let Some(token) = attachment(&cwd, None) {
         if let Some(start) = started(&token).filter(|_| pin.as_ref().is_none_or(|p| p == &token)) {
+            let launch = Launch::read(&token).ok_or("terminal exited")?;
             // MCP initialization and the daemon publishing its thread race.
             for _ in 0..if pin.is_some() { 1 } else { 20 } {
                 std::thread::sleep(Duration::from_millis(200));
                 if attachment(&cwd, None).as_ref() != Some(&token) {
                     break;
                 }
-                if let Some(native_id) = find(&cwd, start, &token)? {
-                    if !reviewed(native_id.as_str())? {
+                if let Some(native_id) = find(&cwd, start, &launch)? {
+                    if !reviewed(native_id.as_str())? || attachment(&cwd, None).as_ref() != Some(&token)
+                        || Launch::read(&token).as_ref() != Some(&launch)
+                    {
                         break;
                     }
                     let (pid, stamp) = token.split_once(':').ok_or("invalid terminal token")?;
                     let process = harness_api::TerminalProcess { pid: pid.parse()?, start: stamp.parse()? };
-                    found = Some(harness_api::Discovery { native_id, attachment: token, process: Some(process) });
+                    found = Some(harness_api::Discovery {
+                        native_id, resumed: matches!(launch, Launch::Resume(_)), attachment: token, process: Some(process)
+                    });
                     break;
                 }
             }
@@ -245,7 +291,9 @@ fn check(req: WakeRequest) -> Result<WakeResult> {
     let mut client = Client::connect()?;
     let thread = client.rpc(2, "thread/read", json!({"threadId":id,"includeTurns":false}))?;
     let thread = &thread["thread"];
-    if !interactive(thread, id, bare_terminal(&token))
+    let Some(launch) = Launch::read(&token) else { return Ok(WakeResult::Gone) };
+    if matches!(&launch, Launch::Resume(expected) if expected != id)
+        || !interactive(thread, id, launch.identifies(id))
         || (thread["originator"] == CLIENT_NAME && thread["cwd"].as_str().map(Path::new) != Some(cwd))
     {
         return Ok(WakeResult::Gone);
@@ -281,6 +329,24 @@ pub fn serve() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_explicit_resume_matches_the_selected_older_thread() {
+        let id = "01a28fe8-550f-7ad1-8bef-60b072cd1f61";
+        let launch = Launch::parse(format!("/opt/bin/codex\0resume\0{id}\0").as_bytes());
+        assert_eq!(launch, Launch::Resume(id.into()));
+        assert!(launch.candidate(id, u64::MAX));
+        assert!(launch.identifies(id));
+        let other = "01a28fe8-550f-7ad1-8bef-60b072cd1f62";
+        assert!(!launch.candidate(other, 0));
+        assert!(!launch.identifies(other));
+        for args in ["codex", "codex resume", "codex resume --last", "codex resume name",
+                     &format!("other resume {id}"), &format!("codex resume {id} prompt"), &format!("codex exec resume {id}")] {
+            let parsed = Launch::parse(format!("{}\0", args.replace(' ', "\0")).as_bytes());
+            assert!(!parsed.candidate(id, u64::MAX));
+            assert!(!matches!(parsed, Launch::Resume(_)));
+        }
+    }
 
     #[test]
     fn never_adopt_an_id_that_predates_the_terminal() {

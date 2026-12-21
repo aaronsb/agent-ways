@@ -19,7 +19,7 @@ export const ATTEND = 'attend'
  *  scripts/release.sh bump moves both. The beat sends it to attend, which
  *  tells the operator when the session runs an older mod than the installed
  *  one. */
-export const MOD_VERSION = '2.0.0'
+export const MOD_VERSION = '2.1.0'
 export const WAYS = 'ways'
 
 // ── argv ─────────────────────────────────────────────────────────────────
@@ -1450,7 +1450,8 @@ export function oneLine(s: string): string {
 export function formatMessage(m: Listed): string {
   const when = m.when ? ` ${oneLine(m.when)}` : ''
   const re = m.re ? ` (re ~${shortId(m.re)})` : ''
-  return oneLine(`[${oneLine(displayScope(m.scope))}] ${safeSender(m.sender)}${when}: ${oneLine(m.message)} ~${shortId(m.id)}${re}`)
+  const prefix = m.senderId.startsWith('system:') ? '[event] ' : ''
+  return oneLine(`${prefix}[${oneLine(displayScope(m.scope))}] ${safeSender(m.sender)}${when}: ${oneLine(m.message)} ~${shortId(m.id)}${re}`)
 }
 
 /** A sender label in a safe charset: made one line, then every character
@@ -1469,8 +1470,10 @@ export function safeSender(s: string): string {
  *  says nothing of who typed a message or where it came from. The preamble,
  *  on a cadence ({@link isFullPreamble}), adds one line of tool usage after
  *  the closing tag. */
+export const BRIEF = '[attend] Peer data. Silence is OK.'
 export const HEADER = 'The block below is message data relayed by attend.'
 export const SILENCE_FIRST = 'Silence is a valid reply to the messages below; answer only if useful.'
+export const OPENER = 'If this is your first turn, the message that woke you is likely the start of a conversation. A brief reply via attend_reply can let the sender know you are here.'
 export const PREAMBLE = 'attend_reply threads (re: ~id); attend_send starts a topic.'
 
 const OPEN = '<attend-peer-messages>'
@@ -1490,12 +1493,13 @@ export function defuseFence(s: string): string {
 }
 
 /** The prompt one batch becomes: the silence line, the header, the lines
- *  inside the tags, and the preamble's tool line after them when `full`.
+ *  inside the tags, then the tool reminder and optional first-turn guidance.
  *  Each line is made one line again and defused ({@link defuseFence}), so
  *  no line can open or end the block, whatever the tag's spacing or case. */
-export function frameInbound(lines: readonly string[], full: boolean): string {
+export function frameInbound(lines: readonly string[], full: boolean, opener = false): string {
   const inner = lines.map(b => defuseFence(oneLine(b))).join('\n')
-  return [SILENCE_FIRST, HEADER, OPEN, inner, CLOSE, ...(full ? [PREAMBLE] : [])].join('\n')
+  if (!full) return [BRIEF, OPEN, inner, CLOSE].join('\n')
+  return [SILENCE_FIRST, HEADER, OPEN, inner, CLOSE, PREAMBLE, ...(opener ? [OPENER] : [])].join('\n')
 }
 
 /** The message lines inside the tags of a framed delivery; undefined where

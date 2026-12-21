@@ -46,7 +46,7 @@ fn ctx(home: &Path, sensors: fn() -> Attend) -> Ctx {
         user_ways: home.join(".config/agent-ways/ways"),
         themes: None,
         xdg_config: home.join(".config"),
-        claude_config_dir: None,
+        discovery: Default::default(),
         claude: home.join(".claude"),
         judge: || None,
         mods: Vec::new,
@@ -383,8 +383,8 @@ fn the_mod_tab_puts_the_card_on_each_mod_node() {
     let tab = Ways::new(c).build(&[]).into_iter().find(|t| t.name == "mod").unwrap();
     let names: Vec<(&str, String)> = tab.children.iter().map(|n| (n.name.as_str(), n.card.as_ref().map_or(String::new(), said))).collect();
     let want = |n: &'static str, s: &str| (n, s.to_string());
-    // The harnesses section follows the mods, with no card of its own.
-    assert_eq!(names, [want("attend", "converged"), want("ways-judge", "unknown"), want("ways-theme", "unknown"), want("images", "unknown"), want("harnesses", "")]);
+    // The harnesses section follows Attend, with no card of its own.
+    assert_eq!(names, [want("attend", "converged"), want("harnesses", ""), want("ways-judge", "unknown"), want("ways-theme", "unknown"), want("images", "unknown")]);
     let _ = std::fs::remove_dir_all(&h);
 }
 

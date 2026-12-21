@@ -55,7 +55,7 @@ pub(crate) fn start(session: &SessionRef, generation: u64) -> Result<()> {
 }
 
 /// An enabled MCP integration can see a terminal before the first hook.
-/// Only enroll a never-registered session, under the same lock as the hook.
+/// Serialize discovery with the hook. Only a new session gets enrolled.
 pub fn discover(harness: harness_api::HarnessKind) -> Result<()> {
     probe(harness, &std::env::current_dir()?, None).map(|_| ())
 }
@@ -112,16 +112,29 @@ fn probe(harness: harness_api::HarnessKind, cwd: &Path, pin: Option<&str>) -> Re
     let id = member_id(harness, &found.native_id)?;
     let path = attend_presence::cache::state_dir().join(format!("{id}.offers"));
     let _lock = Lock::acquire(&path)?;
-    if registry.read(id.as_str()).is_some() {
+    let existing = registry.read(id.as_str());
+    let process = found.process.as_ref().and_then(attend_presence::process::TerminalSessions::stamp);
+    let origin = cwd.to_str().ok_or("invalid cwd")?;
+    if let Some(prior) = &existing {
+        // A resume keeps the enrollment, including an explicit opt-out.
+        // A roster refresh and MCP startup can discover the same process.
+        if !found.resumed || prior.origin != origin || process.is_none()
+            || !enrollment::is_enrolled(id.as_str()) || enrollment::is_finished(id.as_str())
+        {
+            return Ok(true);
+        }
+    }
+    let (record, generation, attached) = registry
+        .ensure(harness, found.native_id.as_str(), origin, process.as_deref())
+        .map_err(|e| e.to_string())?;
+    if !attached {
         return Ok(true);
     }
-    let process = found.process.as_ref().and_then(attend_presence::process::TerminalSessions::stamp);
-    let (record, generation) = registry
-        .register_in(harness, found.native_id.as_str(), cwd.to_str().ok_or("invalid cwd")?, process.as_deref())
-        .map_err(|e| e.to_string())?;
     let session = record.session();
-    let ident = attend_presence::session::identity_of(&harness_api::Resolution::Bound(session.clone()), std::process::id());
-    crate::util::enroll_as(&ident, enrollment::Source::Listen, None)?;
+    if existing.is_none() {
+        let ident = attend_presence::session::identity_of(&harness_api::Resolution::Bound(session.clone()), std::process::id());
+        crate::util::enroll_as(&ident, enrollment::Source::Listen, None)?;
+    }
     crate::verbs::session::registered(record, generation).map_err(|e| e.to_string())?;
     // Like the first SessionStart, discovery makes the session addressable
     // and eligible for delivery at Stop. Only an active schedule may start

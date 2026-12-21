@@ -1,7 +1,7 @@
 ---
 description: Render Mermaid diagrams as terminal art using mmaid — flowcharts, sequences, state machines, ER diagrams, pie charts, gantt, git graphs, and more
 vocabulary: mermaid diagram flowchart sequence state class er entity relationship pie chart gantt timeline kanban mindmap git graph block treemap quadrant render terminal visualize architecture renderer piping ascii-only stdin cli
-pattern: mermaid|diagram|flowchart|gantt|mindmap
+pattern: \bmmaid\b|\b(terminal|ascii|cli|console|unicode)\b.{0,50}(mermaid|diagram|flowchart|gantt|mindmap)|(mermaid|diagram|flowchart|gantt|mindmap).{0,50}\b(terminal|ascii|cli|console|unicode)\b
 scope: agent, subagent
 refire: 0.15
 ---

@@ -85,12 +85,20 @@ pub(crate) fn own_session_id() -> Option<String> {
     attend_presence::session::find_own_session_id(std::process::id())
 }
 
-/// Whether session `ident`'s prompt cache has lapsed now, on keepwarm's
-/// clock (ADR-406 item 2): `sensor_keepwarm::session_cache_lapsed`, which
-/// wakes a session with no turn yet. An unresolved identity has no
-/// transcript to read, which counts as lapsed.
-pub(crate) fn cache_lapsed(ident: &Session) -> bool {
-    !ident.resolved() || sensor_keepwarm::session_cache_lapsed(&ident.session_id, &ident.origin_path, sensor_trait::epoch_secs())
+/// Unread status and the wake drain must agree on whether a cold cache
+/// holds the batch. Only check this after finding a qualifying message.
+pub(crate) fn held_for_cache(ident: &Session) -> bool {
+    use ways_core::settings;
+    if !ident.resolved() {
+        return true;
+    }
+    let cwd = std::path::Path::new(&ident.origin_path);
+    let registry = agent_settings::Registry::new(vec![&settings::SCHEMA]);
+    let allow = registry.lookup("mods.attend.wake_on_cold").and_then(|key| {
+        let layers = settings::layers(settings::project_root(cwd).as_deref().unwrap_or(cwd));
+        agent_settings::load::resolve(key.spec, &key.bound, &layers).value?.as_bool()
+    });
+    allow != Some(true) && sensor_keepwarm::session_cache_lapsed(&ident.session_id, &ident.origin_path, sensor_trait::epoch_secs())
 }
 
 /// The identity of the session this process runs in, as one value.

@@ -18,6 +18,7 @@
 //! registry, the layers, where a key is written, and the one write path.
 
 pub mod approvals;
+pub mod statusline;
 pub mod engine;
 mod help;
 pub mod items;

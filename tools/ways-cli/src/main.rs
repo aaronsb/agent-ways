@@ -47,12 +47,12 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Read and change settings; the screens on a terminal (ADR-503)
+    /// View or edit settings in the terminal
     ///
     /// Read and change settings through their files (ADR-503); alone on a
     /// terminal, the settings screens. Exit codes: 0 done, 2 usage or unknown
     /// key, 3 rejected, 4 overridden, 5 write failed
-    #[command(disable_help_subcommand = true, args_conflicts_with_subcommands = true)]
+    #[command(visible_alias = "config", disable_help_subcommand = true, args_conflicts_with_subcommands = true)]
     Settings {
         /// Open the screens on this tab
         #[arg(value_parser = clap::builder::PossibleValuesParser::new(cmd::settings::tui::tab_names()))]
@@ -981,6 +981,8 @@ enum ShowCommand {
 
 #[derive(Subcommand)]
 enum SettingsCommand {
+    /// Preview or apply the configured status line to one enabled harness home
+    Statusline(cmd::settings::statusline::Args),
     /// Review hooks and MCP permissions by harness home
     Approvals(cmd::settings::approvals::Args),
     /// Print a key's value in effect
@@ -1752,6 +1754,7 @@ fn run() -> Result<()> {
             cmd::settings::exit_with(match action {
                 None if tab.is_none() && project.is_none() && keys.is_empty() && snap.is_none() => st::bare(),
                 None => st::tui::open(&st::tui::Open { tab, project, keys, snap, depth }),
+                Some(SettingsCommand::Statusline(args)) => st::statusline::run(args),
                 Some(SettingsCommand::Approvals(args)) => st::approvals::run(args),
                 Some(SettingsCommand::Get { key, json, file, project }) => st::get(&key, json, file.as_deref(), project.as_deref()),
                 Some(SettingsCommand::Set { key, value, project }) => st::set(&key, &value, project.as_deref()),

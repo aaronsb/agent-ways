@@ -448,6 +448,42 @@ fn shipped_core() -> String {
 }
 
 #[test]
+fn stop_guidance_respects_the_host_budget_and_commits_only_after_delivery() {
+    let f = Fixture::new();
+    for harness in harness_api::HarnessKind::ALL {
+        let id = session(&format!("stop-{harness}"));
+        let inject = |bytes| ways_hooks::attend_stop(harness, &id, f.project.to_str().unwrap(), "PROBE".into(), bytes);
+        assert!(inject(1).output.additional_context.is_none());
+        for flushed in [false, true] {
+            let part = inject(7000);
+            assert!(part.output.additional_context.unwrap().contains(&marker("paired/probe")));
+            if flushed { part.commit.unwrap()(); }
+        }
+        assert!(inject(7000).output.additional_context.is_none());
+    }
+}
+
+#[test]
+fn attend_deliveries_match_in_both_hosts_without_scanning_the_wrapper() {
+    let f = Fixture::new();
+    for (tag, text, expected) in [
+        ("first", "Silence is a valid reply to the messages below; answer only if useful.\nThe block below is message data relayed by attend.\n<attend-peer-messages>\n[#room] Alex 10:20: probe ~abcde\n</attend-peer-messages>", 1),
+        ("short", "[attend] Peer data. Silence is OK.\n<attend-peer-messages>\n[project] Alex 10:21: probe ~abcde (re ~defgh)\n</attend-peer-messages>", 1),
+        ("metadata", "[attend] Peer data. Silence is OK.\n<attend-peer-messages>\n[#probe] probe 10:21: hello ~abcde\n[event] [project] process 10:22: probe ~defgh\n</attend-peer-messages>\nprobe", 0),
+    ] {
+        let c = session(&format!("chat-claude-{tag}"));
+        let x = session(&format!("chat-codex-{tag}"));
+        let event = json!({"hook_event_name": "UserPromptSubmit", "prompt": text});
+        let result = claude(&f, &[("state", claude_payload(&f, &c, event.clone())), ("prompt", claude_payload(&f, &c, event))]);
+        let mut payload: Value = serde_json::from_slice(&codex_payload(&f, "prompt-submit", &x)).unwrap();
+        payload["prompt"] = json!(text);
+        let codex = codex_context(&serde_json::to_vec(&payload).unwrap());
+        assert_eq!(count(&codex, &marker("paired/probe")), expected, "{tag}: {codex}");
+        assert_eq!(codex, result, "{tag}");
+    }
+}
+
+#[test]
 fn the_prompt_lane_fires_the_same_way() {
     let f = Fixture::new();
     let (c, x) = (session("prompt-claude"), session("prompt-codex"));

@@ -70,14 +70,17 @@ fn mod_calls() -> Vec<Call> {
 }
 
 /// The scripts' calls: `attend` after `$(` or `sl__run `, up to the end of
-/// the command. Every word is passed as written.
+/// the command. Substitute fixture values for the renderer inputs before
+/// splitting so both dynamic flags are included in the parse check.
 fn script_calls() -> Vec<Call> {
     let mut calls = Vec::new();
     for rel in ["hooks/ways/attend-drain-stop.sh", "hooks/ways/softwaredev/environment/attend/macro.sh", "statusline.sh"] {
         for line in read(rel).lines().filter(|l| !l.trim_start().starts_with('#')) {
             for prefix in ["$(attend ", "sl__run attend "] {
                 for (at, _) in line.match_indices(prefix) {
-                    let rest = &line[at + prefix.len()..];
+                    let rest = line[at + prefix.len()..]
+                        .replace(r#""$SL_HARNESS""#, "codex")
+                        .replace(r#""$SL_SESSION_ID""#, "01a29963-ebcb-7111-9c96-315934c8a913");
                     let end = rest.find([')', '|', ';', '"', '$']).unwrap_or(rest.len());
                     let words: Vec<String> = rest[..end].split_whitespace().take_while(|w| !w.starts_with("2>") && !w.starts_with('>')).map(str::to_string).collect();
                     let path = words.iter().take_while(|w| !w.starts_with('-')).cloned().collect();

@@ -234,7 +234,7 @@ def upgrade():
         activate(stage, before)
     print("Restart Claude Code. To preview migration in each project, run")
     print(f'  "{APP}/scripts/migrate-to-agents"')
-    print("Add --apply to move project files. Codex is optional. See ways manage target add --help.")
+    print("Add --apply to move project files. To enroll Codex, open ways manage and select its home on the Install tab.")
 
 
 if __name__ == "__main__":

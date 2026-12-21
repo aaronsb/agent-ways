@@ -566,6 +566,14 @@ impl App {
             Arg::Secret => self.mode = Mode::Secret { path, action, buf: SecretBuf::default() },
             Arg::Flow(name) => self.start_flow(&path, &name),
             Arg::View(name) => self.switch_view(&name),
+            Arg::Interactive => {
+                if self.pending() == 0 {
+                    self.interactive = Some(a.command.clone());
+                    self.msg = "Review requires an interactive terminal".into();
+                } else {
+                    self.msg = "Apply or discard pending changes before review".into();
+                }
+            }
         }
     }
 

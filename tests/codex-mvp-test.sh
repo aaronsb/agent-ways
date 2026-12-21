@@ -54,6 +54,13 @@ trap 'kill "$pid" 2>/dev/null || true; rm -rf "$home"' EXIT
 fixture ways manage target plan "$home/.codex" --json |
     jq -e 'any(.steps[]; .kind=="extension" and .state=="blocked" and .review==null)'
 test ! -e "$home/writes"
+# A blocked installation must not record a home or report success to the TUI.
+rc=0
+fixture ways manage target add "$home/.codex" --harness codex --commit > "$home/blocked" || rc=$?
+test "$rc" -eq 3
+grep -q 'blocked:' "$home/blocked"
+test ! -e "$home/writes"
+fixture ways manage target list --json | jq -e 'all(.targets[]; .harness != "codex")'
 fixture ways manage target add "$home/.codex" --commit --force > "$home/plan"
 kill "$pid"
 wait "$pid" || true

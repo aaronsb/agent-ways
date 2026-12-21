@@ -49,7 +49,7 @@ pub fn spec(app: &Path, home: &Path, user: &Path) -> ActivationSpec {
     ];
     let plugin = Extension {
         id: "agent-ways".into(), marketplace: "agent-ways".into(),
-        bundle: Bundle::Rendered { files, version: "2.0.0-aw{hash}".into() },
+        bundle: Bundle::Rendered { files, version: "2.1.0-aw{hash}".into() },
         program: descriptor.program.into(),
         env: vec![EnvVar { name: descriptor.home.var.unwrap().into(), value: home.display().to_string() }],
         listed: "{id}@{marketplace}".into(),

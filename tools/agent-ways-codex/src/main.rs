@@ -78,6 +78,18 @@ fn main() {
         }
         return;
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("statusline")) {
+        let script = std::env::args_os().nth(2).map(std::path::PathBuf::from);
+        let Some(script) = script.filter(|p| p.is_absolute()) else {
+            eprintln!("Expected an absolute status line executable path");
+            std::process::exit(2);
+        };
+        if let Err(e) = harness_codex::statusline::serve(&script) {
+            eprintln!("statusline: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("candidates")) {
         if let Err(e) = harness_codex::wake::candidates() {

@@ -30,7 +30,7 @@ const SECTIONS: &[SectionSpec] = &[
     SectionSpec {
         name: "ways",
         file: FILE,
-        top: &["language", "default_scope"],
+        top: &["language", "default_scope", "statusline"],
         per_entry: false, units: &[], entry: None, repair: None,
         columns: None,
         doc: "The language ways are written in and the default scope of a way.",
@@ -452,6 +452,17 @@ const KEYS: &[KeySpec] = &[
         default: DefaultValue::Yaml("dormant"),
         doc: "How a Claude Code session starts: active (listening over attend) or dormant.",
         long: "dormant is plain Claude Code: the attend mod lists only attend_listen, polls nothing and draws nothing, and a session listens only once the user asks for attend. active listens from session start until Claude Code exits. Set it in a project's .agents/ways.yaml for the projects where several agents work together; the project wins over a target's and the user's file.",
+        ..BASE
+    },
+    KeySpec {
+        name: "mods.attend.wake_on_cold",
+        section: "mods",
+        path: &["mods", "attend", "wake_on_cold"],
+        kind: Kind::Bool,
+        fail_closed: Some(closed_keepalive),
+        default: DefaultValue::Yaml("false"),
+        doc: "Let a qualifying Attend message wake Claude Code after its prompt cache expires.",
+        long: "A direct message, a mention in #open or a post in a joined channel can start a billable turn even after a resume or when cache warmth is unknown. This can rewrite the full context. Only listening sessions wake. Ambient #open posts and event reports still wait. This does not schedule keepalives.",
         ..BASE
     },
     KeySpec {
@@ -915,6 +926,27 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
+        name: "ways.statusline",
+        section: "ways",
+        path: &["statusline"],
+        scope: Scope::Machine,
+        default: DefaultValue::Yaml("example"),
+        doc: "Shared status line executable for harnesses that inherit it.",
+        long: "Choose example, native or an executable path. Under Install → Status line select each home and press S to queue it. Projects cannot select an executable.",
+        ..BASE
+    },
+    KeySpec {
+        name: "harnesses.*.statusline.path",
+        section: "harnesses",
+        path: &["harnesses", "*", "statusline", "path"],
+        instances: HARNESSES,
+        scope: Scope::Machine,
+        default: DefaultValue::Yaml("inherit"),
+        doc: "Status line executable for this harness.",
+        long: "inherit follows the shared path. Choose example for the shipped renderer, native for the harness default or an executable path. Select a home below and press S to queue the change.",
+        ..BASE
+    },
+    KeySpec {
         name: "harnesses.*.extensions",
         section: "harnesses",
         path: &["harnesses", "*", "extensions"],
@@ -1076,7 +1108,7 @@ fn closed_keepwarm(v: &Value) -> Option<Value> {
     (v.as_str() != Some("on")).then(|| Value::String("off".into()))
 }
 
-/// `mods.attend.continuity.keepalive`: anything but `true` reads as off, the
+/// For billable wake settings, anything but true reads as off, the
 /// side that starts no turn the operator did not type.
 fn closed_keepalive(v: &Value) -> Option<Value> {
     (v != &Value::Bool(true)).then_some(Value::Bool(false))
@@ -1221,6 +1253,7 @@ pub static SCHEMA: Schema = Schema {
 /// - ADR-417 item 1: the relay and the other continuity keys are set per project.
 pub const SCREENS_WRITE_PROJECT: &[&str] = &[
     "mods.attend.listening",
+    "mods.attend.wake_on_cold",
     "mods.attend.keepwarm",
     "mods.attend.continuity.keepalive",
     "mods.attend.continuity.max_keepalives",
@@ -1465,7 +1498,11 @@ mod tests {
         assert_eq!(HARNESSES, names.as_slice());
         let reg = agent_settings::Registry::new(vec![&SCHEMA]);
         let shown: Vec<String> = reg.concrete("harnesses", &[]).iter().map(|b| b.name()).collect();
-        assert_eq!(shown, ["harnesses.claude-code.extensions", "harnesses.codex.extensions"]);
+        assert_eq!(shown.len(), 4);
+        for name in HARNESSES {
+            assert!(shown.contains(&format!("harnesses.{name}.extensions")));
+            assert!(shown.contains(&format!("harnesses.{name}.statusline.path")));
+        }
         let mods: Vec<&str> = MODS.iter().map(|(n, _)| *n).collect();
         assert_eq!(resolved_name("harnesses.claude-code.extensions", &[]), Some(Value::from(mods.join(", "))));
         assert_eq!(resolved_name("harnesses.codex.extensions", &[]), Some(Value::from("agent-ways")));

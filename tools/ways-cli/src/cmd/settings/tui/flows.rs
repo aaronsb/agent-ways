@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! The guided flows of the settings screens: activating agent-ways in Claude
-//! instances (install tab) and setting it up in a project (ways tab). Both
+//! The guided flows of the settings screens: activating agent-ways in harness
+//! homes (install tab) and setting it up in a project (ways tab). Both
 //! read only until their commands are applied: discovery reads directory
-//! listings and file existence, and the activation preview runs `ways
-//! target plan`, which touches nothing. Finishing queues the commands on the
+//! listings and file existence, and the activation preview uses the target
+//! add command with --what-if, which touches nothing. Finishing queues the commands on the
 //! launching tab, so they meet its review like any other pending item.
 
 use std::fs;
@@ -17,47 +17,39 @@ use agent_tui::flow::{Candidate, Flow, Out, PLine, Tone, Verb};
 use agent_tui::tree::quote;
 
 use super::build::tilde;
+use super::homes::{identity, inventory, Discovery, Home};
+use harness_api::HarnessKind;
+use crate::config::Target;
+
+type Preview = Rc<dyn Fn(&Path, HarnessKind) -> String>;
 
 /// Where discovery looks and how a plan is fetched, so tests can point both
 /// at a fixture.
+#[derive(Clone)]
 pub struct Env {
     pub home: PathBuf,
     pub xdg_config: PathBuf,
-    pub claude_config_dir: Option<PathBuf>,
-    /// The targets the user config records, as (path, enabled).
-    pub targets: Vec<(String, bool)>,
+    pub discovery: Discovery,
+    pub extra: std::sync::Arc<Vec<PathBuf>>,
+    pub targets: Vec<Target>,
     /// The Claude config directory whose `projects/` lists sessions.
     pub claude: PathBuf,
     pub project: PathBuf,
-    /// The text `ways manage target plan <dir>` prints.
-    pub plan: Rc<dyn Fn(&Path) -> String>,
-}
-
-impl Env {
-    fn copy(&self) -> Env {
-        Env {
-            home: self.home.clone(),
-            xdg_config: self.xdg_config.clone(),
-            claude_config_dir: self.claude_config_dir.clone(),
-            targets: self.targets.clone(),
-            claude: self.claude.clone(),
-            project: self.project.clone(),
-            plan: self.plan.clone(),
-        }
-    }
+    pub plan: Preview,
 }
 
 /// The flow an `Arg::Flow` action names.
 pub fn flow(env: &Env, name: &str) -> Option<Flow> {
     match name {
         "activate" => Some(activate_flow(env)),
+        "manual" => Some(activate_flow(env).enter_path()),
         "setup" => Some(setup_flow(env)),
         _ => None,
     }
 }
 
 /// A typed path: `~` and `~/x` expand, anything else is taken as given.
-fn expand(text: &str, home: &Path) -> PathBuf {
+pub(super) fn expand(text: &str, home: &Path) -> PathBuf {
     match text.strip_prefix('~') {
         Some("") => home.to_path_buf(),
         Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
@@ -65,77 +57,48 @@ fn expand(text: &str, home: &Path) -> PathBuf {
     }
 }
 
-/// What makes a directory a Claude config dir.
-fn looks_like_claude(dir: &Path) -> bool {
-    dir.join("settings.json").is_file() || dir.join("projects").is_dir()
+fn candidate(row: &Home, home: &Path) -> Candidate {
+    let (badge, tone, pickable) = match (row.issue, row.enabled) {
+        (Some(why), _) => (why, Tone::Err, false),
+        (None, Some(true)) => ("enabled", Tone::Ok, false),
+        (None, Some(false)) => ("disabled", Tone::Warn, true),
+        (None, None) => ("available", Tone::Accent, true),
+    };
+    let mut c = Candidate::new(identity(&row.dir).display().to_string(), row.label(home), &row.source, badge, tone);
+    c.pickable = pickable;
+    c
 }
 
-/// One candidate for the activation picker, badged by what is known of `dir`.
-fn claude_candidate(dir: &Path, detail: &str, env: &Env) -> Candidate {
-    let id = dir.display().to_string();
-    let label = tilde(dir, &env.home);
-    let same = |a: &str| a == id || fs::canonicalize(a).ok().zip(fs::canonicalize(dir).ok()).is_some_and(|(x, y)| x == y);
-    match env.targets.iter().find(|(p, _)| same(p)) {
-        Some((_, true)) => Candidate::new(id, label, "recorded target, enabled", "active", Tone::Ok).unpickable(),
-        Some((_, false)) => Candidate::new(id, label, "recorded target, off: finishing enables it", "disabled", Tone::Warn),
-        None if env.targets.is_empty() && dir == env.home.join(".claude") => {
-            Candidate::new(id, label, "the default target while none is recorded", "active", Tone::Ok).unpickable()
-        }
-        None if looks_like_claude(dir) => Candidate::new(id, label, detail, "available", Tone::Accent),
-        None => Candidate::new(id, label, "no settings.json or projects/ inside", "not a Claude dir", Tone::Muted).unpickable(),
-    }
-}
-
-/// Claude config directories to offer: the recorded targets, `~/.claude`,
-/// `$CLAUDE_CONFIG_DIR`, then directories directly under `$HOME` and
-/// `$XDG_CONFIG_HOME` named like Claude that look like one. Files such as
-/// `.claude.json` are skipped.
-pub fn claude_dirs(env: &Env) -> Vec<Candidate> {
-    let mut found: Vec<(PathBuf, String)> = env.targets.iter().map(|(p, _)| (expand(p, &env.home), "recorded target".to_string())).collect();
-    found.push((env.home.join(".claude"), "the usual place".into()));
-    if let Some(d) = &env.claude_config_dir {
-        found.push((d.clone(), "$CLAUDE_CONFIG_DIR".into()));
-    }
-    for root in [&env.home, &env.xdg_config] {
-        let mut names: Vec<PathBuf> = fs::read_dir(root)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().to_lowercase().contains("claude"))
-            .map(|e| e.path())
-            .filter(|p| p.is_dir() && looks_like_claude(p))
-            .collect();
-        names.sort();
-        found.extend(names.into_iter().map(|p| (p, format!("found under {}", tilde(root, &env.home)))));
-    }
-    let mut seen: Vec<PathBuf> = Vec::new();
-    let mut out = Vec::new();
-    for (dir, detail) in found {
-        let canon = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-        if seen.contains(&canon) || !(dir.is_dir() || env.targets.iter().any(|(p, _)| expand(p, &env.home) == dir)) {
-            continue;
-        }
-        seen.push(canon);
-        out.push(claude_candidate(&dir, &detail, env));
-    }
-    out
-}
-
-/// Activate agent-ways in Claude instances.
+/// The path identifies the selection. Keep its verified harness with it
+/// throughout the preview and confirmation, including typed paths.
 pub fn activate_flow(env: &Env) -> Flow {
-    let (plan, home, targets) = (env.plan.clone(), env.home.clone(), env.targets.clone());
-    let other = env.copy();
+    let rows = inventory(env);
+    let homes = Rc::new(std::cell::RefCell::new(std::collections::HashMap::new()));
+    let remember = {
+        let homes = homes.clone();
+        let home = env.home.clone();
+        move |r: Home| {
+            let c = candidate(&r, &home);
+            if let Some(k) = r.kind {
+                homes.borrow_mut().entry(c.id.clone()).or_insert((k, r.enabled));
+            }
+            c
+        }
+    };
+    let candidates = rows.into_iter().map(&remember).collect();
+    let preview = homes.clone();
+    let plan = env.plan.clone();
+    let home = env.home.clone();
     Flow::new(
-        "activate agent-ways in Claude instances",
+        "Install Ways + Attend in agent homes",
         true,
-        claude_dirs(env),
+        candidates,
         move |picks| {
             let mut lines = Vec::new();
             for c in picks {
-                if !lines.is_empty() {
-                    lines.push(PLine::new(Verb::Plain, ""));
-                }
-                lines.extend(parse_plan(&plan(Path::new(&c.id))));
+                let (kind, _) = preview.borrow()[&c.id];
+                lines.push(PLine::new(Verb::Heading, &c.label));
+                lines.extend(parse_plan(&plan(Path::new(&c.id), kind)));
             }
             lines
         },
@@ -143,21 +106,24 @@ pub fn activate_flow(env: &Env) -> Flow {
             picks
                 .iter()
                 .map(|c| {
-                    let off = targets.iter().any(|(p, on)| !on && expand(p, &home).display().to_string() == c.id);
-                    let verb = if off { "enable" } else { "add" };
-                    Out::new(verb, format!("ways manage target {verb} {} --commit", quote(&c.id)), true)
+                    let (kind, enabled) = homes.borrow()[&c.id];
+                    if enabled == Some(false) {
+                        Out::new("enable", format!("ways manage target enable {} --commit", quote(&c.id)), true)
+                    } else {
+                        Out::new("install", format!("ways manage target add {} --harness {kind} --commit", quote(&c.id)), true)
+                    }
                 })
                 .collect()
         },
     )
     .other(move |text| {
-        let dir = expand(text.trim(), &other.home);
-        claude_candidate(&dir, "typed path", &other)
+        let dir = expand(text.trim(), &home);
+        remember(Home::checked(dir, "typed path".into(), None, None))
     })
     .notes(
-        "Claude config directories to activate; active ones are listed for reference",
-        "the real plan from `ways manage target plan`; nothing has run",
-        "finishing queues these on the install tab; its review applies them",
+        "Space selects homes. Use the last row to check a directory.",
+        "Read-only preview. Close the selected agents before applying.",
+        "Finish queues setup. Press w to review, a to apply, then review permissions.",
     )
 }
 
@@ -188,6 +154,7 @@ fn strip_ansi(s: &str) -> String {
 pub fn parse_plan(text: &str) -> Vec<PLine> {
     const MARKS: [&str; 8] = ["=", "+", "↑", "⚠", "-", "·", "*", "→"];
     let mut out: Vec<PLine> = Vec::new();
+    let mut refused_root = false;
     let (mut table, mut settings_pending) = (false, false);
     for raw in text.lines() {
         let line = strip_ansi(raw);
@@ -223,6 +190,7 @@ pub fn parse_plan(text: &str) -> Vec<PLine> {
                 _ => None,
             };
             if let Some(v) = verb {
+                refused_root |= v == Verb::Refused;
                 out.push(PLine::new(v, format!("{:<30}{:<8}{}", words[0], words[1], words[2..].join(" "))));
                 continue;
             }
@@ -250,8 +218,7 @@ pub fn parse_plan(text: &str) -> Vec<PLine> {
         };
         out.push(PLine::new(verb, t));
     }
-    let refused = out.iter().any(|l| l.verb == Verb::Refused);
-    if refused && !out.iter().any(|l| l.text.contains("--force")) {
+    if refused_root && !out.iter().any(|l| l.text.contains("--force")) {
         out.push(PLine::new(Verb::Refused, "--force moves each real path aside to <name>.ways-backup-<seconds>"));
     }
     out
@@ -322,7 +289,7 @@ pub fn init_preview(dir: &Path, env: &Env) -> Vec<PLine> {
 pub fn setup_flow(env: &Env) -> Flow {
     let home = env.home.clone();
     let queue_home = env.home.clone();
-    let preview = env.copy();
+    let preview = env.clone();
     Flow::new(
         "set up agent-ways in a project",
         false,
@@ -410,11 +377,12 @@ pub mod testkit {
             Env {
                 home: self.root.clone(),
                 xdg_config: self.root.join(".config"),
-                claude_config_dir: None,
-                targets: Vec::new(),
+                discovery: Default::default(),
+                extra: Default::default(),
+                targets: vec![Target::new(self.root.join(".claude").display().to_string())],
                 claude: self.root.join(".claude"),
                 project: self.root.join("work/current"),
-                plan: Rc::new(|dir| sample_plan(&dir.display().to_string())),
+                plan: Rc::new(|dir, _| sample_plan(&dir.display().to_string())),
             }
         }
     }
@@ -469,8 +437,8 @@ mod tests {
     #[test]
     fn discovery_lists_claude_dirs_under_home_and_config_and_skips_files_and_strangers() {
         let fx = Fixture::home();
-        let cs = claude_dirs(&fx.env());
-        assert_eq!(labels(&cs), [("~/.claude", "active"), ("~/.claude-work", "available"), ("~/.config/claude-alt", "available")]);
+        let cs: Vec<_> = inventory(&fx.env()).iter().map(|r| candidate(r, &fx.root)).collect();
+        assert_eq!(labels(&cs), [("Claude Code · ~/.claude", "enabled"), ("Claude Code · ~/.claude-work", "available"), ("Claude Code · ~/.config/claude-alt", "available")]);
         assert!(!cs[0].pickable && cs[1].pickable, "the default target is already active");
         let all: String = cs.iter().map(|c| c.label.clone()).collect();
         assert!(!all.contains(".claude.json") && !all.contains("notes") && !all.contains("claude-empty"), "{all}");
@@ -483,15 +451,15 @@ mod tests {
         let from_env = fx.dir("custom");
         fx.file("custom/settings.json", "{}");
         let mut env = fx.env();
-        env.targets = vec![(off.display().to_string(), false), (format!("{}/.claude-work", fx.root.display()), true)];
-        env.claude_config_dir = Some(from_env);
-        let cs = claude_dirs(&env);
+        env.targets = vec![Target { enabled: false, ..Target::new(off.display().to_string()) }, Target::new(format!("{}/.claude-work", fx.root.display()))];
+        env.discovery.overrides.push((HarnessKind::ClaudeCode,from_env));
+        let cs: Vec<_> = inventory(&env).iter().map(|r| candidate(r, &fx.root)).collect();
         let got: Vec<_> = cs.iter().map(|c| (c.label.rsplit(['/', '\\']).next().unwrap(), c.badge.as_str(), c.pickable)).collect();
         assert_eq!(
             got,
-            [("claude-off", "disabled", true), (".claude-work", "active", false), (".claude", "available", true), ("custom", "available", true), ("claude-alt", "available", true)]
+            [("claude-off", "disabled", true), (".claude-work", "enabled", false), (".claude", "available", true), ("custom", "available", true), ("claude-alt", "available", true)]
         );
-        assert_eq!(cs[2].detail, "the usual place");
+        assert_eq!(cs[2].detail, "default home");
     }
 
     #[test]
@@ -507,7 +475,7 @@ mod tests {
         type_path("~/notes");
         type_path("~/.claude-work");
         let got: Vec<_> = flow.candidates().iter().skip(3).map(|c| (c.label.as_str(), c.badge.as_str(), c.pickable)).collect();
-        assert_eq!(got, [("~/notes", "not a Claude dir", false)]);
+        assert_eq!(got, [("Unknown · ~/notes", "unrecognized home", false)]);
         assert_eq!(flow.picked_ids().len(), 1, "an existing candidate is picked, not added twice");
     }
 

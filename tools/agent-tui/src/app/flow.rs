@@ -193,6 +193,15 @@ impl Flow {
         self
     }
 
+    /// Start with the manual path field focused.
+    pub fn enter_path(mut self) -> Self {
+        if self.other.is_some() {
+            self.cursor = self.cands.len();
+            self.entry = Entry::Path(String::new());
+        }
+        self
+    }
+
     /// The one-line guide under the step header, for each step.
     pub fn notes(mut self, pick: &str, preview: &str, confirm: &str) -> Self {
         self.notes = [pick.into(), preview.into(), confirm.into()];

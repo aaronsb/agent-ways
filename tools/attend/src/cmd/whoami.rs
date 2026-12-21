@@ -19,7 +19,16 @@
 //! prompts that render it. It is the presentation accessor, kept apart
 //! from `--machine` so the key contract stays free of ordinals.
 
-pub(crate) fn cmd_whoami(machine: bool, display: bool) {
+pub(crate) fn cmd_whoami(args: crate::cli::WhoamiArgs) {
+    let crate::cli::WhoamiArgs { machine, display, harness, session } = args;
+    if let Some(kind) = harness {
+        let resolved = attend_presence::registry::Registered::user().resolve_mcp(kind, session.as_deref());
+        if matches!(resolved, harness_api::Resolution::Bound(_)) {
+            let ident = attend_presence::session::identity_of(&resolved, std::process::id());
+            println!("{}", crate::util::display_name(&ident));
+        }
+        return;
+    }
     let ident = crate::util::own_session();
 
     if machine {

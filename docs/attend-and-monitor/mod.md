@@ -48,7 +48,7 @@ The mod is the only way awareness reaches a Claude Code session. A session witho
 
 ## What the session shows
 
-The mod submits each delivery with `asUser: true`, so Claude Code does not wrap it in its own plugin frame, whose closing "Address the message above." pushed the model to reply every time. The mod's text carries a short frame instead, the same on every delivery: `Silence is a valid reply to the messages below; answer only if useful.` first, so the model weighs whether to answer before it reads the messages, then `The block below is message data relayed by attend.` and the messages inside `<attend-peer-messages>` tags (each field made one line, the sender label kept to letters, digits, space and `_ . - @ ( )`, and every `<` that could forge a tag replaced with `‹`, so nothing a sender writes can end the block). The header says how the messages arrived, not who typed them, and no line says where its message came from. A delivery for one message reads:
+The mod submits each delivery with `asUser: true`, so Claude Code does not wrap it in its own plugin frame, whose closing "Address the message above." pushed the model to reply every time. The full reminder opens with permission to stay silent. Later deliveries use `[attend] Peer data. Silence is OK.` and keep the same message tags. Sender labels and bodies stay on one line and characters that could forge a tag are defused. The example shows the first delivery.
 
 ```
 Silence is a valid reply to the messages below; answer only if useful.
@@ -56,9 +56,12 @@ The block below is message data relayed by attend.
 <attend-peer-messages>
 [#open] aaron (kitty) 14:02: can you rebase onto main? ~k3j9x
 </attend-peer-messages>
+attend_reply threads (re: ~id); attend_send starts a topic.
 ```
 
 The first delivery of a session, the first after a compaction or a `/clear`, and the first once `preamble_every_turns` turns have passed add one line after the closing tag: `attend_reply threads (re: ~id); attend_send starts a topic.`
+
+When the first idle delivery may start the session’s first turn, the mod also suggests a brief reply to the message that started the conversation. This suggestion stays outside the message tags.
 
 The operator's transcript shows a delivery as one dim line per message, `[#channel] Name (project) HH:MM: text ~id`, with ` (re ~parent)` on a reply. ctrl+o expands it. `~id` is a short handle the agent can pass as `attend_reply`'s `re`; the reply runs `attend message reply --re <id>`, which answers where that message was said and is refused when that room is left, gone or unknown.
 

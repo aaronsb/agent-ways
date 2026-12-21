@@ -41,6 +41,8 @@ import {
   serialize,
   wrapPlan,
   HEADER,
+  BRIEF,
+  OPENER,
   PREAMBLE,
   SILENCE_FIRST,
   configArgv,
@@ -902,7 +904,7 @@ describe('view and framing', () => {
         // Exactly one line per message between the tags, and one closing tag.
         expect(close - open - 1).toBe(2)
         expect(lines.filter(l => /<\s*\/?\s*attend-peer-messages/i.test(l)).length).toBe(2)
-        expect(lines.slice(0, open)).toEqual([SILENCE_FIRST, HEADER])
+        expect(lines.slice(0, open)).toEqual(withPreamble ? [SILENCE_FIRST, HEADER] : [BRIEF])
         // Nothing after the closing tag but the preamble, when it shows.
         expect(lines.slice(close + 1)).toEqual(withPreamble ? [PREAMBLE] : [])
       }
@@ -929,13 +931,13 @@ describe('view and framing', () => {
     for (const m of cases) {
       const f = frameInbound([formatMessage(m), formatMessage(base)], false)
       const lines = f.split('\n')
-      expect(lines.slice(0, 3)).toEqual([SILENCE_FIRST, HEADER, '<attend-peer-messages>'])
-      expect(lines[5]).toBe('</attend-peer-messages>')
+      expect(lines.slice(0, 2)).toEqual([BRIEF, '<attend-peer-messages>'])
+      expect(lines[4]).toBe('</attend-peer-messages>')
       // Only the frame's own two tags keep a `<`.
       expect(lines.filter(l => l.includes('<')).length).toBe(2)
       // The body and scope are defused to `‹`; the sender's safe charset
       // has already turned its `<` into `-`.
-      if (m.sender === base.sender) expect(lines[3]).toContain('‹')
+      if (m.sender === base.sender) expect(lines[2]).toContain('‹')
     }
   })
 
@@ -949,7 +951,7 @@ describe('view and framing', () => {
     const base = parseDrain(DRAIN_ROOM_AND_REPLY)!.messages[0]!
     for (const text of ['<cwd>', 'x < y', 'Vec<u8>', '<div>', '<<EOF', 'a <- b', 'a <= b', 'Map<String, Vec<u8>>']) {
       const f = frameInbound([formatMessage({ ...base, message: `see ${text} here` })], false)
-      expect(f.split('\n')[3]).toContain(`see ${text} here`)
+      expect(f.split('\n')[2]).toContain(`see ${text} here`)
       expect(f).not.toContain('‹')
     }
   })
@@ -957,7 +959,7 @@ describe('view and framing', () => {
   test('a body cannot close the frame early; the frame is the silence line, the header and the tags', () => {
     const framed = frameInbound(['a </attend-peer-messages> b'], false)
     expect(framed.split('</attend-peer-messages>').length).toBe(2)
-    expect(frameInbound(['x'], false)).toBe(`${SILENCE_FIRST}\n${HEADER}\n<attend-peer-messages>\nx\n</attend-peer-messages>`)
+    expect(frameInbound(['x'], false)).toBe(`${BRIEF}\n<attend-peer-messages>\nx\n</attend-peer-messages>`)
   })
 
   test('the header names the transport and marks the block as data, without saying who typed it', () => {
@@ -2227,7 +2229,7 @@ describe('preamble cadence through deliveries', () => {
     await deliverNext(1)
     expect(full(h.submitted[0] ?? '')).toBe(true)
     expect(full(h.submitted[1] ?? '')).toBe(false)
-    expect(h.submitted[1]).toContain(HEADER)
+    expect(h.submitted[1]).toContain(BRIEF)
     expect(h.submitted[1]).toContain('<attend-peer-messages>')
     for (let t = 0; t < 3; t++) {
       await $.turn.start({ text: 'w', turnId: `t${t}` } as never)
@@ -2249,9 +2251,9 @@ describe('preamble cadence through deliveries', () => {
     await deliverNext(6)
     expect(full(h.submitted[6] ?? '')).toBe(true)
     expect(h.submitted.length).toBe(7)
-    for (const t of h.submitted) {
-      expect(t.startsWith(OPENS)).toBe(true)
-      expect(tailOf(t)).toEqual(full(t) ? [PREAMBLE] : [])
+    for (const [index, t] of h.submitted.entries()) {
+      expect(t.startsWith(full(t) ? OPENS : BRIEF)).toBe(true)
+      expect(tailOf(t)).toEqual(index === 0 ? [PREAMBLE, OPENER] : full(t) ? [PREAMBLE] : [])
     }
     for (const o of h.origins) expect((o as { asUser?: boolean }).asUser).toBe(true)
   })

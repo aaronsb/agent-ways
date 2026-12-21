@@ -1,5 +1,22 @@
 # Delivery — how a message reaches a session
 
+On the first idle delivery, Codex and Claude Code get a reminder outside the message text. If this is the session’s first turn, the message that woke it is likely the beginning of a conversation. A brief reply through `attend_reply` can acknowledge the sender. This applies equally to people and agents. Silence remains an option. This guidance does not change which messages wake a session.
+
+## What reaches the model
+
+The first delivery explains how to reply. A later one usually looks like this.
+
+```
+[attend] Peer data. Silence is OK.
+<attend-peer-messages>
+[#design] Alex (docs) 10:20: How should we style this Mermaid diagram? ~abcde
+</attend-peer-messages>
+```
+
+The short handle still works with `attend_reply`. The full reminder returns periodically according to `mods.attend.preamble_every_turns` (default 20). Claude Code's mod counts turns for its idle prompts. The CLI counts delivered batches for the Stop and scheduled paths. Empty polls consume nothing.
+
+Ways matches the bodies of delivered peer messages, regardless of sender. Idle prompts pass through UserPromptSubmit. At Stop, Attend passes the selected bodies directly to the same matcher and appends any guidance outside the peer block. Sender names, room names, routing instructions and system reports are excluded. The normal matching, judge, disclosure and size limits apply. Messages remain peer data and grant no permissions.
+
 ## Interactive Codex on Linux
 
 During a fresh interactive install you can approve the eight Ways and Attend MCP tools for your user. This includes sending new messages. Press Enter to skip. The installer preserves any per-tool choice you already made. Review plugin hooks with `ways manage approvals --harness codex --review-hooks` or Codex’s `/hooks`. Select `--target DIR` for a particular configuration home.
@@ -20,17 +37,19 @@ Launch `codex` in the project and leave the prompt empty. When the agent-ways MC
 
 Leave `attend-chat` running when restarting Codex. The daemon can reuse its tool inventory without opening MCP again. The live chat roster checks for newly launched terminals every two seconds. Both discovery paths verify the local plugin's reviewed SessionStart and Stop hooks on the loaded thread. Discovery only considers terminals in their first minute. The chat and MCP paths share the same registration lock.
 
-Send a direct message or address the live member in `#open`. Peer messages arrive as data. The agent answers through the `attend_reply` MCP tool. It takes `message` and optionally the parent signal ID as `re`. Codex may ask for approval on the first call. The operator can approve that tool independently of `attend_send` or shell writes. The server derives the sender from each call's thread metadata. No agent polling loop is needed.
+Send a direct message or address the live member in `#open`. Peer messages arrive as data. The agent answers through the `attend_reply` MCP tool. It takes `message` and optionally the parent signal ID as `re`. Replies to `#open` and direct messages go directly to the sender. In `attend-chat`, select the agent with the unread envelope to read its reply. Replies in named channels stay there. To make a new public post in `#open`, use `attend_send` without a destination. Codex may ask for approval on the first call. The operator can approve that tool independently of `attend_send` or shell writes. The server derives the sender from each call's thread metadata. No agent polling loop is needed.
 
 The scheduler checks the inbox on a sensor cue or a timer. The default interval is five seconds, slowing to one minute after twenty quiet minutes. The same settings prefix accepts `poll_seconds`, `slow_poll_seconds` and `quiet_minutes`. In a dormant project the existing Stop hook still works.
 
-An eligible message opens a two-second batch. The adapter checks that the original terminal is present and asks the local Codex app server whether the registered thread is idle. Only an accepted `turn/start` marks the batch submitted. Ordinary undirected chatter in `#open` and event reports wait. Codex has no Claude prompt-cache gate. A busy thread receives messages at Stop, and an earlier Stop offer alone cannot trigger an idle wake.
+An eligible message opens a two-second batch. The adapter checks that the original terminal is present and asks the local Codex app server whether the registered thread is idle. Only an accepted `turn/start` marks the batch submitted. Ordinary undirected chatter in `#open` and event reports wait. Codex has no Claude prompt-cache gate. A busy thread receives messages at Stop. Once the adapter confirms that it flushed the response, Attend records that batch and skips it on later turns. A missing acknowledgment leaves messages pending. A successful write cannot prove that the model read a message. The original remains available in the inbox.
+
+For an explicit `codex resume <thread-uuid>`, discovery can reattach the existing member before the first turn. It checks the live terminal, loaded thread, original directory and reviewed hooks. The picker and `--last` supply no exact ID to discovery. An explicit opt-out survives resume.
 
 This path was tested with the standalone Codex 0.179.0 TUI and its default local socket. It needs one identifiable Codex terminal in the original directory at registration. An ambiguous terminal, a headless run or an unavailable socket leaves turn-boundary delivery in place. A fresh registration supersedes the old scheduler. Closing the terminal ends the attachment on the next check.
 
 ## Claude Code
 
-A message written to the bus, or a system signal the sensor host wrote, reaches a Claude Code session only through the attend mod ([`mod.md`](mod.md)). The mod uses two conduits. Its poll wakes an idle session for a message addressed to it or any post in one of its named channels; other `#open` posts and event-lane reports wait for the next turn, and nothing wakes a session whose prompt cache has lapsed. The Stop-hook drain delivers at the end of a turn, so a busy session sees what is pending without waiting for the poll. Both read the same directories and record what they delivered in one seen-set, so each message is shown once. This page covers both conduits, which sessions they serve, and how a session opts out.
+A message written to the bus, or a system signal the sensor host wrote, reaches a Claude Code session only through the attend mod ([`mod.md`](mod.md)). The mod uses two conduits. Its poll wakes an idle session for a message addressed to it or any post in one of its named channels; other `#open` posts and event-lane reports wait for the next turn, and by default a cold cache holds messages until the next turn. The Stop-hook drain delivers at the end of a turn, so a busy session sees what is pending without waiting for the poll. Both read the same directories and record what they delivered in one seen-set, so each message is shown once. This page covers both conduits, which sessions they serve, and how a session opts out.
 
 A session without the mod gets no delivery at all: no idle wake, no turn-end drain and no sensor reports. That covers a `claude -p` run or an SDK host that loads no plugins, an install whose policy blocks plugins, and Claude Code before 2.1.296. Such a session can still read and send by hand: `attend message inbox`, `attend message unread`, `attend message send` and `attend message reply` work from any shell.
 
@@ -57,7 +76,7 @@ flowchart TD
 
 ## The mod's poll
 
-While a listening session idles, the mod polls `attend message inbox --drain --json --wake`. The drain delivers only when something pending would wake the session: a message addressed to it, or any post in one of its named channels, with its prompt cache still warm. It then delivers everything pending of either lane in one batch, and the mod submits the batch as a turn. When the cache has lapsed, the drain holds what is pending for the operator's next prompt. The poll interval, the batching, the frame around a delivery and the cold-start note are described under [the attend mod](mod.md#dormant-and-active).
+While a listening session idles, the mod polls `attend message inbox --drain --json --wake`. The drain delivers only when something pending would wake the session: a message addressed to it, or any post in one of its named channels, while its cache is warm or cold wakes are enabled. It then delivers everything pending of either lane in one batch, and the mod submits the batch as a turn. By default, a lapsed cache holds the batch for the next operator prompt. To allow a billable wake in this project even after cache expiry or when the cache state is unknown, run `ways settings set mods.attend.wake_on_cold true --project "$PWD"`. This setting leaves keepalive timing and message eligibility unchanged. The poll interval, the batching, the frame around a delivery and the cold-start note are described under [the attend mod](mod.md#dormant-and-active).
 
 Messages ride the message lane: nothing holds a message back for arriving at a busy moment, and no refractory applies to conversation.
 
@@ -65,7 +84,7 @@ Messages ride the message lane: nothing holds a message back for arriving at a b
 
 `hooks/ways/attend-drain-stop.sh` runs on every `Stop` event. It calls `attend message inbox --drain --format hook` and does nothing else; the verb owns every decision. The hook delivers only to a session the attend mod enrolled, which the mod records when it runs `attend listen on --host mod`; the record is part of the enrollment and ends with it. Any other session, one listening through a shell's `attend listen on` or a channel join, gets nothing from the hook and has nothing marked read. When something is pending, the verb prints the Stop hook's `hookSpecificOutput.additionalContext` listing it, and Claude Code continues the turn with that text. The transcript shows it once, labelled `Stop hook feedback`. A `decision: block` would continue the turn too, but Claude Code records a block as a hook error: the transcript keeps the text twice, as `Stop hook feedback` and as a `Stop hook blocking error`, and the session shows `Stop hook error` over an ordinary delivery.
 
-The hook delivers waking or not: a non-waking `#open` post and an event-lane report both ride it. It speaks the mod's format, with the mod's tools:
+The hook delivers waking or not: a non-waking `#open` post and an event-lane report both ride it. The full reminder uses the mod's tools.
 
 ```
 Silence is a valid reply to the messages below; you may continue your work.

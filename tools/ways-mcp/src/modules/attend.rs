@@ -43,7 +43,7 @@ impl Module for Attend {
             "type":"object","required":["message"],"additionalProperties":false,
             "properties":{
                 "message":{"type":"string","minLength":1},
-                "re":{"type":"string","description":"Parent signal ID or ~handle"}
+                "re":{"type":"string","description":"Parent signal ID or ~handle. Defaults to the latest delivered peer message."}
             }
         });
         let mut message = reply.clone();

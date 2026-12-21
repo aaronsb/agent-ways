@@ -48,7 +48,7 @@ const BUDGET_FILE: usize = 30;
 pub use state::state;
 pub use command::command;
 pub use file::file;
-pub use prompt::{messages, prompt};
+pub use prompt::{attend_stop, messages, prompt};
 pub use task::task;
 pub use tool::tool;
 pub(crate) use judged::{post_tool as judge_postchecks, run_detached};

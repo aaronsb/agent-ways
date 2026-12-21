@@ -61,8 +61,9 @@ pub fn run(app: &Path, state: &Path, target: &Target, active: &[Target], commit:
     if !result.failed.is_empty() {
         bail!("{}", result.failed.join("\n"));
     }
-    if mode == Mode::Withdraw && result.plan.steps.iter().any(|s| s.state == State::Blocked) {
-        bail!("withdrawal blocked for {}: {}", spec.home, report(&result.plan).join("\n"));
+    if blocked(&result.plan) {
+        let operation = if mode == Mode::Withdraw { "withdrawal" } else { "activation" };
+        bail!("{operation} blocked for {}: {}", spec.home, report(&result.plan).join("\n"));
     }
     Ok(result.plan)
 }
@@ -85,14 +86,18 @@ pub fn report(plan: &Plan) -> Vec<String> {
     lines
 }
 
-pub fn print(t: &Target, force: bool, json: bool) -> Result<()> {
+pub fn blocked(plan: &Plan) -> bool {
+    plan.steps.iter().any(|s| s.state == State::Blocked)
+}
+
+pub fn print(t: &Target, force: bool, json: bool) -> Result<bool> {
     let plan = preview(t, force)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&plan)?);
     } else {
         println!("{}", report(&plan).join("\n"));
     }
-    Ok(())
+    Ok(blocked(&plan))
 }
 
 pub fn state(t: &Target) -> String {

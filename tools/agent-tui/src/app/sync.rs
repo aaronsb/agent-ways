@@ -54,6 +54,7 @@ fn keys_of(roots: &[Node], rows: &[Row]) -> Vec<String> {
 impl App {
     /// Reload the tree when a file it was read from changed on disk.
     pub fn watch(&mut self) {
+        self.adapter.poll_background();
         let now = self.adapter.stamp();
         if now.is_some() && now != self.stamp && matches!(self.mode, Mode::Browse | Mode::Review { run: None, .. }) {
             let why = self.adapter.stamp_moved();

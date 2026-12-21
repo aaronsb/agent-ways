@@ -38,7 +38,7 @@ def terminal(fd, screen):
 
 
 def exercise(home, provider):
-    # No plugin trust edits. Only Stop is replayed after autonomous startup.
+    # Replay captured hook events in this disposable home without changing trust.
     env = dict(HOME=str(home), PATH=os.environ["PATH"], CODEX_HOME=str(home / ".codex"),
                TERM="xterm-256color", LANG="C.UTF-8", USER="tester")
     cfg = home / ".codex"
@@ -62,6 +62,13 @@ command = "{os.environ['WAYS_BINARIES']}/ways-mcp"
 approval_mode = "approve"
 
 ''')
+    # Exercise the actual provider choice, including an explicit opt-out
+    # that the fixture operator now changes through Ways configuration.
+    with (cfg / "config.toml").open("a") as config:
+        config.write('[features]\ntui_extensions_statusline = false\n[tui]\nstatus_line_provider = "default"\n')
+    script = home / "test footer.sh"
+    script.write_text('#!/bin/sh\ncat > "$HOME/footer.json"\necho WaysFooter\n')
+    script.chmod(0o700)
     provider.script = []
     provider.hold = threading.Event()
 
@@ -72,28 +79,64 @@ approval_mode = "approve"
     def attend(*args):
         return json.loads(run("attend", *args))
 
+    run("ways", "config", "set", "ways.statusline", str(script))
+    apply = ["ways", "config", "statusline", "--harness", "codex"]
+    assert "Preview only" in run(*apply)
+    assert "tui_extensions_statusline = false" in (cfg / "config.toml").read_text()
+    run(*apply, "--commit")
+    assert "tui_extensions_statusline = true" in (cfg / "config.toml").read_text()
+    assert "Already configured" in run(*apply, "--commit")
     key = "harnesses.codex.extensions.attend."
     for field, value in [("listening", "active"), ("poll_seconds", "1")]:
         run("ways", "settings", "set", key + field, value, "--project", str(project))
     assert run("ways", "settings", "get", key + "listening") == "active"
     assert run("ways", "settings", "get", "mods.attend.listening") == "dormant"
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.chdir(project)
-        termios.tcsetwinsize(0, (38, 110))
-        os.execvpe("codex", ["codex", "--no-alt-screen"], env)
-    screen = bytearray()
-    threading.Thread(target=terminal, args=(fd, screen), daemon=True).start()
+    def launch(*args):
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.chdir(project)
+            termios.tcsetwinsize(0, (38, 110))
+            os.execvpe("codex", ["codex", *args], env)
+        screen = bytearray()
+        threading.Thread(target=terminal, args=(fd, screen), daemon=True).start()
+        return pid, fd, screen
+
+    pid, fd, screen = launch()
     try:
         def peers():
             return [p["session_id"] for p in attend("peer", "list", "--json")["peers"]
                     if p["harness"] == "codex" and p["cwd"] == str(project)]
-        member, = wait_for(peers, 20)
+        # This home has exactly one fresh TUI. Its writer lock has the
+        # thread ID before a rollout exists. Use only the filename to
+        # replay SessionStart, and check it against the first real turn.
+        def thread_locks():
+            return list((cfg / "thread-writer-locks").glob("????????-????-????-????-????????????.lock"))
+        lock, = wait_for(thread_locks, 20)
+        thread = lock.stem
+        wait_for(lambda: b"WaysFooter" in screen)
+        def footer_for_thread():
+            try:
+                data = json.loads((home / "footer.json").read_text())
+                return data["session_id"] == thread and data["cwd"] == str(project) and data["harness"] == "codex"
+            except (FileNotFoundError, json.JSONDecodeError):
+                return False
+        wait_for(footer_for_thread)
+        print("Ways configured a real Codex footer with the current thread and directory", flush=True)
+        rollout = cfg / "sessions" / f"rollout-{thread}.jsonl"
+
+        def hook(event, **fields):
+            data = dict(session_id=thread, cwd=str(project), hook_event_name=event,
+                        transcript_path=str(rollout), model="fixture", permission_mode="default", **fields)
+            return run(str(Path(os.environ["WAYS_BINARIES"]) / "agent-ways-codex"), payload=json.dumps(data))
+
         # A roster observer sees the same terminal. It must not authorize
         # an external attachment without the reviewed plugin in this home.
         candidate, = json.loads(run("agent-ways-codex", "candidates"))
         assert candidate["origin"] == str(project) and candidate["attachment"].startswith(f"{pid}:")
         assert json.loads(run("agent-ways-codex", "discover", candidate["attachment"])) is None
+        assert not peers(), "unreviewed hooks triggered automatic enrollment"
+        hook("SessionStart", source="startup")
+        member, = wait_for(peers, 20)
         run("attend", "message", "send", "--json", "--", "open-at-startup")
         time.sleep(4)
         assert not provider.inputs, "a broadcast started a turn"
@@ -105,19 +148,17 @@ approval_mode = "approve"
         def first_turn():
             return provider.inputs and next((cfg / "sessions").rglob("rollout-*.jsonl"), None)
         rollout = wait_for(first_turn, 20)
-        thread = rollout.stem[-36:]
-
-        def hook(event, **fields):
-            data = dict(session_id=thread, cwd=str(project), hook_event_name=event,
-                        transcript_path=str(rollout), model="fixture", permission_mode="default", **fields)
-            return run(str(Path(os.environ["WAYS_BINARIES"]) / "agent-ways-codex"), payload=json.dumps(data))
+        assert rollout.stem.endswith(thread)
 
         assert "first-via-attend" in json.dumps(provider.inputs[0])
         assert "open-at-startup" in json.dumps(provider.inputs[0])
+        opener = "If this is your first turn, the message that woke you"
+        assert opener in json.dumps(provider.inputs[0])
         assert "[context only, no reply expected] [#open]" in json.dumps(provider.inputs[0])
         assert json.dumps(provider.inputs[0]).count("[context only, no reply expected]") == 1
         name = next(p["name"] for p in attend("peer", "list", "--json")["peers"] if p["session_id"] == member)
         assert f"You are {name} on Attend." in json.dumps(provider.inputs[0])
+        assert run("attend", "peer", "whoami", "--display", "--harness", "codex", "--session", thread) == name
 
         # Nothing may interrupt this turn or replay its Stop offer while idle.
         busy = attend("message", "send", "--json", "--to", member, "--", "busy-at-stop")
@@ -130,7 +171,7 @@ approval_mode = "approve"
         assert reply["id"].startswith(member + "-") and reply["to"] == "tester" and reply["re"] == first["id"]
         tray = home / ".local/state/attend/signals/_people/tester"
         assert "first-response" in (tray / (reply["id"] + ".signal")).read_text()
-        print("Untouched terminal received its first turn and answered via MCP", flush=True)
+        print("SessionStart replay registered a fresh TUI. It received its first turn and answered via MCP", flush=True)
         time.sleep(1)
         # Ordinary open chatter stays pending until an eligible DM arrives.
         run("attend", "message", "send", "--json", "--", "open-without-wake")
@@ -143,10 +184,15 @@ approval_mode = "approve"
         body = json.dumps(provider.inputs[before])
         assert all(word in body for word in ["wake-the-tui", "open-without-wake", "attend-peer-messages"])
         assert "busy-at-stop" not in body
+        # The Responses input may include the whole first turn as history.
+        wake_item, = [item for item in provider.inputs[before] if "wake-the-tui" in json.dumps(item)]
+        assert opener not in json.dumps(wake_item)
         offers = home / ".local/state/attend/state" / (member + ".offers")
         wait_for(lambda: offers.exists() and sent["id"] in json.loads(offers.read_text())["submitted"])
         second = hook("Stop", turn_id="second", stop_hook_active=False)
-        assert "wake-the-tui" not in second and busy["id"] in second
+        assert "[attend] Peer data." in json.dumps(wake_item)
+        assert "To answer a peer" not in json.dumps(wake_item)
+        assert json.loads(second) == {}, "a flushed Stop batch was replayed"
         time.sleep(3)
         assert len(provider.inputs) == before + 1, "duplicate autonomous turn"
         print("Busy delivery stayed at Stop. Idle TUI received one scheduled batch.", flush=True)
@@ -155,6 +201,22 @@ approval_mode = "approve"
         pid = None
         wait_for(lambda: member not in peers())
         print("Closed TUI left the roster", flush=True)
+        os.close(fd)
+        pid, fd, screen = launch("resume", thread)
+        wait_for(lambda: b"Codex" in screen)
+        resumed, = json.loads(run("agent-ways-codex", "candidates"))
+        assert resumed["attachment"].startswith(f"{pid}:")
+        assert json.loads(run("agent-ways-codex", "discover", resumed["attachment"])) is None
+        assert not peers(), "an unreviewed resume enrolled itself"
+        hook("SessionStart", source="resume")
+        wait_for(lambda: peers() == [member])
+        before = len(provider.inputs)
+        attend("message", "send", "--json", "--to", member, "--", "message-after-resume")
+        wait_for(lambda: len(provider.inputs) > before)
+        assert "message-after-resume" in json.dumps(provider.inputs[before])
+        time.sleep(3)
+        assert len(provider.inputs) == before + 1
+        print("Explicit resume kept its identity and woke once after SessionStart replay", flush=True)
     except Exception:
         print("Terminal tail", bytes(screen[-480:]).decode(errors="replace"))
         print("Inputs", [str(i)[-165:] for i in provider.inputs])

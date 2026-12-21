@@ -36,6 +36,13 @@ fn handshake_list_and_call_over_stdio() {
     assert!(replies[0]["result"]["capabilities"]["experimental"]["claude/channel"].is_object());
     let listed: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(listed, ["ways_status", "ways_search", "ways_read", "ways_neighbors", "attend_reply", "attend_send", "attend_inbox", "attend_peers"]);
+    let description = |name: &str| {
+        let index = listed.iter().position(|n| *n == name).unwrap();
+        replies[1]["result"]["tools"][index]["description"].as_str().unwrap()
+    };
+    assert!(description("attend_reply").contains("#open posts and DMs go directly to the sender"));
+    assert!(description("attend_reply").contains("named channels stay in that channel"));
+    assert!(description("attend_send").contains("posts publicly in #open"));
     assert_eq!(replies[2]["result"]["structuredContent"]["server"], "agent-ways");
 }
 

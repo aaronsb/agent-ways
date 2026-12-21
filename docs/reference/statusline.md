@@ -1,14 +1,42 @@
 # Status Line
 
-`statusline.sh` at the repo root is the agent-ways reference status line for Claude Code. It shows the session's attend name, the directory, the git branch and remote, and the time:
+`statusline.sh` at the repo root is the agent-ways reference status line for Claude Code and Codex. It shows the session's attend name, the directory, the git branch and remote, and the time:
 
 ```
 🤖 Chaucer 📁 agent-ways 🔀 main* 📡 aaronsb/agent-ways | 🕐 11:53
 ```
 
-agent-ways does not install it or write `statusLine` into `settings.json`. User settings belong to the operator (ADR-169), so each operator opts in with one of the two setups below.
+## Configure a home
 
-## Use it as is
+Use the example with both harnesses, or set a shared executable first. The first two commands preview the changes. Append `--commit` to each to apply them.
+
+```sh
+ways config statusline --harness claude-code
+ways config statusline --harness codex
+```
+
+For a dotfiles script and a per-harness override, use these settings before applying.
+
+```sh
+ways config set ways.statusline "$HOME/.dotfiles/claude/statusline.sh"
+ways config set harnesses.codex.statusline.path example
+ways config statusline --harness codex --target "$HOME/.codex" --commit
+```
+
+Open `ways settings install` or go to **4 Install → Status line** in the TUI. `ways config` is an alias of `ways settings`.
+
+1. Press **Enter** on **Shared path** or a harness path to edit the user setting.
+2. Select an enrolled home under **Status line**. **v** previews its saved settings, including any home override. **in sync** means the native configuration already matches. **needs apply** means it differs. For **check setup**, read the error in the detail pane.
+3. Press **S**, then **y** to queue that home. Repeat for any other homes you want to update. Press **w** to review and **a** to apply. Ways saves the path edits before applying them to the queued homes.
+4. Restart the affected agents to load the changes.
+
+Use `--target DIR` to select a home from the command line. User and target settings can name an executable. Project files cannot.
+
+The shared setting defaults to `example`. Each harness path defaults to `inherit`. Choose an absolute executable path, a path starting with `~/`, or `native` for the built-in display. Applying replaces the active selection even when explicitly set. To switch back, set the override to `native` and apply again. Keep your old command if you want to restore a previous custom provider.
+
+Claude Code runs the script directly and supplies its status JSON. Codex 0.179 uses a separate local MCP server named `ways-statusline`. Applying a custom line sets `features.tui_extensions_statusline = true`, registers the adapter and selects its tool under `tui.status_line_provider`. The adapter reads the current thread from each resource request and supplies `harness`, `session_id`, `cwd`, `workspace`, `model`, `effort`, `context_window` and available `rate_limits` to the same executable over stdin. It accepts up to three lines of visible text and strips terminal controls. The renderer has three seconds to finish. No shell command from the snapshot is evaluated.
+
+## Configure Claude Code by hand
 
 Point `statusLine` at the copy inside the app install:
 
@@ -60,9 +88,9 @@ Each external call runs under `SL_TIMEOUT` seconds (default 1) through `timeout`
 
 ## The agent name
 
-The name comes from `attend peer whoami --display`. `whoami` derives it from the session record's origin path (ADR-171), so it stays the same when the shell's working directory changes during the session. The instance suffix (`Chaucer-2`) appears when several sessions share one origin.
+When the harness supplies a session ID, the script uses `attend peer whoami --display --harness NAME --session ID`. This read-only lookup uses the native ID and returns no name for an unknown or ended session. Without a snapshot the script uses `attend peer whoami --display`. `whoami` derives it from the session record's origin path, so it stays the same when the shell's working directory changes during the session. The instance suffix (`Chaucer-2`) appears when several sessions share one origin.
 
-Read the name through the CLI and never from attend's state files. `attend peer whoami --display` is the supported surface. An attend without that command shows no name.
+Read the name through the CLI and never from attend's state files. `attend peer whoami --display` is the supported surface. The script uses jq to read host JSON.
 
 The display name is presentation. A script that keys state on the session should read `attend peer whoami --machine`, which prints `session_id`, `origin_path` and `resolved`, and leaves the name out.
 
@@ -76,3 +104,7 @@ The display name is presentation. A script that keys state on the session should
 - the branch, dirty and detached-HEAD forms of `sl_git` in a throwaway repo
 - `sl_remote` across SSH, HTTPS, `ssh://`, port, trailing-slash and credential URLs
 - a full line from an executed run
+
+## References
+
+- [ADR-171 on stable session identity](../architecture/attend/ADR-171-stable-session-identity-the-roster-enumerates-addressable-coordinating-units.md)

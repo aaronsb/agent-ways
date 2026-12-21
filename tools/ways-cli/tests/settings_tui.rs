@@ -94,7 +94,10 @@ impl Fx {
         let mut c = Command::new(bin);
         let home = self.home();
         c.args(args).current_dir(home.join("proj")).env_clear();
-        c.env("PATH", "/usr/bin:/bin")
+        // The install inventory also looks on PATH. Do not pick up
+        // harness programs installed on the developer or CI machine.
+        let path = if args.starts_with(&["settings", "install"]) { home.join("bin") } else { PathBuf::from("/usr/bin:/bin") };
+        c.env("PATH", path)
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("XDG_DATA_HOME", home.join(".local/share"))
@@ -245,6 +248,63 @@ fn approvals_use_the_native_home_and_never_accept_arbitrary_config_paths() {
 /// A user file with comments and a hand-set value, which both writers must
 /// keep as they are.
 const USER: &str = "# my settings, by hand\nsemantic_fire_probability: 0.5  # tuned\n\nlanguage: auto\n";
+
+#[test]
+fn status_line_review_saves_paths_before_applying_only_the_selected_home() {
+    let fx = Fx::new();
+    let user = ".config/agent-ways/config.yaml";
+    fx.file(user, "targets:\n  - {path: ~/.claude, harness: claude-code}\n  - {path: ~/.codex, harness: codex}\n");
+    let claude = ".claude/settings.json";
+    let old = r#"{"statusLine":{"type":"command","command":"old","refreshInterval":15}}"#;
+    fx.file(claude, old);
+    let codex = ".codex/config.toml";
+    let original = "[tui]\nstatus_line_provider = \"default\"\n";
+    fx.file(codex, original);
+    let screen = || glyphs(&fx.snap("install", "end up", "152x40", "16"));
+    let before = screen();
+    for label in ["Shared path", "Claude Code path", "Codex path", "check setup", "v preview status line"] {
+        assert!(before.contains(label), "missing {label} in {before}");
+    }
+    // No shipped example in this home. Choose a real path and set Codex
+    // to native so the test doesn't depend on a sibling adapter binary.
+    fx.drive("install", "end up up up up enter ctrl-u text:/bin/echo enter end up up enter ctrl-u text:native enter end up S y w a");
+    let stored: serde_yaml::Value = serde_yaml::from_str(&fx.read(user).unwrap()).unwrap();
+    assert_eq!(stored["statusline"], "/bin/echo");
+    assert_eq!(stored["harnesses"]["codex"]["statusline"]["path"], "native");
+    let saved: serde_json::Value = serde_json::from_str(&fx.read(claude).unwrap()).unwrap();
+    assert_eq!(saved["statusLine"]["command"], "/bin/echo");
+    assert_eq!(saved["statusLine"]["refreshInterval"], 15);
+    assert_eq!(fx.read(codex).unwrap(), original);
+    let synced = screen();
+    assert!(synced.lines().any(|l| l.contains("~/.claude") && l.contains("in sync")), "{synced}");
+    fx.file(claude, old);
+    let changed = screen();
+    assert!(changed.lines().any(|l| l.contains("~/.claude") && l.contains("needs apply")), "{changed}");
+    assert_eq!(fx.read(claude).unwrap(), old);
+}
+
+#[test]
+fn status_line_review_respects_each_home_override_in_one_batch() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "\
+targets:
+  - {path: ~/.claude, harness: claude-code}
+  - {path: ~/.claude lab, harness: claude-code, config: ~/lab.yaml}
+statusline: /bin/echo
+");
+    fx.file("lab.yaml", "statusline: native\n");
+    let old = r#"{"statusLine":{"type":"command","command":"old"},"theme":"dark"}"#;
+    fx.file(".claude/settings.json", old);
+    fx.file(".claude lab/settings.json", old);
+    let screen = glyphs(&fx.snap("install", "end", "152x40", "16"));
+    assert!(screen.contains("Saved renderer · native"), "{screen}");
+    assert!(screen.lines().any(|l| l.contains("Shared path") && l.contains("/bin/echo")), "{screen}");
+    fx.drive("install", "end S y up S y w a");
+    let main: serde_json::Value = serde_json::from_str(&fx.read(".claude/settings.json").unwrap()).unwrap();
+    let lab: serde_json::Value = serde_json::from_str(&fx.read(".claude lab/settings.json").unwrap()).unwrap();
+    assert_eq!(main["statusLine"]["command"], "/bin/echo");
+    assert_eq!(lab, serde_json::json!({"theme": "dark"}));
+}
 
 #[test]
 fn a_change_applied_in_the_screens_writes_the_bytes_set_writes() {
@@ -828,10 +888,10 @@ exit 1
     std::os::unix::fs::PermissionsExt::set_mode(&mut std::fs::metadata(&runner).unwrap().permissions(), 0o755);
     #[cfg(unix)]
     std::fs::set_permissions(&runner, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    // install: the targets row's menu, add, a directory, confirmed, review,
+    // install: choose the detected home, confirm, review,
     // apply. (Plan only reads: it runs at once and is never queued.)
     let (out, err, code) = fx.run_with(
-        &["settings", "install", "--depth", "16", "--snap", "240x30", "--keys", "a down enter text:/tmp/x enter y w a"],
+        &["settings", "install", "--depth", "16", "--snap", "240x30", "--keys", "down i y w a"],
         &[("WAYS_SETTINGS_RUNNER", &runner)],
     );
     assert_eq!(code, 0, "{err}");
@@ -1004,8 +1064,12 @@ fn golden_frames() {
     let planned = Fx::new();
     planned.file(".local/share/agent-ways/skills/wrap/SKILL.md", "---\nx\n");
     planned.file("work-claude/settings.json", "{}\n");
-    g.check_text("install-plan-report", &planned.snap("install", "p text:~/work-claude enter", "100x30", "16"));
-    g.check_text("install-plan-error", &fx.snap("install", "p text:~/elsewhere enter", "100x30", "16"));
+    g.check_text("install-plan-report", &planned.snap("install", "down down p", "100x30", "16"));
+    let absent = Fx::new();
+    absent.file("runner.sh", "#!/bin/sh\necho 'target home disappeared' >&2\nexit 1\n");
+    executable(&absent.path("runner.sh"));
+    let script = absent.path("runner.sh");
+    g.check_text("install-plan-error", &absent.snap_with("install", "down p", "100x30", "16", &[("WAYS_SETTINGS_RUNNER", &script)]));
     // A queued command that fails in an apply: the error over review, with
     // what it printed, through a stand-in for the binary.
     let failing = Fx::new();
@@ -1013,7 +1077,7 @@ fn golden_frames() {
     executable(&failing.path("runner.sh"));
     let env = [("WAYS_SETTINGS_RUNNER", failing.path("runner.sh"))];
     let env: Vec<(&str, &Path)> = env.iter().map(|(k, v)| (*k, v.as_path())).collect();
-    g.check_text("install-apply-error", &failing.snap_with("install", "a down enter text:/tmp/x enter y w a", "100x30", "16", &env));
+    g.check_text("install-apply-error", &failing.snap_with("install", "down i y w a", "100x30", "16", &env));
     g.finish();
 }
 
@@ -1121,4 +1185,43 @@ fn a_broken_or_aliased_home_never_redirects_an_approval() {
         assert_ne!(rc, 0, "{other}");
         assert_eq!(fx.read(".codex/config.toml").unwrap(), CODEX);
     }
+}
+
+#[test]
+fn enrollment_refreshes_permissions_and_listening_without_reopening() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "targets: []\n");
+    fx.file(".codex/config.toml", "model = 'example'\n");
+    fx.file("plugin.toml", CODEX);
+    // Only simulate the native install, with no Codex credentials or process.
+    fx.file(
+        "runner.sh",
+        r#"#!/bin/sh
+set -eu
+test "$*" = 'manage target add ~/.codex --harness codex --commit'
+printf 'targets:\n  - path: ~/.codex\n    harness: codex\n' > "$HOME/.config/agent-ways/config.yaml"
+/bin/cp "$HOME/plugin.toml" "$HOME/.codex/config.toml"
+"#,
+    );
+    executable(&fx.path("runner.sh"));
+    let runner = fx.path("runner.sh");
+    let frame = |keys| glyphs(&fx.snap_with("install", keys, "126x36", "16", &[("WAYS_SETTINGS_RUNNER", &runner)]));
+    let first = frame("");
+    assert!(first.contains("Codex · ~/.codex") && first.contains("available") && !first.contains("8 approvals"), "{first}");
+    let last = frame("down down i y w a 8");
+    assert!(last.contains("8 approvals") && last.contains("Codex · ~/.codex") && last.contains("attend_reply"), "{last}");
+    let ready = frame("down");
+    assert!(ready.contains("installed") && ready.contains("R review permissions") && ready.contains("Attend · dormant"), "{ready}");
+}
+
+#[test]
+fn manually_entered_profiles_keep_their_harness_through_confirmation() {
+    let fx = Fx::new();
+    fx.file("profiles/second/config.toml", "model='example'");
+    let keys = "M text:~/profiles/second enter right right enter";
+    let pending = fx.drive("install", keys);
+    assert!(pending.contains("--harness codex --commit") && pending.contains("profiles/second"), "{pending}");
+    assert!(fx.read(".config/agent-ways/config.yaml").is_none());
+    let unknown = glyphs(&fx.snap("install", "M text:~/proj enter", "120x32", "16"));
+    assert!(unknown.contains("unrecognized home"), "{unknown}");
 }

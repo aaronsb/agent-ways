@@ -29,6 +29,8 @@ pub struct Descriptor {
     pub session_var: &'static str,
     /// How a shared MCP connection identifies the session for each call.
     pub mcp: Option<McpBinding>,
+    /// How this harness consumes the common status line executable.
+    pub statusline: Option<StatusLinePolicy>,
     /// The user-owned policy for the suite's bundled MCP server.
     pub approvals: Option<ToolPolicy>,
     /// The name of the harness's executable: a process whose program has
@@ -39,6 +41,10 @@ pub struct Descriptor {
     pub package: &'static str,
     /// Where the harness keeps its configuration.
     pub home: Home,
+    /// Distinctive entries in a user home, in addition to the settings file.
+    /// Discovery checks names and types only, never reads credentials.
+    pub home_files: &'static [&'static str],
+    pub home_dirs: &'static [&'static str],
     /// The arguments that make the program print its version.
     pub version_args: &'static [&'static str],
     /// The hook host the suite ships for this harness, which the
@@ -170,13 +176,36 @@ impl PartialEq for Descriptor {
 
 impl Eq for Descriptor {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusLine {
+    Command,
+    McpResource,
+}
+
+/// A harness can use the same renderer protocol as another harness
+/// while storing its provider selection in a different document.
+#[derive(Clone, Copy, Debug)]
+pub struct StatusLinePolicy {
+    pub mode: StatusLine,
+    pub file: &'static str,
+    pub format: crate::activation::Format,
+}
+
+const CLAUDE_SETTINGS: &str = "settings.json";
+const CODEX_SETTINGS: &str = "config.toml";
+
 const CLAUDE_CODE: Descriptor = Descriptor {
     harness: HarnessKind::ClaudeCode,
     name: "Claude Code",
     session_var: "CLAUDE_CODE_SESSION_ID",
     mcp: None,
+    statusline: Some(StatusLinePolicy {
+        mode: StatusLine::Command,
+        file: CLAUDE_SETTINGS,
+        format: crate::activation::Format::Json,
+    }),
     approvals: Some(ToolPolicy {
-        file: "settings.json",
+        file: CLAUDE_SETTINGS,
         format: crate::activation::Format::Json,
         registration: ToolRegistration::UserServer,
         storage: ToolStorage::Rules {
@@ -189,6 +218,8 @@ const CLAUDE_CODE: Descriptor = Descriptor {
         modes: &["approve", "prompt"],
     }),
     program: "claude",
+    home_files: &[".credentials.json"],
+    home_dirs: &["projects"],
     package: "@anthropic-ai/claude-code",
     home: Home { var: Some("CLAUDE_CONFIG_DIR"), var_subdir: None, default: Some(".claude") },
     version_args: &["--version"],
@@ -201,9 +232,14 @@ const CODEX: Descriptor = Descriptor {
     harness: HarnessKind::Codex,
     name: "Codex",
     session_var: "CODEX_THREAD_ID",
+    statusline: Some(StatusLinePolicy {
+        mode: StatusLine::McpResource,
+        file: CODEX_SETTINGS,
+        format: crate::activation::Format::Toml,
+    }),
     mcp: Some(McpBinding { client: "codex-mcp-client", meta_key: "threadId" }),
     approvals: Some(ToolPolicy {
-        file: "config.toml",
+        file: CODEX_SETTINGS,
         format: crate::activation::Format::Toml,
         registration: ToolRegistration::Enabled("/plugins/agent-ways@agent-ways/enabled"),
         storage: ToolStorage::Fields {
@@ -214,6 +250,8 @@ const CODEX: Descriptor = Descriptor {
         modes: &["approve", "prompt", "auto", "writes"],
     }),
     program: "codex",
+    home_files: &["auth.json"],
+    home_dirs: &["sessions"],
     package: "@openai/codex",
     home: Home { var: Some("CODEX_HOME"), var_subdir: None, default: Some(".codex") },
     version_args: &["--version"],

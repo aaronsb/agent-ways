@@ -25,6 +25,7 @@
 pub mod activation;
 pub mod approvals;
 pub mod tools;
+pub mod statusline;
 #[cfg(target_os = "linux")]
 pub mod wake;
 pub use tools::map_tools;

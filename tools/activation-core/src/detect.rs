@@ -73,3 +73,18 @@ pub fn detect(d: &Descriptor, path: Option<&OsStr>, user_home: &Path, var: &dyn 
     let target = home.as_ref().is_some_and(|h| targets.iter().any(|t| same_path(t, h)));
     Detected { harness: d.harness, name: d.name, program, version, home, home_exists, target }
 }
+
+/// Check a configuration directory without launching a harness or opening
+/// any of its files. During a recursive search a generic config filename
+/// alone is too weak: projects also contain settings.json and config.toml.
+pub fn home_matches(d: &Descriptor, dir: &Path, recursive: bool) -> bool {
+    let config = d.approvals.is_some_and(|p| dir.join(p.file).is_file());
+    let file = d.home_files.iter().any(|name| dir.join(name).is_file());
+    let folder = d.home_dirs.iter().any(|name| dir.join(name).is_dir());
+    let named = dir.file_name().is_some_and(|s| s.to_string_lossy().to_lowercase().contains(d.program));
+    if recursive {
+        (config || named) && (file || folder) || (file && folder)
+    } else {
+        config || (named && (folder || file)) || (folder && file)
+    }
+}

@@ -36,8 +36,7 @@ pub struct HookEvent {
     /// next turn. `stop_hook_active` stops recursion; it cannot do that.
     ///
     /// References:
-    /// - ADR-420 item 5: a message offered and not submitted is offered
-    ///   again under its stable id, and a receiver ignores a repeat.
+    /// - ADR-420 item 5: a flushed Stop batch is checkpointed once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     /// What happened.

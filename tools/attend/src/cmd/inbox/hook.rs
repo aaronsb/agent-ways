@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! The hook transport reaches offered at most. A later turn can retry a
-//! signal once. A repeated Stop of the same turn never spends that retry.
-//! The original inbox remains readable after both attempts.
+//! A flushed Stop response or an accepted idle submission checkpoints
+//! its batch. Missing acknowledgments and overflow stay pending. The
+//! original messages remain readable in the inbox.
 //!
 //! References:
 //! - ADR-420 item 5
@@ -21,13 +21,21 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct Offers {
     last_turn: Option<String>,
+    // Older builds tracked acknowledged Stop batches for one retry.
+    // Retire them once on upgrade instead of replaying them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     attempts: BTreeMap<String, u8>,
-    // Keep only the last accepted batch. The shared seen-set holds history.
+    // Protect the last batch if interrupted between saving this file and
+    // updating the shared seen-set. An offer is not a submitted turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    offered: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     submitted: Vec<String>,
 }
 
-const ATTEMPTS: u8 = 2;
+// Keep this conditional. The first Attend delivery can follow ordinary
+// conversation in the terminal. See also plugins/attend/hooks/lib.ts.
+const OPENER: &str = "\nIf this is your first turn, the message that woke you is likely the start of a conversation. A brief acknowledgment is useful. To reply, look up and call attend_reply on the agent-ways MCP server. The sender only sees replies sent through Attend.";
 
 fn send(reason: Option<&str>) -> Result<bool> {
     let mut stdout = io::stdout().lock();
@@ -55,6 +63,9 @@ pub(crate) fn hook() -> Result<()> {
     let fresh = registry.read(sid).is_none();
     let (record, generation) = match event.kind {
         HookEventKind::SessionStart { source } => {
+            if matches!(source, harness_api::StartSource::Compact | harness_api::StartSource::Clear) {
+                let _ = std::fs::remove_file(super::Preamble::path(sid));
+            }
             // The first turn supersedes discovery's scheduler but still
             // belongs to that terminal. A resume can be in another one.
             let process = if !fresh && source == harness_api::StartSource::Startup {
@@ -141,89 +152,101 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
         &attend_groups::tombstones::Marks::load(&base),
         sensor_trait::epoch_secs(),
     );
-    scan.delivered.retain(|d| !offers.submitted.contains(&d.id));
-    if idle {
-        // A Stop offer alone cannot wake the user for a second delivery.
-        // The retry belongs to a subsequent ordinary turn.
-        let retries: std::collections::HashSet<_> =
-            scan.delivered.iter().filter(|d| offers.attempts.contains_key(&d.id)).map(|d| d.key.clone()).collect();
-        scan.mark.retain(|key| !retries.contains(key));
-        scan.delivered.retain(|d| !retries.contains(&d.key));
-        if !scan.delivered.iter().any(|d| d.wakes) {
-            return Ok(());
+    scan.delivered.retain(|d| {
+        !offers.submitted.contains(&d.id) && !offers.offered.contains(&d.id) && !offers.attempts.contains_key(&d.id)
+    });
+    if idle && !scan.delivered.iter().any(|d| d.wakes) {
+        return Ok(());
+    }
+    if scan.delivered.is_empty() {
+        // Empty stops still settle a cold baseline and pre-upgrade offers.
+        if send(None)? && (!snapshot.baselined || !scan.mark.is_empty()) && !store.baseline(scan.mark) {
+            return Err("could not save delivery checkpoint".into());
         }
+        return Ok(());
     }
+    offers.attempts.clear();
     scan.delivered.sort_by_cached_key(|d| (d.mtime, agent_identity::signal_send_order(&d.id), d.id.clone()));
-    // Hold back every pending key, including overflow, until it has used
-    // its two offers. Retain the scanner's own backlog and self marks.
-    let live: std::collections::HashSet<_> = scan.delivered.iter().map(|d| &d.id).collect();
-    if !idle {
-        offers.attempts.retain(|id, _| live.contains(id));
-    }
-    // Reserve space for new signals before retries. Keep the chronological
-    // index so a retry cannot become the default reply target by going last.
+    // Reserve room for the wake before ambient context. Restore
+    // chronological order for rendering and the implicit reply target.
     let mut candidates: Vec<_> = scan.delivered.iter().enumerate().collect();
-    candidates.sort_by_key(|(_, d)| if idle { !d.wakes } else { offers.attempts.contains_key(&d.id) });
+    if idle {
+        candidates.sort_by_key(|(_, d)| !d.wakes);
+    }
     let mut pending: std::collections::HashSet<_> = scan.delivered.iter().map(|d| &d.key).collect();
-    let name = super::defuse_fence(&super::one_line(&crate::util::display_name(&ident)));
-    let mut text = format!("{SILENCE_FIRST}\n{MOD_DATA_NOTE}\nYou are {name} on Attend. Ignore duplicate signal IDs.\n{MOD_OPEN}\n");
-    let end = format!("{MOD_CLOSE}\nFor questions addressed to you, answer via the attend_reply MCP tool with message and optional re (signal ID). A terminal response does not reach the sender.");
+    let cadence = super::Preamble::read(sid, std::path::Path::new(&session.origin));
+    let (mut text, end) = if cadence.full {
+        let name = super::defuse_fence(&super::one_line(&crate::util::display_name(&ident)));
+        (
+            format!("{SILENCE_FIRST}\n{MOD_DATA_NOTE}\nYou are {name} on Attend.\n{MOD_OPEN}\n"),
+            format!("{MOD_CLOSE}\nTo answer a peer, use the attend_reply MCP tool with message and optional re (~handle). {} A terminal response does not reach the sender.", crate::describe::REPLY),
+        )
+    } else {
+        (format!("{}\n{MOD_OPEN}\n", super::BRIEF), MOD_CLOSE.to_string())
+    };
     let mut remaining = budget.saturating_sub(text.len() + end.len());
     let mut selected = Vec::new();
     for (index, d) in candidates {
-        let tries = offers.attempts.get(&d.id).copied().unwrap_or(0);
-        if tries >= ATTEMPTS {
-            pending.remove(&d.key);
-            continue;
-        }
         // A new session can reuse its predecessor's display name. The
         // scheduler knows which IDs the author addressed, even when the
         // same @name appears in the two-minute conversation history.
-        let label = if !d.wakes && matches!(d.room, attend_groups::Room::Open) {
+        let label = if d.kind == Some(agent_identity::signal::Kind::System) {
+            "[event] "
+        } else if !d.wakes && matches!(d.room, attend_groups::Room::Open) {
             "[context only, no reply expected] "
         } else {
             ""
         };
-        let line = format!("{label}{} [{}]\n", mod_line(d), super::defuse_fence(&super::one_line(&d.id)));
+        let line = format!("{label}{}\n", mod_line(d));
         if line.len() > remaining {
             continue;
         }
         remaining -= line.len();
         selected.push((index, line));
-        if !idle {
-            offers.attempts.insert(d.id.clone(), tries + 1);
-        }
-        if idle || tries + 1 >= ATTEMPTS {
-            pending.remove(&d.key);
-        }
+        pending.remove(&d.key);
     }
     selected.sort_unstable_by_key(|(index, _)| *index);
     for (_, line) in &selected {
         text.push_str(line);
     }
     text.push_str(&end);
+    if idle && offers.submitted.is_empty() && offers.offered.is_empty() && offers.last_turn.is_none() && remaining >= OPENER.len() {
+        text.push_str(OPENER);
+    }
+    let mut commit = None;
     if let Some(submit) = submit {
         if !selected.iter().any(|(i, _)| scan.delivered[*i].wakes) || !submit(&text)? {
             return Ok(());
         }
-        offers.submitted = selected.iter().map(|(i, _)| scan.delivered[*i].id.clone()).collect();
-    } else if !send((!selected.is_empty()).then_some(&text))? {
-        return Ok(());
+    } else {
+        if !selected.is_empty() {
+            commit = super::add_guidance(&mut text, selected.iter().map(|(i, _)| &scan.delivered[*i]),
+                session.harness, session.native_id.as_str(), &session.origin, budget);
+        }
+        if !send((!selected.is_empty()).then_some(&text))? {
+            return Ok(());
+        }
     }
     let lease = Registry::user().lease(&session.member_id);
     if lease.generation != generation || lease.ended {
         return Ok(());
     }
-    if !idle && !selected.is_empty() {
-        offers.last_turn = turn;
-    }
-    if !selected.is_empty() || path.exists() {
+    if !selected.is_empty() {
+        let batch = selected.iter().map(|(i, _)| scan.delivered[*i].id.clone()).collect();
+        if idle {
+            offers.submitted = batch;
+        } else {
+            offers.last_turn = turn;
+            offers.offered = batch;
+        }
         write_atomic(&path, serde_json::to_vec(&offers)?)?;
+        cadence.record();
     }
     scan.mark.retain(|k| !pending.contains(k));
     if !store.baseline(scan.mark) {
         return Err("could not save delivery checkpoint".into());
     }
+    if let Some(commit) = commit { commit(); }
     #[cfg(feature = "sensor-peers")]
     if let Some(d) =
         selected.iter().rev().map(|(i, _)| &scan.delivered[*i]).find(|d| d.kind != Some(agent_identity::signal::Kind::System))

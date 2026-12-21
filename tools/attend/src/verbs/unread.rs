@@ -95,7 +95,7 @@ pub fn unread() -> Unread {
     // Read only when something that would wake the session waits: the
     // clock costs a `ways` run, and with nothing to hold there is no hold
     // to report.
-    let cache_lapsed = scan.delivered.iter().any(|d| d.wakes) && crate::util::cache_lapsed(&me);
+    let cache_lapsed = scan.delivered.iter().any(|d| d.wakes) && crate::util::held_for_cache(&me);
     Unread {
         unread: scan.delivered.len(),
         held_back: scan.held_back,
