@@ -44,6 +44,29 @@ fn unread(f: &Fixture) -> u64 {
     u["unread"].as_u64().unwrap()
 }
 
+#[test]
+fn cold_wake_opt_in_preserves_the_wake_rule_and_delivers_once() {
+    let f = member("chwake-reheat", None);
+    f.last_turn_at_tier(&f.sid, Some(26 * MIN), "5m");
+    let project = std::path::Path::new(&f.origin).join(".agents");
+    std::fs::create_dir_all(&project).unwrap();
+    let file = project.join("ways.yaml");
+    std::fs::write(&file, "mods:\n  attend:\n    wake_on_cold: true\n").unwrap();
+    signal(&f, "_broadcast", "x-1-1", "claude:x|p|/tmp/p|to:*|background");
+    assert!(bodies(&wake_drain(&f)).is_empty());
+    signal(&f, "@room", "x-2-1", "claude:x|p|/tmp/p|to:#room|diagram");
+    let u: serde_json::Value = serde_json::from_str(&f.ok(&["message", "unread", "--json"])).unwrap();
+    assert_eq!(u["cache_lapsed"], false);
+    let d = wake_drain(&f);
+    assert_eq!(d["cache_lapsed"], false);
+    assert_eq!(bodies(&d), ["background", "diagram"]);
+    assert!(bodies(&wake_drain(&f)).is_empty());
+    std::fs::write(&file, "mods:\n  attend:\n    wake_on_cold: typo\n").unwrap();
+    signal(&f, "@room", "x-3-1", "claude:x|p|/tmp/p|to:#room|wait");
+    assert_eq!(wake_drain(&f)["cache_lapsed"], true);
+    assert_eq!(unread(&f), 1);
+}
+
 /// An unaddressed post in the session's channel wakes it.
 #[test]
 fn an_unaddressed_channel_post_wakes_an_idle_member() {

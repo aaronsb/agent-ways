@@ -14,12 +14,16 @@ pub struct Candidate {
     pub attachment: String,
 }
 
-/// A new, untouched interactive session identified by an adapter in the
+/// A fresh or explicitly resumed interactive session identified in the
 /// MCP server's startup directory. The host verifies the attachment again
 /// before delivery. No message, tool call or hook is implied.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Discovery {
     pub native_id: crate::NativeId,
+    /// The operator explicitly selected this existing session in the new
+    /// terminal. Only this evidence permits reattaching an existing member.
+    #[serde(default)]
+    pub resumed: bool,
     pub attachment: String,
     /// Optional local lifetime evidence independent of the wake transport.
     #[serde(default)]

@@ -444,7 +444,7 @@ pub(crate) fn cmd_awaiting(json: bool) {
 /// With `wake`, the drain delivers and marks nothing unless a pending
 /// message would wake the session (ADR-406 item 2); then it delivers all
 /// that is pending, event-lane signals included, which never wake it on
-/// their own. A session whose prompt cache has lapsed is never woken:
+/// their own. By default a session whose prompt cache has lapsed waits:
 /// the drain holds what is pending for the operator's next turn and reports
 /// `cache_lapsed`. The attend mod polls this way while the session idles.
 pub(crate) fn cmd_inbox_drain(format: &str, wake: bool) {
@@ -561,14 +561,10 @@ pub(crate) fn cmd_inbox_drain(format: &str, wake: bool) {
     let ids = attend_presence::enrollment::reading_ids(&ident);
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     let Scan { mut delivered, mut mark, note, held_back, skipped } = scan_pending(&r.receive_dirs(&cwd), &seen, &ids, baselining, &attend_groups::tombstones::Marks::load(&base), sensor_trait::epoch_secs());
-    // The cache gate (ADR-406 item 2): waking a session whose prompt cache
-    // has lapsed would rewrite its whole context at the cache-write price,
-    // so a message that would wake it waits for the operator's next turn
-    // like any other. The clock is keepwarm's: the newest turn in the
-    // transcript, and a transcript that cannot be read counts as lapsed.
-    // A session with no turn yet has no cache to lose and is woken.
+    // Test eligibility first. Permission to wake with a cold cache
+    // never promotes an event or ambient post into a wake.
     let due = wake && delivered.iter().any(|d| d.wakes);
-    let lapsed = due && crate::util::cache_lapsed(&ident);
+    let lapsed = due && crate::util::held_for_cache(&ident);
     // Nothing that wakes the session, or a lapsed cache: what it found
     // waits, unmarked, for the next turn. The cold start's own marks still
     // go through, so the backlog it holds back stays held back.

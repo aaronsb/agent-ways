@@ -455,6 +455,17 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
+        name: "mods.attend.wake_on_cold",
+        section: "mods",
+        path: &["mods", "attend", "wake_on_cold"],
+        kind: Kind::Bool,
+        fail_closed: Some(closed_keepalive),
+        default: DefaultValue::Yaml("false"),
+        doc: "Let a qualifying Attend message wake Claude Code after its prompt cache expires.",
+        long: "A direct message, a mention in #open or a post in a joined channel can start a billable turn even after a resume or when cache warmth is unknown. This can rewrite the full context. Only listening sessions wake. Ambient #open posts and event reports still wait. This does not schedule keepalives.",
+        ..BASE
+    },
+    KeySpec {
         name: "mods.attend.keepwarm",
         section: "mods",
         fail_closed: Some(closed_keepwarm),
@@ -1076,7 +1087,7 @@ fn closed_keepwarm(v: &Value) -> Option<Value> {
     (v.as_str() != Some("on")).then(|| Value::String("off".into()))
 }
 
-/// `mods.attend.continuity.keepalive`: anything but `true` reads as off, the
+/// For billable wake settings, anything but true reads as off, the
 /// side that starts no turn the operator did not type.
 fn closed_keepalive(v: &Value) -> Option<Value> {
     (v != &Value::Bool(true)).then_some(Value::Bool(false))
@@ -1221,6 +1232,7 @@ pub static SCHEMA: Schema = Schema {
 /// - ADR-417 item 1: the relay and the other continuity keys are set per project.
 pub const SCREENS_WRITE_PROJECT: &[&str] = &[
     "mods.attend.listening",
+    "mods.attend.wake_on_cold",
     "mods.attend.keepwarm",
     "mods.attend.continuity.keepalive",
     "mods.attend.continuity.max_keepalives",

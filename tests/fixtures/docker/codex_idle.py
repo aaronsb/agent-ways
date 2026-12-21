@@ -77,13 +77,17 @@ approval_mode = "approve"
         run("ways", "settings", "set", key + field, value, "--project", str(project))
     assert run("ways", "settings", "get", key + "listening") == "active"
     assert run("ways", "settings", "get", "mods.attend.listening") == "dormant"
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.chdir(project)
-        termios.tcsetwinsize(0, (38, 110))
-        os.execvpe("codex", ["codex"], env)
-    screen = bytearray()
-    threading.Thread(target=terminal, args=(fd, screen), daemon=True).start()
+    def launch(*args):
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.chdir(project)
+            termios.tcsetwinsize(0, (38, 110))
+            os.execvpe("codex", ["codex", *args], env)
+        screen = bytearray()
+        threading.Thread(target=terminal, args=(fd, screen), daemon=True).start()
+        return pid, fd, screen
+
+    pid, fd, screen = launch()
     try:
         def peers():
             return [p["session_id"] for p in attend("peer", "list", "--json")["peers"]
@@ -173,6 +177,22 @@ approval_mode = "approve"
         pid = None
         wait_for(lambda: member not in peers())
         print("Closed TUI left the roster", flush=True)
+        os.close(fd)
+        pid, fd, screen = launch("resume", thread)
+        wait_for(lambda: b"Codex" in screen)
+        resumed, = json.loads(run("agent-ways-codex", "candidates"))
+        assert resumed["attachment"].startswith(f"{pid}:")
+        assert json.loads(run("agent-ways-codex", "discover", resumed["attachment"])) is None
+        assert not peers(), "an unreviewed resume enrolled itself"
+        hook("SessionStart", source="resume")
+        wait_for(lambda: peers() == [member])
+        before = len(provider.inputs)
+        attend("message", "send", "--json", "--to", member, "--", "message-after-resume")
+        wait_for(lambda: len(provider.inputs) > before)
+        assert "message-after-resume" in json.dumps(provider.inputs[before])
+        time.sleep(3)
+        assert len(provider.inputs) == before + 1
+        print("Explicit resume kept its identity and woke once after SessionStart replay", flush=True)
     except Exception:
         print("Terminal tail", bytes(screen[-480:]).decode(errors="replace"))
         print("Inputs", [str(i)[-165:] for i in provider.inputs])
