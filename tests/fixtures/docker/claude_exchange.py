@@ -52,9 +52,12 @@ def exchange(project, member, respond):
 
     def reply():
         reason, sent = respond(question, answer)
-        assert question in reason
+        # The notification carries a short reply handle. Check the full
+        # parent ID against Claude's actual send result in the third request.
+        assert question + " ~" in reason and sent["re"] not in reason, reason
         assert sent["id"].startswith(member + "-") and sent["to"] == sid, sent
-        assert sent["re"].startswith(sid + "-") and sent["re"] in reason, sent
+        assert sent["threading"] == "threaded", sent
+        assert sent["re"].startswith(sid + "-") and sent["re"] in requests[2], sent
 
     class Messages(BaseHTTPRequestHandler):
         def do_POST(self):
