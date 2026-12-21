@@ -28,7 +28,7 @@
 #include <vector>
 #include <algorithm>
 
-#define VERSION "2.0.0"
+#define VERSION "2.1.0"
 #define MAX_CORPUS 512
 #define MAX_LINE   65536  /* corpus lines can be long with embedding vectors */
 
