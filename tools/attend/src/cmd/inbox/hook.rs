@@ -167,7 +167,11 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
     let mut pending: std::collections::HashSet<_> = scan.delivered.iter().map(|d| &d.key).collect();
     let name = super::defuse_fence(&super::one_line(&crate::util::display_name(&ident)));
     let mut text = format!("{SILENCE_FIRST}\n{MOD_DATA_NOTE}\nYou are {name} on Attend. Ignore duplicate signal IDs.\n{MOD_OPEN}\n");
-    let end = format!("{MOD_CLOSE}\nFor questions addressed to you, answer via the attend_reply MCP tool with message and optional re (signal ID). A terminal response does not reach the sender.");
+    // Keep the actual reply route visible even with cached MCP tool metadata.
+    let end = format!(
+        "{MOD_CLOSE}\nTo answer a peer, use the attend_reply MCP tool with message and optional re (the signal ID or ~handle). {} A terminal response does not reach the sender.",
+        crate::describe::REPLY
+    );
     let mut remaining = budget.saturating_sub(text.len() + end.len());
     let mut selected = Vec::new();
     for (index, d) in candidates {

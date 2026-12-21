@@ -40,6 +40,9 @@ This document contains the help content for the `attend` command-line program.
 * [`attend peer whoami`↴](#attend-peer-whoami)
 * [`attend peer status`↴](#attend-peer-status)
 * [`attend peer resolve`↴](#attend-peer-resolve)
+* [`attend session`↴](#attend-session)
+* [`attend session register`↴](#attend-session-register)
+* [`attend session end`↴](#attend-session-end)
 * [`attend keepwarm`↴](#attend-keepwarm)
 * [`attend keepwarm on`↴](#attend-keepwarm-on)
 * [`attend keepwarm off`↴](#attend-keepwarm-off)
@@ -84,6 +87,7 @@ In a session with the attend mod, the attend_* tools send, reply, join and list 
 * `message` — Send, reply to, read, count and delete messages, and tombstone a session (default: inbox)
 * `channel` — Join, leave, list and manage channels and scenes (default: list)
 * `peer` — List sessions, show this session's identity and the running loops (default: list)
+* `session` — Register and end a session of any agent harness in attend's registry
 * `keepwarm` — Keep the prompt cache warm across idle stretches (ADR-182; default: status)
 * `chat` — Launch the interactive chat TUI (ADR-120)
 * `sensor` — List, poll, probe and test-fire sensors, and audit their permissions (default: list)
@@ -173,8 +177,8 @@ Send, reply to, read, count and delete messages, and tombstone a session (defaul
 
 ###### **Subcommands:**
 
-* `send` — Send a message: a direct message with --to, a channel post with --channel, else to #open
-* `reply` — Reply to the most recent peer message: a direct message to its sender, or in its named channel
+* `send` — Send a new message to a recipient or channel. Omitting both posts publicly in #open.
+* `reply` — Replies to #open posts and DMs go directly to the sender. Replies in named channels stay in that channel.
 * `inbox` — Read pending messages from peers
 * `unread` — Count this session's unread messages by room, marking none of them read
 * `awaiting` — List the direct messages this session sent that no recipient has answered yet, marking nothing read
@@ -203,7 +207,7 @@ Send, reply to, read, count and delete messages, and tombstone a session (defaul
 
 ## `attend message send`
 
-Send a message: a direct message with --to, a channel post with --channel, else to #open
+Send a new message to a recipient or channel. Omitting both posts publicly in #open.
 
 **Usage:** `attend message send [OPTIONS] [MESSAGE]...`
 
@@ -221,7 +225,7 @@ Send a message: a direct message with --to, a channel post with --channel, else 
 
 ## `attend message reply`
 
-Reply to the most recent peer message: a direct message to its sender, or in its named channel
+Replies to #open posts and DMs go directly to the sender. Replies in named channels stay in that channel.
 
 **Usage:** `attend message reply [OPTIONS] [MESSAGE]...`
 
@@ -586,7 +590,7 @@ List sessions, show this session's identity and the running loops (default: list
 
 ###### **Subcommands:**
 
-* `list` — List active Claude Code sessions and their channels
+* `list` — List active peers and their channels
 * `whoami` — Print this session's canonical bus identity (issue #378)
 * `status` — Show every running sensor host with the session it serves, signals, and channel state
 * `resolve` — Find the live sessions a session id, an agent name or a path names, and the operator's member id
@@ -599,7 +603,7 @@ List sessions, show this session's identity and the running loops (default: list
 
 ## `attend peer list`
 
-List active Claude Code sessions and their channels
+List active peers and their channels
 
 **Usage:** `attend peer list [OPTIONS]`
 
@@ -648,6 +652,53 @@ The target is tried as a full session id, then as an agent name, full (`Chaucer-
 
 ###### **Options:**
 
+* `--json` — Print the result as one JSON document
+
+
+
+## `attend session`
+
+Register and end a session of any agent harness in attend's registry
+
+**Usage:** `attend session <COMMAND>`
+
+###### **Subcommands:**
+
+* `register` — Give a session a member id and a name, and take a new connection generation
+* `end` — End a registered session's attachment
+
+
+
+## `attend session register`
+
+Give a session a member id and a name, and take a new connection generation
+
+A Claude Code session's member id is its session id; a session of any other harness gets a version-5 UUID over the harness and its native id, so a resume gets the same id. attend records the binding with the origin `--cwd` names, fixed at the first registration, touches the session's heartbeat, and takes a name in the origin's instance registry, so a second live session there gets the next suffix. Run it from the harness's session-start hook. Prints the member id, the name and the generation.
+
+**Usage:** `attend session register [OPTIONS] --harness <HARNESS> --session <SESSION> --cwd <CWD>`
+
+###### **Options:**
+
+* `--harness <HARNESS>` — The harness: `claude-code` or `codex`
+* `--session <SESSION>` — The harness's own id for the session (Codex: the thread id)
+* `--cwd <CWD>` — The session's working directory, an absolute path; its origin
+* `--json` — Print the result as one JSON document
+
+
+
+## `attend session end`
+
+End a registered session's attachment
+
+Without `--generation` the current attachment ends. With it, an end for an older attachment is ignored, so a late exit cannot end a session that was resumed since.
+
+**Usage:** `attend session end [OPTIONS] --harness <HARNESS> --session <SESSION>`
+
+###### **Options:**
+
+* `--harness <HARNESS>` — The harness: `claude-code` or `codex`
+* `--session <SESSION>` — The harness's own id for the session
+* `--generation <GENERATION>` — The generation `attend session register` gave the attachment that ends
 * `--json` — Print the result as one JSON document
 
 
