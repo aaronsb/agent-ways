@@ -11,7 +11,7 @@ use agent_settings::{
     writer::{write_atomic, Lock},
     Layer,
 };
-use harness_api::{activation::Format, HarnessKind, StatusLine};
+use harness_api::{HarnessKind, StatusLine, StatusLinePolicy};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use ways_core::{
@@ -117,13 +117,8 @@ fn project(doc: &mut Doc, mode: StatusLine, script: Option<&Path>, adapter: &Pat
     Ok(())
 }
 
-fn location(kind: HarnessKind) -> Result<(StatusLine, &'static str, Format)> {
-    let mode = kind.registered().statusline.ok_or("No status line adapter")?;
-    let (filename, format) = match mode {
-        StatusLine::Command => ("settings.json", Format::Json),
-        StatusLine::McpResource => ("config.toml", Format::Toml),
-    };
-    Ok((mode, filename, format))
+fn policy(kind: HarnessKind) -> Result<StatusLinePolicy> {
+    Ok(kind.registered().statusline.ok_or("No status line adapter")?)
 }
 
 struct Plan {
@@ -143,7 +138,7 @@ impl Plan {
 /// inspecting the screen nor previewing this change runs the script.
 fn plan(target: &Target, path: &Path) -> Result<Plan> {
     let kind = target.harness_kind().ok_or("Unknown harness")?;
-    let (mode, _, format) = location(kind)?;
+    let StatusLinePolicy { mode, format, .. } = policy(kind)?;
     let script = renderer(target)?;
     let text = match std::fs::read_to_string(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -172,8 +167,7 @@ fn plan(target: &Target, path: &Path) -> Result<Plan> {
 }
 
 pub(super) fn native_path(target: &Target) -> Option<PathBuf> {
-    let (_, filename, _) = location(target.harness_kind()?).ok()?;
-    Some(target.dir().join(filename))
+    Some(target.dir().join(target.harness_kind()?.registered().statusline?.file))
 }
 
 pub(super) fn inspect(target: &Target) -> (&'static str, String) {
@@ -194,7 +188,7 @@ pub(super) fn inspect(target: &Target) -> (&'static str, String) {
 }
 
 fn apply(args: &Args) -> Result<()> {
-    let (_, filename, _) = location(args.harness)?;
+    let filename = policy(args.harness)?.file;
     let homes = Config::user_homes(|t| t.dir().join(filename).is_file())?;
     let target_dir = args
         .target

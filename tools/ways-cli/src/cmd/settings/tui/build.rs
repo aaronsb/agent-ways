@@ -795,7 +795,7 @@ impl Ways {
         let mut homes = Vec::new();
         for target in env.targets.iter().filter(|t| t.enabled) {
             let Some(kind) = target.harness_kind() else { continue };
-            let Some(mode) = kind.registered().statusline else { continue };
+            let Some(policy) = kind.registered().statusline else { continue };
             let dir = target.dir();
             if !dir.is_dir() || dir.to_str().is_none_or(|s| s.chars().any(char::is_control)) {
                 continue;
@@ -803,9 +803,9 @@ impl Ways {
             let label = tilde(&dir, &env.home);
             let (state, info) = super::super::statusline::inspect(target);
             let cmd = format!("ways config statusline --harness {kind} --target {}", quote(&dir.display().to_string()));
-            let native = match mode {
-                harness_api::StatusLine::Command => "A custom path sets the statusLine command in settings.json.",
-                harness_api::StatusLine::McpResource => "A custom path enables tui_extensions_statusline and selects the Ways MCP provider in config.toml.",
+            let native = match policy.mode {
+                harness_api::StatusLine::Command => format!("A custom path sets the statusLine command in {}.", policy.file),
+                harness_api::StatusLine::McpResource => format!("A custom path enables tui_extensions_statusline and selects the Ways MCP provider in {}.", policy.file),
             };
             let doc = format!("{}\n\n{native}\n\nv previews saved settings. S queues this home. Review with w and apply with a. Path edits are saved first. Restart the agent after applying.", tilde_text(&info, &env.home));
             homes.push(Node::leaf(format!("{} · {label}", kind.registered().name), doc,

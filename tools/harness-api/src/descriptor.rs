@@ -30,7 +30,7 @@ pub struct Descriptor {
     /// How a shared MCP connection identifies the session for each call.
     pub mcp: Option<McpBinding>,
     /// How this harness consumes the common status line executable.
-    pub statusline: Option<StatusLine>,
+    pub statusline: Option<StatusLinePolicy>,
     /// The user-owned policy for the suite's bundled MCP server.
     pub approvals: Option<ToolPolicy>,
     /// The name of the harness's executable: a process whose program has
@@ -182,14 +182,30 @@ pub enum StatusLine {
     McpResource,
 }
 
+/// A harness can use the same renderer protocol as another harness
+/// while storing its provider selection in a different document.
+#[derive(Clone, Copy, Debug)]
+pub struct StatusLinePolicy {
+    pub mode: StatusLine,
+    pub file: &'static str,
+    pub format: crate::activation::Format,
+}
+
+const CLAUDE_SETTINGS: &str = "settings.json";
+const CODEX_SETTINGS: &str = "config.toml";
+
 const CLAUDE_CODE: Descriptor = Descriptor {
     harness: HarnessKind::ClaudeCode,
     name: "Claude Code",
     session_var: "CLAUDE_CODE_SESSION_ID",
     mcp: None,
-    statusline: Some(StatusLine::Command),
+    statusline: Some(StatusLinePolicy {
+        mode: StatusLine::Command,
+        file: CLAUDE_SETTINGS,
+        format: crate::activation::Format::Json,
+    }),
     approvals: Some(ToolPolicy {
-        file: "settings.json",
+        file: CLAUDE_SETTINGS,
         format: crate::activation::Format::Json,
         registration: ToolRegistration::UserServer,
         storage: ToolStorage::Rules {
@@ -216,10 +232,14 @@ const CODEX: Descriptor = Descriptor {
     harness: HarnessKind::Codex,
     name: "Codex",
     session_var: "CODEX_THREAD_ID",
-    statusline: Some(StatusLine::McpResource),
+    statusline: Some(StatusLinePolicy {
+        mode: StatusLine::McpResource,
+        file: CODEX_SETTINGS,
+        format: crate::activation::Format::Toml,
+    }),
     mcp: Some(McpBinding { client: "codex-mcp-client", meta_key: "threadId" }),
     approvals: Some(ToolPolicy {
-        file: "config.toml",
+        file: CODEX_SETTINGS,
         format: crate::activation::Format::Toml,
         registration: ToolRegistration::Enabled("/plugins/agent-ways@agent-ways/enabled"),
         storage: ToolStorage::Fields {
