@@ -31,7 +31,7 @@ const ATTEMPTS: u8 = 2;
 
 // Keep this conditional. The first Attend delivery can follow ordinary
 // conversation in the terminal. See also plugins/attend/hooks/lib.ts.
-const OPENER: &str = "\nIf this is your first turn, the message that woke you is likely the start of a conversation. A brief reply via attend_reply can let the sender know you are here.";
+const OPENER: &str = "\nIf this is your first turn, the message that woke you is likely the start of a conversation. A brief acknowledgment is useful. To reply, look up and call attend_reply on the agent-ways MCP server. The sender only sees replies sent through Attend.";
 
 fn send(reason: Option<&str>) -> Result<bool> {
     let mut stdout = io::stdout().lock();
