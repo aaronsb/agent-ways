@@ -14,6 +14,7 @@ name = "ways_hooks"
 path = "src/lib.rs"
 
 [dependencies]
+agent-fmt = { path = "../agent-fmt" }
 harness-api = { path = "../harness-api" }
 hook-host = { path = "../hook-host" }
 serde = { version = "1", features = ["derive"] }

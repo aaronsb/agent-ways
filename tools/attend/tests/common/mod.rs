@@ -317,7 +317,7 @@ impl Fixture {
             .expect("run attend");
         child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
-        assert!(out.status.success());
+        assert!(out.status.success(), "attend hook drain exited with {}", out.status);
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 }

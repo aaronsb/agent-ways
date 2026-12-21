@@ -7,6 +7,7 @@ on:
     paths:
       - 'tools/agent-ways-codex/**'
       - 'tools/activation-core/**'
+      - 'tools/agent-fmt/**'
       - 'tools/agent-settings/**'
       - 'tools/agent-theme/**'
       - 'tools/attend-hooks/**'
@@ -23,6 +24,7 @@ on:
     paths:
       - 'tools/agent-ways-codex/**'
       - 'tools/activation-core/**'
+      - 'tools/agent-fmt/**'
       - 'tools/agent-settings/**'
       - 'tools/agent-theme/**'
       - 'tools/attend-hooks/**'
