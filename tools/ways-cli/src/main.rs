@@ -47,7 +47,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Read and change settings; the screens on a terminal (ADR-503)
+    /// View or edit settings in the terminal
     ///
     /// Read and change settings through their files (ADR-503); alone on a
     /// terminal, the settings screens. Exit codes: 0 done, 2 usage or unknown

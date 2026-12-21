@@ -20,3 +20,6 @@ vte = { version = "0.15", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+
+[dev-dependencies]
+agent-theme = { path = "../agent-theme" }

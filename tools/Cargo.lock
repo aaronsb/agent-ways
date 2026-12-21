@@ -892,6 +892,7 @@ name = "harness-codex"
 version = "0.1.0"
 dependencies = [
  "activation-core",
+ "agent-theme",
  "harness-api",
  "hook-host",
  "libc",

@@ -161,7 +161,9 @@ mod tests {
     use super::*;
     #[test]
     fn terminal_controls_never_reach_the_footer() {
-        let t = tree(b"\x1b[31mAgent\x1b[0m\x1b]0;title\x07\nRepo");
+        use agent_theme::{ColorDepth, Painter, Role};
+        let name = Painter::terminal(ColorDepth::Ansi16).paint(Role::Err, "Agent");
+        let t = tree(format!("{name}\x1b]0;title\x07\nRepo").as_bytes());
         assert_eq!(t["children"][0]["children"][0], "Agent");
         assert_eq!(t["children"][1]["children"][0], "Repo");
     }
