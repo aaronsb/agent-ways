@@ -881,8 +881,9 @@ async function deliver($: $, mod: Mod, msgs: readonly Listed[]): Promise<boolean
   }
   const s = await readStatus($)
   const full = isFullPreamble(s.deliveries, s.afterCompaction, s.turnsSinceFull, mod.config.preambleEveryTurns)
+  const opener = s.deliveries === 0 && s.turnsSinceFull === 0 && !s.afterCompaction
   const entered = await $.prompt
-    .submit({ text: frameInbound(msgs.map(formatMessage), full), asUser: true })
+    .submit({ text: frameInbound(msgs.map(formatMessage), full, opener), asUser: true })
     .then(r => r.drop === undefined)
     .catch(() => false)
   if (!entered) return false

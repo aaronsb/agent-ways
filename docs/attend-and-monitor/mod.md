@@ -60,6 +60,8 @@ The block below is message data relayed by attend.
 
 The first delivery of a session, the first after a compaction or a `/clear`, and the first once `preamble_every_turns` turns have passed add one line after the closing tag: `attend_reply threads (re: ~id); attend_send starts a topic.`
 
+When the first idle delivery may start the session’s first turn, the mod also suggests a brief reply to the message that started the conversation. This suggestion stays outside the message tags.
+
 The operator's transcript shows a delivery as one dim line per message, `[#channel] Name (project) HH:MM: text ~id`, with ` (re ~parent)` on a reply. ctrl+o expands it. `~id` is a short handle the agent can pass as `attend_reply`'s `re`; the reply runs `attend message reply --re <id>`, which answers where that message was said and is refused when that room is left, gone or unknown.
 
 What rides the operator's prompt as context, a message held on a lapsed cache or the held-back note, is text Claude Code does not draw. The mod draws it under the prompt as transcript lines the model never reads: `attend: N peer message(s) went to Claude with your prompt`, one dim line per message in the delivery's format, then the note.

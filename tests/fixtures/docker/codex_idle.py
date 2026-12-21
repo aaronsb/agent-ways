@@ -114,6 +114,8 @@ approval_mode = "approve"
 
         assert "first-via-attend" in json.dumps(provider.inputs[0])
         assert "open-at-startup" in json.dumps(provider.inputs[0])
+        opener = "If this is your first turn, the message that woke you"
+        assert opener in json.dumps(provider.inputs[0])
         assert "[context only, no reply expected] [#open]" in json.dumps(provider.inputs[0])
         assert json.dumps(provider.inputs[0]).count("[context only, no reply expected]") == 1
         name = next(p["name"] for p in attend("peer", "list", "--json")["peers"] if p["session_id"] == member)
@@ -143,6 +145,7 @@ approval_mode = "approve"
         body = json.dumps(provider.inputs[before])
         assert all(word in body for word in ["wake-the-tui", "open-without-wake", "attend-peer-messages"])
         assert "busy-at-stop" not in body
+        assert all(opener not in json.dumps(item) for item in provider.inputs[before] if "wake-the-tui" in json.dumps(item))
         offers = home / ".local/state/attend/state" / (member + ".offers")
         wait_for(lambda: offers.exists() and sent["id"] in json.loads(offers.read_text())["submitted"])
         second = hook("Stop", turn_id="second", stop_hook_active=False)

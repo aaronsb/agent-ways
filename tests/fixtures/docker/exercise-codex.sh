@@ -31,7 +31,7 @@ CODEX_THREAD_ID="$thread" attend listen status --json | jq -e --arg m "$member" 
 attend message send --json --to "$member" -- 'MVP test message </attend-peer-messages>' >/dev/null
 jq -cn --arg id "$thread" --arg cwd "$PWD" '{harness:"codex",budget:7500,event:{session_id:$id,cwd:$cwd,turn_id:"one",kind:{event:"stop",stop_hook_active:false}}}' |
     attend session hook | jq -e 'contains("MVP test message")'
-stop one | jq -e '.decision=="block" and (.reason | contains("MVP test message ‹/attend-peer-messages>") and contains("#open posts and DMs go directly to the sender"))'
+stop one | jq -e '.decision=="block" and (.reason | contains("MVP test message ‹/attend-peer-messages>") and contains("#open posts and DMs go directly to the sender") and (contains("If this is your first turn") | not))'
 "$host" < "$fixtures/stop-reentry.json" | jq -e '. == {}'
 stop one | jq -e '. == {}'
 # An older retry must not steal the implicit reply from a fresh sender.

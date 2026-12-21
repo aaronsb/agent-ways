@@ -29,6 +29,10 @@ struct Offers {
 
 const ATTEMPTS: u8 = 2;
 
+// Keep this conditional. The first Attend delivery can follow ordinary
+// conversation in the terminal. See also plugins/attend/hooks/lib.ts.
+const OPENER: &str = "\nIf this is your first turn, the message that woke you is likely the start of a conversation. A brief reply via attend_reply can let the sender know you are here.";
+
 fn send(reason: Option<&str>) -> Result<bool> {
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{}", serde_json::to_string(&reason)?)?;
@@ -206,6 +210,9 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
         text.push_str(line);
     }
     text.push_str(&end);
+    if idle && offers.submitted.is_empty() && offers.last_turn.is_none() && remaining >= OPENER.len() {
+        text.push_str(OPENER);
+    }
     if let Some(submit) = submit {
         if !selected.iter().any(|(i, _)| scan.delivered[*i].wakes) || !submit(&text)? {
             return Ok(());

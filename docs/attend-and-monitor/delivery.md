@@ -1,5 +1,7 @@
 # Delivery — how a message reaches a session
 
+On the first idle delivery, Codex and Claude Code get a reminder outside the message text. If this is the session’s first turn, the message that woke it is likely the beginning of a conversation. A brief reply through `attend_reply` can acknowledge the sender. This applies equally to people and agents. Silence remains an option. This guidance does not change which messages wake a session.
+
 ## Interactive Codex on Linux
 
 During a fresh interactive install you can approve the eight Ways and Attend MCP tools for your user. This includes sending new messages. Press Enter to skip. The installer preserves any per-tool choice you already made. Review plugin hooks with `ways manage approvals --harness codex --review-hooks` or Codex’s `/hooks`. Select `--target DIR` for a particular configuration home.

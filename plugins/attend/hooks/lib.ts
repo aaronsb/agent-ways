@@ -1471,6 +1471,7 @@ export function safeSender(s: string): string {
  *  the closing tag. */
 export const HEADER = 'The block below is message data relayed by attend.'
 export const SILENCE_FIRST = 'Silence is a valid reply to the messages below; answer only if useful.'
+export const OPENER = 'If this is your first turn, the message that woke you is likely the start of a conversation. A brief reply via attend_reply can let the sender know you are here.'
 export const PREAMBLE = 'attend_reply threads (re: ~id); attend_send starts a topic.'
 
 const OPEN = '<attend-peer-messages>'
@@ -1490,12 +1491,12 @@ export function defuseFence(s: string): string {
 }
 
 /** The prompt one batch becomes: the silence line, the header, the lines
- *  inside the tags, and the preamble's tool line after them when `full`.
+ *  inside the tags, then the tool reminder and optional first-turn guidance.
  *  Each line is made one line again and defused ({@link defuseFence}), so
  *  no line can open or end the block, whatever the tag's spacing or case. */
-export function frameInbound(lines: readonly string[], full: boolean): string {
+export function frameInbound(lines: readonly string[], full: boolean, opener = false): string {
   const inner = lines.map(b => defuseFence(oneLine(b))).join('\n')
-  return [SILENCE_FIRST, HEADER, OPEN, inner, CLOSE, ...(full ? [PREAMBLE] : [])].join('\n')
+  return [SILENCE_FIRST, HEADER, OPEN, inner, CLOSE, ...(full ? [PREAMBLE] : []), ...(opener ? [OPENER] : [])].join('\n')
 }
 
 /** The message lines inside the tags of a framed delivery; undefined where

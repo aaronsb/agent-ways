@@ -41,6 +41,7 @@ import {
   serialize,
   wrapPlan,
   HEADER,
+  OPENER,
   PREAMBLE,
   SILENCE_FIRST,
   configArgv,
@@ -2249,9 +2250,9 @@ describe('preamble cadence through deliveries', () => {
     await deliverNext(6)
     expect(full(h.submitted[6] ?? '')).toBe(true)
     expect(h.submitted.length).toBe(7)
-    for (const t of h.submitted) {
+    for (const [index, t] of h.submitted.entries()) {
       expect(t.startsWith(OPENS)).toBe(true)
-      expect(tailOf(t)).toEqual(full(t) ? [PREAMBLE] : [])
+      expect(tailOf(t)).toEqual(index === 0 ? [PREAMBLE, OPENER] : full(t) ? [PREAMBLE] : [])
     }
     for (const o of h.origins) expect((o as { asUser?: boolean }).asUser).toBe(true)
   })
