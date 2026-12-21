@@ -42,7 +42,7 @@ use hook_host::{Deadline, Part};
 pub use hook_host::SEPARATOR;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Once};
@@ -361,8 +361,9 @@ fn run_engine(verb: &str, input: &[u8], wait: Duration) -> Result<Vec<u8>, Strin
         .map_err(|e| format!("{} could not start: {e}", bin.display()))?;
     let mut stdin = child.stdin.take().expect("stdin is piped");
     let input = input.to_vec();
-    // The engine may answer before it reads all of a large call.
-    std::thread::spawn(move || stdin.write_all(&input));
+    // Some CLI hosts restore SIGPIPE for their own stdout. An engine
+    // that exits early must not take the host or its pending delivery down.
+    std::thread::spawn(move || agent_fmt::write_to_child(&mut stdin, &input));
     let stdout = read_all(child.stdout.take().expect("stdout is piped"));
     let stderr = read_all(child.stderr.take().expect("stderr is piped"));
     let status = wait_bounded(&mut child, end);
@@ -455,6 +456,29 @@ mod tests {
         ] {
             assert!(lanes(&event(kind.clone())).is_empty(), "{kind:?}");
         }
+    }
+
+    /// Attend restores the normal CLI SIGPIPE behavior. Exercise it in
+    /// a subprocess so a broken pipe cannot kill the whole test runner.
+    #[cfg(unix)]
+    #[test]
+    fn an_engine_that_exits_without_reading_does_not_kill_the_host() {
+        const CHILD: &str = "WAYS_TEST_CLOSED_ENGINE";
+        if std::env::var_os(CHILD).is_some() {
+            agent_fmt::exit_quietly_on_closed_pipe();
+            // More input than the pipe can buffer, even if the writer
+            // gets scheduled before the child exits.
+            let result = run_engine("inject", &vec![0; 2 * 1024 * 1024], Duration::from_secs(5));
+            assert!(result.unwrap_err().contains("exited with"));
+            return;
+        }
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::an_engine_that_exits_without_reading_does_not_kill_the_host"])
+            .env(CHILD, "1")
+            .env("WAYS_BIN", "/usr/bin/false")
+            .status()
+            .unwrap();
+        assert!(status.success(), "hook host exited with {status}");
     }
 
     /// The one test that sets `WAYS_BIN`, so no other test races it.

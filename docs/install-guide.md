@@ -107,10 +107,10 @@ If `~/.claude/` is your **own** git repo (you version-control your config), that
 
 Check `ways --version`. On a native 1.x install, use the standalone upgrader once. The 1.x updater can report success with a mixture of new source and old binaries if a download fails. The compatibility hook commands keep 1.65.0 working in this case. Run the standalone upgrader to finish the upgrade. Avoid `ways manage update --commit` and pulling the app checkout yourself during this transition.
 
-On Linux or macOS, use Python 3, Git, Bash and an authenticated GitHub CLI. Run the following in an empty directory. These commands use the 2.1.0 upgrader. For a later 2.x release substitute its Ways tag.
+On Linux or macOS, use Python 3, Git, Bash and an authenticated GitHub CLI. Run the following in an empty directory. These commands use the 2.1.1 upgrader. For a later 2.x release substitute its Ways tag.
 
 ```bash
-gh release download ways-v2.1.0 -R aaronsb/agent-ways -p upgrade-1-to-2 -p checksums.txt
+gh release download ways-v2.1.1 -R aaronsb/agent-ways -p upgrade-1-to-2 -p checksums.txt
 grep '  upgrade-1-to-2$' checksums.txt | shasum -a 256 -c - && python3 upgrade-1-to-2
 ```
 
