@@ -55,6 +55,10 @@ impl Tab {
     }
 }
 
+fn is_statusline(b: &Bound) -> bool {
+    matches!(b.spec.name, "ways.statusline" | "harnesses.*.statusline.path")
+}
+
 /// The settings tabs, in order; the theme tab follows them. attend's
 /// settings are two tabs beside ways': its governor, engagement and
 /// cleanup, and its sensors. The mods' section, which ways owns, has a tab
@@ -379,7 +383,15 @@ impl Ways {
         for a in tab.also {
             keys.extend(self.reg.concrete(a, layers));
         }
-        keys.retain(|b| tab.holds(&b.name()));
+        // Keep the renderer edits and the commands that apply them on
+        // one tab. Review saves this tab's edits before running its queue.
+        keys.retain(|b| tab.holds(&b.name()) && !is_statusline(b));
+        if tab.name == "install" {
+            keys.extend(self.reg.lookup("ways.statusline"));
+            for d in harness_api::REGISTRY.iter().filter(|d| d.statusline.is_some()) {
+                keys.extend(self.reg.lookup(&format!("harnesses.{}.statusline.path", d.harness)));
+            }
+        }
         if tab.name == "mod" {
             // Give a newly enrolled harness its listening control even
             // before any overrides have been written.
@@ -484,6 +496,7 @@ impl Ways {
                 Some((k.bound.first()?.clone(), on))
             })
             .collect();
+        let mut statusline = Vec::new();
         for b in self.keys_of(tab, layers, &scopes) {
             files.insert(b.spec.file);
             let segs = segments(&b);
@@ -496,6 +509,15 @@ impl Ways {
                 insert(&mut root, rest, self.targets(&b, layers), &docs, tab.prefix);
                 continue;
             }
+            // These controls write the shared user defaults. A target's
+            // override belongs only to its own home row below.
+            let user;
+            let layers = if is_statusline(&b) {
+                user = layers.iter().filter(|l| l.scope == agent_settings::LayerScope::User).cloned().collect::<Vec<_>>();
+                &user[..]
+            } else {
+                layers
+            };
             let r = resolve(b.spec, &b.bound, layers);
             let (layer, file) = layer_label(&r, layers);
             let source = match file {
@@ -556,6 +578,13 @@ impl Ways {
             if let Some(f) = finding_for(layers, b.spec.file, b.spec.section, &b.path()) {
                 node = node.with_finding(tilde_text(&f.to_string(), home));
             }
+            if is_statusline(&b) {
+                node.heading = Some(b.name());
+                let harness = b.bound.first().and_then(|s| s.parse::<harness_api::HarnessKind>().ok());
+                node.name = harness.map_or_else(|| "Shared path".to_owned(), |h| format!("{} path", h.registered().name));
+                statusline.push(node);
+                continue;
+            }
             if b.spec.name == "ways.project.*" {
                 // A way's switch sits under the scope its file comes from.
                 let id = b.bound.first().cloned().unwrap_or_default();
@@ -580,6 +609,9 @@ impl Ways {
             self.other_projects(&mut root);
         }
         self.headers(&mut root, tab.prefix);
+        if !statusline.is_empty() {
+            root.children.push(self.statusline_group(statusline, layers));
+        }
         // A group under one of the tab's other prefixes is headed by its
         // whole name, not by the tab's: `harnesses`, not `mod.harnesses`.
         for g in root.children.iter_mut().filter(|g| tab.also.contains(&g.name.as_str())) {
@@ -758,6 +790,44 @@ impl Ways {
         out
     }
 
+    fn statusline_group(&self, mut rows: Vec<Node>, layers: &[Layer]) -> Node {
+        let env = self.env(layers);
+        let mut homes = Vec::new();
+        for target in env.targets.iter().filter(|t| t.enabled) {
+            let Some(kind) = target.harness_kind() else { continue };
+            let Some(mode) = kind.registered().statusline else { continue };
+            let dir = target.dir();
+            if !dir.is_dir() || dir.to_str().is_none_or(|s| s.chars().any(char::is_control)) {
+                continue;
+            }
+            let label = tilde(&dir, &env.home);
+            let (state, info) = super::super::statusline::inspect(target);
+            let cmd = format!("ways config statusline --harness {kind} --target {}", quote(&dir.display().to_string()));
+            let native = match mode {
+                harness_api::StatusLine::Command => "A custom path sets the statusLine command in settings.json.",
+                harness_api::StatusLine::McpResource => "A custom path enables tui_extensions_statusline and selects the Ways MCP provider in config.toml.",
+            };
+            let doc = format!("{}\n\n{native}\n\nv previews saved settings. S queues this home. Review with w and apply with a. Path edits are saved first. Restart the agent after applying.", tilde_text(&info, &env.home));
+            homes.push(Node::leaf(format!("{} · {label}", kind.registered().name), doc,
+                Setting::new(TKind::ReadOnly, state, "saved configuration"))
+                .headed(format!("Status line · {label}"))
+                .with_actions(vec![
+                    Action::new("preview status line", cmd.clone()).key('v').reads().reports()
+                        .doc("Compare saved settings with the current configuration of this home."),
+                    Action::new("apply status line", format!("{cmd} --commit")).key('S').confirm().touches(&label)
+                        .doc("Replace the selected home's status line using the settings saved in this review."),
+                ]));
+        }
+        let help = if homes.is_empty() {
+            "Enroll an agent home above to preview and apply the status line."
+        } else {
+            "Select a home below. v previews the saved choice. S queues application to that home. Press w to review and a to save paths and apply queued changes."
+        };
+        rows.extend(homes);
+        Node::group("status line", format!("Enter edits the shared path or a harness override. Use inherit on a harness to follow the shared path. Choose example, native or an executable path.\n\n{help}"), rows)
+            .headed("Status line").opened().columns(("renderer or home", "path or state"))
+    }
+
     /// One inventory for the rows and picker. Setup actions always name
     /// the harness. Approval and paid wakeups are separate choices.
     fn targets(&self, b: &Bound, layers: &[Layer]) -> Node {
@@ -831,12 +901,6 @@ impl Ways {
                 }
                 actions.push(Action::new("preview", format!("{preview} --what-if")).reads().reports().key('p').doc("Show what installation would change."));
                 if row.enabled == Some(true) {
-                    if d.statusline.is_some() {
-                        let cmd = format!("ways config statusline --harness {kind} --target {}", quote(&row.dir.display().to_string()));
-                        doc.push_str("\nSet the shared status line in Ways or override it under Mod → harnesses. S applies it to this home, replacing the current selection.");
-                        actions.push(Action::new("preview status line", cmd.clone()).reads().reports().doc("Show the status line and native configuration changes."));
-                        actions.push(change("apply status line", format!("{cmd} --commit"), "Replace this home's current status line. A custom Codex provider enables the status line feature.").key('S'));
-                    }
                     let key = if kind == harness_api::HarnessKind::ClaudeCode {
                         "mods.attend.listening".to_string()
                     } else {

@@ -117,12 +117,84 @@ fn project(doc: &mut Doc, mode: StatusLine, script: Option<&Path>, adapter: &Pat
     Ok(())
 }
 
-fn apply(args: &Args) -> Result<()> {
-    let mode = args.harness.registered().statusline.ok_or("No status line adapter")?;
+fn location(kind: HarnessKind) -> Result<(StatusLine, &'static str, Format)> {
+    let mode = kind.registered().statusline.ok_or("No status line adapter")?;
     let (filename, format) = match mode {
         StatusLine::Command => ("settings.json", Format::Json),
         StatusLine::McpResource => ("config.toml", Format::Toml),
     };
+    Ok((mode, filename, format))
+}
+
+struct Plan {
+    script: Option<PathBuf>,
+    text: String,
+    before: Value,
+    doc: Doc,
+}
+
+impl Plan {
+    fn changed(&self) -> bool {
+        self.before != self.doc.view()
+    }
+}
+
+/// Compare the saved selection with a home's native settings. Neither
+/// inspecting the screen nor previewing this change runs the script.
+fn plan(target: &Target, path: &Path) -> Result<Plan> {
+    let kind = target.harness_kind().ok_or("Unknown harness")?;
+    let (mode, _, format) = location(kind)?;
+    let script = renderer(target)?;
+    let text = match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        other => other?,
+    };
+    let mut doc = Doc::parse(format, &text, path)?;
+    let before = doc.view();
+    if !before.is_object() {
+        return Err("Expected a configuration object".into());
+    }
+    let adapter = std::env::current_exe()?.with_file_name(format!(
+        "{}{}",
+        kind.registered().host.ok_or("no adapter")?,
+        std::env::consts::EXE_SUFFIX
+    ));
+    if mode == StatusLine::McpResource && script.is_some() && !adapter.is_file() {
+        return Err(format!("Missing status line adapter {}", adapter.display()).into());
+    }
+    project(&mut doc, mode, script.as_deref(), &adapter)?;
+    Ok(Plan {
+        script,
+        text,
+        before,
+        doc,
+    })
+}
+
+pub(super) fn native_path(target: &Target) -> Option<PathBuf> {
+    let (_, filename, _) = location(target.harness_kind()?).ok()?;
+    Some(target.dir().join(filename))
+}
+
+pub(super) fn inspect(target: &Target) -> (&'static str, String) {
+    let Some(path) = native_path(target) else {
+        return ("unsupported", String::new());
+    };
+    match plan(target, &path) {
+        Ok(plan) => {
+            let state = if plan.changed() { "needs apply" } else { "in sync" };
+            let script = plan
+                .script
+                .as_deref()
+                .map_or_else(|| "native".into(), |p| p.display().to_string());
+            (state, format!("Saved renderer · {script}"))
+        }
+        Err(e) => ("check setup", e.to_string()),
+    }
+}
+
+fn apply(args: &Args) -> Result<()> {
+    let (_, filename, _) = location(args.harness)?;
     let homes = Config::user_homes(|t| t.dir().join(filename).is_file())?;
     let target_dir = args
         .target
@@ -137,35 +209,24 @@ fn apply(args: &Args) -> Result<()> {
     if found.next().is_some() {
         return Err("Select one home with --target DIR".into());
     }
-    let script = renderer(target)?;
     let path = target.dir().join(filename);
     let path = if path.is_symlink() { path.canonicalize()? } else { path };
     let _lock = args.commit.then(|| Lock::acquire(&path)).transpose()?;
-    let text = match std::fs::read_to_string(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        other => other?,
-    };
-    let mut doc = Doc::parse(format, &text, &path)?;
-    let before = doc.view();
-    if !before.is_object() {
-        return Err("Expected a configuration object".into());
-    }
-    let adapter = std::env::current_exe()?.with_file_name(format!(
-        "{}{}",
-        args.harness.registered().host.ok_or("no adapter")?,
-        std::env::consts::EXE_SUFFIX
-    ));
-    if mode == StatusLine::McpResource && script.is_some() && !adapter.is_file() {
-        return Err(format!("Missing status line adapter {}", adapter.display()).into());
-    }
-    project(&mut doc, mode, script.as_deref(), &adapter)?;
+    let plan = plan(target, &path)?;
+    let changed = plan.changed();
+    let Plan {
+        script,
+        text,
+        before,
+        doc,
+    } = plan;
     println!(
         "{} · {} · {}",
         args.harness,
         path.display(),
         script.as_ref().map_or("native".into(), |s| s.display().to_string())
     );
-    if before == doc.view() {
+    if !changed {
         println!("Already configured");
         return Ok(());
     }

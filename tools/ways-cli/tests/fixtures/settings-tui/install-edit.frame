@@ -6,10 +6,10 @@ agent-tui frame 100x30
 |│ ▾ settings                    value                 ││Merge the secret-path permissions.deny     │|
 |│▌    secret_path_deny          true                  ││baseline into settings.json.               │|
 |│     manage_mode               whatif                ││                                           │|
-|│                                                     ││On by default (ADR-152). false suppresses  │|
-|│                                                     ││the baseline entirely; a Claude Code deny  │|
-|│                                                     ││cannot be reopened by an allow, so this is │|
-|│                                                     ││the one opt-out.                           │|
+|│ ▾ status line · renderer or home path or state      ││On by default (ADR-152). false suppresses  │|
+|│     Shared path               example               ││the baseline entirely; a Claude Code deny  │|
+|│     Claude Code path          inherit               ││cannot be reopened by an allow, so this is │|
+|│     Codex path                inherit               ││the one opt-out.                           │|
 |│                                                     ││                                           │|
 |│                                                     ││value    true                              │|
 |│                                                     ││type     bool (Enter toggles)              │|
@@ -70,6 +70,9 @@ styles
   6  54-55  - - DIM
   6  99-99  - - DIM
   7   0-0   - - DIM
+  7   2-14  - - BOLD
+  7  15-33  - - DIM
+  7  35-47  - - DIM
   7  54-55  - - DIM
   7  99-99  - - DIM
   8   0-0   - - DIM

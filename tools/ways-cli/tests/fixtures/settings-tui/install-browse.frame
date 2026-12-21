@@ -6,10 +6,10 @@ agent-tui frame 100x30
 |│ ▾ settings                    value                 ││Select an agent below to install Ways +    │|
 |│     secret_path_deny          true                  ││Attend or manage its permissions. Each     │|
 |│     manage_mode               whatif                ││configuration home is separate.            │|
-|│                                                     ││                                           │|
-|│                                                     ││t selects multiple homes. Use M to check a │|
-|│                                                     ││path, or s to search your home in the      │|
-|│                                                     ││background.                                │|
+|│ ▾ status line · renderer or home path or state      ││                                           │|
+|│     Shared path               example               ││t selects multiple homes. Use M to check a │|
+|│     Claude Code path          inherit               ││path, or s to search your home in the      │|
+|│     Codex path                inherit               ││background.                                │|
 |│                                                     ││                                           │|
 |│                                                     ││w reviews queued changes. In review, a     │|
 |│                                                     ││applies them.                              │|
@@ -71,6 +71,9 @@ styles
   6  54-55  - - DIM
   6  99-99  - - DIM
   7   0-0   - - DIM
+  7   2-14  - - BOLD
+  7  15-33  - - DIM
+  7  35-47  - - DIM
   7  54-55  - - DIM
   7  99-99  - - DIM
   8   0-0   - - DIM

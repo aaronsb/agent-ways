@@ -6,10 +6,10 @@ agent-tui frame 100x30
 |│ ▾ settings                    value                 ││Claude Code · default home                 │|
 |│     secret_path_deny          true                  ││~/.claude                                  │|
 |│     manage_mode               whatif                ││claude is missing from PATH. Check the     │|
-|│                                                     ││installation before applying.              │|
-|│                                                     ││                                           │|
-|│                                                     ││Close the agent. Press i to enroll and y to│|
-|│                                                     ││confirm. Press w to review, then a to      │|
+|│ ▾ status line · renderer or home path or state      ││installation before applying.              │|
+|│     Shared path               example               ││                                           │|
+|│     Claude Code path          inherit               ││Close the agent. Press i to enroll and y to│|
+|│     Codex path                inherit               ││confirm. Press w to review, then a to      │|
 |│              ┌preview: error──────────────────────────────────────────────────────┐R to review   │|
 |│              │ $ ways manage target add ~/.claude --harness claude-code --what-if │              │|
 |│              │                                                                    │              │|
@@ -71,6 +71,9 @@ styles
   6  54-55  - - DIM
   6  99-99  - - DIM
   7   0-0   - - DIM
+  7   2-14  - - BOLD
+  7  15-33  - - DIM
+  7  35-47  - - DIM
   7  54-55  - - DIM
   7  99-99  - - DIM
   8   0-0   - - DIM

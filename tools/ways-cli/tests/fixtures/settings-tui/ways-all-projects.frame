@@ -9,20 +9,20 @@ agent-tui frame 100x30
 |│     disabled_domains          []                    ││from     project ·                         │|
 |│     event_retention_days      365                   ││~/Projects/gateway/.agents/ways.yaml       │|
 |│     decision_retention_turns  50000                 ││writes                                     │|
-|│     statusline                example               ││~/Projects/gateway/.agents/ways.yaml       │|
-|│ ▾ project · way               enabled               ││[ways.project.api/rate-limit]              │|
-|│   ▾ this project                                    ││                                           │|
+|│ ▾ project · way               enabled               ││~/Projects/gateway/.agents/ways.yaml       │|
+|│   ▾ this project                                    ││[ways.project.api/rate-limit]              │|
 |│     ▸ api                                           ││                                           │|
-|│   ▾ shipped                                         │└───────────────────────────────────────────┘|
-|│     ▸ itops                                         │┌way────────────────────────────────────────┐|
-|│     ▸ softwaredev                                   ││the rate-limit way of Projects/gateway     │|
-|│   ▾ other projects                                  ││                                           │|
-|│     ▾ gateway · way           enabled               ││from       another project                 │|
-|│       ▾ api                                         ││root       ~/Projects/gateway/.agents/ways │|
-|│           auth                true                  ││file       api/rate-limit/rate-limit.md    │|
-|│▌          rate-limit          false                 ││vocabulary rate-limit                      │|
-|│       ▸ deploy                                      ││                                           │|
+|│   ▾ shipped                                         ││                                           │|
+|│     ▸ itops                                         │└───────────────────────────────────────────┘|
+|│     ▸ softwaredev                                   │┌way────────────────────────────────────────┐|
+|│   ▾ other projects                                  ││the rate-limit way of Projects/gateway     │|
+|│     ▾ gateway · way           enabled               ││                                           │|
+|│       ▾ api                                         ││from       another project                 │|
+|│           auth                true                  ││root       ~/Projects/gateway/.agents/ways │|
+|│▌          rate-limit          false                 ││file       api/rate-limit/rate-limit.md    │|
+|│       ▸ deploy                                      ││vocabulary rate-limit                      │|
 |│     ▸ notes · way             enabled               ││                                           │|
+|│                                                     ││                                           │|
 |│                                                     ││                                           │|
 |│                                                     ││                                           │|
 |│                                                     ││                                           │|
@@ -71,66 +71,66 @@ styles
   9  54-61  - - DIM
   9  99-99  - - DIM
  10   0-0   - - DIM
+ 10   2-10  - - BOLD
+ 10  11-16  - - DIM
+ 10  32-38  - - DIM
  10  54-55  - - DIM
  10  99-99  - - DIM
  11   0-0   - - DIM
- 11   2-10  - - BOLD
- 11  11-16  - - DIM
- 11  32-38  - - DIM
+ 11   2-17  - - BOLD
  11  54-55  - - DIM
  11  99-99  - - DIM
  12   0-0   - - DIM
- 12   2-17  - - BOLD
+ 12   2-10  - - BOLD
  12  54-55  - - DIM
  12  99-99  - - DIM
  13   0-0   - - DIM
- 13   2-10  - - BOLD
+ 13   2-12  - - BOLD
  13  54-55  - - DIM
  13  99-99  - - DIM
  14   0-0   - - DIM
  14   2-12  - - BOLD
  14  54-99  - - DIM
  15   0-0   - - DIM
- 15   2-12  - - BOLD
+ 15   2-18  - - BOLD
  15  54-55  - - DIM
  15  56-58  LightBlue - BOLD|DIM
  15  59-99  - - DIM
  16   0-0   - - DIM
- 16   2-18  - - BOLD
+ 16   2-19  - - BOLD
  16  54-55  - - DIM
  16  99-99  - - DIM
  17   0-0   - - DIM
- 17   2-19  - - BOLD
+ 17   2-14  - - BOLD
+ 17  15-20  - - DIM
+ 17  32-38  - - DIM
  17  54-55  - - DIM
  17  99-99  - - DIM
  18   0-0   - - DIM
- 18   2-14  - - BOLD
- 18  15-20  - - DIM
- 18  32-38  - - DIM
+ 18   2-12  - - BOLD
  18  54-55  - - DIM
  18  99-99  - - DIM
  19   0-0   - - DIM
- 19   2-12  - - BOLD
  19  54-55  - - DIM
  19  99-99  - - DIM
  20   0-0   - - DIM
+ 20   1-1   Cyan - BOLD|REVERSED
+ 20   2-31  - - BOLD|REVERSED
+ 20  32-36  LightBlue - BOLD|REVERSED
+ 20  37-53  - - BOLD|REVERSED
  20  54-55  - - DIM
  20  99-99  - - DIM
  21   0-0   - - DIM
- 21   1-1   Cyan - BOLD|REVERSED
- 21   2-31  - - BOLD|REVERSED
- 21  32-36  LightBlue - BOLD|REVERSED
- 21  37-53  - - BOLD|REVERSED
+ 21   2-15  - - BOLD
  21  54-55  - - DIM
  21  99-99  - - DIM
  22   0-0   - - DIM
- 22   2-15  - - BOLD
+ 22   2-12  - - BOLD
+ 22  13-18  - - DIM
+ 22  32-38  - - DIM
  22  54-55  - - DIM
  22  99-99  - - DIM
  23   0-0   - - DIM
- 23   2-12  - - BOLD
- 23  13-18  - - DIM
- 23  32-38  - - DIM
  23  54-55  - - DIM
  23  99-99  - - DIM
  24   0-0   - - DIM

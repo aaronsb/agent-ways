@@ -259,6 +259,16 @@ impl Ways {
         paths.push(ways_agent_core::profile::user_layer_path());
         paths.push(ways_core::paths::config_root().join("keys"));
         paths.extend(self.approvals.iter().map(|t| t.path.clone()));
+        // A home's status line can also change outside the TUI, including
+        // when its target settings override the shared renderer.
+        for target in self.env(&layers).targets.iter().filter(|t| t.enabled) {
+            if let Some(path) = super::statusline::native_path(target) {
+                paths.push(target.config_path());
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+        }
         // The cached model lists the model keys offer: `ways agent models`
         // run while the screen is open reloads the picker.
         paths.extend(model_caches());

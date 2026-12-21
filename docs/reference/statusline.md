@@ -23,7 +23,14 @@ ways config set harnesses.codex.statusline.path example
 ways config statusline --harness codex --target "$HOME/.codex" --commit
 ```
 
-`ways config` is an alias of `ways settings`. In the TUI, select the shared path under **Ways** or the harness override under **Mod → harnesses**. In **Install**, select the enabled home and preview the status line or press **S** to apply it. Use `--target DIR` for multiple homes. Restart the selected harness after applying. User and target settings can name an executable. Project files cannot.
+Open `ways settings install` or go to **4 Install → Status line** in the TUI. `ways config` is an alias of `ways settings`.
+
+1. Press **Enter** on **Shared path** or a harness path to edit the user setting.
+2. Select an enrolled home under **Status line**. **v** previews its saved settings, including any home override. **in sync** means the native configuration already matches. **needs apply** means it differs. For **check setup**, read the error in the detail pane.
+3. Press **S**, then **y** to queue that home. Repeat for any other homes you want to update. Press **w** to review and **a** to apply. Ways saves the path edits before applying them to the queued homes.
+4. Restart the affected agents to load the changes.
+
+Use `--target DIR` to select a home from the command line. User and target settings can name an executable. Project files cannot.
 
 The shared setting defaults to `example`. Each harness path defaults to `inherit`. Choose an absolute executable path, a path starting with `~/`, or `native` for the built-in display. Applying replaces the active selection even when explicitly set. To switch back, set the override to `native` and apply again. Keep your old command if you want to restore a previous custom provider.
 

@@ -250,6 +250,63 @@ fn approvals_use_the_native_home_and_never_accept_arbitrary_config_paths() {
 const USER: &str = "# my settings, by hand\nsemantic_fire_probability: 0.5  # tuned\n\nlanguage: auto\n";
 
 #[test]
+fn status_line_review_saves_paths_before_applying_only_the_selected_home() {
+    let fx = Fx::new();
+    let user = ".config/agent-ways/config.yaml";
+    fx.file(user, "targets:\n  - {path: ~/.claude, harness: claude-code}\n  - {path: ~/.codex, harness: codex}\n");
+    let claude = ".claude/settings.json";
+    let old = r#"{"statusLine":{"type":"command","command":"old","refreshInterval":15}}"#;
+    fx.file(claude, old);
+    let codex = ".codex/config.toml";
+    let original = "[tui]\nstatus_line_provider = \"default\"\n";
+    fx.file(codex, original);
+    let screen = || glyphs(&fx.snap("install", "end up", "152x40", "16"));
+    let before = screen();
+    for label in ["Shared path", "Claude Code path", "Codex path", "check setup", "v preview status line"] {
+        assert!(before.contains(label), "missing {label} in {before}");
+    }
+    // No shipped example in this home. Choose a real path and set Codex
+    // to native so the test doesn't depend on a sibling adapter binary.
+    fx.drive("install", "end up up up up enter ctrl-u text:/bin/echo enter end up up enter ctrl-u text:native enter end up S y w a");
+    let stored: serde_yaml::Value = serde_yaml::from_str(&fx.read(user).unwrap()).unwrap();
+    assert_eq!(stored["statusline"], "/bin/echo");
+    assert_eq!(stored["harnesses"]["codex"]["statusline"]["path"], "native");
+    let saved: serde_json::Value = serde_json::from_str(&fx.read(claude).unwrap()).unwrap();
+    assert_eq!(saved["statusLine"]["command"], "/bin/echo");
+    assert_eq!(saved["statusLine"]["refreshInterval"], 15);
+    assert_eq!(fx.read(codex).unwrap(), original);
+    let synced = screen();
+    assert!(synced.lines().any(|l| l.contains("~/.claude") && l.contains("in sync")), "{synced}");
+    fx.file(claude, old);
+    let changed = screen();
+    assert!(changed.lines().any(|l| l.contains("~/.claude") && l.contains("needs apply")), "{changed}");
+    assert_eq!(fx.read(claude).unwrap(), old);
+}
+
+#[test]
+fn status_line_review_respects_each_home_override_in_one_batch() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "\
+targets:
+  - {path: ~/.claude, harness: claude-code}
+  - {path: ~/.claude lab, harness: claude-code, config: ~/lab.yaml}
+statusline: /bin/echo
+");
+    fx.file("lab.yaml", "statusline: native\n");
+    let old = r#"{"statusLine":{"type":"command","command":"old"},"theme":"dark"}"#;
+    fx.file(".claude/settings.json", old);
+    fx.file(".claude lab/settings.json", old);
+    let screen = glyphs(&fx.snap("install", "end", "152x40", "16"));
+    assert!(screen.contains("Saved renderer · native"), "{screen}");
+    assert!(screen.lines().any(|l| l.contains("Shared path") && l.contains("/bin/echo")), "{screen}");
+    fx.drive("install", "end S y up S y w a");
+    let main: serde_json::Value = serde_json::from_str(&fx.read(".claude/settings.json").unwrap()).unwrap();
+    let lab: serde_json::Value = serde_json::from_str(&fx.read(".claude lab/settings.json").unwrap()).unwrap();
+    assert_eq!(main["statusLine"]["command"], "/bin/echo");
+    assert_eq!(lab, serde_json::json!({"theme": "dark"}));
+}
+
+#[test]
 fn a_change_applied_in_the_screens_writes_the_bytes_set_writes() {
     let (cli, tui) = (Fx::new(), Fx::new());
     for fx in [&cli, &tui] {
@@ -891,7 +948,7 @@ fn golden_frames() {
     fx.file(".config/agent-ways/config.yaml", "# by hand\nnear_miss_margin: 0.1\n");
     let mut g = goldens();
     let shots: &[(&str, &str, &str, &str)] = &[
-        ("ways-browse", "ways", "down down down down down down down down down right", "100x30"),
+        ("ways-browse", "ways", "down down down down down down down down right", "100x30"),
         ("ways-edit", "ways", "down down down e", "100x30"),
         ("ways-review", "ways", "down enter / text:incident enter end enter enter w", "100x30"),
         ("matching-browse", "matching", "", "100x30"),

@@ -932,7 +932,7 @@ const KEYS: &[KeySpec] = &[
         scope: Scope::Machine,
         default: DefaultValue::Yaml("example"),
         doc: "Shared status line executable for harnesses that inherit it.",
-        long: "Choose example, native, or an absolute path to an executable. Apply it with ways config statusline --harness NAME --commit. A project cannot select an executable.",
+        long: "Choose example, native or an executable path. Under Install → Status line select each home and press S to queue it. Projects cannot select an executable.",
         ..BASE
     },
     KeySpec {
@@ -942,8 +942,8 @@ const KEYS: &[KeySpec] = &[
         instances: HARNESSES,
         scope: Scope::Machine,
         default: DefaultValue::Yaml("inherit"),
-        doc: "Status line executable for this harness. Apply from ways config statusline.",
-        long: "inherit uses ways.statusline. Choose example for the shipped script, native for the harness default or an absolute executable path. Run ways config statusline --harness NAME --commit to apply it to the selected home.",
+        doc: "Status line executable for this harness.",
+        long: "inherit follows the shared path. Choose example for the shipped renderer, native for the harness default or an executable path. Select a home below and press S to queue the change.",
         ..BASE
     },
     KeySpec {
