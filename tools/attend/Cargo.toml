@@ -25,6 +25,7 @@ agent-settings = { path = "../agent-settings" }
 attend-config = { path = "../attend-config" }
 # The ways state root the keepalive policy's wrap files live under (ADR-414).
 ways-core = { path = "../ways-core" }
+ways-hooks = { path = "../ways-hooks" }
 serde_yaml = "0.9"
 # The verbs' results serialize for `--json` and for library callers.
 serde = { version = "1", features = ["derive"] }

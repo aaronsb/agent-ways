@@ -11,7 +11,7 @@ app="$HOME/.local/share/agent-ways"
 fixtures="$app/tools/harness-codex/tests/fixtures"
 mkdir -p "$HOME/project/.agents" "$app/hooks/ways/fixture/probe"
 cd "$HOME/project"
-printf '%s\n' '---' 'description: fixture probe' 'scope: agent' '---' 'MVP lookup marker' > "$app/hooks/ways/fixture/probe/probe.md"
+printf '%s\n' '---' 'description: fixture probe' 'pattern: fresh-message' 'refire: 0.15' 'scope: agent' '---' 'MVP lookup marker' > "$app/hooks/ways/fixture/probe/probe.md"
 thread=$(jq -r .session_id "$fixtures/session-start.json")
 host="$app/bin/agent-ways-codex"
 start() {
@@ -34,14 +34,14 @@ jq -cn --arg id "$thread" --arg cwd "$PWD" '{harness:"codex",budget:7500,event:{
 stop one | jq -e '.decision=="block" and (.reason | contains("MVP test message ‹/attend-peer-messages>") and contains("#open posts and DMs go directly to the sender") and (contains("If this is your first turn") | not))'
 "$host" < "$fixtures/stop-reentry.json" | jq -e '. == {}'
 stop one | jq -e '. == {}'
-# An older retry must not steal the implicit reply from a fresh sender.
+# A flushed batch stays in the inbox but is never replayed into another turn.
 start fork fixture-fork >/dev/null
 fork=$(CODEX_THREAD_ID=fixture-fork attend listen status --json | jq -er .session_id)
 fresh=$(CODEX_THREAD_ID=fixture-fork attend message send --json --to "$member" -- fresh-message | jq -er .id)
-stop two | jq -e '.decision=="block" and (.reason | contains("MVP test message") and contains("fresh-message"))'
+stop two | jq -e '.decision=="block" and (.reason | startswith("[attend] Peer data.") and contains("fresh-message") and contains("MVP lookup marker") and (contains("MVP test message") or contains("To answer a peer") | not))'
 CODEX_THREAD_ID="$thread" attend message reply --json -- answer |
     jq -e --arg to "$fork" --arg parent "$fresh" '.to==$to and .re==$parent'
-stop three | jq -e '.decision=="block" and (.reason | contains("fresh-message") and (contains("MVP test message") | not))'
+stop three | jq -e '. == {}'
 stop four | jq -e '. == {}'
 CODEX_THREAD_ID="$thread" attend listen off >/dev/null
 start resume "$thread" >/dev/null

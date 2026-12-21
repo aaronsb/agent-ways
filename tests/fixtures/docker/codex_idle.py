@@ -162,7 +162,9 @@ approval_mode = "approve"
         offers = home / ".local/state/attend/state" / (member + ".offers")
         wait_for(lambda: offers.exists() and sent["id"] in json.loads(offers.read_text())["submitted"])
         second = hook("Stop", turn_id="second", stop_hook_active=False)
-        assert "wake-the-tui" not in second and busy["id"] in second
+        assert "[attend] Peer data." in json.dumps(wake_item)
+        assert "To answer a peer" not in json.dumps(wake_item)
+        assert json.loads(second) == {}, "a flushed Stop batch was replayed"
         time.sleep(3)
         assert len(provider.inputs) == before + 1, "duplicate autonomous turn"
         print("Busy delivery stayed at Stop. Idle TUI received one scheduled batch.", flush=True)

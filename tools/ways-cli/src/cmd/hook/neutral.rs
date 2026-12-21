@@ -48,6 +48,7 @@ pub(super) fn run_lane(lane: &Lane, session: &str, project: &str, transcript: Op
             let response = response::read(session);
             scan::prompt(query, session, project, response.as_deref(), transcript)
         }
+        Lane::Attend { query } => scan::attend_stop(query, session, project),
         Lane::Command { command, description } => scan::command(command, description.as_deref(), session, project, transcript),
         Lane::File { path } => scan::file(path, session, project, transcript),
     }

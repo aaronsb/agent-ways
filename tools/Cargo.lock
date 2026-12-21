@@ -221,6 +221,7 @@ dependencies = [
  "serde_yaml",
  "ways-agent-core",
  "ways-core",
+ "ways-hooks",
 ]
 
 [[package]]

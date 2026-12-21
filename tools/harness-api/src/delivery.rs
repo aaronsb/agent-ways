@@ -60,9 +60,9 @@ pub enum WakeResult {
 /// `Ord`.
 ///
 /// No state proves that the session read the message, and no path
-/// promises exactly-once delivery. A message that is offered and never
-/// submitted is offered again, a bounded number of times, and stays
-/// retrievable once its attempts run out.
+/// promises exactly-once delivery. A successful Stop write ends automatic
+/// retries. Unacknowledged output stays pending and the original remains
+/// retrievable in the inbox.
 ///
 /// References:
 /// - ADR-420 item 5: the states, what each one proves, and retries.

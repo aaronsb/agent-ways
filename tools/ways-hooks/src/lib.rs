@@ -72,6 +72,8 @@ pub enum Lane {
     State { hook_event: String, prompt: Option<String> },
     /// The prompt lane, on the prompt lowercased.
     Prompt { query: String },
+    /// Authored text delivered mid-turn. No turn start or operator state.
+    Attend { query: String },
     /// The command lane, on a shell command and its lowercased description.
     Command { command: String, description: Option<String> },
     /// The file lane, on one path.
@@ -85,6 +87,7 @@ impl Lane {
             Lane::Reset { .. } => "reset",
             Lane::State { .. } => "state",
             Lane::Prompt { .. } => "prompt",
+            Lane::Attend { .. } => "attend",
             Lane::Command { .. } => "command",
             Lane::File { .. } => "file",
         }
@@ -244,6 +247,22 @@ pub fn inject(harness: HarnessKind, events: &[HookEvent], deadline: &Deadline, b
         refresh_corpus();
     }
     let lanes: Vec<Lane> = events.iter().flat_map(lanes).collect();
+    inject_lanes(harness, first.session_id.as_str(), &first.cwd, lanes, deadline, budget)
+}
+
+/// A Stop continuation does not raise PromptSubmit. The delivery driver
+/// supplies only the selected message bodies and commits after output.
+/// Keep the engine and its commit inside both hosts' hook deadlines.
+pub fn attend_stop(harness: HarnessKind, session: &str, cwd: &str, query: String, budget: usize) -> Part {
+    if query.trim().is_empty() || budget == 0 {
+        return Part::new(harness_api::HookOutput::new(budget));
+    }
+    let deadline = Deadline::after(Duration::from_secs(7));
+    inject_lanes(harness, session, cwd, vec![Lane::Attend { query: query.to_lowercase() }], &deadline, budget)
+}
+
+fn inject_lanes(harness: HarnessKind, session: &str, cwd: &str, lanes: Vec<Lane>, deadline: &Deadline, budget: usize) -> Part {
+    let empty = || Part::new(harness_api::HookOutput::new(budget));
     if lanes.is_empty() || budget == 0 {
         return empty();
     }
@@ -251,8 +270,8 @@ pub fn inject(harness: HarnessKind, events: &[HookEvent], deadline: &Deadline, b
     let call = Call {
         protocol: PROTOCOL,
         harness,
-        session_id: first.session_id.as_str().to_string(),
-        project: first.cwd.clone(),
+        session_id: session.to_string(),
+        project: cwd.to_string(),
         lanes,
         budget_bytes: budget,
         deadline_ms: wait.saturating_sub(LAUNCH_MARGIN).as_millis() as u64,
