@@ -30,7 +30,11 @@ git rm -qr .
 tar xf /fixture/new.tar
 git add -A
 git commit -qm new
-git tag ways-v2.0.0
+# The two releases need not share a version. The upgrader reads the
+# manifest for each component, including the independently built matcher.
+ways_version=$(/fixture/new/ways --version | awk '{print $2}')
+attend_version=$(/fixture/new/attend --version | awk '{print $2}')
+git tag "ways-v$ways_version"
 cp scripts/upgrade-1-to-2 "$HOME/"
 cd "$HOME"
 ways --version | grep '^ways 1\.65\.0'
@@ -72,7 +76,8 @@ cat > .local/bin/gh <<'GH'
 set -eu
 test "$1" = release
 name=${3%-v*}
-test "$3" = "$name-v2.0.0"
+version=$("/fixture/new/$name" --version | awk '{print $2}')
+test "$3" = "$name-v$version"
 asset=$name-linux-$(uname -m)
 if [[ $2 == view ]]; then
     echo "$asset"
@@ -122,14 +127,14 @@ done
 printf '#!/bin/sh\nexit 22\n' > .local/bin/codex
 chmod +x .local/bin/codex
 python3 upgrade-1-to-2 --apply >log 2>&1
-ways --version | grep '^ways 2\.0\.0'
+test "$(ways --version | awk '{print $2}')" = "$ways_version"
 ways manage target list --json | jq -e '[.targets[].harness] == ["claude-code"] and all(.targets[]; .state == "active")'
 test ! -e .codex
 test ! -e .cache/agent-ways/user/way-embed
 test -x .local/bin/agent-ways-codex
 test -L .claude/skills
 jq -e --arg mcp "$app/bin/ways-mcp" '.mcpServers.personal.command == "my-server" and .mcpServers."agent-ways".command == $mcp' .claude.json
-claude plugin list --json | jq -e 'any(.[]; .id == "attend@agent-ways" and .enabled and .version == "2.0.0")'
+claude plugin list --json | jq -e --arg version "$attend_version" 'any(.[]; .id == "attend@agent-ways" and .enabled and .version == $version)'
 python3 - <<'PY'
 import json, os, shlex
 from pathlib import Path
