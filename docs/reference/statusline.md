@@ -88,7 +88,7 @@ Each external call runs under `SL_TIMEOUT` seconds (default 1) through `timeout`
 
 ## The agent name
 
-When the harness supplies a session ID, the script uses `attend peer whoami --display --harness NAME --session ID`. This read-only lookup uses the native ID and returns no name for an unknown or ended session. Without a snapshot the script uses `attend peer whoami --display`. `whoami` derives it from the session record's origin path (ADR-171), so it stays the same when the shell's working directory changes during the session. The instance suffix (`Chaucer-2`) appears when several sessions share one origin.
+When the harness supplies a session ID, the script uses `attend peer whoami --display --harness NAME --session ID`. This read-only lookup uses the native ID and returns no name for an unknown or ended session. Without a snapshot the script uses `attend peer whoami --display`. `whoami` derives it from the session record's origin path, so it stays the same when the shell's working directory changes during the session. The instance suffix (`Chaucer-2`) appears when several sessions share one origin.
 
 Read the name through the CLI and never from attend's state files. `attend peer whoami --display` is the supported surface. The script uses jq to read host JSON.
 
@@ -104,3 +104,7 @@ The display name is presentation. A script that keys state on the session should
 - the branch, dirty and detached-HEAD forms of `sl_git` in a throwaway repo
 - `sl_remote` across SSH, HTTPS, `ssh://`, port, trailing-slash and credential URLs
 - a full line from an executed run
+
+## References
+
+- [ADR-171 on stable session identity](../architecture/attend/ADR-171-stable-session-identity-the-roster-enumerates-addressable-coordinating-units.md)
