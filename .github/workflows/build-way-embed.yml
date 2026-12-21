@@ -32,9 +32,11 @@ jobs:
       # chips). Off, x86 targets the AVX2/FMA/F16C baseline and aarch64
       # plain ARMv8. The Apple Silicon build stays native; every arm64
       # Mac shares its baseline.
+      # Keep both Linux builds on glibc 2.39. Ubuntu 26.04 builds
+      # require a newer glibc than the Debian installation fixture has.
       matrix: >-
         [
-          {"os": "ubuntu-latest", "platform": "linux-x86_64", "cmake_extra": "-DGGML_NATIVE=OFF"},
+          {"os": "ubuntu-24.04", "platform": "linux-x86_64", "cmake_extra": "-DGGML_NATIVE=OFF"},
           {"os": "ubuntu-24.04-arm", "platform": "linux-aarch64", "cmake_extra": "-DGGML_NATIVE=OFF"},
           {"os": "macos-latest", "platform": "darwin-x86_64", "cmake_extra": "-DCMAKE_OSX_ARCHITECTURES=x86_64 -DGGML_NATIVE=OFF", "cross": true},
           {"os": "macos-latest", "platform": "darwin-arm64"}

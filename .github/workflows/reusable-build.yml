@@ -160,6 +160,14 @@ jobs:
         if: "!(matrix.cross || (matrix.target == 'aarch64-unknown-linux-gnu' && runner.os == 'Linux') || (matrix.target == 'x86_64-apple-darwin' && runner.arch == 'ARM64'))"
         run: '"$BIN" --version'
 
+      # The build host can run a binary that a clean install cannot.
+      # Both Linux matcher jobs are native, including the ARM job.
+      - name: Check the packaged matcher on Debian
+        if: inputs.kind == 'cmake' && runner.os == 'Linux'
+        run: |
+          docker run --rm --network none --cap-drop=ALL \
+            --volume "$PWD/dist:/dist:ro" debian:trixie-slim "/$BIN" --version
+
       # The x86 runner has AVX-512, so the smoke test passes even when the
       # binary would die on an AVX2-only CPU. Check the instructions instead.
       - name: No AVX-512 in the portable x86 build
