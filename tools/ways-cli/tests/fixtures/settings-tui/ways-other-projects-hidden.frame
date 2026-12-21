@@ -9,15 +9,15 @@ agent-tui frame 100x30
 |│     disabled_domains          []                    ││switch there writes that project's         │|
 |│     event_retention_days      365                   ││.agents/ways.yaml.                         │|
 |│     decision_retention_turns  50000                 ││                                           │|
-|│ ▾ project · way               enabled               ││value    4 ways · p shows them             │|
-|│   ▾ this project                                    ││type     read-only here                    │|
-|│     ▸ api                                           ││from     known projects                    │|
+|│     statusline                example               ││value    4 ways · p shows them             │|
+|│ ▾ project · way               enabled               ││type     read-only here                    │|
+|│   ▾ this project                                    ││from     known projects                    │|
+|│     ▸ api                                           ││                                           │|
 |│   ▾ shipped                                         ││                                           │|
 |│     ▸ itops                                         ││                                           │|
 |│     ▸ softwaredev                                   ││                                           │|
 |│   ▾ other projects                                  ││                                           │|
 |│▌      (hidden)                4 ways · p shows them ││                                           │|
-|│                                                     ││                                           │|
 |│                                                     ││                                           │|
 |│                                                     ││                                           │|
 |│                                                     ││                                           │|
@@ -71,21 +71,20 @@ styles
   9  54-55  - - DIM
   9  99-99  - - DIM
  10   0-0   - - DIM
- 10   2-10  - - BOLD
- 10  11-16  - - DIM
- 10  32-38  - - DIM
  10  54-64  - - DIM
  10  99-99  - - DIM
  11   0-0   - - DIM
- 11   2-17  - - BOLD
+ 11   2-10  - - BOLD
+ 11  11-16  - - DIM
+ 11  32-38  - - DIM
  11  54-64  - - DIM
  11  99-99  - - DIM
  12   0-0   - - DIM
- 12   2-10  - - BOLD
+ 12   2-17  - - BOLD
  12  54-64  - - DIM
  12  99-99  - - DIM
  13   0-0   - - DIM
- 13   2-12  - - BOLD
+ 13   2-10  - - BOLD
  13  54-55  - - DIM
  13  99-99  - - DIM
  14   0-0   - - DIM
@@ -93,21 +92,22 @@ styles
  14  54-55  - - DIM
  14  99-99  - - DIM
  15   0-0   - - DIM
- 15   2-18  - - BOLD
+ 15   2-12  - - BOLD
  15  54-55  - - DIM
  15  99-99  - - DIM
  16   0-0   - - DIM
- 16   2-19  - - BOLD
+ 16   2-18  - - BOLD
  16  54-55  - - DIM
  16  99-99  - - DIM
  17   0-0   - - DIM
- 17   1-1   Cyan - BOLD|REVERSED
- 17   2-31  - - BOLD|REVERSED
- 17  32-52  - - BOLD|DIM|REVERSED
- 17  53-53  - - BOLD|REVERSED
+ 17   2-19  - - BOLD
  17  54-55  - - DIM
  17  99-99  - - DIM
  18   0-0   - - DIM
+ 18   1-1   Cyan - BOLD|REVERSED
+ 18   2-31  - - BOLD|REVERSED
+ 18  32-52  - - BOLD|DIM|REVERSED
+ 18  53-53  - - BOLD|REVERSED
  18  54-55  - - DIM
  18  99-99  - - DIM
  19   0-0   - - DIM

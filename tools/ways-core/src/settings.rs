@@ -30,7 +30,7 @@ const SECTIONS: &[SectionSpec] = &[
     SectionSpec {
         name: "ways",
         file: FILE,
-        top: &["language", "default_scope"],
+        top: &["language", "default_scope", "statusline"],
         per_entry: false, units: &[], entry: None, repair: None,
         columns: None,
         doc: "The language ways are written in and the default scope of a way.",
@@ -926,6 +926,27 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
+        name: "ways.statusline",
+        section: "ways",
+        path: &["statusline"],
+        scope: Scope::Machine,
+        default: DefaultValue::Yaml("example"),
+        doc: "Shared status line executable for harnesses that inherit it.",
+        long: "Choose example, native, or an absolute path to an executable. Apply it with ways config statusline --harness NAME --commit. A project cannot select an executable.",
+        ..BASE
+    },
+    KeySpec {
+        name: "harnesses.*.statusline.path",
+        section: "harnesses",
+        path: &["harnesses", "*", "statusline", "path"],
+        instances: HARNESSES,
+        scope: Scope::Machine,
+        default: DefaultValue::Yaml("inherit"),
+        doc: "Status line executable for this harness. Apply from ways config statusline.",
+        long: "inherit uses ways.statusline. Choose example for the shipped script, native for the harness default or an absolute executable path. Run ways config statusline --harness NAME --commit to apply it to the selected home.",
+        ..BASE
+    },
+    KeySpec {
         name: "harnesses.*.extensions",
         section: "harnesses",
         path: &["harnesses", "*", "extensions"],
@@ -1477,7 +1498,11 @@ mod tests {
         assert_eq!(HARNESSES, names.as_slice());
         let reg = agent_settings::Registry::new(vec![&SCHEMA]);
         let shown: Vec<String> = reg.concrete("harnesses", &[]).iter().map(|b| b.name()).collect();
-        assert_eq!(shown, ["harnesses.claude-code.extensions", "harnesses.codex.extensions"]);
+        assert_eq!(shown.len(), 4);
+        for name in HARNESSES {
+            assert!(shown.contains(&format!("harnesses.{name}.extensions")));
+            assert!(shown.contains(&format!("harnesses.{name}.statusline.path")));
+        }
         let mods: Vec<&str> = MODS.iter().map(|(n, _)| *n).collect();
         assert_eq!(resolved_name("harnesses.claude-code.extensions", &[]), Some(Value::from(mods.join(", "))));
         assert_eq!(resolved_name("harnesses.codex.extensions", &[]), Some(Value::from("agent-ways")));

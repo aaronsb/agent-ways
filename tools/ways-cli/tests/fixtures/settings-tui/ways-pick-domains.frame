@@ -9,8 +9,8 @@ agent-tui frame 100x30
 |│▌    disabled_domains          []                    ││Every way under a listed domain stays      │|
 |│     event_retention_days      365                   ││silent. Set as a list, `[ea, itops]` or    │|
 |│     decision_retention_turns  50000                 ││`ea,itops`.                                │|
-|│ ▸ project · way               enabled               ││                                           │|
-|│                                                     ││value    []                                │|
+|│     statusline                example               ││                                           │|
+|│ ▸ project · way               enabled               ││value    []                                │|
 |│                                                     ││type     any of itops | softwaredev (Enter │|
 |│                        ┌pick any: ways.disabled_domains─────────────────┐                        │|
 |│                        │ [x] itops                                      │                        │|
@@ -73,12 +73,12 @@ styles
   9  54-55  - - DIM
   9  99-99  - - DIM
  10   0-0   - - DIM
- 10   2-10  - - BOLD
- 10  11-16  - - DIM
- 10  32-38  - - DIM
  10  54-55  - - DIM
  10  99-99  - - DIM
  11   0-0   - - DIM
+ 11   2-10  - - BOLD
+ 11  11-16  - - DIM
+ 11  32-38  - - DIM
  11  54-64  - - DIM
  11  99-99  - - DIM
  12   0-0   - - DIM

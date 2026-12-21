@@ -62,6 +62,13 @@ command = "{os.environ['WAYS_BINARIES']}/ways-mcp"
 approval_mode = "approve"
 
 ''')
+    # Exercise the actual provider choice, including an explicit opt-out
+    # that the fixture operator now changes through Ways configuration.
+    with (cfg / "config.toml").open("a") as config:
+        config.write('[features]\ntui_extensions_statusline = false\n[tui]\nstatus_line_provider = "default"\n')
+    script = home / "test footer.sh"
+    script.write_text('#!/bin/sh\ncat > "$HOME/footer.json"\necho WaysFooter\n')
+    script.chmod(0o700)
     provider.script = []
     provider.hold = threading.Event()
 
@@ -72,6 +79,13 @@ approval_mode = "approve"
     def attend(*args):
         return json.loads(run("attend", *args))
 
+    run("ways", "config", "set", "ways.statusline", str(script))
+    apply = ["ways", "config", "statusline", "--harness", "codex"]
+    assert "Preview only" in run(*apply)
+    assert "tui_extensions_statusline = false" in (cfg / "config.toml").read_text()
+    run(*apply, "--commit")
+    assert "tui_extensions_statusline = true" in (cfg / "config.toml").read_text()
+    assert "Already configured" in run(*apply, "--commit")
     key = "harnesses.codex.extensions.attend."
     for field, value in [("listening", "active"), ("poll_seconds", "1")]:
         run("ways", "settings", "set", key + field, value, "--project", str(project))
@@ -99,6 +113,15 @@ approval_mode = "approve"
             return list((cfg / "thread-writer-locks").glob("????????-????-????-????-????????????.lock"))
         lock, = wait_for(thread_locks, 20)
         thread = lock.stem
+        wait_for(lambda: b"WaysFooter" in screen)
+        def footer_for_thread():
+            try:
+                data = json.loads((home / "footer.json").read_text())
+                return data["session_id"] == thread and data["cwd"] == str(project) and data["harness"] == "codex"
+            except (FileNotFoundError, json.JSONDecodeError):
+                return False
+        wait_for(footer_for_thread)
+        print("Ways configured a real Codex footer with the current thread and directory", flush=True)
         rollout = cfg / "sessions" / f"rollout-{thread}.jsonl"
 
         def hook(event, **fields):
@@ -135,6 +158,7 @@ approval_mode = "approve"
         assert json.dumps(provider.inputs[0]).count("[context only, no reply expected]") == 1
         name = next(p["name"] for p in attend("peer", "list", "--json")["peers"] if p["session_id"] == member)
         assert f"You are {name} on Attend." in json.dumps(provider.inputs[0])
+        assert run("attend", "peer", "whoami", "--display", "--harness", "codex", "--session", thread) == name
 
         # Nothing may interrupt this turn or replay its Stop offer while idle.
         busy = attend("message", "send", "--json", "--to", member, "--", "busy-at-stop")

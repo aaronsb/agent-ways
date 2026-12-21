@@ -9,8 +9,8 @@ agent-tui frame 100x30
 |│     disabled_domains          []                    ││en and auto keep the English corpus. A     │|
 |│     event_retention_days      365                   ││specific code, set by the ways-localize    │|
 |│     decision_retention_turns  50000                 ││skill, switches the build, matcher and     │|
-|│ ▸ project · way               enabled               ││tuner to that language (ADR-139).          │|
-|│                                                     ││                                           │|
+|│     statusline                example               ││tuner to that language (ADR-139).          │|
+|│ ▸ project · way               enabled               ││                                           │|
 |│                                                     ││value    auto                              │|
 |│                                                     ││type     one of en | auto | ar | de | es | │|
 |│                                                     ││fr | hi | id | it | ja | ko | pl | pt-br | │|
@@ -73,12 +73,12 @@ styles
   9  54-55  - - DIM
   9  99-99  - - DIM
  10   0-0   - - DIM
- 10   2-10  - - BOLD
- 10  11-16  - - DIM
- 10  32-38  - - DIM
  10  54-55  - - DIM
  10  99-99  - - DIM
  11   0-0   - - DIM
+ 11   2-10  - - BOLD
+ 11  11-16  - - DIM
+ 11  32-38  - - DIM
  11  54-55  - - DIM
  11  99-99  - - DIM
  12   0-0   - - DIM

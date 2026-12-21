@@ -47,6 +47,21 @@ stub hang 'sleep 5'
 # lives elsewhere (NixOS).
 BARE="$(dirname "$BASH_BIN"):/usr/bin:/bin"
 
+# An adapter supplies the session and directory explicitly. Two sessions
+# in the same directory must not borrow the status process's identity.
+stub explicit '[[ "$*" == "peer whoami --display --harness codex --session thread-a" ]] && echo Alba
+[[ "$*" == "peer whoami --display --harness claude-code --session thread-b" ]] && echo Moss
+exit 0'
+if command -v jq >/dev/null; then
+    for pair in 'codex thread-a Alba' 'claude-code thread-b Moss'; do
+        read -r kind sid nick <<< "$pair"
+        input=$(jq -cn --arg h "$kind" --arg s "$sid" --arg d "$WORK" \
+            '{session_id:$s,cwd:$d} + (if $h == "codex" then {harness:$h} else {} end)')
+        line=$(PATH="$WORK/explicit:$BARE" "$SCRIPT" <<< "$input")
+        check "$kind uses the host session and directory" "🤖 $nick 📁 ${WORK##*/} " "${line%%|*}"
+    done
+fi
+
 name_with() {  # PATH
     PATH="$1" bash -c "source '$SCRIPT'; sl_agent_name"
 }
@@ -84,7 +99,7 @@ fi
 # Git segments, in a throwaway repo.
 REPO="$WORK/repo"
 git init -q -b main "$REPO"
-git -C "$REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$REPO" -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 in_repo() {  # function
     (cd "$REPO" && PATH="$BARE" bash -c "source '$SCRIPT'; $1")
 }

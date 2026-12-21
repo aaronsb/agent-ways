@@ -140,7 +140,7 @@ pub fn cli_main() {
                 let json = list.json || matches!(sub, Some(PeerCmd::List(JsonArgs { json: true })));
                 cmd::peers::cmd_peers(json)
             }
-            Some(PeerCmd::Whoami(a)) => cmd::whoami::cmd_whoami(a.machine, a.display),
+            Some(PeerCmd::Whoami(a)) => cmd::whoami::cmd_whoami(a),
             Some(PeerCmd::Status(a)) => cmd::status::cmd_status(a.json),
             Some(PeerCmd::Resolve(a)) => cmd::peers::cmd_resolve(&a.target, a.json),
         },

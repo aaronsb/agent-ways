@@ -831,6 +831,12 @@ impl Ways {
                 }
                 actions.push(Action::new("preview", format!("{preview} --what-if")).reads().reports().key('p').doc("Show what installation would change."));
                 if row.enabled == Some(true) {
+                    if d.statusline.is_some() {
+                        let cmd = format!("ways config statusline --harness {kind} --target {}", quote(&row.dir.display().to_string()));
+                        doc.push_str("\nSet the shared status line in Ways or override it under Mod → harnesses. S applies it to this home, replacing the current selection.");
+                        actions.push(Action::new("preview status line", cmd.clone()).reads().reports().doc("Show the status line and native configuration changes."));
+                        actions.push(change("apply status line", format!("{cmd} --commit"), "Replace this home's current status line. A custom Codex provider enables the status line feature.").key('S'));
+                    }
                     let key = if kind == harness_api::HarnessKind::ClaudeCode {
                         "mods.attend.listening".to_string()
                     } else {

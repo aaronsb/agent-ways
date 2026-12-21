@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # From agent-ways: https://github.com/aaronsb/agent-ways
 
-# statusline.sh — the agent-ways reference status line for Claude Code.
+# statusline.sh — the agent-ways reference status line for compatible agent harnesses.
 #
 # Use it as is: point settings.json at it.
 #   "statusLine": { "type": "command", "command": "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/statusline.sh" }
@@ -41,7 +41,17 @@ sl__run() {
 # SL_TIMEOUT.
 sl_agent_name() {
     command -v attend > /dev/null 2>&1 || return 0
-    sl__run attend peer whoami --display 2>/dev/null || true
+    if [[ -n "${SL_SESSION_ID:-}" && -n "${SL_HARNESS:-}" ]]; then
+        local explicit
+        if explicit=$(sl__run attend peer whoami --display --harness "$SL_HARNESS" --session "$SL_SESSION_ID" 2>/dev/null); then
+            [[ -z "$explicit" ]] || printf '%s\n' "$explicit"
+        elif [[ $SL_HARNESS == claude-code && $? == 2 ]]; then
+            # Pre-2.x Attend only knows the enclosing Claude process.
+            sl__run attend peer whoami --display 2>/dev/null || true
+        fi
+    else
+        sl__run attend peer whoami --display 2>/dev/null || true
+    fi
 }
 
 sl_agent() {
@@ -94,5 +104,15 @@ statusline_render() {
 
 # Render only when executed. Sourcing defines the functions and stops here.
 if [[ "${BASH_SOURCE[0]-}" == "$0" ]]; then
+    # Claude sends its native payload. Other adapters supply the same
+    # fields plus a harness name. Never infer a thread from the directory.
+    if [[ ! -t 0 ]] && command -v jq >/dev/null 2>&1; then
+        {
+            IFS= read -r SL_HARNESS && IFS= read -r SL_SESSION_ID && IFS= read -r sl_cwd &&
+                [[ $sl_cwd == /* && -d $sl_cwd ]] && cd -- "$sl_cwd" || true
+        } < <(jq -r 'select(type == "object") |
+            [.harness // "claude-code", .session_id // "", .workspace.current_dir // .cwd // .workspace.project_dir // ""] |
+            select(all(.[]; type == "string" and (test("[[:cntrl:]]") | not))) | .[]' 2>/dev/null)
+    fi
     statusline_render
 fi

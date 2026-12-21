@@ -9,14 +9,14 @@ agent-tui frame 100x30
 |│     disabled_domains          []                    ││from     default                           │|
 |│     event_retention_days      365                   ││writes   ~/proj/.agents/ways.yaml          │|
 |│     decision_retention_turns  50000                 ││[ways.project.api/dual]                    │|
+|│     statusline                example               ││                                           │|
 |│ ▾ project · way               enabled               ││                                           │|
 |│   ▾ this project                                    ││                                           │|
 |│     ▾ api                                           ││                                           │|
-|│▌        dual                  true                  ││                                           │|
-|│   ▾ shipped                                         │└───────────────────────────────────────────┘|
-|│     ▸ itops                                         │┌way────────────────────────────────────────┐|
-|│     ▸ softwaredev                                   ││Two modes for every endpoint, read and     │|
-|│                                                     ││write.                                     │|
+|│▌        dual                  true                  │└───────────────────────────────────────────┘|
+|│   ▾ shipped                                         │┌way────────────────────────────────────────┐|
+|│     ▸ itops                                         ││Two modes for every endpoint, read and     │|
+|│     ▸ softwaredev                                   ││write.                                     │|
 |│                                                     ││                                           │|
 |│                                                     ││from       this project                    │|
 |│                                                     ││root       ~/proj/.agents/ways             │|
@@ -71,26 +71,25 @@ styles
   9  54-55  - - DIM
   9  99-99  - - DIM
  10   0-0   - - DIM
- 10   2-10  - - BOLD
- 10  11-16  - - DIM
- 10  32-38  - - DIM
  10  54-55  - - DIM
  10  99-99  - - DIM
  11   0-0   - - DIM
- 11   2-17  - - BOLD
+ 11   2-10  - - BOLD
+ 11  11-16  - - DIM
+ 11  32-38  - - DIM
  11  54-55  - - DIM
  11  99-99  - - DIM
  12   0-0   - - DIM
- 12   2-10  - - BOLD
+ 12   2-17  - - BOLD
  12  54-55  - - DIM
  12  99-99  - - DIM
  13   0-0   - - DIM
- 13   1-1   Cyan - BOLD|REVERSED
- 13   2-53  - - BOLD|REVERSED
+ 13   2-10  - - BOLD
  13  54-55  - - DIM
  13  99-99  - - DIM
  14   0-0   - - DIM
- 14   2-12  - - BOLD
+ 14   1-1   Cyan - BOLD|REVERSED
+ 14   2-53  - - BOLD|REVERSED
  14  54-99  - - DIM
  15   0-0   - - DIM
  15   2-12  - - BOLD
@@ -98,10 +97,11 @@ styles
  15  56-58  LightBlue - BOLD|DIM
  15  59-99  - - DIM
  16   0-0   - - DIM
- 16   2-18  - - BOLD
+ 16   2-12  - - BOLD
  16  54-55  - - DIM
  16  99-99  - - DIM
  17   0-0   - - DIM
+ 17   2-18  - - BOLD
  17  54-55  - - DIM
  17  99-99  - - DIM
  18   0-0   - - DIM

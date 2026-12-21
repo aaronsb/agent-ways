@@ -108,7 +108,7 @@ facilities:
   agents-dir: "The harness loads subagent definitions from a folder that agent-ways links into"
   commands-dir: "The harness loads slash commands from a folder that agent-ways links into"
   themes-dir: "The harness loads custom display themes from a folder"
-  statusline: "The harness runs a configured command and shows its output as the status line"
+  statusline: "The harness displays a configured command or status line provider"
   task-list: "The harness's task list and the files it keeps it in"
   memory-dir: "The harness's per-project auto-memory folder and its MEMORY.md index"
   harness-tools: "Built-in tools and commands of the harness that a skill or mod names, such as Agent, AskUserQuestion, Monitor, ScheduleWakeup, Workflow, /goal and /compact"
@@ -881,8 +881,8 @@ features:
     feature: Reference status line
     component: statusline
     capability: cli
-    does: "statusline.sh prints the session's attend name, the directory, the git branch and remote and the time; the operator opts in, and agent-ways never sets the status line itself."
+    does: "The shared script displays the Attend name, directory, Git branch, remote and time. Operators can apply a shared or per-harness renderer to each home."
     adrs: [169]
     status: shipped
     relies_on: [statusline]
-    support: {claude-code: yes, codex: unknown}
+    support: {claude-code: yes, codex: yes}

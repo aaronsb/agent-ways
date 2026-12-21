@@ -277,6 +277,7 @@ pub(crate) fn codex(f: Facility) -> Support {
         | Facility::PluginInstall
         | Facility::Mcp
         | Facility::McpRegister
+        | Facility::Statusline
         | Facility::SkillsDir => Support::Supported,
         Facility::HookPreCompact => {
             Support::Partial("PreCompact honours systemMessage and can stop the compaction, but cannot supply the compaction instructions")
@@ -295,7 +296,6 @@ pub(crate) fn codex(f: Facility) -> Support {
         | Facility::AgentsDir
         | Facility::CommandsDir
         | Facility::ThemesDir
-        | Facility::Statusline
         | Facility::TaskList
         | Facility::MemoryDir
         | Facility::HarnessTools => Support::Unknown,

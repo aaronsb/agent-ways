@@ -29,6 +29,8 @@ pub struct Descriptor {
     pub session_var: &'static str,
     /// How a shared MCP connection identifies the session for each call.
     pub mcp: Option<McpBinding>,
+    /// How this harness consumes the common status line executable.
+    pub statusline: Option<StatusLine>,
     /// The user-owned policy for the suite's bundled MCP server.
     pub approvals: Option<ToolPolicy>,
     /// The name of the harness's executable: a process whose program has
@@ -174,11 +176,18 @@ impl PartialEq for Descriptor {
 
 impl Eq for Descriptor {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusLine {
+    Command,
+    McpResource,
+}
+
 const CLAUDE_CODE: Descriptor = Descriptor {
     harness: HarnessKind::ClaudeCode,
     name: "Claude Code",
     session_var: "CLAUDE_CODE_SESSION_ID",
     mcp: None,
+    statusline: Some(StatusLine::Command),
     approvals: Some(ToolPolicy {
         file: "settings.json",
         format: crate::activation::Format::Json,
@@ -207,6 +216,7 @@ const CODEX: Descriptor = Descriptor {
     harness: HarnessKind::Codex,
     name: "Codex",
     session_var: "CODEX_THREAD_ID",
+    statusline: Some(StatusLine::McpResource),
     mcp: Some(McpBinding { client: "codex-mcp-client", meta_key: "threadId" }),
     approvals: Some(ToolPolicy {
         file: "config.toml",
