@@ -16,7 +16,8 @@ use anyhow::{anyhow, bail, Result};
 use harness_api::{ActivationSpec, PROTOCOL_VERSION};
 use std::path::{Path, PathBuf};
 
-fn binary(app: &Path, t: &Target) -> Option<PathBuf> {
+/// The installed host program of `t`'s harness.
+pub fn binary(app: &Path, t: &Target) -> Option<PathBuf> {
     let host = t.harness_kind()?.registered().host?;
     Some(app.join("bin").join(format!("{host}{}", std::env::consts::EXE_SUFFIX)))
 }

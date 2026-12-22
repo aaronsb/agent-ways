@@ -149,11 +149,9 @@ fn plan(target: &Target, path: &Path) -> Result<Plan> {
     if !before.is_object() {
         return Err("Expected a configuration object".into());
     }
-    let adapter = std::env::current_exe()?.with_file_name(format!(
-        "{}{}",
-        kind.registered().host.ok_or("no adapter")?,
-        std::env::consts::EXE_SUFFIX
-    ));
+    // The harness keeps this path, so it is the installed app's and never the
+    // folder of the `ways` that runs, which can be a build that goes away.
+    let adapter = crate::cmd::activation::binary(&paths::data_root(), target).ok_or("no adapter")?;
     if mode == StatusLine::McpResource && script.is_some() && !adapter.is_file() {
         return Err(format!("Missing status line adapter {}", adapter.display()).into());
     }

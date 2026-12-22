@@ -441,6 +441,27 @@ fn status_line_review_saves_paths_before_applying_only_the_selected_home() {
     assert_eq!(fx.read(claude).unwrap(), old);
 }
 
+/// Codex keeps the adapter's path in its own configuration, so the path has
+/// to outlive the `ways` that wrote it: the installed app's, wherever this
+/// binary was built.
+#[test]
+fn a_codex_status_line_names_the_installed_adapter() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "targets:\n  - {path: ~/.codex, harness: codex}\nstatusline: /bin/echo\n");
+    fx.file(".codex/config.toml", CODEX);
+    let args = ["settings", "statusline", "--harness", "codex", "--commit"];
+    let adapter = ".local/share/agent-ways/bin/agent-ways-codex";
+    let (_, err, rc) = fx.run(&args);
+    assert_ne!(rc, 0);
+    assert!(err.contains(&fx.path(adapter).display().to_string()), "it names the adapter it misses: {err}");
+    assert_eq!(fx.read(".codex/config.toml").unwrap(), CODEX);
+    fx.file(adapter, "");
+    let (_, err, rc) = fx.run(&args);
+    assert_eq!(rc, 0, "{err}");
+    let saved = fx.read(".codex/config.toml").unwrap();
+    assert!(saved.contains(&format!("command = \"{}\"", fx.path(adapter).display())), "{saved}");
+}
+
 #[test]
 fn status_line_review_respects_each_home_override_in_one_batch() {
     let fx = Fx::new();
