@@ -58,11 +58,11 @@ The sensor that watches the session itself rather than the world. Each poll meas
 | 75–79% | 3.0 | past the todos capture; memory is captured at 80% and the compaction checkpoint follows at 85% |
 | 80–84% | 4.0 | past the memory capture; the compaction checkpoint fires at 85%, so finish the current task and sync |
 | 85–89% | 4.0 | past the compaction checkpoint; finish the current task and sync |
-| 90% and up | 5.0 | stop or compact now; quality degrades past here, and auto-compact is off |
+| 90% and up | 5.0 | save your progress now and prepare for compaction |
 
 **Re-arming.** `/compact` keeps the session id, and a restarted sensor host restores the tiers it had spent. When the fill falls at least 5 points under a spent tier's start, that tier is spent no longer and emits again when the fill climbs back. A fill that dips a point or two under a tier's start does not repeat it.
 
-The line reads `context at N% — <message>`. When the burn rate is known it adds `(burning V%/min`, and below 90% also `, ~M min to critical` when that estimate is under an hour. The 85% and 90% lines also name the way to read: ``Use `ways show attend context-pressure --session $CLAUDE_SESSION_ID` for reflection guidance``.
+The line reads `context at N% — <message>`. When the burn rate is known it adds `(burning V%/min`, and below 90% also `, ~M min to critical` when that estimate is under an hour. The 85% and 90% lines also give the command that shows the way to read, with the measured session's id in it: ``Use `ways show attend context-pressure --session <id>` for reflection guidance``.
 
 **Velocity spikes.** Burning more than 2% a minute with more than 5 points of change since the previous reading emits `context velocity spike: X% in last N min (V%/min)` at 2.0.
 
@@ -128,12 +128,12 @@ The sensor tracks application presence, not process churn (ADR-113). Four rules 
 |---|---|---|
 | app started (still running one poll later, up to 30 s) | 2.0 | `docker started` |
 | app exited | 2.0 | `nvim exited` |
-| watched build tool finished, no marker | 3.0 | ``cargo finished. Use `ways show attend build-complete --session $CLAUDE_SESSION_ID` for next steps`` |
+| watched build tool finished, no marker | 3.0 | ``cargo finished. Use `ways show attend build-complete --session <id>` for next steps`` |
 | watched build tool finished, success | 3.0 | `cargo finished (success). …` |
 | watched build tool finished, failure | 3.5 | `cargo finished (failure, code 101). …` |
 | watched build tool finished with a hosted app | 3.0, or 3.5 on a failure marker | `npm finished (node exited). …` |
 
-The sensor host writes an event-lane batch only at magnitude 3.0 or more, so a lone app start or exit is logged and not delivered, and a lone build finish is delivered.
+The sensor host writes an event-lane batch only at magnitude 3.0 or more, so a lone app start or exit is logged and not delivered, and a lone build finish is delivered. The command in a finish line names the session it reports to. `attend sensor poll` run with no session leaves the command out.
 
 ### The watch list
 

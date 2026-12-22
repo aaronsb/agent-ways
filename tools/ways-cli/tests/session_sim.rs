@@ -77,11 +77,14 @@ fn ways_cmd(home: &Path, cache: &Path, state: &Path) -> Command {
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("XDG_DATA_HOME", home.join(".local/share"))
         .env("XDG_BIN_HOME", home.join(".local/bin"));
+    // A fixture starts outside every harness, including the one running Cargo.
+    for descriptor in harness_api::REGISTRY {
+        cmd.env_remove(descriptor.session_var);
+    }
     for var in [
         "CLAUDE_PROJECT_DIR",
         "CLAUDE_AGENT_ID",
         "CLAUDE_SESSION_ID",
-        "CLAUDE_CODE_SESSION_ID",
         "CLAUDE_CONFIG_DIR",
         "WAYS_AGENT_SOCK",
         "WAYS_CLAUDE_BIN",

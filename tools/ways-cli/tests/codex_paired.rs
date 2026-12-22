@@ -851,3 +851,22 @@ fn disclosure_is_recorded_after_the_write_and_reset_by_a_compaction() {
     assert!(after.contains(CORE), "a compaction shows the core posture again: {after}");
     assert_eq!(count(&codex_context(&prompt), &probe), 1, "and lets the way fire again");
 }
+
+/// A way's macro on a Codex session is given no context figures, though the
+/// project holds a Claude Code session's transcript: the project's newest
+/// transcript is not this session's.
+///
+/// References:
+/// - ADR-420 item 2: usage figures are an optional capability.
+#[cfg(unix)]
+#[test]
+fn a_codex_macro_is_not_given_a_claude_sessions_context() {
+    let f = Fixture::new();
+    f.write_macro("echo \"used=[$WAYS_CONTEXT_USED]\"");
+    let transcripts = f.base.join("home/.claude/projects").join(claude_sessions::project_slug(f.project.to_str().unwrap()));
+    std::fs::create_dir_all(&transcripts).unwrap();
+    let line = r#"{"type":"assistant","message":{"model":"claude-opus-4-8","usage":{"cache_read_input_tokens":500000,"cache_creation_input_tokens":0,"input_tokens":0}}}"#;
+    std::fs::write(transcripts.join("3f9a1c2e-0000-0000-0000-000000000000.jsonl"), format!("{line}\n")).unwrap();
+    let out = codex(&codex_payload(&f, "session-start", &session("macro-context")));
+    assert!(out.contains("used=[]"), "{out}");
+}

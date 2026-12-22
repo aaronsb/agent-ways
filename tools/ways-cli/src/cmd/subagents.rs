@@ -17,9 +17,8 @@ use super::list::{detect_session, NoSession};
 use crate::session;
 
 pub fn run(state: Option<&str>, session: Option<&str>, json: bool) -> Result<()> {
-    // The session this process runs in, when Claude Code says so: an agent
-    // switching its own session never lands on a sibling's.
-    let own = std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|s| !s.is_empty());
+    // Never infer a write target from whichever sibling was last active.
+    let own = session::caller().and_then(|(_, id)| id);
     let session_id = match (session, own) {
         (Some(s), _) => s.to_string(),
         (None, Some(s)) => s,
@@ -42,6 +41,7 @@ pub fn run(state: Option<&str>, session: Option<&str>, json: bool) -> Result<()>
     // still written, since a session can be named before its first turn lands.
     if state.is_some()
         && session.is_some()
+        && session::harness_of_session(&session_id) == harness_api::HarnessKind::ClaudeCode
         && claude_sessions::find_transcript_in(&crate::cmd::context::projects_root(), None, &session_id).is_none()
     {
         eprintln!("note: no transcript for session {session_id}; check the id (`ways session list` lists them)");

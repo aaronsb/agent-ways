@@ -199,6 +199,36 @@ pub fn sources_in(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Retained turn starts per member, including rotated logs.
+/// Scan the small header only. The candidates and outcomes can be much
+/// larger than the rest of the record. Missing evidence stays unknown.
+///
+/// References:
+/// - ADR-701 §2: the decision log and its scan records.
+pub fn member_turns(paths: Vec<PathBuf>) -> HashMap<String, u64> {
+    #[derive(Deserialize)]
+    struct Header {
+        kind: String,
+        member_id: String,
+        turn_start: bool,
+        #[serde(default)]
+        detached: bool,
+    }
+    let mut records = Records::new(paths, Window::all());
+    let mut turns = HashMap::new();
+    while let Some(line) = records.next_line() {
+        if !event_archive::is_member_row(&line) {
+            continue;
+        }
+        if let Ok(h) = serde_json::from_str::<Header>(&line) {
+            if h.kind == "scan" && !h.detached && !h.member_id.is_empty() {
+                *turns.entry(h.member_id).or_default() += u64::from(h.turn_start);
+            }
+        }
+    }
+    turns
+}
+
 /// One source being read. The live file is streamed line by line. An archive
 /// is held decoded, one day at a time: [`event_archive::read_source`] returns
 /// the whole buffer, and its recovery from a torn gzip member is what the

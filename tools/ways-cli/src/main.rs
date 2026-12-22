@@ -344,7 +344,7 @@ enum HandoffCommand {
 enum SessionCommand {
     /// Ways fired in this session, with epoch and disclosure state
     Ways {
-        /// Session ID (if omitted, auto-detects current session)
+        /// Session ID or unique 12-character prefix (if omitted, auto-detects current session)
         #[arg(long)]
         session: Option<String>,
         /// Sort order: epoch (default, conversation order), name, distance
@@ -361,7 +361,7 @@ enum SessionCommand {
     ///
     /// On screen, or the timeline as JSON with `--json`.
     Replay {
-        /// Session ID to replay directly (default: pick interactively)
+        /// Session ID or unique 12-character prefix to replay directly (default: pick interactively)
         #[arg(long)]
         session: Option<String>,
         /// Scope to this project path (default: current project)
@@ -391,7 +391,7 @@ enum SessionCommand {
         #[arg(long, hide = true)]
         depth: Option<String>,
     },
-    /// List the sessions in scope
+    /// List recorded sessions across harnesses by date, agent and turns
     ///
     /// A table, or `--json` for an agent.
     List {
@@ -427,12 +427,14 @@ enum SessionCommand {
     ///
     /// The replay screen opened on it, following the newest frame as the
     /// session writes, with the project's sessions behind it. Defaults to
-    /// the most recent session in the current project.
+    /// the session it runs in; from a shell outside one, the most recently
+    /// active session in the current project; and outside any project, the
+    /// most recently active session anywhere.
     Live {
-        /// Session ID to monitor (default: most recent in the current project)
+        /// Session ID or unique 12-character prefix to monitor (default: the session you are in, else the most recently active)
         #[arg(long)]
         session: Option<String>,
-        /// Scope to this project path (default: current project)
+        /// Follow the most recently active session in this project path
         #[arg(long)]
         project: Option<String>,
         /// Feed these keys and clicks to the screens, headless (tokens as `ways settings --keys`)
@@ -1810,23 +1812,25 @@ fn run() -> Result<()> {
             bare_group(&["session"], || cmd::introspect::replay(None, None, false, None, false, false, &cmd::introspect::Open::default()))
         }
         Commands::Session { action: Some(action) } => match action {
-            SessionCommand::Ways { session, sort, json, matched } => cmd::list::run(session.as_deref(), &sort, json, matched),
+            SessionCommand::Ways { session, sort, json, matched } => {
+                cmd::list::run(cmd::introspect::expand_id(session)?.as_deref(), &sort, json, matched)
+            }
             SessionCommand::Replay { session, project, all, speed, json, matched, keys, snap, depth } => {
                 let open = cmd::introspect::Open { keys, snap, depth };
-                cmd::introspect::replay(session.as_deref(), project.as_deref(), all, speed, json, matched, &open)
+                cmd::introspect::replay(cmd::introspect::expand_id(session)?.as_deref(), project.as_deref(), all, speed, json, matched, &open)
             }
             SessionCommand::List { project, all, json } => {
                 cmd::introspect::list(project.as_deref(), all, json)
             }
             SessionCommand::Dump { session, project, all, matched } => {
-                cmd::introspect::dump(session.as_deref(), project.as_deref(), all, matched)
+                cmd::introspect::dump(cmd::introspect::expand_id(session)?.as_deref(), project.as_deref(), all, matched)
             }
             SessionCommand::Live { session, project, keys, snap, depth } => {
                 let open = cmd::introspect::Open { keys, snap, depth };
-                cmd::introspect::live(session.as_deref(), project.as_deref(), &open)
+                cmd::introspect::live(cmd::introspect::expand_id(session)?.as_deref(), project.as_deref(), &open)
             }
             SessionCommand::Fires { session, project, all, max_score, limit, matched, json } => {
-                cmd::introspect::fires(session.as_deref(), project.as_deref(), all, max_score, limit, matched, json)
+                cmd::introspect::fires(cmd::introspect::expand_id(session)?.as_deref(), project.as_deref(), all, max_score, limit, matched, json)
             }
             SessionCommand::Reset { session, all, confirm } => cmd::reset::run(session.as_deref(), all, confirm),
             SessionCommand::Subagents { state, session, json } => cmd::subagents::run(state.as_deref(), session.as_deref(), json),

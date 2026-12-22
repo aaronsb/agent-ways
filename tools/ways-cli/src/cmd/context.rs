@@ -11,6 +11,7 @@
 use anyhow::Result;
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use harness_api::HarnessKind;
 use harness_claude::usage;
 use ways_core::context_fill::Owner;
 use ways_core::context_window::WindowSource;
@@ -70,6 +71,7 @@ pub fn get_context(project_dir: Option<&str>) -> Result<ContextInfo> {
 /// transcript by session id across all project dirs rather than guessing
 /// the project from cwd.
 pub fn get_context_for_session(session_id: &str) -> Result<ContextInfo> {
+    claude_only(crate::session::harness_of_session(session_id))?;
     get_context_inner(None, Some(session_id))
 }
 
@@ -83,6 +85,24 @@ pub fn get_context_for_transcript(transcript: &str) -> Result<ContextInfo> {
         anyhow::bail!("No transcript at: {transcript}");
     }
     context_from_transcript(path)
+}
+
+/// The project heuristic for a session already known by id: the newest
+/// transcript of `project_dir`, for a Claude Code session whose own is not
+/// found. An error for a session of another harness, whose figures no Claude
+/// Code transcript holds.
+pub fn get_context_near_session(session_id: &str, project_dir: &str) -> Result<ContextInfo> {
+    claude_only(crate::session::harness_of_session(session_id))?;
+    get_context(Some(project_dir))
+}
+
+/// Refuse a harness other than Claude Code: the gauge reads Claude Code's
+/// transcripts, so any figure it gave would be another session's.
+fn claude_only(harness: HarnessKind) -> Result<()> {
+    if harness != HarnessKind::ClaudeCode {
+        anyhow::bail!("context usage is unavailable for a {} session: ways reads it from Claude Code transcripts only", harness.registered().name);
+    }
+    Ok(())
 }
 
 /// Accurate context-fill percentage (0–100) from a transcript file path.
@@ -183,9 +203,15 @@ fn resolve_transcript(
 }
 
 pub fn run(project: Option<&str>, session: Option<&str>, json_out: bool) -> Result<()> {
-    let ctx = match session {
-        Some(sid) => get_context_for_session(sid)?,
-        None => get_context(project)?,
+    let ctx = match (session, project) {
+        (Some(sid), _) => get_context_for_session(sid)?,
+        (None, Some(_)) => get_context(project)?,
+        (None, None) => {
+            if let Some((harness, _)) = crate::session::caller() {
+                claude_only(harness)?;
+            }
+            get_context(None)?
+        }
     };
 
     if json_out {

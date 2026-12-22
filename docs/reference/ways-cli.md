@@ -252,7 +252,7 @@ Bare `ways projects` on a terminal opens the projects screen. In a pipe it runs 
 
 **When:** Seeing which ways fired in a session and why, following the current session as ways fire, switching ways off for a session's subagents, or clearing a session's state.
 
-**Run from:** The project directory, which scopes the sessions to that project and the paths under it. An agent's worktree in `.claude/worktrees/` counts toward its project; `/a/foo-bar` is not part of `/a/foo`. The tune commands and `ways agent cost --project` match a project the same way. A relative `--project`, such as `.`, is resolved against the working directory. With no `--session`, the default session is the newest at the project itself, else the newest under it. `--project <dir>` picks another project on `replay`, `live`, `list`, `dump` and `fires`, and `--all` takes every project on `replay`, `list`, `dump` and `fires`. `ways` and `subagents` take neither: they read the current session or `--session`. On `reset`, `--all` means every session's state. When the current project cannot be detected, the command fails rather than reading every project.
+**Run from:** The project directory, which scopes the sessions to that project and the paths under it. An agent's worktree in `.claude/worktrees/` counts toward its project; `/a/foo-bar` is not part of `/a/foo`. The tune commands and `ways agent cost --project` match a project the same way. A relative `--project`, such as `.`, is resolved against the working directory. A session belongs to every project it was started or resumed in. For a default replay, the session most recently started, resumed or compacted at the project itself wins, then the most recent under it. `live` opens the session it runs in. From a shell outside a session it opens the most recently active session in the project, and outside any project the most recently active session anywhere. `live --project <dir>` opens the most recently active session in that project. `--project <dir>` picks another project on `replay`, `live`, `list`, `dump` and `fires`, and `--all` takes every project on `replay`, `list`, `dump` and `fires`. `ways` and `subagents` take neither: they read the current session or `--session`. On `reset`, `--all` means every session's state. When the current project cannot be detected, `replay`, `list`, `dump` and `fires` fail rather than reading every project.
 
 **Tells you:** Depends on the verb.
 
@@ -260,8 +260,8 @@ Bare `ways projects` on a terminal opens the projects screen. In a pipe it runs 
 |---|---|
 | `ways` | The ways fired in this session's current compaction window, with epoch, distance, trigger, re-disclosure forecast and agent. `--sort epoch` (default), `name` or `distance`. |
 | `replay` | Opens the session screen. `--json` prints the reconstructed timeline instead. |
-| `live` | Opens the session screen on the session writing events now, following it. |
-| `list` | The session table. `--json` gives each session with `last_write` (the transcript's mtime, or null without one) and `live`. |
+| `live` | Opens the session screen on the session you are in, or else on the most recently active one, following it. |
+| `list` | Sessions by date, harness and turns. `--json` includes the native `id`, `harness`, `member_id`, `turns`, `last_event`, `transcript`, `last_write` and `live`. |
 | `dump` | The session's introspection model as JSON: turns, fired ways, their criteria, the keyed transcript join and matched spans. |
 | `fires` | The session's semantic fires with their scores, lowest first, and the text each matched. `--max-score` keeps the low tail and `--limit` caps the rows. |
 | `subagents [on\|off]` | Report or switch whether this session's subagents get ways. |
@@ -271,9 +271,9 @@ Bare `ways projects` on a terminal opens the projects screen. In a pipe it runs 
 
 In `dump`, a re-disclosure is a row with `redisclosed: true` and can carry the judge's verdict. `summary.redisclosures` counts it, and `total_fires` does not. A turn can hold only re-disclosures. Turns are numbered as `--matched` numbers them, so the default dump skips the number of a turn that held only blocked ways.
 
-**`replay --json`** is a single object with `session`, `project`, `context_window_k`, a `summary`, the full `frames` timeline and `near_misses`. The summary holds the epoch count, duration, distinct ways, total fires, re-disclosures, checks, near-misses, trigger breakdown, top ways, the relevance gate's work, and `suppressed`: the `injection_suppressed` count, split into `dispatches` and `agents` and by switch. Each frame has its epoch, timestamp, token position, active ways, what newly fired that turn, and `suppressed` (`switch`, `lane` and `agent`) when the subagent switch held ways back in it. A near-miss is a way whose calibrated probability came within `near_miss_margin` of the semantic firing threshold without firing, with its English and multilingual probabilities (`prob_en`, `prob_multi`), the threshold `tau_s` and the `margin` below it. The screen omits near-misses. A multi-day session can run to thousands of frames, so slice it with `jq`.
+**`replay --json`** is a single object with `session`, `project`, `context_window_k`, `transcript`, a `summary`, the full `frames` timeline and `near_misses`. `transcript` says whether the session's transcript was found. When it is false, `context_window_k` is the default estimate and not a measured window. The summary holds the epoch count, duration, distinct ways, total fires, re-disclosures, checks, near-misses, trigger breakdown, top ways, the relevance gate's work, and `suppressed`: the `injection_suppressed` count, split into `dispatches` and `agents` and by switch. Each frame has its epoch, timestamp, token position, active ways, what newly fired that turn, and `suppressed` (`switch`, `lane` and `agent`) when the subagent switch held ways back in it. A near-miss is a way whose calibrated probability came within `near_miss_margin` of the semantic firing threshold without firing, with its English and multilingual probabilities (`prob_en`, `prob_multi`), the threshold `tau_s` and the `margin` below it. The screen omits near-misses. A multi-day session can run to thousands of frames, so slice it with `jq`.
 
-**`subagents`** names the switch that decides: the session's own, the `subagents:` setting in the project or user `ways.yaml`, or the default (on). Switching names a session: `--session <id>`, or the session the command runs in (`CLAUDE_CODE_SESSION_ID`). The main agent's ways are unaffected. The session switch holds through compaction and `ways session reset`; `/clear` starts a new session id without it, and a switch untouched for 30 days is pruned.
+**`subagents`** names the switch that decides: the session's own, the `subagents:` setting in the project or user `ways.yaml`, or the default (on). Switching names a session: `--session <id>`, or the session identified by the harness. The main agent's ways are unaffected. The session switch holds through compaction and `ways session reset`; `/clear` starts a new session id without it, and a switch untouched for 30 days is pruned.
 
 **`reset`** clears markers, epoch counters and check fire counts. Use it when a way should fire and does not (a stale marker), when checks fire too often (an inflated epoch), or after editing a way mid-session.
 
@@ -285,7 +285,7 @@ ways session replay --session <id>                  # one session
 ways session replay --all                           # sessions across every project
 ways session replay --speed 500                     # faster playback (ms per frame)
 ways session replay --session <id> --json           # the timeline as JSON
-ways session live                                   # follow the active session
+ways session live                                   # follow the session you are in
 ways session list --json
 ways session dump --session <id>
 ways session fires --session <id> --max-score 0.6   # the borderline semantic fires
@@ -314,9 +314,13 @@ With `--session`, the sessions tab is absent and the others move up one digit. E
 
 #### Sessions tab
 
-![the sessions tab: one live session, the second selected](../images/ways/session-sessions.png)
+The picker lists Claude Code and Codex sessions together. It uses the first retained Ways event as the date in UTC. A resumed thread can appear before its first recorded start. Compaction keeps the session in one row. A session resumed in another project is listed in both, each showing its own path. Only Gen 2 sessions with retained Ways events appear. The screen does not enumerate every chat in the harness's own history.
 
-A session whose transcript Claude Code wrote within the last two minutes is live. Its row is marked `●`, the title counts them (`4 sessions in /home/dev/shop · 1 live`), and the bar says when the selected session was last written. The session the screen was opened from (`CLAUDE_CODE_SESSION_ID`) reads `this session`.
+**Turns** counts retained decision scans that start a turn, excluding detached judgments. Tool scans, pulls and additional events do not increment it. A dash (`null` in JSON) means no scan data remains. These counts can differ from a transcript's message count and the replay's firing epochs.
+
+**Activity** uses a native transcript when available, otherwise the member's Ways epoch file. A write in the last two minutes marks the session `●`. An idle process can still be running. `last_write` is the file's modification time or null if neither file is available. The caller's row reads `this session`. An `events only` row can replay firings without a transcript join. Its window size for threshold calculations uses the default estimate.
+
+Select a row to open it without typing an ID. The plain list and wide picker also show a 12-character ID. The read-only `ways`, `replay`, `live`, `dump` and `fires` commands accept it when unique. Use the full native ID from `list --json` when prefixes collide. See [Harness interfaces](harness-interfaces.md) for the sources and their limits.
 
 | Key | Does |
 |---|---|
@@ -324,13 +328,13 @@ A session whose transcript Claude Code wrote within the last two minutes is live
 | Enter | Open the session on the timeline: `follow` on a live one, `replay` otherwise. A click on the selected row does the same. |
 | PgUp PgDn Home End | Move by a page or to an end. |
 
-Liveness comes from `stat` alone, never a read of the transcript. The list stats each transcript once when it is built, then re-stats each on its own interval: 2s after a write, doubling while it stays quiet, up to 60s. A transcript last written more than a day ago is not checked again while the list is open.
+Liveness comes from `stat` alone, never a read of the transcript. The list stats each activity file once when it is built, then re-stats each on its own interval: 2s after a write, doubling while it stays quiet, up to 60s. An activity file last written more than a day ago is not checked again while the list is open.
 
 #### Timeline tab
 
 ![the timeline at its last frame in the miami-nights theme, matched view: six agents and every outcome](../images/ways/session-timeline.png)
 
-`ways session live` opens the same tab on the session writing now. It follows the newest frame, and the header reads `● LIVE` with the age of the last event:
+`ways session live` opens the same tab on the session you are in, or else on the most recently active one. It follows the newest frame, and the header reads `● LIVE` with the age of the last event:
 
 ![ways session live following a session, its newest frame seconds old](../images/ways/session-live.png)
 
@@ -392,7 +396,7 @@ A click on the scrubber seeks to that frame, and the wheel there steps one.
 | `f`, `$` | As on the timeline. |
 | Esc or Tab | Back to the timeline. |
 
-**Live sessions.** Replay and live are one view. Enter on a live session opens its replay at the newest frame, following it: new frames append, and the cursor rides the newest way while it is there. Moving back stops the follow, with `LIVE paused` in the bar; End or Space resumes it. While following, the screen re-stats the event log and the transcript every 2s after a write, backing off to 5s, and reads the log again only when one of them was written. A followed session quiet for 10 minutes has most likely ended, so its follow backs off to once a minute until it is written again. A replay opened on a quiet session watches its transcript on the list's schedule (not at all when it was last written more than a day ago), and goes live on the first write: following when the newest frame is shown, paused otherwise. `replay --session <id>` follows a live session too. `live` opens the screen on the session writing events now, with the project's sessions on the sessions tab behind it and its report tabs scoped to `--project`, or else the root of the project it was launched in.
+**Live sessions.** Replay and live are one view. Enter on a live session opens its replay at the newest frame, following it: new frames append, and the cursor rides the newest way while it is there. Moving back stops the follow, with `LIVE paused` in the bar; End or Space resumes it. While following, the screen re-stats the event log and the activity file every 2s after a write, backing off to 5s, and reads the log again only when one of them was written. A followed session quiet for 10 minutes has most likely ended, so its follow backs off to once a minute until it is written again. A replay opened on a quiet session watches its activity file on the list's schedule (not at all when it was last written more than a day ago), and goes live on the first write: following when the newest frame is shown, paused otherwise. `replay --session <id>` follows a live session too. `live` opens the screen on the session writing events now, with the project's sessions on the sessions tab behind it and its report tabs scoped to `--project`, or else the root of the project it was launched in.
 
 #### Fires tab
 
@@ -425,7 +429,7 @@ ways context --project <dir>  # resolve the transcript for another project
 ways context --json
 ```
 
-Without `--session` or `--project`, the session is the one the command runs in (`CLAUDE_CODE_SESSION_ID`). A session id that names no transcript is an error: `ways context` does not fall back to the project's newest transcript, which can belong to another session. With no session id at all, it reads the newest transcript of the project at `--project`, `CLAUDE_PROJECT_DIR` or the current directory.
+Without `--session` or `--project`, the session is the one the command runs in (`CLAUDE_CODE_SESSION_ID`). A session id that names no transcript is an error: `ways context` does not fall back to the project's newest transcript, which can belong to another session. The figures come from Claude Code transcripts only. In a session of another harness, such as Codex, or with `--session` naming one, the command prints nothing on stdout, says on stderr that usage is unavailable, and exits 1. In a shell no harness runs, with no `--session`, it reads the newest transcript of the project at `--project`, `CLAUDE_PROJECT_DIR` or the current directory.
 
 `--json` carries `window_source` beside `tokens_total` ([ADR-166](../architecture/ways/ADR-166-single-source-of-truth-for-model-context-window-resolution.md)): `model_table` (the model was recognized), `env_override` (`CLAUDE_CONTEXT_WINDOW` was set and beat detection), or `default` (the model was not recognized and a conservative 200K was assumed, so the percentage is a guess). `CLAUDE_CONTEXT_WINDOW` overrides detection on every model.
 

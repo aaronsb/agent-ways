@@ -3,10 +3,9 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! Session enumeration: the sessions the event log records, the plain
-//! table `session list` prints, and which of them Claude Code still has a
-//! transcript for, found through claude-sessions.
+//! table `session list` prints and the shared input to the picker and JSON.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use anyhow::Result;
 
@@ -18,24 +17,25 @@ use agent_theme::{paint, Role, Style};
 #[derive(serde::Serialize)]
 pub(crate) struct SessionInfo {
     pub(crate) id: String,
+    pub(crate) harness: String,
+    pub(crate) member_id: String,
+    pub(crate) turns: Option<u64>,
     pub(crate) ts: String,
+    pub(crate) last_event: String,
+    /// The project of a start in scope, as [`place`] picks it.
     pub(crate) project: String,
+    /// When that start was, or of several in scope the newest.
+    #[serde(skip)]
+    pub(crate) opened: String,
     pub(crate) event_count: u32,
     pub(crate) way_fires: u32,
     pub(crate) duration_secs: u64,
-    /// Whether Claude Code's transcript of the session is on disk: the
-    /// token positions and the why-fired join read it. Filled by
-    /// [`find_transcripts`]; not part of the `list --json` output.
-    #[serde(skip)]
+    /// Native transcript available for optional detail.
     pub(crate) transcript: bool,
-    /// Where the transcript is, for the stat that says whether it is being
-    /// written to. Filled by [`find_transcripts`].
     #[serde(skip)]
-    pub(crate) transcript_path: Option<std::path::PathBuf>,
-    /// When the transcript was last written, from its mtime (#780); `None`
-    /// without one. Filled by [`mark_live`].
+    pub(crate) activity_path: Option<std::path::PathBuf>,
+    /// Last observed write to the transcript or Ways activity marker.
     pub(crate) last_write: Option<String>,
-    /// Whether the transcript was written within [`super::live::LIVE_WINDOW`].
     pub(crate) live: bool,
 }
 
@@ -54,6 +54,10 @@ pub(crate) struct SessionInfo {
 struct LogLine {
     #[serde(default)]
     session: serde_json::Value,
+    #[serde(default)]
+    harness: Option<String>,
+    #[serde(default)]
+    member_id: Option<String>,
     #[serde(default)]
     event: serde_json::Value,
     #[serde(default)]
@@ -79,145 +83,166 @@ impl LogLine {
     }
 }
 
+impl SessionInfo {
+    pub(super) fn agent(&self) -> &str {
+        self.harness.parse::<harness_api::HarnessKind>().map_or(&self.harness, |h| h.registered().name)
+    }
+
+    pub(super) fn date(&self) -> String {
+        self.ts.replace('T', " ").chars().take(19).collect()
+    }
+
+    pub(super) fn turn_label(&self) -> String {
+        self.turns.map_or_else(|| "—".into(), |n| n.to_string())
+    }
+}
+
+/// Group by member, so equal native ids from different harnesses stay apart.
+/// A session belongs to each project it was started, resumed or compacted
+/// in, one `session_start` each. The first project-bearing event places a
+/// session whose starts all predate retention.
 pub(crate) fn gather_sessions(content: &str, project_filter: Option<&str>) -> Vec<SessionInfo> {
-    let mut sessions: Vec<SessionInfo> = Vec::new();
-    let mut event_counts: HashMap<String, (u32, u32)> = HashMap::new();
-    let mut last_ts: HashMap<String, String> = HashMap::new();
-    // One entry per session id. `ways hook session-start` writes `session_start` on both
-    // SessionStart and post-compaction, so a compacted session has several such
-    // lines; keep the first (its origin) and let the post-loop pass fill the
-    // aggregated counts, so the list (and the `--list --json` `count`) don't dupe.
-    let mut seen: HashSet<String> = HashSet::new();
+    gather_lines(content.lines(), project_filter)
+}
 
-    for line in content.lines() {
-        if !line.trim_start().starts_with('{') {
-            continue;
-        }
-        let v: LogLine = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let sid = match v.session.as_str() {
-            Some(s) if !s.is_empty() => s.to_string(),
-            _ => continue,
-        };
+/// Session `id`, placed in `scope` when it has a start there, else where it
+/// first started.
+pub(super) fn recorded(content: &str, id: &str, scope: Option<&str>) -> Option<SessionInfo> {
+    let find = |scope| gather_lines(content.lines().filter(|l| l.contains(id)), scope).into_iter().find(|s| s.id == id);
+    scope.and_then(|p| find(Some(p))).or_else(|| find(None))
+}
 
-        let event = v.event.as_str().unwrap_or("");
-        let ts = v.ts.as_str().unwrap_or("").to_string();
+/// One place a session ran: when it started there, and the project.
+struct Place {
+    ts: String,
+    project: String,
+}
 
-        if event == "session_start" {
-            let project = v.project.as_str().unwrap_or("").to_string();
-            if let Some(pf) = project_filter {
-                if !project_matches(&project, pf) {
-                    continue;
-                }
+/// Where a session ran, as its events say it.
+#[derive(Default)]
+struct Places {
+    starts: Vec<Place>,
+    /// Its first event with a project, start or not.
+    first: Option<Place>,
+}
+
+/// The project a session shows in `scope`, and when it last started there:
+/// the project itself before one under it, then the newest start. With no
+/// scope, the project of its first start. `None` when it never ran there.
+fn place(places: Places, scope: Option<&str>) -> Option<(String, String)> {
+    let mut ran = if places.starts.is_empty() { places.first.into_iter().collect() } else { places.starts };
+    let Some(scope) = scope else {
+        let opened = ran.iter().map(|p| &p.ts).max()?.clone();
+        return Some((ran.swap_remove(0).project, opened));
+    };
+    ran.into_iter()
+        .filter(|p| project_matches(&p.project, scope))
+        .max_by_key(|p| (ways_core::util::in_project(scope, &p.project), p.ts.clone()))
+        .map(|p| (p.project, p.ts))
+}
+
+fn gather_lines<'a>(lines: impl Iterator<Item = &'a str>, project_filter: Option<&str>) -> Vec<SessionInfo> {
+    let mut rows = HashMap::new();
+    let mut sessions = Vec::<SessionInfo>::new();
+    let mut places = Vec::<Places>::new();
+    for line in lines.filter(|l| l.trim_start().starts_with('{')) {
+        let Ok(v) = serde_json::from_str::<LogLine>(line) else { continue };
+        let Some(id) = v.session.as_str().filter(|s| !s.is_empty() && *s != "unknown") else { continue };
+        let ts = v.ts.as_str().unwrap_or("");
+        let project = v.project.as_str().unwrap_or("");
+        let member = v.member_id.as_deref().unwrap_or(id);
+        let delivered = v.is_delivered_fire();
+        let i = *rows.entry(member.to_owned()).or_insert_with(|| {
+            places.push(Places::default());
+            sessions.push(SessionInfo {
+                id: id.into(),
+                harness: v.harness.unwrap_or_else(|| ways_core::config::DEFAULT_HARNESS.to_string()),
+                member_id: member.into(),
+                ts: ts.into(),
+                last_event: ts.into(),
+                project: String::new(),
+                opened: String::new(),
+                event_count: 0,
+                way_fires: 0,
+                turns: None,
+                duration_secs: 0,
+                transcript: false,
+                activity_path: None,
+                last_write: None,
+                live: false,
+            });
+            sessions.len() - 1
+        });
+        let s = &mut sessions[i];
+        if !project.is_empty() && project != "unknown" {
+            let at = || Place { ts: ts.into(), project: project.into() };
+            if v.event.as_str() == Some("session_start") {
+                places[i].starts.push(at());
             }
-            if seen.insert(sid.clone()) {
-                sessions.push(SessionInfo {
-                    id: sid.clone(),
-                    ts: ts.clone(),
-                    project,
-                    event_count: 0,
-                    way_fires: 0,
-                    duration_secs: 0,
-                    transcript: false,
-                    transcript_path: None,
-                    last_write: None,
-                    live: false,
-                });
-            }
+            places[i].first.get_or_insert_with(at);
         }
-
-        let counts = event_counts.entry(sid.clone()).or_insert((0, 0));
-        counts.0 += 1;
-        if v.is_delivered_fire() {
-            counts.1 += 1;
+        s.event_count += 1;
+        s.way_fires += u32::from(delivered);
+        if !ts.is_empty() && (s.ts.is_empty() || ts < s.ts.as_str()) {
+            s.ts = ts.into();
         }
-        last_ts.insert(sid, ts);
+        if ts > s.last_event.as_str() {
+            s.last_event = ts.into();
+        }
     }
-
-    for s in &mut sessions {
-        if let Some((total, fires)) = event_counts.get(&s.id) {
-            s.event_count = *total;
-            s.way_fires = *fires;
+    let mut placed = Vec::with_capacity(sessions.len());
+    for (mut s, places) in sessions.into_iter().zip(places) {
+        let Some((project, opened)) = place(places, project_filter) else { continue };
+        (s.project, s.opened) = (project, opened);
+        if let (Some(start), Some(end)) = (parse_utc_iso(&s.ts), parse_utc_iso(&s.last_event)) {
+            s.duration_secs = end.saturating_sub(start);
         }
-        if let Some(last) = last_ts.get(&s.id) {
-            // A stamp that is not UTC gives no duration rather than one from 1970.
-            if let (Some(start), Some(end)) = (parse_utc_iso(&s.ts), parse_utc_iso(last)) {
-                s.duration_secs = end.saturating_sub(start);
-            }
+        placed.push(s);
+    }
+    placed.sort_by(|a, b| a.ts.cmp(&b.ts));
+    placed
+}
+
+pub(super) fn inventory(content: &str, scope: Option<&str>) -> Vec<SessionInfo> {
+    let mut sessions = gather_sessions(content, scope);
+    if !sessions.is_empty() {
+        let turns = ways_core::decisions::member_turns(ways_core::decisions::sources());
+        let sources = super::source::Sources::installed();
+        for s in &mut sessions {
+            s.turns = turns.get(&s.member_id).copied();
+            sources.attach(s);
         }
     }
-
     sessions
 }
 
 /// The plain session table of `session list`, newest first.
 pub(super) fn list_sessions(content: &str, project_filter: Option<&str>) -> Result<()> {
-    let mut sessions = gather_sessions(content, project_filter);
-    find_transcripts(&mut sessions, &harness_claude::claude_dir());
+    let mut sessions = inventory(content, project_filter);
     if sessions.is_empty() {
         println!("No sessions found.");
         return Ok(());
     }
-
+    mark_live(&mut sessions, &super::live::stat_file, (super::live::system_clock())());
     let mut out = String::new();
-    agent_fmt::say!(out);
-    agent_fmt::say!(out, 
-        "{}",
-        paint(
-            Style::new().bold(),
-            format!("{:<14} {:<20} {:<30} {:>6} {:>6} {:>8}  {}", "Session", "Date", "Project", "Events", "Ways", "Duration", "Transcript")
-        )
-    );
-    agent_fmt::say!(out, "{}", paint(Role::Muted, agent_theme::rule_glyph().repeat(102)));
-
+    let header = format!("  {:<19} {:<11} {:>5}  {:<20} {:>6} {:>5} {:>8}  {}", "Date (UTC)", "Agent", "Turns", "Project", "Events", "Ways", "Duration", "Session");
+    agent_fmt::say!(out, "{}", paint(Style::new().bold(), header));
     for s in sessions.iter().rev().take(50) {
-        let short_id = super::short_id(&s.id);
-        let date: String = s.ts.chars().take(16).collect();
-        let project_short = s.project.split('/').next_back().unwrap_or(&s.project);
+        let date = s.date();
+        let project = s.project.rsplit('/').next().unwrap_or(&s.project);
         let duration = agent_fmt::when::duration(s.duration_secs);
-        let transcript = if s.transcript { paint(Role::Ok, "yes") } else { paint(Role::Muted, "gone") };
-        agent_fmt::say!(out, 
-            "  {:<12} {:<20} {:<30} {:>6} {:>6} {:>8}  {transcript}",
-            short_id, date, project_short, s.event_count, s.way_fires, duration
-        );
+        let mark = if s.live { paint(Role::Ok, "●") } else { " ".into() };
+        agent_fmt::say!(out, "{mark} {date:<19} {:<11} {:>5}  {project:<20} {:>6} {:>5} {duration:>8}  {}",
+            s.agent(), s.turn_label(), s.event_count, s.way_fires, super::short_id(&s.id));
     }
-    agent_fmt::say!(out);
-    agent_fmt::say!(out, 
-        "{}",
-        paint(
-            Role::Muted,
-            format!("  {} sessions total. `ways session replay --session <id>` replays one; without --session it opens the picker.", sessions.len())
-        )
-    );
-    agent_fmt::say!(out);
+    agent_fmt::say!(out, "{} sessions total. ● recent activity. Open `ways session` to choose one.", sessions.len());
     agent_fmt::print_block(&out);
     Ok(())
 }
 
-/// Mark each session whose transcript Claude Code still holds. A project's
-/// directory is looked up once (claude-sessions' encoder and lookup); a
-/// session recorded under another directory, such as a subagent's cwd, is
-/// found by the id scan [`claude_sessions::ClaudeDir::find_transcript`] falls
-/// back to.
-pub(crate) fn find_transcripts(sessions: &mut [SessionInfo], claude: &claude_sessions::ClaudeDir) {
-    let mut dirs: HashMap<String, Option<std::path::PathBuf>> = HashMap::new();
-    for s in sessions.iter_mut() {
-        let dir = dirs.entry(s.project.clone()).or_insert_with(|| claude.find_project_dir(&s.project));
-        s.transcript_path = match dir {
-            Some(d) if d.join(format!("{}.jsonl", s.id)).is_file() => Some(d.join(format!("{}.jsonl", s.id))),
-            _ => claude.find_transcript(None, &s.id),
-        };
-        s.transcript = s.transcript_path.is_some();
-    }
-}
-
-/// State each session's transcript once: when it was last written, and
-/// whether that makes it live at `now_ms`. The stat reads no text.
 pub(crate) fn mark_live(sessions: &mut [SessionInfo], stat: &dyn Fn(&std::path::Path) -> Option<super::live::Probe>, now_ms: u64) {
     for s in sessions {
-        let probe = s.transcript_path.as_deref().and_then(stat);
+        let probe = s.activity_path.as_deref().and_then(stat);
         s.last_write = probe.map(|p| agent_fmt::when::utc_iso(p.mtime_ms / 1000));
         s.live = probe.is_some_and(|p| super::live::is_live(p.mtime_ms, now_ms));
     }
@@ -246,7 +271,10 @@ mod tests {
             .map(|id| format!("{{\"event\":\"session_start\",\"session\":\"{id}\",\"ts\":\"2026-01-01T00:00:00Z\",\"project\":\"/p/my_proj\"}}\n"))
             .collect();
         let mut sessions = gather_sessions(&content, None);
-        find_transcripts(&mut sessions, &claude_sessions::ClaudeDir::at(&root));
+        let sources = super::super::source::Sources::new(vec![claude_sessions::ClaudeDir::at(&root)]);
+        for s in &mut sessions {
+            sources.attach(s);
+        }
         let found: Vec<(&str, bool)> = sessions.iter().map(|s| (s.id.as_str(), s.transcript)).collect();
         assert_eq!(found, [("s1", true), ("s2", true), ("s3", false)]);
         let _ = std::fs::remove_dir_all(&root);
@@ -278,6 +306,28 @@ mod tests {
         assert_eq!(sessions[0].ts, "2026-01-01T00:00:00Z", "keeps the origin start");
         assert_eq!(sessions[0].event_count, 4, "counts aggregate across the whole session");
         assert_eq!(sessions[0].way_fires, 2);
+    }
+
+    /// Among starts in scope, the one at the project itself gives the row its
+    /// project, before a later one in a worktree under it. Events that are not
+    /// starts place a session only when it has no start.
+    #[test]
+    fn a_start_in_scope_places_the_session() {
+        let line = |event: &str, id: &str, day: u32, project: &str| {
+            format!("{{\"event\":\"{event}\",\"session\":\"{id}\",\"ts\":\"2026-01-0{day}T00:00:00Z\",\"project\":\"{project}\"}}\n")
+        };
+        let content = line("session_start", "s1", 1, "/q")
+            + &line("session_start", "s1", 2, "/p")
+            + &line("session_start", "s1", 3, "/p/.claude/worktrees/w")
+            + &line("way_fired", "s1", 4, "/r")
+            + &line("way_fired", "s2", 1, "/r")
+            + &line("way_fired", "s2", 2, "/p");
+        let placed = |scope| gather_sessions(&content, scope).into_iter().map(|s| (s.id, s.project)).collect::<Vec<_>>();
+        let at = |id: &str, project: &str| (id.to_string(), project.to_string());
+        assert_eq!(placed(Some("/p")), [at("s1", "/p")]);
+        assert_eq!(placed(Some("/p/.claude/worktrees/w")), [at("s1", "/p/.claude/worktrees/w")]);
+        assert_eq!(placed(Some("/r")), [at("s2", "/r")]);
+        assert_eq!(placed(None), [at("s1", "/q"), at("s2", "/r")]);
     }
 
     #[test]

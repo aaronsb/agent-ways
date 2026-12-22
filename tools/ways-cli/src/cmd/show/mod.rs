@@ -446,7 +446,7 @@ fn firing_context_from(
     resolve_firing_context(
         transcript.and_then(|t| crate::cmd::context::get_context_for_transcript(&t.to_string_lossy()).ok()),
         || is_main.then(|| crate::cmd::context::get_context_for_session(session_id).ok()).flatten(),
-        || is_main.then(|| crate::cmd::context::get_context(Some(project_dir)).ok()).flatten(),
+        || is_main.then(|| crate::cmd::context::get_context_near_session(session_id, project_dir).ok()).flatten(),
     )
 }
 
