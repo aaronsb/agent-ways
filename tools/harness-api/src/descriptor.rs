@@ -76,7 +76,18 @@ pub struct ToolPolicy {
     pub registration: ToolRegistration,
     pub storage: ToolStorage,
     pub hooks: HookReview,
+    pub reviewer: Option<ReviewerPolicy>,
     pub modes: &'static [&'static str],
+}
+
+/// The setting for a home's default reviewer. Bulk MCP grants never select a reviewer.
+#[derive(Clone, Copy, Debug)]
+pub struct ReviewerPolicy {
+    pub key: &'static str,
+    pub modes: &'static [&'static str],
+    /// Older names the harness still accepts, each with the mode it means.
+    pub aliases: &'static [(&'static str, &'static str)],
+    pub help: &'static str,
 }
 
 /// Which installation check must pass before offering a grant.
@@ -215,6 +226,7 @@ const CLAUDE_CODE: Descriptor = Descriptor {
             deny: "/permissions/deny",
         },
         hooks: HookReview::Integrated,
+        reviewer: None,
         modes: &["approve", "prompt"],
     }),
     program: "claude",
@@ -247,6 +259,12 @@ const CODEX: Descriptor = Descriptor {
             field: "approval_mode",
         },
         hooks: HookReview::Host { fallback: "/hooks" },
+        reviewer: Some(ReviewerPolicy {
+            key: "approvals_reviewer",
+            modes: &["user", "auto_review"],
+            aliases: &[("guardian_subagent", "auto_review")],
+            help: "Who reviews eligible requests by default in this Codex home, including commands and MCP tools. Choose user to ask you, auto_review for automatic review, or inherit to remove this setting. A trusted project's own Codex settings, a selected profile, a command-line override or managed policy can replace it. This grants no tool permissions. Restart Codex to load changes.",
+        }),
         modes: &["approve", "prompt", "auto", "writes"],
     }),
     program: "codex",
