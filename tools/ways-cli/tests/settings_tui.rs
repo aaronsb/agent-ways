@@ -170,6 +170,14 @@ fn glyphs(frame: &str) -> String {
     frame.split("\nstyles\n").next().unwrap_or(frame).to_string()
 }
 
+/// The words of a frame's rightmost pane or dialog, with its wraps undone.
+fn words(frame: &str) -> String {
+    let rows = frame.lines().map(|l| l.trim_matches('|').trim_end_matches('│'));
+    rows.map(|l| l.rsplit("││").next().unwrap_or(l).trim_matches('│').trim()).collect::<Vec<_>>().join(" ")
+}
+
+const FORCE_LOSS: &str = "settings or approvals saved in Codex during the install can be lost. Its configuration file is first copied to a .bak beside it.";
+
 fn goldens() -> Goldens {
     // Read at run time: a test binary reused from another checkout keeps the
     // path it was built at.
@@ -1235,6 +1243,7 @@ fn force_is_an_explicit_alternative_for_one_home() {
     let row = frame("down down");
     assert!(row.contains("F force install") && row.contains("overwrite changes"), "{row}");
     assert!(!frame("down").contains("F force"), "Claude --force moves files");
+    assert!(words(&row).contains(FORCE_LOSS), "{row}");
     assert!(!fx.drive("install", "down down F n").contains("--force"));
     let pending = fx.drive("install", "down down i y F y");
     assert!(pending.contains("1 command") && pending.contains("target add --force ~/.codex --harness codex --commit"), "{pending}");
@@ -1269,6 +1278,10 @@ fn force_in_the_picker_is_per_home_and_resets_on_reselection() {
     let pending = run("down space enter");
     assert_eq!(pending.matches("--force").count(), 1, "{pending}");
     assert!(pending.lines().any(|l| l.contains("--force") && l.contains("codex-work --harness codex")), "{pending}");
+    let screen = glyphs(&fx.snap("install", confirm, "80x24", "16"));
+    assert!(words(&screen).contains(FORCE_LOSS), "{screen}");
+    let claude = glyphs(&fx.snap("install", "t space right right", "80x24", "16"));
+    assert!(claude.contains("3 confirm") && !claude.contains("Force") && !claude.contains(".bak"), "{claude}");
     assert!(!run("space left left right right enter").contains("--force"));
     fx.file("profiles/second/config.toml", "model = 'example'\n");
     let manual = fx.drive("install", "M text:~/profiles/second enter right right space enter");

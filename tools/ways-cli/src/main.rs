@@ -1405,8 +1405,11 @@ enum TargetCommand {
         /// claude-code, ~/.codex for codex), else claude-code
         #[arg(long)]
         harness: Option<String>,
-        /// Allow installation while Codex is running. It may overwrite
-        /// changes. Restart all sessions and verify the installation afterward.
+        /// Allow installation while Codex is running. Open sessions may
+        /// overwrite changes, and settings or approvals saved in Codex during
+        /// the install can be lost. config.toml is first copied to
+        /// config.toml.bak beside it. Restart all sessions and verify the
+        /// installation afterward.
         /// For Claude Code, move real paths at projection roots aside.
         #[arg(long)]
         force: bool,

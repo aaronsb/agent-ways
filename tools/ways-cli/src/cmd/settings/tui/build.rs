@@ -916,7 +916,7 @@ impl Ways {
                         Some(false) => "force enable",
                         Some(true) => "force repair",
                     };
-                    let warning = format!("Open sessions may overwrite changes. Restart all {name} sessions after applying and check this home again.");
+                    let warning = super::homes::force_warning(name);
                     doc.push_str(&format!("\nPress F to {label} while {name} runs.\n{warning}\n"));
                     actions.push(enroll(label, super::homes::force_command(&arg, kind), &warning).key('F'));
                 }

@@ -540,6 +540,66 @@ fn a_running_harness_blocks_the_steps_that_write_its_config() {
     assert!(read(f.home.join("conf.toml")).contains("agent-ways"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_forced_command_backs_up_the_document_it_rewrites() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("backup");
+    let (doc, bak) = (f.home.join("conf.toml"), f.home.join("conf.toml.bak"));
+    let spec = f.spec(vec![extension(&f, "{bin}/h")]);
+    let cli = Cli::default();
+    let procs = no_procs();
+    let c = ctx(&f, &procs, &cli);
+    let forced = Context { force: true, asked: true, ..ctx(&f, &procs, &cli) };
+
+    // With no document there is nothing to copy, and the install runs.
+    let a = apply(&spec, Mode::Converge, &forced).unwrap();
+    assert!(a.failed.is_empty() && !bak.exists(), "{:?}", a.failed);
+
+    std::fs::write(&doc, USER_TOML).unwrap();
+    std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(plan(&spec, Mode::Converge, &forced).unwrap().steps[0].notes.is_empty(), "nothing runs, so nothing is copied");
+    cli.exts.borrow_mut().clear();
+    plan(&spec, Mode::Converge, &forced).unwrap();
+    assert!(!bak.exists(), "a plan copies nothing");
+    let a = apply(&spec, Mode::Converge, &forced).unwrap();
+    assert_eq!(read(&bak), USER_TOML);
+    assert_eq!(std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(a.plan.steps[0].notes.iter().any(|n| n.contains(&bak.display().to_string())), "{:?}", a.plan.steps[0].notes);
+
+    // A write cut short leaves an empty document. Forcing again keeps the
+    // copy that still holds the user's settings.
+    std::fs::write(&doc, "").unwrap();
+    cli.exts.borrow_mut().clear();
+    apply(&spec, Mode::Converge, &forced).unwrap();
+    assert_eq!(read(&bak), USER_TOML);
+
+    // A command that fails names the copy.
+    std::fs::write(&doc, "model = \"new\"\n").unwrap();
+    cli.exts.borrow_mut().clear();
+    let broken = Broken(&cli);
+    let a = apply(&spec, Mode::Converge, &Context { runner: &broken, ..forced }).unwrap();
+    assert!(a.failed.len() == 1 && a.failed[0].contains(&bak.display().to_string()), "{:?}", a.failed);
+    assert_eq!(read(&bak), "model = \"new\"\n");
+
+    // A run without force keeps no copy.
+    std::fs::remove_file(&bak).unwrap();
+    apply(&spec, Mode::Withdraw, &c).unwrap();
+    assert!(!bak.exists());
+}
+
+/// A command line that lists and then fails to install.
+struct Broken<'a>(&'a Cli);
+
+impl Runner for Broken<'_> {
+    fn run(&self, program: &str, args: &[String], env: &[(String, String)]) -> Result<Output, String> {
+        if args.starts_with(&["ext".into(), "add".into()]) {
+            return Ok(Output { success: false, stdout: String::new(), stderr: "cut short".into() });
+        }
+        self.0.run(program, args, env)
+    }
+}
+
 #[test]
 fn a_harness_process_that_started_the_run_does_not_block_it() {
     let f = Fixture::new("ancestor");

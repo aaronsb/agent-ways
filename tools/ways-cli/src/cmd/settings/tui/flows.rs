@@ -17,7 +17,7 @@ use agent_tui::flow::{Candidate, Flow, Out, PLine, Tone, Verb};
 use agent_tui::tree::quote;
 
 use super::build::tilde;
-use super::homes::{activation_slot, allow_running, force_command, identity, inventory, Discovery, Home};
+use super::homes::{activation_slot, allow_running, force_command, force_warning, identity, inventory, Discovery, Home};
 use harness_api::HarnessKind;
 use crate::config::Target;
 
@@ -125,10 +125,11 @@ pub fn activate_flow(env: &Env) -> Flow {
         },
     )
     .checks_for(move |picks| {
-        picks.iter()
-            .filter(|c| allow_running(options.borrow()[&c.id].0))
-            .map(|c| format!("Force {} · open sessions may overwrite changes. Restart after setup.", c.label))
-            .collect()
+        let homes = options.borrow();
+        let running: Vec<_> = picks.iter().filter(|c| allow_running(homes[&c.id].0)).collect();
+        let mut names: Vec<&str> = running.iter().map(|c| homes[&c.id].0.registered().name).collect();
+        names.dedup();
+        (force_warning(&names.join(" or ")), running.iter().map(|c| format!("Force {}", c.label)).collect())
     })
     .other(move |text| {
         let dir = expand(text.trim(), &home);

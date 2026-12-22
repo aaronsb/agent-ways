@@ -66,6 +66,15 @@ pub(super) fn force_command(arg: &str, kind: HarnessKind) -> String {
     format!("ways manage target add --force {arg} --harness {kind} --commit")
 }
 
+/// What forcing an install while `name` runs can cost, and the way back.
+pub(super) fn force_warning(name: &str) -> String {
+    format!(
+        "Open sessions may overwrite changes, and settings or approvals saved in {name} during the install can be lost. \
+         Its configuration file is first copied to a .bak beside it. \
+         Restart all {name} sessions after applying and check the home again."
+    )
+}
+
 impl Home {
     pub fn name(&self) -> &'static str {
         self.kind.map_or("Unknown", |k| k.registered().name)

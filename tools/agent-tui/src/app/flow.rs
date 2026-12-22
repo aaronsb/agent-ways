@@ -21,6 +21,7 @@ use super::dialog::{Button, Dialog};
 use super::render::elide;
 use super::theme::{self, Ground, Shape};
 use super::Btn;
+use crate::wrap::wrap_line;
 
 /// The colour family of a badge.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,7 +126,7 @@ struct Hits {
 
 type PreviewFn = Box<dyn Fn(&[&Candidate]) -> Vec<PLine>>;
 type FinishFn = Box<dyn Fn(&[&Candidate], &[bool]) -> Vec<Out>>;
-type OptionsFn = Box<dyn Fn(&[&Candidate]) -> Vec<String>>;
+type OptionsFn = Box<dyn Fn(&[&Candidate]) -> (String, Vec<String>)>;
 type OtherFn = Box<dyn Fn(&str) -> Candidate>;
 
 const STEPS: [&str; 3] = ["pick", "preview", "confirm"];
@@ -149,6 +150,8 @@ pub struct Flow {
     /// Rows the preview showed at the last draw.
     view: usize,
     checks: Vec<Check>,
+    /// What the options have in common, shown above them.
+    checks_note: String,
     options: Option<OptionsFn>,
     check_at: usize,
     finish: FinishFn,
@@ -182,6 +185,7 @@ impl Flow {
             scroll: 0,
             view: 10,
             checks: Vec::new(),
+            checks_note: String::new(),
             options: None,
             check_at: 0,
             finish: Box::new(finish),
@@ -221,7 +225,8 @@ impl Flow {
 
     /// Replace the confirm options for each new selection. Each starts off,
     /// so backing up and choosing different candidates never carries consent.
-    pub fn checks_for(mut self, options: impl Fn(&[&Candidate]) -> Vec<String> + 'static) -> Self {
+    /// `options` returns a note to show above the options and their labels.
+    pub fn checks_for(mut self, options: impl Fn(&[&Candidate]) -> (String, Vec<String>) + 'static) -> Self {
         self.options = Some(Box::new(options));
         self
     }
@@ -365,7 +370,9 @@ impl Flow {
                 }
                 let lines = (self.preview)(&picks);
                 if let Some(options) = &self.options {
-                    self.checks = options(&picks).into_iter().map(|label| Check { label, on: false }).collect();
+                    let (note, labels) = options(&picks);
+                    self.checks = labels.into_iter().map(|label| Check { label, on: false }).collect();
+                    self.checks_note = note;
                 }
                 self.lines = lines;
                 self.scroll = 0;
@@ -651,6 +658,13 @@ impl Flow {
         if !self.checks.is_empty() {
             lines.push(Line::raw(""));
             lines.push(Line::styled(" options", Style::new().add_modifier(Modifier::BOLD)));
+            if !self.checks_note.is_empty() {
+                let note = wrap_line(&Line::styled(self.checks_note.clone(), theme::hint()), room.saturating_sub(2));
+                lines.extend(note.into_iter().map(|mut l| {
+                    l.spans.insert(0, Span::raw("  "));
+                    l
+                }));
+            }
             for (i, c) in self.checks.iter().enumerate() {
                 let y = body.y + lines.len() as u16;
                 if y < body.y + body.height {

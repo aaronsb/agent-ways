@@ -62,7 +62,14 @@ grep -q 'blocked:' "$home/blocked"
 grep -q '4 Install and press F' "$home/blocked"
 test ! -e "$home/writes"
 fixture ways manage target list --json | jq -e 'all(.targets[]; .harness != "codex")'
+test ! -e "$home/.codex/config.toml.bak"
+chmod 600 "$home/.codex/config.toml"
 fixture ways manage target add "$home/.codex" --commit --force > "$home/plan"
+# The forced commands rewrite config.toml, so a copy with the same mode
+# comes first, and the plan names it.
+cmp "$home/.codex/config.toml" "$home/.codex/config.toml.bak"
+test -n "$(find "$home/.codex/config.toml.bak" -perm 600)"
+grep -Fq "$home/.codex/config.toml.bak" "$home/plan"
 kill "$pid"
 wait "$pid" || true
 trap 'rm -rf "$home"' EXIT
