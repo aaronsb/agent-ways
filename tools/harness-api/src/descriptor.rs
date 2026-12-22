@@ -263,7 +263,7 @@ const CODEX: Descriptor = Descriptor {
             key: "approvals_reviewer",
             modes: &["user", "auto_review"],
             aliases: &[("guardian_subagent", "auto_review")],
-            help: "Who reviews eligible requests by default in this Codex home, including commands and MCP tools. Choose user to ask you, auto_review for automatic review, or inherit to remove this setting. A trusted project's .codex/config.toml, a selected profile, a command-line override or managed policy can replace it. This grants no tool permissions. Restart Codex to load changes.",
+            help: "Who reviews eligible requests by default in this Codex home, including commands and MCP tools. Choose user to ask you, auto_review for automatic review, or inherit to remove this setting. A trusted project's own Codex settings, a selected profile, a command-line override or managed policy can replace it. This grants no tool permissions. Restart Codex to load changes.",
         }),
         modes: &["approve", "prompt", "auto", "writes"],
     }),
