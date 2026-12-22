@@ -21,6 +21,8 @@ use crate::config::{Config, Target as HomeTarget};
 
 pub const HELP: &str = "Approvals apply to future sessions across projects in this harness home. Approve allows a tool, prompt asks, inherit removes the exact choice. Some harnesses also support auto and writes. Deny rules and managed policy still apply. Restart the harness after changes. Select a home and press R to review its hooks and tools.";
 const PREFIX: &str = "approvals.";
+/// What stands for a saved reviewer that Ways does not know.
+const UNRECOGNIZED: &str = "unrecognized";
 
 #[derive(clap::Args)]
 #[command(group(clap::ArgGroup::new("operation").args(["list","approve_missing","set","set_reviewer","setup","review","hooks","review_hooks"]).multiple(false)))]
@@ -153,11 +155,17 @@ impl Target {
 
     fn read(&self, doc: &Doc, tool: &str) -> Result<String, String> {
         if let Some(reviewer) = self.policy.reviewer.filter(|r| r.key == tool) {
-            return match doc.get(&format!("/{}", reviewer.key)) {
-                None => Ok("inherit".into()),
-                Some(Value::String(value)) if reviewer.modes.contains(&value.as_str()) => Ok(value),
-                _ => Err(format!("Unrecognized reviewer in {}", self.path.display())),
-            };
+            let Some(value) = doc.get(&format!("/{}", reviewer.key)) else { return Ok("inherit".into()) };
+            let name = value.as_str().unwrap_or_default();
+            let name = reviewer.aliases.iter().find(|(alias, _)| *alias == name).map_or(name, |(_, mode)| mode);
+            if !reviewer.modes.contains(&name) {
+                return Err(format!(
+                    "Unrecognized {} in {}. Ways leaves it as it is. Edit the file to change it.",
+                    reviewer.key,
+                    self.path.display()
+                ));
+            }
+            return Ok(name.into());
         }
         if !MCP_TOOLS.iter().any(|(name, _)| *name == tool) {
             return Err(format!("Unknown tool {tool}. Run ways settings approvals --list"));
@@ -307,16 +315,23 @@ impl Target {
             rows.push(Node::leaf(tool, format!("{description}\n\n{HELP}"), setting));
         }
         if let Some(reviewer) = self.policy.reviewer {
-            let current = match self.read(&doc, reviewer.key) {
-                Ok(value) => value,
-                Err(e) => return tab.with_finding(e),
-            };
-            let options = std::iter::once("inherit").chain(reviewer.modes.iter().copied()).map(str::to_owned).collect();
-            let setting = Setting::new(Kind::Choice { options, multi: false }, current, format!("user · {shown}"))
-                .default("inherit")
-                .store("user", self.path.clone(), format!("{PREFIX}{}", reviewer.key))
-                .shown_as(shown.clone());
-            rows.push(Node::leaf(reviewer.key, reviewer.help, setting));
+            match self.read(&doc, reviewer.key) {
+                Ok(current) => {
+                    let options =
+                        std::iter::once("inherit").chain(reviewer.modes.iter().copied()).map(str::to_owned).collect();
+                    let setting =
+                        Setting::new(Kind::Choice { options, multi: false }, current, format!("user · {shown}"))
+                            .default("inherit")
+                            .store("user", self.path.clone(), format!("{PREFIX}{}", reviewer.key))
+                            .shown_as(shown.clone());
+                    rows.push(Node::leaf(reviewer.key, reviewer.help, setting));
+                }
+                // The row offers no choice, since a write is refused.
+                Err(e) => {
+                    rows.push(Node::group(format!("{} · {UNRECOGNIZED}", reviewer.key), e.clone(), vec![]));
+                    tab = tab.with_finding(e);
+                }
+            }
         }
         tab.children = rows;
         if matches!(self.policy.hooks, HookReview::Host { .. }) {
@@ -508,7 +523,11 @@ pub fn run(args: Args) -> Out {
             vec![Change { tool: &pair[0], mode: &pair[1], loaded: Some(current) }]
         } else {
             if let Some(reviewer) = t.policy.reviewer {
-                let current = t.read(&doc, reviewer.key).map_err(|e| fail(exit::REJECTED, e))?;
+                // A reviewer Ways does not know hides none of the tools.
+                let current = t.read(&doc, reviewer.key).unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    UNRECOGNIZED.into()
+                });
                 println!("{}={current}", reviewer.key);
             }
             for (tool, mode) in choices {

@@ -263,6 +263,68 @@ fn approvals_reviewer_screen_changes_only_the_reviewer() {
 }
 
 #[test]
+fn approvals_reviewer_reads_the_legacy_name_of_auto_review() {
+    let fx = Fx::new();
+    let file = ".codex/config.toml";
+    let legacy = format!("approvals_reviewer = \"guardian_subagent\"\n{CODEX}");
+    let set = |mode: &str| {
+        fx.file(file, &legacy);
+        let (_, err, rc) = fx.run(&["manage", "approvals", "--set-reviewer", mode]);
+        assert_eq!(rc, 0, "{err}");
+        fx.read(file).unwrap()
+    };
+    assert_eq!(set("auto_review"), legacy, "the same choice is not rewritten");
+    let (list, err, rc) = fx.run(&["manage", "approvals", "--list"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(list.contains("approvals_reviewer=auto_review\n"), "{list}");
+    let end = "down ".repeat(harness_api::MCP_TOOLS.len() + 1);
+    let frame = fx.snap("approvals", &end, "100x30", "none");
+    assert!(frame.contains("auto_review") && !frame.contains("finding"), "{frame}");
+    assert_eq!(fx.drive("approvals", &format!("{end}enter up enter w a")), "nothing pending\n");
+    assert_eq!(fx.read(file).unwrap(), legacy.replace("guardian_subagent", "user"));
+    assert_eq!(set("user"), legacy.replace("guardian_subagent", "user"));
+    assert_eq!(set("inherit"), CODEX);
+}
+
+#[test]
+fn approvals_with_an_unknown_reviewer_still_show_and_change_the_tools() {
+    for value in ["\"future\"", "false"] {
+        let fx = Fx::new();
+        let file = ".codex/config.toml";
+        let bad = format!("approvals_reviewer = {value}\n{CODEX}");
+        fx.file(file, &bad);
+        let (list, err, rc) = fx.run(&["manage", "approvals", "--list"]);
+        assert_eq!(rc, 0, "{err}");
+        assert!(list.contains("approvals_reviewer=unrecognized\n"), "{list}");
+        for (tool, _) in harness_api::MCP_TOOLS {
+            assert!(list.contains(&format!("{tool}=")), "{list}");
+        }
+        assert!(err.contains("approvals_reviewer") && err.contains("config.toml"), "{err}");
+
+        let frame = fx.snap("approvals", "", "100x30", "none");
+        for (tool, _) in harness_api::MCP_TOOLS {
+            assert!(frame.contains(tool), "{frame}");
+        }
+        assert!(frame.contains("approvals_reviewer · unrecognized"), "{frame}");
+        assert!(frame.contains("finding"), "{frame}");
+        let actions = fx.snap("approvals", "a", "100x30", "none");
+        for action in ["inspect hooks", "approve inherited tools", "review permissions"] {
+            assert!(actions.contains(action), "{actions}");
+        }
+
+        for mode in ["user", "auto_review", "inherit"] {
+            assert_ne!(fx.run(&["manage", "approvals", "--set-reviewer", mode]).2, 0);
+        }
+        let end = "down ".repeat(harness_api::MCP_TOOLS.len() + 1);
+        assert_eq!(fx.drive("approvals", &format!("{end}enter down enter w a")), "nothing pending\n");
+        assert_eq!(fx.read(file).unwrap(), bad);
+        assert_eq!(fx.drive("approvals", "down enter down enter w a"), "nothing pending\n");
+        let after = fx.read(file).unwrap();
+        assert!(after.starts_with(&bad[..bad.find('\n').unwrap()]) && after.contains("approval_mode = \"approve\""), "{after}");
+    }
+}
+
+#[test]
 fn approvals_inherit_keeps_the_comments_above_the_choice_it_removes() {
     let fx = Fx::new();
     let file = ".codex/config.toml";

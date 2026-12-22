@@ -85,6 +85,8 @@ pub struct ToolPolicy {
 pub struct ReviewerPolicy {
     pub key: &'static str,
     pub modes: &'static [&'static str],
+    /// Older names the harness still accepts, each with the mode it means.
+    pub aliases: &'static [(&'static str, &'static str)],
     pub help: &'static str,
 }
 
@@ -260,6 +262,7 @@ const CODEX: Descriptor = Descriptor {
         reviewer: Some(ReviewerPolicy {
             key: "approvals_reviewer",
             modes: &["user", "auto_review"],
+            aliases: &[("guardian_subagent", "auto_review")],
             help: "Who reviews eligible requests across this Codex home, including commands and MCP tools. Choose user to ask you, auto_review for automatic review, or inherit to remove this setting. This grants no tool permissions. Restart Codex to load changes.",
         }),
         modes: &["approve", "prompt", "auto", "writes"],
