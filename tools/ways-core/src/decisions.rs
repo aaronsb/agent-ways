@@ -199,9 +199,12 @@ pub fn sources_in(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Retained turn starts per member, including rotated logs (ADR-701 §2).
+/// Retained turn starts per member, including rotated logs.
 /// Scan the small header only. The candidates and outcomes can be much
 /// larger than the rest of the record. Missing evidence stays unknown.
+///
+/// References:
+/// - ADR-701 §2: the decision log and its scan records.
 pub fn member_turns(paths: Vec<PathBuf>) -> HashMap<String, u64> {
     #[derive(Deserialize)]
     struct Header {

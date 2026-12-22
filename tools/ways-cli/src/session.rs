@@ -396,10 +396,13 @@ impl AgentState<'_> {
     }
 }
 
-/// Bind CLI commands to the same session as Attend (ADR-420).
+/// Bind CLI commands to the same session as Attend.
 /// A nested harness can inherit another harness's environment variable.
 /// Prefer the process binding, then the identified harness's own variable
 /// for a shell whose Attend registration is unavailable.
+///
+/// References:
+/// - ADR-420: Attend's registry records which session a process runs in.
 pub(crate) fn caller() -> Option<(harness_api::HarnessKind, Option<String>)> {
     let claude = harness_claude::ClaudeCode::user();
     let registered = attend_presence::registry::Registered::user();

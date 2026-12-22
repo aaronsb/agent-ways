@@ -51,4 +51,8 @@ The [capability table](harness-capabilities.json) records each adapter's declara
 2. Separate the compaction decision, execution and completion signal. Test the same intent with a Claude mod, a host that only reports compaction, and a host without control. Preserve the handoff in each case.
 3. Review the shipped ways and skills for assumptions about `CLAUDE.md`, `AGENTS.md`, task tools, memory, slash commands and environment variables. Keep common instructions in one place and select harness-specific steps by capability. Test both the presence and the absence of that capability.
 
-The design records are [ADR-420](../architecture/attend/ADR-420-each-agent-harness-reaches-attend-and-the-ways-engine-through-adapter-crates-of-its-own-over-a-harness-neutral-core.md), [ADR-519](../architecture/platform/ADR-519-gen2-keeps-project-files-in-agents-attend-s-message-history-in-xdg-state-and-its-binaries-at-one-stable-path.md) and [ADR-520](../architecture/platform/ADR-520-every-harness-reaches-agent-ways-through-one-interface-of-detection-activation-configuration-runtime-and-declared-capabilities-with-claude-code-its-first-implementation.md).
+## References
+
+- [ADR-420](../architecture/attend/ADR-420-each-agent-harness-reaches-attend-and-the-ways-engine-through-adapter-crates-of-its-own-over-a-harness-neutral-core.md): each harness reaches attend and the ways engine through adapter crates of its own.
+- [ADR-519](../architecture/platform/ADR-519-gen2-keeps-project-files-in-agents-attend-s-message-history-in-xdg-state-and-its-binaries-at-one-stable-path.md): where project files, message history and binaries are kept.
+- [ADR-520](../architecture/platform/ADR-520-every-harness-reaches-agent-ways-through-one-interface-of-detection-activation-configuration-runtime-and-declared-capabilities-with-claude-code-its-first-implementation.md): the one interface every harness is reached through.
