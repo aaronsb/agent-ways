@@ -1362,7 +1362,11 @@ struct RepairArgs {
     quiet: bool,
     /// When a projection root is already a real directory or file, rename
     /// it to a timestamped sibling (<name>.ways-backup-<seconds>) instead
-    /// of stopping. Never deletes.
+    /// of stopping. Never deletes. Also skips the check for a running Codex
+    /// in every recorded Codex home, so open sessions may overwrite changes
+    /// and settings or approvals saved in Codex meanwhile can be lost.
+    /// `ways manage target add <dir> --commit --force` does either for one
+    /// home alone.
     #[arg(long)]
     force: bool,
 }

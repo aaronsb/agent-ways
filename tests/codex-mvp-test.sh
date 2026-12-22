@@ -100,6 +100,11 @@ root=$(cat "$home/.codex/market")/plugins/agent-ways
 jq -e --arg cmd "\"$app/bin/agent-ways-codex\"" '(.hooks|length)==5 and all(.hooks[][]; .hooks[0].command==$cmd)' "$root/hooks/hooks.json"
 jq -e --arg cmd "$app/bin/ways-mcp" '.mcpServers."agent-ways".command==$cmd' "$root/.mcp.json"
 fixture ways manage repair --commit
+# --force on that repair does two things, and its help names both.
+fixture ways manage repair --help > "$home/help"
+grep -q 'ways-backup' "$home/help"
+grep -q 'every recorded Codex home' "$home/help"
+grep -q 'ways manage target add <dir> --commit --force' "$home/help"
 # An open Codex that writes back an older config.toml drops our plugin table,
 # and in the second case our marketplace table too. The repair of every home
 # reads that as a removal by hand. Adding this one home asks for it again.
