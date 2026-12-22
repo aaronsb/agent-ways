@@ -4,8 +4,8 @@
 
 //! Which sessions are being written to, read from `stat` alone (#780).
 //!
-//! A session is live while Claude Code writes its transcript. The sessions
-//! screen learns that from each transcript's size and mtime, never from its
+//! A session is live while its transcript or Ways epoch file changes. The
+//! screen learns that from the activity file's size and mtime, never from its
 //! text: one stat pass when the list is built, then each session re-stated
 //! on its own interval. The interval is short right after a write and
 //! doubles with each quiet sample up to a ceiling; a write resets it. A

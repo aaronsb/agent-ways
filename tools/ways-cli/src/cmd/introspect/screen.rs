@@ -98,8 +98,7 @@ pub(crate) struct Replay {
     /// live. A replay read from the log has one while its transcript is
     /// within the cutoff.
     pub(crate) follow: Option<Follow>,
-    /// The session's transcript, the follow's to state.
-    transcript: Option<std::path::PathBuf>,
+    source: super::source::Source,
     /// The agents that fired, named for the Agent column (#814).
     pub(crate) agents: Agents,
     /// Now, in Unix seconds, for how long ago the newest frame fired.
@@ -143,7 +142,7 @@ impl Replay {
             from_log: false,
             bodies: HashMap::new(),
             follow: None,
-            transcript: None,
+            source: Default::default(),
             agents: Agents::default(),
             now: agent_fmt::when::now_secs(),
             table: TableState::default(),
@@ -167,8 +166,9 @@ impl Replay {
         if events.is_empty() {
             return Err(format!("no events for session {short}"));
         }
-        let window = crate::session::detect_context_window_for(&project, session_id);
-        let frames = super::frames::reconstruct_all(&events, &project, session_id, window);
+        let source = super::source::Source::for_session(content, session_id);
+        let window = source.window();
+        let frames = super::frames::reconstruct_all(&events, &project, session_id, window, &source);
         if frames.is_empty() {
             return Err(format!("no frames to replay in session {short}"));
         }
@@ -178,12 +178,12 @@ impl Replay {
         r.judged = super::frames::has_verdicts(&events);
         r.spend = session_spend(content, session_id);
         r.fires.set(super::semantic_fires(content, session_id));
-        r.transcript = harness_claude::claude_dir().find_transcript(Some(&r.project), session_id);
-        r.agents = Agents::read(&events, r.transcript.as_deref());
+        r.source = source;
+        r.agents = Agents::read(&events, r.source.transcript.as_deref());
         r.follow = if live {
-            Some(Follow::session(r.transcript.clone()))
+            Some(Follow::session(r.source.activity.clone()))
         } else {
-            Follow::waking(r.transcript.clone(), super::live::system_stat(), super::live::system_clock())
+            Follow::waking(r.source.activity.clone(), super::live::system_stat(), super::live::system_clock())
         };
         Ok(r)
     }
@@ -202,7 +202,7 @@ impl Replay {
             self.follow = None;
             return None;
         }
-        self.follow = Some(Follow::session(self.transcript.clone()));
+        self.follow = Some(Follow::session(self.source.activity.clone()));
         Some(self.refresh())
     }
 
@@ -304,7 +304,7 @@ impl Replay {
     fn load_why(&mut self) {
         if self.from_log {
             let prompt_turns =
-                harness_claude::transcript::prompt_turns(&harness_claude::claude_dir(), &self.project, &self.session_id);
+                self.source.prompts(&self.project, &self.session_id);
             let model = SessionIntrospection::from_session(&self.session_id, &self.project, self.window_k, &prompt_turns);
             self.why = Some(why::build_why_index(&model));
         }
@@ -513,16 +513,16 @@ impl Replay {
         // At launch the transcript may hold no model turn yet, so the window
         // read then is the 200K default; a later read corrects it. Only an
         // upgrade is taken: a real window never shrinks mid-session.
-        let detected = crate::session::detect_context_window_for(&self.project, &self.session_id) / 1000;
+        let detected = self.source.window() / 1000;
         self.window_k = self.window_k.max(detected);
         let content = ways_core::firing::load_events_text_for_session(&self.session_id);
         let events = super::frames::load_session_events(&content, &self.session_id);
-        let frames = super::frames::reconstruct_all(&events, &self.project, &self.session_id, self.window_k * 1000);
+        let frames = super::frames::reconstruct_all(&events, &self.project, &self.session_id, self.window_k * 1000, &self.source);
         self.spend = session_spend(&content, &self.session_id);
         self.fires.set(super::semantic_fires(&content, &self.session_id));
         if !frames.is_empty() {
             self.judged = super::frames::has_verdicts(&events);
-            self.agents = Agents::read(&events, self.transcript.as_deref());
+            self.agents = Agents::read(&events, self.source.transcript.as_deref());
             self.take_frames(frames);
         }
         content
@@ -987,16 +987,21 @@ fn friendly_ts(ts: &str) -> String {
 fn header(r: &Replay, width: u16) -> Vec<Line<'static>> {
     let fr = r.frame();
     let windows = r.frames.last().map_or(1, |l| l.window);
+    let window = if r.from_log && r.source.transcript.is_none() {
+        "ctx unknown".to_string()
+    } else {
+        format!("{}K ctx", r.window_k)
+    };
     // Each span with the order it is dropped in for width; 0 stays.
     let mut metrics: Vec<(u8, Span<'static>)> = vec![
         (
             0,
             Span::styled(
                 format!(
-                    "{}epoch {} · {}K ctx · {} ways · window {}/{}",
+                    "{}epoch {} · {} · {} ways · window {}/{}",
                     if r.has_subagents() { "main's " } else { "" },
                     fr.epoch,
-                    r.window_k,
+                    window,
                     fr.shown(r.matched).ways.len(),
                     fr.window,
                     windows
@@ -1046,10 +1051,11 @@ fn header(r: &Replay, width: u16) -> Vec<Line<'static>> {
         Span::styled(format!("  judge ×{} · {amount}", g.calls), theme::accent())
     });
     let mut id = r.session_id.clone();
-    if "Session ".len() + id.chars().count() + spend.as_ref().map_or(0, Span::width) > width as usize {
+    let agent = r.source.agent.as_ref().map_or(String::new(), |a| format!("{a} · "));
+    if agent.chars().count() + "Session ".len() + id.chars().count() + spend.as_ref().map_or(0, Span::width) > width as usize {
         id = super::short_id(&id);
     }
-    let mut title = vec![Span::styled("Session ", Style::new().add_modifier(Modifier::BOLD)), Span::raw(id)];
+    let mut title = vec![Span::styled(format!("{agent}Session "), Style::new().add_modifier(Modifier::BOLD)), Span::raw(id)];
     title.extend(spend);
     title.push(Span::styled(format!("  {}", r.project), theme::muted()));
     vec![

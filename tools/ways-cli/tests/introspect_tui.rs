@@ -76,9 +76,9 @@ impl Fx {
             .env("XDG_DATA_HOME", home.join(".local/share"))
             .env("XDG_STATE_HOME", home.join(".local/state"))
             .env("XDG_CACHE_HOME", home.join(".cache"))
-            .env("CLAUDE_PROJECT_DIR", home.join("my_proj"));
+            .env("XDG_RUNTIME_DIR", home.join("runtime"));
         if let Some(id) = own {
-            cmd.env("CLAUDE_CODE_SESSION_ID", id);
+            cmd.env(if id == THREAD { "CODEX_THREAD_ID" } else { "CLAUDE_CODE_SESSION_ID" }, id);
         }
         let o = cmd.output().unwrap();
         (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned(), o.status.code().unwrap_or(-1))
@@ -112,7 +112,7 @@ fn the_picker_lists_the_project_s_sessions_and_opens_one() {
     assert!(newest < older, "newest first: {picker}");
     // The transcript is found for the newer session only.
     let row = |id: &str| picker.lines().find(|l| l.contains(id)).unwrap_or("").to_string();
-    assert!(row("bbbbbbbb").contains("yes") && row("aaaaaaaa").contains("gone"), "{picker}");
+    assert!(row("bbbbbbbb").contains("transcript") && row("aaaaaaaa").contains("events only"), "{picker}");
 
     // Enter opens the selected session, at its first frame; the transcript
     // gives the token position and the model's window.
@@ -145,6 +145,13 @@ fn the_picker_lists_and_opens_a_session_kept_in_an_archive() {
     let compact = old[0].replace("T10:00:00Z", "T10:00:30Z").replace("\"session_start\",", "\"session_start\",\"source\":\"compact\",");
     std::fs::write(&live, format!("{compact}\n{}\n{}\n", old[2], new.join("\n"))).unwrap();
 
+    let scan = format!(r#"{{"kind":"scan","harness":"claude-code","member_id":"{OLD}","session":"{OLD}","turn_start":true}}"#);
+    ways_core::event_archive::append(&state, ways_core::event_archive::DECISIONS, 1_782_900_000, format!("{scan}\n").as_bytes()).unwrap();
+    std::fs::write(state.join("decisions.jsonl"), format!("malformed\n{scan}\n")).unwrap();
+    let (out, _, _) = fx.run(&["session", "list", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(json["sessions"][1]["turns"], 2, "{json}");
+
     let picker = fx.snap(&["session", "replay", "--depth", "none", "--snap", "100x12"]);
     assert!(picker.contains("2 sessions in"), "{picker}");
     assert!(picker.contains("aaaaaaaa-000"), "the archived session is listed: {picker}");
@@ -167,8 +174,8 @@ fn the_list_marks_the_session_being_written_to() {
     let picker = fx.snap_as(&["session", "replay", "--depth", "none", "--snap", "100x12"], Some(NEW));
     assert!(picker.contains("2 sessions in") && picker.contains("· 1 live"), "{picker}");
     let row = |id: &str| picker.lines().find(|l| l.contains(id)).unwrap_or("").to_string();
-    assert!(row("bbbbbbbb").contains("● bbbbbbbb") && row("bbbbbbbb").contains("this session"), "{picker}");
-    assert!(!row("aaaaaaaa").contains('●') && row("aaaaaaaa").contains("gone"), "{picker}");
+    assert!(row("bbbbbbbb").contains("● ") && row("bbbbbbbb").contains("this session"), "{picker}");
+    assert!(!row("aaaaaaaa").contains('●') && row("aaaaaaaa").contains("events only"), "{picker}");
     // The bottom bar, wide enough for its message, the mouse and the keys.
     let bar = fx.snap_as(&["session", "replay", "--depth", "none", "--snap", "160x12"], Some(NEW));
     assert!(bar.contains("⏎ follow") && bar.contains("● live · written"), "{bar}");
@@ -191,7 +198,7 @@ fn live_opens_the_replay_following_with_the_list_behind_it() {
     let live = fx.snap(&["session", "live", "--depth", "none", "--snap", "100x20"]);
     assert!(live.contains("1 sessions") && live.contains("2 timeline") && live.contains("● LIVE"), "{live}");
     let back = fx.snap(&["session", "live", "--depth", "none", "--keys", "esc", "--snap", "100x12"]);
-    assert!(back.contains("2 sessions in") && back.contains("▌● bbbbbbbb"), "the list, on the session followed: {back}");
+    assert!(back.contains("2 sessions in") && back.lines().any(|l| l.contains("▌●") && l.contains("bbbbbbbb")), "the list, on the session followed: {back}");
 }
 
 #[test]
@@ -245,7 +252,7 @@ fn without_a_terminal_the_screens_say_so_and_json_needs_none() {
 
     let (out, err, code) = fx.run(&["session", "list"]);
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("Transcript") && out.contains("bbbbbbbb-000"), "{out}");
+    assert!(out.contains("Agent") && out.contains("Turns") && out.contains("bbbbbbbb-000"), "{out}");
 }
 
 /// The mouse through the real binary (#739): a click selects the older
@@ -263,4 +270,83 @@ fn clicks_open_a_session_and_seek_its_track() {
     let (_, err, code) = fx.run(&["session", "replay", "--keys", "click:5", "--snap", "100x12"]);
     assert_ne!(code, 0);
     assert!(err.contains("COLUMN,ROW"), "{err}");
+}
+
+const THREAD: &str = "cccccccc-0000-4000-8000-000000000003";
+
+#[test]
+fn mixed_project_history_includes_a_resumed_thread_before_its_first_compaction() {
+    let fx = Fx::new();
+    let state = fx.home().join(".local/state/agent-ways");
+    let project = fx.home().join("my_proj");
+    let member = "dddddddd-0000-4000-8000-000000000004";
+    let mut log = std::fs::read_to_string(state.join("events.jsonl")).unwrap();
+    let event = |day, id: &str, member: &str, dir: &std::path::Path| format!(
+        r#"{{"ts":"2026-07-{day}T10:02:00Z","event":"way_fired","way":"d/resumed","session":"{id}","harness":"codex","member_id":"{member}","project":"{}"}}"#,
+        dir.display()
+    );
+    log.push_str(&event("03", THREAD, member, &project));
+    log.push('\n');
+    log.push_str(&event("04", "unrelated", "other", &fx.home().join("my_proj-2")));
+    std::fs::write(state.join("events.jsonl"), &log).unwrap();
+    let scan = |turn, detached| format!(
+        r#"{{"kind":"scan","session":"{THREAD}","harness":"codex","member_id":"{member}","turn_start":{turn},"detached":{detached}}}"#
+    );
+    std::fs::write(state.join("decisions.jsonl"), [scan(true, false), scan(false, false), scan(true, true), scan(true, false)].join("\n")).unwrap();
+    let runtime = fx.home().join("runtime/agent-ways/sessions").join(member);
+    std::fs::create_dir_all(&runtime).unwrap();
+    std::fs::write(runtime.join("epoch"), "47").unwrap();
+    // A same-named file under the other harness must never supply detail.
+    let other = fx.home().join(".claude/projects").join(project.to_string_lossy().replace(['/', '_', '.'], "-"));
+    std::fs::copy(other.join(format!("{NEW}.jsonl")), other.join(format!("{THREAD}.jsonl"))).unwrap();
+
+    let list = || {
+        let (out, err, code) = fx.run(&["session", "list", "--json"]);
+        assert_eq!(code, 0, "{err}");
+        serde_json::from_str::<serde_json::Value>(&out).unwrap()
+    };
+    let before = list();
+    assert_eq!(before["count"], 3, "{before}");
+    let first = &before["sessions"][0];
+    assert_eq!(first["id"], THREAD);
+    assert_eq!(first["harness"], "codex");
+    assert_eq!(first["turns"], 2);
+    assert_eq!(first["live"], true, "{first}");
+    assert_eq!(first["transcript"], false);
+    assert_eq!(before["sessions"][1]["harness"], "claude-code");
+    assert!(before["sessions"][1]["turns"].is_null());
+    let picker = fx.snap_as(&["session", "replay", "--depth", "none", "--snap", "80x12"], Some(THREAD));
+    assert!(picker.lines().any(|l| l.contains("Codex") && l.contains("this session")), "{picker}");
+    assert!(picker.contains("Claude Code") && picker.contains("Turns") && picker.contains("10:02:00"), "{picker}");
+    let live = fx.snap(&["session", "live", "--depth", "none", "--snap", "100x20"]);
+    assert!(live.contains(&format!("Codex · Session {THREAD}")) && live.contains("● LIVE") && live.contains("ctx unknown"), "{live}");
+    let (report, err, code) = fx.run(&["session", "subagents", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&report).unwrap()["session"], THREAD);
+    let (out, _, _) = fx.run(&["session", "replay", "--json"]);
+    let replay: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(replay["session"], THREAD);
+    assert_eq!(replay["project"], project.to_str().unwrap());
+    log.push('\n');
+    log.push_str(&event("05", THREAD, member, &project).replace("way_fired", "session_start"));
+    std::fs::write(state.join("events.jsonl"), log).unwrap();
+    let after = list();
+    assert_eq!(after["count"], 3);
+    assert_eq!(after["sessions"][0]["ts"], first["ts"]);
+    assert_eq!(after["sessions"][0]["event_count"], 2);
+}
+
+#[test]
+fn the_short_id_opens_one_session_and_refuses_a_collision() {
+    let fx = Fx::new();
+    let args = ["session", "replay", "--session", &NEW[..12], "--json"];
+    let (out, _, code) = fx.run(&args);
+    assert_eq!(code, 0);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap()["session"], NEW);
+    let path = fx.home().join(".local/state/agent-ways/events.jsonl");
+    let content = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, content.replace(OLD, "bbbbbbbb-0000-4000-8000-000000000001")).unwrap();
+    let (_, err, code) = fx.run(&args);
+    assert_ne!(code, 0);
+    assert!(err.contains("ambiguous"), "{err}");
 }

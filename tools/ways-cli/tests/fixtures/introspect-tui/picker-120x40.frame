@@ -1,10 +1,10 @@
 agent-tui frame 120x40
 | 1 sessions    2 timeline    3 fires    4 spend    5 stats    6 precision                                               |
 |┌ 3 sessions in /home/dev/proj ────────────────────────────────────────────────────────────────────────────────────────┐|
-|│   Session      Date             Project                                            Events  Ways Duration Transcript  │|
-|│   8f3a2c1d-5e6 2026-07-03 16:52 proj                                                   10     9      18s yes         │|
-|│▌  1b2c3d4e-000 2026-07-01 09:10 proj                                                    4     3      12s yes         │|
-|│   9e8d7c6b-000 2026-06-28 22:05 other_proj                                              2     1      10s gone        │|
+|│   Date (UTC)          Agent       Turns Project                        Ways Events Duration Session      Detail      │|
+|│   2026-07-03 16:52:00 Claude Code     — proj                              9     10      18s 8f3a2c1d-5e6 transcript  │|
+|│▌  2026-07-01 09:10:00 Claude Code     — proj                              3      4      12s 1b2c3d4e-000 transcript  │|
+|│   2026-06-28 22:05:00 Claude Code     — other_proj                        1      2      10s 9e8d7c6b-000 events only │|
 |│                                                                                                                      │|
 |│                                                                                                                      │|
 |│                                                                                                                      │|
@@ -53,16 +53,16 @@ styles
   2   1-118 - - BOLD
   2 119-119 - - DIM
   3   0-0   - - DIM
-  3 107-109 Green - -
+  3 107-116 Green - -
   3 119-119 - - DIM
   4   0-0   - - DIM
   4   1-1   Cyan - BOLD|REVERSED
   4   2-106 - - BOLD|REVERSED
-  4 107-109 Green - BOLD|REVERSED
-  4 110-118 - - BOLD|REVERSED
+  4 107-116 Green - BOLD|REVERSED
+  4 117-118 - - BOLD|REVERSED
   4 119-119 - - DIM
   5   0-0   - - DIM
-  5 107-110 - - DIM
+  5 107-117 - - DIM
   5 119-119 - - DIM
   6   0-0   - - DIM
   6 119-119 - - DIM

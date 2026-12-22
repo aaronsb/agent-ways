@@ -378,6 +378,9 @@ impl AgentState<'_> {
 
     /// The agent's own transcript, found as its hooks find it.
     pub fn transcript(&self) -> Option<PathBuf> {
+        if harness_of_session(self.session_id) != harness_api::HarnessKind::ClaudeCode {
+            return None;
+        }
         transcript_in(&harness_claude::claude_dir(), None, &crate::util::project_dir(), self.session_id, self.agent)
     }
 
@@ -391,6 +394,27 @@ impl AgentState<'_> {
     pub fn refire_count(&self, way_id: &str) -> u64 {
         refire_count::fire_count_for(self.session_id, self.agent, way_id)
     }
+}
+
+/// Bind CLI commands to the same session as Attend (ADR-420).
+/// A nested harness can inherit another harness's environment variable.
+/// Prefer the process binding, then the identified harness's own variable
+/// for a shell whose Attend registration is unavailable.
+pub(crate) fn caller() -> Option<(harness_api::HarnessKind, Option<String>)> {
+    let claude = harness_claude::ClaudeCode::user();
+    let registered = attend_presence::registry::Registered::user();
+    let resolution = harness_api::resolve_first(&[&claude, &registered], std::process::id());
+    if let Some(s) = resolution.session() {
+        return Some((s.harness, Some(s.native_id.to_string())));
+    }
+    if let harness_api::Resolution::Ambiguous { harness, .. } | harness_api::Resolution::Stale { harness, .. } = resolution {
+        return Some((harness, None));
+    }
+    let harness = resolution.harness().or_else(|| {
+        ways_core::handoff::shell_member(&|name| std::env::var(name).ok()).map(|(kind, _)| kind)
+    })?;
+    let id = std::env::var(harness.registered().session_var).ok().filter(|s| is_plain_session_id(s));
+    Some((harness, id))
 }
 
 // ── Epochs ──────────────────────────────────────────────────────
@@ -478,6 +502,9 @@ pub fn epoch_distance(way_id: &str, session_id: &str) -> u64 {
 /// `subagents/` directory. The parent's transcript never stands in for a
 /// subagent's.
 pub fn current_transcript(session_id: &str) -> Option<PathBuf> {
+    if harness_of_session(session_id) != harness_api::HarnessKind::ClaudeCode {
+        return None;
+    }
     transcript_in(
         &harness_claude::claude_dir(),
         crate::cmd::show::firing_transcript(),
@@ -594,20 +621,11 @@ pub fn stamp_way_tokens(way_id: &str, session_id: &str, position: u64) {
 // re-exports at the top of this file. Added in issue #52 when session.rs
 // crossed the 800-line priority threshold.
 
-/// Detect context window for a specific session by project path and session ID.
-pub fn detect_context_window_for(project: &str, session_id: &str) -> u64 {
-    // No transcript reads as empty: no model, so the default window.
-    let transcript = harness_claude::claude_dir()
-        .find_transcript(Some(project), session_id)
-        .unwrap_or_default();
-    context_window_from_transcript(&transcript)
-}
-
 /// Scan a transcript to detect the model, and resolve its context window through
 /// the one resolver (ADR-166).
 ///
 /// Uses `resolve_for_foreign_session`, **not** the env-honoring `resolve`: every
-/// caller here (`detect_context_window_for`) is a replay tool — `introspect`
+/// caller here is a replay tool — `introspect`
 /// replay, live and dump — re-evaluating a *recorded* session identified by
 /// project + id, not the operator's live session. The window of a recorded session
 /// is a property of the model it ran, so the operator's `CLAUDE_CONTEXT_WINDOW`
@@ -618,7 +636,7 @@ pub fn detect_context_window_for(project: &str, session_id: &str) -> u64 {
 /// This is load-bearing beyond reporting: ADR-126 scales a way's refire half-life
 /// as a fraction of the window, so a wrong answer here rescales the disclosure
 /// curve for every way in the replayed session.
-fn context_window_from_transcript(transcript: &std::path::Path) -> u64 {
+pub(crate) fn context_window_from_transcript(transcript: &std::path::Path) -> u64 {
     let content = std::fs::read_to_string(transcript).unwrap_or_default();
     harness_claude::usage::measure(&content, ways_core::context_fill::Owner::Foreign).window.tokens
 }

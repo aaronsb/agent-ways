@@ -17,7 +17,6 @@ use std::collections::BTreeMap;
 use super::agents::Agents;
 use super::model::Suppression;
 use super::{frames, scope, sessions, Frame};
-use crate::session;
 
 // ── Output shape ──────────────────────────────────────────────
 
@@ -26,6 +25,7 @@ struct SessionDump {
     session: String,
     project: String,
     context_window_k: u64,
+    transcript: bool,
     summary: Summary,
     frames: Vec<DumpFrame>,
     near_misses: Vec<NearMiss>,
@@ -209,11 +209,10 @@ pub fn run_list_json(project: Option<&str>, all: bool) -> Result<()> {
             return Ok(());
         }
     };
-    let mut sessions = sessions::gather_sessions(&content, scope.as_deref());
+    let mut sessions = sessions::inventory(&content, scope.as_deref());
     sessions.sort_by(|a, b| b.ts.cmp(&a.ts)); // newest first
     // `last_write` and `live`: one stat of each transcript, as the screen's
     // first pass makes (#780).
-    sessions::find_transcripts(&mut sessions, &harness_claude::claude_dir());
     sessions::mark_live(&mut sessions, &super::live::stat_file, (super::live::system_clock())());
     let out = serde_json::json!({
         "scope": scope,
@@ -236,19 +235,20 @@ fn build_dump(content: &str, session_id: &str, matched: bool) -> Option<SessionD
         return None;
     }
 
-    let context_window = session::detect_context_window_for(&project, session_id);
-    let frames = frames::reconstruct_frames(&events, &project, session_id, context_window, matched);
+    let source = super::source::Source::for_session(content, session_id);
+    let context_window = source.window();
+    let frames = frames::reconstruct_frames(&events, &project, session_id, context_window, &source, matched);
 
     let near_misses = build_near_misses(content, session_id, &frames);
     let summary = build_summary(content, session_id, &frames, near_misses.len());
-    let transcript = harness_claude::claude_dir().find_transcript(Some(&project), session_id);
-    let agents = Agents::read(&events, transcript.as_deref());
+    let agents = Agents::read(&events, source.transcript.as_deref());
     let dump_frames = frames.iter().map(|f| to_dump_frame(f, &agents)).collect();
 
     Some(SessionDump {
         session: session_id.to_string(),
         project,
         context_window_k: context_window / 1000,
+        transcript: source.transcript.is_some(),
         summary,
         frames: dump_frames,
         near_misses,
@@ -438,65 +438,11 @@ fn session_events<'a>(
         .filter(move |v| v["session"].as_str() == Some(session_id))
 }
 
-/// The session with the most recent event of *any* kind — "what's live right now".
-/// Unlike [`most_recent_session`], this keys off the latest activity, not the latest
-/// `session_start`, and ignores the recorded project: a long-running session's
-/// `session_start` is old, and its project may be mis-recorded (the boundary hook
-/// logs `CLAUDE_PROJECT_DIR:-$PWD`, which isn't always the real project). For a live
-/// monitor, the currently-active session is the one still appending events.
-pub(crate) fn most_recent_active_session(content: &str) -> Option<String> {
-    let mut best: Option<(String, String)> = None; // (ts, session)
-    for line in content.lines() {
-        let v: serde_json::Value = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let sid = match v["session"].as_str() {
-            Some(s) if !s.is_empty() => s,
-            _ => continue,
-        };
-        let ts = v["ts"].as_str().unwrap_or("");
-        if best.as_ref().map(|(b, _)| ts > b.as_str()).unwrap_or(true) {
-            best = Some((ts.to_string(), sid.to_string()));
-        }
-    }
-    best.map(|(_, s)| s)
-}
-
-/// Latest session (by session_start timestamp) within an optional project scope.
+/// Prefer the project itself over nested worktrees.
 pub(crate) fn most_recent_session(content: &str, scope: Option<&str>) -> Option<String> {
-    // The newest session at the project itself wins; one in a worktree under
-    // it is the default only when the project has none, so a workflow's
-    // session never stands in for the operator's own.
-    let mut best: Option<(String, String)> = None; // (ts, session)
-    let mut under: Option<(String, String)> = None;
-    for line in content.lines() {
-        if !line.contains("session_start") {
-            continue;
-        }
-        let v: serde_json::Value = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        if v["event"].as_str() != Some("session_start") {
-            continue;
-        }
-        let sid = match v["session"].as_str() {
-            Some(s) if !s.is_empty() => s,
-            _ => continue,
-        };
-        let project = v["project"].as_str().unwrap_or("");
-        let slot = match scope {
-            Some(sc) if !scope::project_matches(project, sc) => continue,
-            Some(sc) if !ways_core::util::in_project(sc, project) => &mut under,
-            _ => &mut best,
-        };
-        let ts = v["ts"].as_str().unwrap_or("").to_string();
-        if slot.as_ref().map(|(b, _)| ts > *b).unwrap_or(true) {
-            *slot = Some((ts, sid.to_string()));
-        }
-    }
-    best.or(under).map(|(_, s)| s)
+    sessions::gather_sessions(content, scope).into_iter()
+        .max_by_key(|s| (scope.is_none_or(|p| ways_core::util::in_project(p, &s.project)), s.ts.clone()))
+        .map(|s| s.id)
 }
 
 /// Map a near-miss timestamp to `agent`'s epoch at the frame it falls

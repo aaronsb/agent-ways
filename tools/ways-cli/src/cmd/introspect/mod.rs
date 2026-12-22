@@ -29,7 +29,8 @@ mod live;
 mod report;
 mod scope;
 mod screen;
-mod sessions;
+pub(super) mod sessions;
+mod source;
 mod table;
 mod why;
 
@@ -41,7 +42,6 @@ use std::io::IsTerminal;
 use anyhow::{bail, Result};
 
 
-use crate::session;
 pub(crate) use model::Frame;
 pub use crate::cmd::screen_host::Open;
 use crate::cmd::screen_host::{depth_of, look, show};
@@ -55,6 +55,26 @@ pub(crate) fn short_id(id: &str) -> String {
     id.chars().take(12).collect()
 }
 
+
+/// Accept the short form printed by the table on read-only commands.
+/// An exact native id wins. Never guess between matching prefixes.
+pub(crate) fn expand_id(id: Option<String>) -> Result<Option<String>> {
+    let Some(short) = id.as_ref().filter(|s| s.chars().count() == 12) else { return Ok(id) };
+    let mut matched = None;
+    let mut ambiguous = false;
+    for s in sessions::gather_sessions(&ways_core::firing::load_events_text(), None) {
+        if s.id == *short {
+            return Ok(id);
+        }
+        if s.id.starts_with(short) && matched.replace(s.id).is_some() {
+            ambiguous = true;
+        }
+    }
+    if ambiguous {
+        bail!("session prefix {short} is ambiguous. Use the full id from `ways session list --json`.");
+    }
+    Ok(matched.or(id))
+}
 
 fn need_terminal(open: &Open, mode: &str) -> Result<()> {
     if !open.headless() && !(std::io::stdout().is_terminal() && std::io::stdin().is_terminal()) {
@@ -71,7 +91,7 @@ pub fn replay(session: Option<&str>, project: Option<&str>, all: bool, speed: Op
         return dump::replay_json(session, project, all, matched);
     }
     let scope = scope::resolve_project_scope(project, all);
-    let content = ways_core::firing::load_events_text_for(session, scope.as_ref().ok().and_then(|s| s.as_deref()));
+    let content = session.map_or_else(ways_core::firing::load_events_text, ways_core::firing::load_events_text_for_session);
     if content.trim().is_empty() {
         println!("No events recorded yet.");
         return Ok(());
@@ -97,7 +117,7 @@ pub fn replay(session: Option<&str>, project: Option<&str>, all: bool, speed: Op
             }
         },
         None => {
-            let Some(picker) = picker(scope.as_deref(), shown) else {
+            let Some(picker) = picker(&content, scope.as_deref(), shown) else {
                 println!("No sessions found.");
                 return Ok(());
             };
@@ -115,13 +135,15 @@ pub fn replay(session: Option<&str>, project: Option<&str>, all: bool, speed: Op
 /// The list reads every log source, archives included, as `ways session
 /// list` does. A reader that stops at the newest `session_start` in scope
 /// lists only the sessions that began in the newest source.
-fn picker(scope: Option<&str>, shown: String) -> Option<Picker> {
-    let mut found = sessions::gather_sessions(&ways_core::firing::load_events_text(), scope);
+fn picker(content: &str, scope: Option<&str>, shown: String) -> Option<Picker> {
+    let found = sessions::inventory(content, scope);
     if found.is_empty() {
         return None;
     }
-    sessions::find_transcripts(&mut found, &harness_claude::claude_dir());
-    let own = std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|s| !s.is_empty());
+    let own = crate::session::caller().and_then(|(kind, id)| {
+        let id = id?;
+        found.iter().find(|s| s.id == id && s.harness == kind.as_str()).map(|s| s.member_id.clone())
+    });
     Some(Picker::new(found, shown).watching(live::system_stat(), live::system_clock()).own(own))
 }
 
@@ -145,10 +167,8 @@ pub(super) fn session_text<'a>(content: &'a str, named: bool, id: &str) -> std::
 
 /// Whether session `id`'s transcript is being written to: one stat.
 fn transcript_live(content: &str, id: &str) -> bool {
-    let project = frames::find_session_project(content, id);
     let now = (live::system_clock())();
-    harness_claude::claude_dir()
-        .find_transcript(project.as_deref(), id)
+    source::Source::for_session(content, id).activity
         .and_then(|p| live::stat_file(&p))
         .is_some_and(|p| live::is_live(p.mtime_ms, now))
 }
@@ -162,74 +182,42 @@ fn transcript_live(content: &str, id: &str) -> bool {
 /// It is the replay screen opened on that session, following (#780): the
 /// sessions tab lists the project's sessions behind it, and Esc goes there.
 pub fn live(session: Option<&str>, project: Option<&str>, open: &Open) -> Result<()> {
-    let project = project.map(ways_core::util::project_arg);
-    let project = project.as_deref();
-    let content = ways_core::firing::load_events_text_for(session, project);
+    let resolved = scope::resolve_project_scope(project, false);
+    let scope = if session.is_some() { resolved.unwrap_or(None) } else { resolved? };
+    // The picker behind a live session needs all sources. Use that same
+    // inventory for selection so a resumed session in an archive can win.
+    let content = ways_core::firing::load_events_text();
     if content.trim().is_empty() {
         println!("No events recorded yet.");
         return Ok(());
     }
-
-    // Resolve which session to monitor:
-    // - explicit `--session` wins;
-    // - `--project` scopes to the latest session recorded under that project;
-    // - otherwise the *most recently active* session anywhere — the one still
-    //   appending events. We deliberately don't scope the default to a detected
-    //   project: a long-running session's recorded project can be stale/wrong (the
-    //   boundary hook logs `CLAUDE_PROJECT_DIR:-$PWD`), and "live" means "what's
-    //   happening now," which is an activity signal, not a project one.
-    let session_id = match (session, project) {
-        (Some(s), _) => s.to_string(),
-        (None, Some(p)) => match dump::most_recent_session(&content, Some(p)) {
-            Some(s) => s,
-            None => {
-                println!("No sessions found for project {p}.");
-                return Ok(());
-            }
-        },
-        (None, None) => match dump::most_recent_active_session(&content) {
-            Some(s) => s,
-            None => {
-                println!("No sessions found to monitor.");
-                return Ok(());
-            }
-        },
+    let list = scope.as_ref().and_then(|root| picker(&content, Some(root), root.clone()));
+    let id = session.or_else(|| {
+        list.as_ref()?.sessions.iter().max_by_key(|s| &s.last_event).map(|s| s.id.as_str())
+    });
+    let Some(id) = id.map(str::to_owned) else {
+        println!("No sessions found in the current project.");
+        return Ok(());
     };
-
-    // The project shown (and used for the transcript lookup) is where you launched
-    // the monitor — CLAUDE_PROJECT_DIR, or the current directory — NOT the session's
-    // recorded project, which the boundary hook may have mislabeled. For a live view,
-    // "the project" is where you're working now.
-    let launch_project = project.map_or_else(crate::util::project_dir, str::to_string);
     need_terminal(open, "live")?;
     let (palette, shape) = look(depth_of(open.depth.as_deref())?);
-    match Replay::load(&session_text(&content, session.is_some(), &session_id), &session_id, Some(&launch_project), true) {
-        Ok(r) => {
-            // The spend is scoped to the project's root, as judge calls record
-            // it, though the monitor may have been launched in a subdirectory.
-            let root = project.map(str::to_string).or_else(ways_core::util::project_root).unwrap_or_else(|| launch_project.clone());
-            let reports = report::Reports::new(&content, Some(&root), root.clone());
-            // The list behind it is the replay's: the project's sessions. When
-            // the project cannot be told, the session shows alone, as before.
-            let list = scope::resolve_project_scope(project, false).ok().and_then(|scope| {
-                let shown = scope.clone().unwrap_or_else(|| "every project".into());
-                picker(scope.as_deref(), shown)
-            });
-            let screen = match list {
-                Some(mut p) => {
-                    p.select(&session_id);
-                    let opener: screen::Opener = Box::new(open_session);
-                    Introspect::picking(p, opener, reports, palette, shape).opened(r)
-                }
-                None => Introspect::showing(r, reports, palette, shape),
-            };
-            show(screen.into_app(), open)
+    let root = scope.unwrap_or_else(crate::util::project_dir);
+    let replay = match Replay::load(&content, &id, Some(&root), true) {
+        Ok(r) => r,
+        Err(e) => {
+            println!("{e}");
+            return Ok(());
         }
-        Err(_) => {
-            println!("No events for the current session yet.");
-            Ok(())
+    };
+    let reports = report::Reports::new(&content, Some(&root), root.clone());
+    let screen = match list {
+        Some(mut p) => {
+            p.select(&id);
+            Introspect::picking(p, Box::new(open_session), reports, palette, shape).opened(replay)
         }
-    }
+        None => Introspect::showing(replay, reports, palette, shape),
+    };
+    show(screen.into_app(), open)
 }
 
 /// `ways session list` — enumerate candidate sessions in scope, as a table or
@@ -291,9 +279,10 @@ pub fn dump(session: Option<&str>, project: Option<&str>, all: bool, matched: bo
         .clone()
         .or_else(|| frames::find_session_project(&content, &session_id))
         .unwrap_or_default();
-    let window_k = session::detect_context_window_for(&project_path, &session_id) / 1000;
+    let source = source::Source::for_session(&content, &session_id);
+    let window_k = source.window() / 1000;
 
-    let prompt_turns = harness_claude::transcript::prompt_turns(&harness_claude::claude_dir(), &project_path, &session_id);
+    let prompt_turns = source.prompts(&project_path, &session_id);
     let model = ways_core::introspection::SessionIntrospection::from_session(
         &session_id,
         &project_path,

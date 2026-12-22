@@ -293,7 +293,7 @@ fn load_metrics(session_id: &str) -> HashMap<(String, String), MetricEntry> {
     map
 }
 
-/// A session id is only usable here if its transcript still exists.
+/// For the legacy fallback, a Claude marker needs a matching transcript.
 ///
 /// The state dir under `sessions_root()` outlives the transcript it describes,
 /// so `is_dir()` alone happily returns an orphan — a session whose markers were
@@ -324,6 +324,9 @@ pub(crate) enum NoSession {
 }
 
 pub(crate) fn detect_session() -> Result<String, NoSession> {
+    if let Some((_, id)) = session::caller() {
+        return id.ok_or(NoSession::NoMarkers);
+    }
     let sessions_root = crate::session::sessions_root();
     let sessions_root = Path::new(&sessions_root);
     let projects_root = crate::cmd::context::projects_root();
@@ -337,16 +340,25 @@ pub(crate) fn detect_session() -> Result<String, NoSession> {
 /// once per session on platforms without `XDG_RUNTIME_DIR`.
 ///
 /// **Not yet fully injectable.** Enumeration and liveness both honor the passed
-/// roots, but `latest_session_for_project` still reads the global events log via
+/// roots, but the project lookup still reads the global events log via
 /// `paths::events_log()`, so the project-scoped branch escapes them. Closing
 /// that is what stands between this and a temp-dir test of the full precedence.
 fn detect_session_in(sessions_root: &Path, projects_root: &Path) -> Result<String, NoSession> {
     let project = crate::util::project_root();
 
     if let Some(ref proj) = project {
-        if let Some(sid) = latest_session_for_project(proj) {
-            if session_is_live_in(sessions_root, projects_root, &sid) {
-                return Ok(sid);
+        let content = ways_core::firing::load_events_text_for_project_sessions(proj);
+        let mut rows = super::introspect::sessions::gather_sessions(&content, Some(proj));
+        rows.sort_by(|a, b| b.last_event.cmp(&a.last_event));
+        for row in rows {
+            if row.project != *proj || !session::is_plain_session_id(&row.member_id) {
+                continue;
+            }
+            let marker = sessions_root.join(&row.member_id).join("epoch");
+            if marker.is_file() || (row.harness == harness_api::HarnessKind::ClaudeCode.as_str()
+                && session_is_live_in(sessions_root, projects_root, &row.id))
+            {
+                return Ok(row.id);
             }
         }
     }
@@ -378,30 +390,6 @@ fn detect_session_in(sessions_root: &Path, projects_root: &Path) -> Result<Strin
     }
     newest.map(|(_, s)| s).ok_or(NoSession::AllOrphaned)
 }
-
-fn latest_session_for_project(project: &str) -> Option<String> {
-    let content = ways_core::firing::load_events_text_for_project_sessions(project);
-
-    let mut latest: Option<String> = None;
-    for line in content.lines() {
-        if !line.contains("session_start") {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
-            if v["event"].as_str() == Some("session_start") {
-                if let Some(p) = v["project"].as_str() {
-                    if p == project {
-                        if let Some(s) = v["session"].as_str() {
-                            latest = Some(s.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    latest
-}
-
 
 /// `--matched` without a session to read the judge's blocks from.
 const NO_SESSION_BLOCKS: &str = "The relevance judge's blocks are listed per session: pass --session <id>.";

@@ -1070,7 +1070,7 @@ fn live_picker(served: Rc<Cell<usize>>, now: Rc<Cell<u64>>) -> Introspect {
     let mut s = sessions();
     for x in &mut s {
         if x.transcript {
-            x.transcript_path = Some(std::path::PathBuf::from(format!("/t/{}", x.id)));
+            x.activity_path = Some(std::path::PathBuf::from(format!("/t/{}", x.id)));
         }
     }
     let stat = fake_stat(vec![(SESSION, NOW_MS - 5_000), (SECOND, NOW_MS - 40_000)], served);
@@ -1105,9 +1105,9 @@ fn the_list_marks_live_sessions_and_this_session() {
     let t = text(&render(&mut s, 120, 40));
     assert!(t.contains("3 sessions in /home/dev/proj · 2 live"), "{t}");
     let row = |id: &str| t.lines().find(|l| l.contains(&id[..12])).unwrap_or("").to_string();
-    assert!(row(SESSION).contains("● 8f3a2c1d-5e6") && row(SESSION).contains("this session"), "{}", row(SESSION));
-    assert!(row(SECOND).contains("● 1b2c3d4e-000") && row(SECOND).contains("yes"), "{}", row(SECOND));
-    assert!(!row("9e8d7c6b-0000").contains('●') && row("9e8d7c6b-0000").contains("gone"));
+    assert!(row(SESSION).contains("● ") && row(SESSION).contains("this session"), "{}", row(SESSION));
+    assert!(row(SECOND).contains("● ") && row(SECOND).contains("transcript"), "{}", row(SECOND));
+    assert!(!row("9e8d7c6b-0000").contains('●') && row("9e8d7c6b-0000").contains("events only"));
     assert!(t.contains("● live · written 5s ago · 1/3") && t.contains("⏎ follow"), "{t}");
     // Enter on a live session opens its replay following the newest frame.
     press(&mut s, &[KeyCode::Enter]);
@@ -1291,7 +1291,7 @@ fn enter_on_a_live_row_wakes_the_replay_it_left() {
     let stat: super::live::Stat = Rc::new(move |p: &Path| (p.file_name()?.to_str()? == SESSION).then(|| Probe { len: w.get(), mtime_ms: w.get() }));
     let mut s = sessions();
     for x in &mut s {
-        x.transcript_path = Some(std::path::PathBuf::from(format!("/t/{}", x.id)));
+        x.activity_path = Some(std::path::PathBuf::from(format!("/t/{}", x.id)));
     }
     let n = now.clone();
     let p = Picker::new(s, PROJECT.into()).watching(stat, Rc::new(move || n.get()));
