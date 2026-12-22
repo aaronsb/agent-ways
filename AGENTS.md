@@ -54,6 +54,7 @@ Before the push, run each row below that the change reaches. Leave a row the cha
 | `cargo test --manifest-path tools/Cargo.toml -p ways -p ways-core` | a change under `hooks/ways` or to a way's vocabulary; the committed probe samples under `tests/probes` derive from the golden sidecars, so a corpus change can fail them. Regenerate them with `ways author golden --ways-dir hooks/ways --probes` (also `--joined` and `--pleasantry`) |
 | `cargo test --manifest-path tools/Cargo.toml -p attend --no-default-features` | attend without its sensors, as CI runs it, when attend changes |
 | `cargo test --manifest-path tools/Cargo.toml -p attend --no-default-features --features sensor-keepwarm` | attend with keepwarm only, as CI runs it, when attend changes |
+| `cargo test --manifest-path tools/Cargo.toml -p harness-conformance` | any Rust change outside the harness crates; it fails when shared code names a harness's own paths more or less often than its allowlist says |
 | `make lint` | clippy over the workspace, `-D warnings`, when Rust code changes |
 | `make test-hooks` | the hook scripts and the Makefile targets, when either changes |
 | `CLAUDE_CODE_TYPES=<path>/claude-code.d.ts make test-plugins` | the mods, when a mod changes; the type check needs the `claude-code.d.ts` that Claude Code bundles, and skips without it |

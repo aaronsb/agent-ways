@@ -35,9 +35,7 @@ ways-cli/src/cmd/hook/pre_compact.rs | .claude | 2 | #1497 | Claude Code's hook 
 ways-cli/src/cmd/hook/pre_compact.rs | CLAUDE_ | 1 | #1497 | Claude Code's hook host reads its home and CLAUDE_ variables; its decoding moves into harness-claude in a later card
 ways-cli/src/cmd/hook/subagent.rs | .claude | 1 | #1497 | Claude Code's hook host names its home; its decoding moves into harness-claude in a later card
 ways-cli/src/cmd/introspect/mod.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
-ways-cli/src/cmd/introspect/scope.rs | .claude | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/introspect/scope.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
-ways-cli/src/cmd/introspect/scope.rs | settings.json | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/lint/tool_lane.rs | settings.json | 2 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/mcp_register.rs | .claude | 1 | #1530 | claude mcp registration under CLAUDE_CONFIG_DIR, which card B moves into the Claude Code spec
 ways-cli/src/cmd/mcp_register.rs | CLAUDE_ | 4 | #1530 | claude mcp registration under CLAUDE_CONFIG_DIR, which card B moves into the Claude Code spec
