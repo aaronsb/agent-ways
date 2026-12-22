@@ -509,7 +509,7 @@ fn actions(app: &Path, channel: &Channel, relation: Relation, head: Option<&str>
         let dir = t.dir();
         if !t.is_claude_code() {
             if crate::cmd::activation::available(&crate::paths::data_root(), &crate::paths::state_root(), &t) {
-                match crate::cmd::activation::preview(&t, false) {
+                match crate::cmd::activation::preview(&t) {
                     Ok(plan) => out.extend(crate::cmd::activation::report(&plan).into_iter().map(|l| (Mark::Info, l))),
                     Err(e) => out.push((Mark::Warn, e.to_string())),
                 }

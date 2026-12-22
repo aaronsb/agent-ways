@@ -153,7 +153,7 @@ impl Runner for Cli {
 }
 
 fn ctx<'a>(f: &'a Fixture, procs: &'a dyn Processes, cli: &'a dyn Runner) -> Context<'a> {
-    Context { base: &f.store, others: &[], processes: procs, runner: cli, force: false, support: None }
+    Context { base: &f.store, others: &[], processes: procs, runner: cli, force: false, asked: false, support: None }
 }
 
 fn read(p: impl AsRef<Path>) -> String {
@@ -472,6 +472,21 @@ fn a_rendered_extension_bundle_is_versioned_by_its_content() {
     // Removed by hand: not installed again.
     cli.exts.borrow_mut().clear();
     assert_eq!(states(&plan(&changed, Mode::Converge, &c).unwrap()), [("extension", State::KeptForUser)]);
+
+    // Asked for, it is, whether or not its marketplace went with it.
+    let asked = Context { asked: true, ..ctx(&f, &procs, &cli) };
+    for market_gone in [false, true] {
+        cli.exts.borrow_mut().clear();
+        if market_gone {
+            cli.markets.borrow_mut().clear();
+        }
+        assert_eq!(states(&apply(&changed, Mode::Converge, &c).unwrap().plan), [("extension", State::KeptForUser)], "marketplace gone: {market_gone}");
+        let a = apply(&changed, Mode::Converge, &asked).unwrap();
+        assert!(a.failed.is_empty(), "{:?}", a.failed);
+        assert_eq!(states(&a.plan), [("extension", State::Add)]);
+        assert_eq!((cli.markets.borrow().len(), cli.exts.borrow().len()), (1, 1));
+    }
+    assert_eq!(states(&plan(&changed, Mode::Converge, &asked).unwrap()), [("extension", State::Keep)], "asking changes nothing that is in place");
 
     let w = apply(&changed, Mode::Withdraw, &c).unwrap();
     assert!(w.failed.is_empty(), "{:?}", w.failed);

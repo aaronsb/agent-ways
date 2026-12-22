@@ -1251,6 +1251,10 @@ fn force_is_an_explicit_alternative_for_one_home() {
         assert!(frame("down").contains(label), "{}", frame("down"));
         assert_eq!(fx.drive("install", "down F y"), pending);
     }
+    // r names the one home, so it can install a plugin a repair of every
+    // home leaves out.
+    let repair = fx.drive("install", "down r y");
+    assert!(repair.contains("ways manage target add ~/.codex --harness codex --commit"), "{repair}");
 }
 
 #[test]

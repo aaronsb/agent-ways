@@ -74,6 +74,25 @@ root=$(cat "$home/.codex/market")/plugins/agent-ways
 jq -e --arg cmd "\"$app/bin/agent-ways-codex\"" '(.hooks|length)==5 and all(.hooks[][]; .hooks[0].command==$cmd)' "$root/hooks/hooks.json"
 jq -e --arg cmd "$app/bin/ways-mcp" '.mcpServers."agent-ways".command==$cmd' "$root/.mcp.json"
 fixture ways manage repair --commit
+# An open Codex that writes back an older config.toml drops our plugin table,
+# and in the second case our marketplace table too. The repair of every home
+# reads that as a removal by hand. Adding this one home asks for it again.
+left_out() {
+    fixture ways manage repair --commit 2> "$home/repair"
+    grep -q 'was removed by hand' "$home/repair"
+    test ! -e "$home/.codex/plugin"
+}
+version=$(cat "$home/.codex/plugin")
+rm "$home/.codex/plugin"
+left_out
+fixture ways manage target add "$home/.codex" --commit
+test "$(cat "$home/.codex/plugin")" = "$version"
+rm "$home/.codex/plugin" "$home/.codex/market"
+left_out
+test ! -e "$home/.codex/market"
+fixture ways manage target add "$home/.codex" --commit --force
+test "$(cat "$home/.codex/plugin")" = "$version"
+test -e "$home/.codex/market"
 # The Claude-specific MCP and mod probes would report false drift here.
 fixture ways status > "$home/status"
 if grep -E '^  (mcp|mod):' "$home/status"; then
@@ -143,5 +162,5 @@ fixture ways manage target remove "$home/.codex" --commit
 test -L "$home/.agents/skills"
 fixture ways manage target remove "$home/profile" --commit
 test ! -L "$home/.agents/skills"
-diff -u <(printf 'market-add\nadd\nmarket-add\nadd\nremove\nmarket-remove\nremove\nmarket-remove\n') "$home/writes"
+diff -u <(printf 'market-add\nadd\nadd\nmarket-add\nadd\nmarket-add\nadd\nremove\nmarket-remove\nremove\nmarket-remove\n') "$home/writes"
 sha256sum -c "$home/user.hash"

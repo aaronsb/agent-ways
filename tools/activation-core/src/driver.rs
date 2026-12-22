@@ -29,6 +29,10 @@ pub struct Context<'a> {
     pub runner: &'a dyn Runner,
     /// Run steps the running-harness rule blocks.
     pub force: bool,
+    /// The operator asked for this one target, so an extension that was
+    /// removed by hand is installed again. A repair or an update that runs
+    /// over every target leaves this off.
+    pub asked: bool,
     /// The facility table to read in place of the harness's registry row.
     pub support: Option<&'a dyn Fn(Facility) -> Support>,
 }
@@ -364,7 +368,7 @@ impl<'a> Prepared<'a> {
         }
         let mut ext_units = Vec::new();
         for (ext, m) in extensions {
-            let mut w = registrar::plan_extension(ext, m, record.extensions.get(&ext.id), ctx.base, ctx.runner, &prepared.roots, review);
+            let mut w = registrar::plan_extension(ext, m, record.extensions.get(&ext.id), ctx, &prepared.roots, review);
             // Writing a bundle's files again runs no command, so it writes
             // no document of the harness.
             let runs = w.step.state.changes() && !w.calls.is_empty();

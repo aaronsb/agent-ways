@@ -269,7 +269,7 @@ fn shared_driver_matches_claude_files() {
         let base = BaseStore::new(home.0.join("driver-base"));
         let ctx = Context {
             base: &base, others: &[], processes: &HostProcesses, runner: &SystemRunner::default(),
-            force: false, support: None,
+            force: false, asked: false, support: None,
         };
         let spec = |theme, deny| {
             let shipped: Value = serde_json::from_str(&home.read(&format!("{APP}/settings.json"))).unwrap();
