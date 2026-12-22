@@ -90,15 +90,16 @@ pub const BUILD_EXIT: f64 = 3.0;
 const MARKER_WINDOW_SECS: u64 = 60;
 
 /// Format a build-tool exit event, optionally enriched with success/
-/// failure context from a marker and with the hosted apps that exited
-/// with the tool. Pure function — the sensor's `poll()` delegates here so
+/// failure context from a marker, with the hosted apps that exited with
+/// the tool, and, with `session`, with the command that shows the next
+/// steps in that session. Pure function — the sensor's `poll()` delegates here so
 /// the enrichment arms get direct unit test coverage without needing a
 /// real filesystem.
 ///
 /// A success and an exit with no marker share [`BUILD_EXIT`], so opting
 /// into the wrapper never *lowers* an exit's visibility. A failure sits
 /// higher, at 3.5, so it is the louder of the two.
-fn format_build_exit(app: &str, marker: Option<&BuildMarker>, now: u64, hosted_exits: &[String]) -> (f64, String) {
+fn format_build_exit(app: &str, marker: Option<&BuildMarker>, now: u64, hosted_exits: &[String], session: Option<&str>) -> (f64, String) {
     let matched = marker.filter(|m| marker_matches(m, app, now, MARKER_WINDOW_SECS));
     let (mag, status) = match matched {
         Some(m) if m.code == 0 => (BUILD_EXIT, Some("success".to_string())),
@@ -108,10 +109,8 @@ fn format_build_exit(app: &str, marker: Option<&BuildMarker>, now: u64, hosted_e
     let exits = (!hosted_exits.is_empty()).then(|| format!("{} exited", hosted_exits.join(", ")));
     let notes: Vec<String> = status.into_iter().chain(exits).collect();
     let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) };
-    (
-        mag,
-        format!("{app} finished{notes}. Use `ways show attend build-complete --session $CLAUDE_SESSION_ID` for next steps"),
-    )
+    let next = session.map_or_else(String::new, |id| format!(". Use `ways show attend build-complete --session {id}` for next steps"));
+    (mag, format!("{app} finished{notes}{next}"))
 }
 
 /// One row of `ps`: a process, its parent, its start time, and its
@@ -509,6 +508,8 @@ pub struct ProcessSensor {
     /// References:
     /// - ADR-113: the sensor tracks application presence.
     root: Option<u32>,
+    /// The session the finish line's command names.
+    session: Option<String>,
 }
 
 /// Failed `ps` reads in a row after which the recovering poll establishes
@@ -537,6 +538,7 @@ impl ProcessSensor {
             ps_has_lstart: true,
             failed_reads: 0,
             root: None,
+            session: None,
         }
     }
 
@@ -544,6 +546,14 @@ impl ProcessSensor {
     /// Claude Code. `None` tracks every watched tool the user runs.
     pub fn with_root(mut self, root: Option<u32>) -> Self {
         self.root = root;
+        self
+    }
+
+    /// Name `session` in the command a finish suggests. With `None` the
+    /// line suggests no command. The caller passes an id plain enough to
+    /// paste into a shell.
+    pub fn with_session(mut self, session: Option<&str>) -> Self {
+        self.session = session.map(str::to_string);
         self
     }
 
@@ -726,7 +736,7 @@ impl ProcessSensor {
                     }
                 }
             }
-            observations.push(format_build_exit(&tool.name, self.last_marker.as_ref(), now, &with));
+            observations.push(format_build_exit(&tool.name, self.last_marker.as_ref(), now, &with, self.session.as_deref()));
         }
         for (i, exit) in exits.into_iter().enumerate() {
             if named[i] {
@@ -927,7 +937,7 @@ mod tests {
 
     #[test]
     fn format_build_exit_no_marker_falls_back_to_legacy_text() {
-        let (mag, text) = format_build_exit("cargo", None, 1000, &[]);
+        let (mag, text) = format_build_exit("cargo", None, 1000, &[], Some("own"));
         assert_eq!(mag, BUILD_EXIT);
         assert!(text.starts_with("cargo finished. "));
         assert!(!text.contains("success"));
@@ -939,7 +949,7 @@ mod tests {
         // Stale marker (outside the 60s window) must not enrich — the
         // filter inside format_build_exit is the only gate.
         let m = BuildMarker { cmd: "cargo".into(), code: 0, ts: 100 };
-        let (mag, text) = format_build_exit("cargo", Some(&m), 1000, &[]);
+        let (mag, text) = format_build_exit("cargo", Some(&m), 1000, &[], Some("own"));
         assert_eq!(mag, BUILD_EXIT);
         assert!(!text.contains("success"));
     }
@@ -948,7 +958,7 @@ mod tests {
     fn format_build_exit_marker_wrong_cmd_falls_back_to_legacy_text() {
         // Marker for a different command must not tag this exit.
         let m = BuildMarker { cmd: "rustc".into(), code: 0, ts: 1000 };
-        let (mag, text) = format_build_exit("cargo", Some(&m), 1010, &[]);
+        let (mag, text) = format_build_exit("cargo", Some(&m), 1010, &[], Some("own"));
         assert_eq!(mag, BUILD_EXIT);
         assert!(!text.contains("success"));
     }
@@ -956,7 +966,7 @@ mod tests {
     #[test]
     fn format_build_exit_matching_success_marker() {
         let m = BuildMarker { cmd: "cargo".into(), code: 0, ts: 1000 };
-        let (mag, text) = format_build_exit("cargo", Some(&m), 1010, &[]);
+        let (mag, text) = format_build_exit("cargo", Some(&m), 1010, &[], Some("own"));
         assert_eq!(mag, BUILD_EXIT);
         assert!(text.contains("(success)"));
     }
@@ -964,7 +974,7 @@ mod tests {
     #[test]
     fn format_build_exit_matching_failure_marker_is_louder() {
         let m = BuildMarker { cmd: "cargo".into(), code: 101, ts: 1000 };
-        let (mag, text) = format_build_exit("cargo", Some(&m), 1010, &[]);
+        let (mag, text) = format_build_exit("cargo", Some(&m), 1010, &[], Some("own"));
         assert_eq!(mag, 3.5);
         assert!(text.contains("(failure, code 101)"));
     }
@@ -973,7 +983,7 @@ mod tests {
     fn format_build_exit_non_zero_even_if_tiny_is_failure() {
         // Any non-zero code is a failure — don't assume 1-255.
         let m = BuildMarker { cmd: "cargo".into(), code: 1, ts: 1000 };
-        let (mag, _) = format_build_exit("cargo", Some(&m), 1010, &[]);
+        let (mag, _) = format_build_exit("cargo", Some(&m), 1010, &[], Some("own"));
         assert_eq!(mag, 3.5);
     }
 
@@ -1446,9 +1456,22 @@ mod tests {
     #[test]
     fn format_build_exit_names_hosted_exits_after_the_status() {
         let m = BuildMarker { cmd: "npm".into(), code: 1, ts: 1000 };
-        let (mag, text) = format_build_exit("npm", Some(&m), 1010, &["node".into()]);
+        let (mag, text) = format_build_exit("npm", Some(&m), 1010, &["node".into()], Some("own"));
         assert_eq!(mag, 3.5);
         assert!(text.starts_with("npm finished (failure, code 1; node exited). "), "{text}");
+    }
+
+    /// The line names the session, since Claude Code's tool shell sets no
+    /// `CLAUDE_SESSION_ID`. With no session known it gives no command.
+    #[test]
+    fn a_finish_names_the_session_in_its_next_step() {
+        let says = |session: Option<&str>| {
+            let mut s = ProcessSensor::new().with_session(session);
+            s.diff(see(&[ZSH, (10, 1, "cargo")]), 0);
+            s.diff(see(&[ZSH]), 0)[0].1.clone()
+        };
+        assert_eq!(says(Some("own")), "cargo finished. Use `ways show attend build-complete --session own` for next steps");
+        assert_eq!(says(None), "cargo finished");
     }
 
     #[test]
@@ -1790,9 +1813,9 @@ mod tests {
     #[test]
     fn only_a_watched_build_finishing_skips_the_refractory() {
         let s = ProcessSensor::new();
-        let (_, line) = format_build_exit("cargo", None, 0, &["node".to_string()]);
+        let (_, line) = format_build_exit("cargo", None, 0, &["node".to_string()], Some("own"));
         assert!(s.skips_refractory(&line));
-        assert!(s.skips_refractory(&format_build_exit("make", None, 0, &[]).1));
+        assert!(s.skips_refractory(&format_build_exit("make", None, 0, &[], None).1));
         assert!(!s.skips_refractory("node exited"));
         assert!(!s.skips_refractory("docker started"));
         assert!(!s.skips_refractory("nvim finished"));

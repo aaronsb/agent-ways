@@ -385,7 +385,8 @@ pub fn file_sensor(h: &Hosted, ctx: &Ctx, project: &str, record: bool) -> Result
             Some(list) => ProcessSensor::with_watch(list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()),
             None => ProcessSensor::new(),
         }
-        .with_root(ctx.root)),
+        .with_root(ctx.root)
+        .with_session(ctx.session.filter(|id| ways_core::handoff::is_member_name(id)))),
         #[cfg(feature = "sensor-peers")]
         "peers" => Box::new(PeerSensor::new()),
         id => return Err(format!("crate {id} is not compiled into this attend")),
