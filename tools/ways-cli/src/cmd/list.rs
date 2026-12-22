@@ -293,7 +293,7 @@ fn load_metrics(session_id: &str) -> HashMap<(String, String), MetricEntry> {
     map
 }
 
-/// For the legacy fallback, a Claude marker needs a matching transcript.
+/// Whether a Claude Code session has a state dir and a matching transcript.
 ///
 /// The state dir under `sessions_root()` outlives the transcript it describes,
 /// so `is_dir()` alone happily returns an orphan — a session whose markers were
@@ -354,10 +354,14 @@ fn detect_session_in(sessions_root: &Path, projects_root: &Path) -> Result<Strin
             if row.project != *proj || !session::is_plain_session_id(&row.member_id) {
                 continue;
             }
-            let marker = sessions_root.join(&row.member_id).join("epoch");
-            if marker.is_file() || (row.harness == harness_api::HarnessKind::ClaudeCode.as_str()
-                && session_is_live_in(sessions_root, projects_root, &row.id))
-            {
+            // Another harness has no transcript to look for here, so the
+            // epoch its scans write is what shows it ran.
+            let live = if row.harness == harness_api::HarnessKind::ClaudeCode.as_str() {
+                session_is_live_in(sessions_root, projects_root, &row.id)
+            } else {
+                sessions_root.join(&row.member_id).join("epoch").is_file()
+            };
+            if live {
                 return Ok(row.id);
             }
         }

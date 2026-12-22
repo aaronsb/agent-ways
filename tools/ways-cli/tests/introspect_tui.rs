@@ -58,6 +58,20 @@ impl Fx {
         self.root.join("home")
     }
 
+    /// Append `event` to the log.
+    fn log(&self, event: &str) {
+        let path = self.home().join(".local/state/agent-ways/events.jsonl");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{text}{event}\n")).unwrap();
+    }
+
+    /// Leave the state a scan does: member `id`'s folder and its epoch.
+    fn scan(&self, id: &str, epoch: u64) {
+        let dir = self.home().join("runtime/agent-ways/sessions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("epoch"), epoch.to_string()).unwrap();
+    }
+
     fn run(&self, args: &[&str]) -> (String, String, i32) {
         self.run_as(args, None)
     }
@@ -273,29 +287,32 @@ fn clicks_open_a_session_and_seek_its_track() {
 }
 
 const THREAD: &str = "cccccccc-0000-4000-8000-000000000003";
+/// The member id of [`THREAD`], the Codex session.
+const MEMBER: &str = "dddddddd-0000-4000-8000-000000000004";
+
+/// A fire of `harness`'s session `id` in the project `dir`, on a July day.
+fn event(day: &str, id: &str, harness: &str, member: &str, dir: &std::path::Path) -> String {
+    format!(
+        r#"{{"ts":"2026-07-{day}T10:02:00Z","event":"way_fired","way":"d/resumed","session":"{id}","harness":"{harness}","member_id":"{member}","project":"{}"}}"#,
+        dir.display()
+    )
+}
 
 #[test]
 fn mixed_project_history_includes_a_resumed_thread_before_its_first_compaction() {
     let fx = Fx::new();
     let state = fx.home().join(".local/state/agent-ways");
     let project = fx.home().join("my_proj");
-    let member = "dddddddd-0000-4000-8000-000000000004";
     let mut log = std::fs::read_to_string(state.join("events.jsonl")).unwrap();
-    let event = |day, id: &str, member: &str, dir: &std::path::Path| format!(
-        r#"{{"ts":"2026-07-{day}T10:02:00Z","event":"way_fired","way":"d/resumed","session":"{id}","harness":"codex","member_id":"{member}","project":"{}"}}"#,
-        dir.display()
-    );
-    log.push_str(&event("03", THREAD, member, &project));
+    log.push_str(&event("03", THREAD, "codex", MEMBER, &project));
     log.push('\n');
-    log.push_str(&event("04", "unrelated", "other", &fx.home().join("my_proj-2")));
+    log.push_str(&event("04", "unrelated", "codex", "other", &fx.home().join("my_proj-2")));
     std::fs::write(state.join("events.jsonl"), &log).unwrap();
     let scan = |turn, detached| format!(
-        r#"{{"kind":"scan","session":"{THREAD}","harness":"codex","member_id":"{member}","turn_start":{turn},"detached":{detached}}}"#
+        r#"{{"kind":"scan","session":"{THREAD}","harness":"codex","member_id":"{MEMBER}","turn_start":{turn},"detached":{detached}}}"#
     );
     std::fs::write(state.join("decisions.jsonl"), [scan(true, false), scan(false, false), scan(true, true), scan(true, false)].join("\n")).unwrap();
-    let runtime = fx.home().join("runtime/agent-ways/sessions").join(member);
-    std::fs::create_dir_all(&runtime).unwrap();
-    std::fs::write(runtime.join("epoch"), "47").unwrap();
+    fx.scan(MEMBER, 47);
     // A same-named file under the other harness must never supply detail.
     let other = fx.home().join(".claude/projects").join(project.to_string_lossy().replace(['/', '_', '.'], "-"));
     std::fs::copy(other.join(format!("{NEW}.jsonl")), other.join(format!("{THREAD}.jsonl"))).unwrap();
@@ -328,12 +345,35 @@ fn mixed_project_history_includes_a_resumed_thread_before_its_first_compaction()
     assert_eq!(replay["session"], THREAD);
     assert_eq!(replay["project"], project.to_str().unwrap());
     log.push('\n');
-    log.push_str(&event("05", THREAD, member, &project).replace("way_fired", "session_start"));
+    log.push_str(&event("05", THREAD, "codex", MEMBER, &project).replace("way_fired", "session_start"));
     std::fs::write(state.join("events.jsonl"), log).unwrap();
     let after = list();
     assert_eq!(after["count"], 3);
     assert_eq!(after["sessions"][0]["ts"], first["ts"]);
     assert_eq!(after["sessions"][0]["event_count"], 2);
+}
+
+/// The session a command detects outside one: the project's most recently
+/// active that still runs. A Claude Code session's `epoch` file outlives its
+/// transcript, so the newer session, whose transcript is gone, is passed
+/// over. A Codex session has no transcript here, and its `epoch` file is
+/// enough.
+#[test]
+fn a_claude_session_whose_transcript_is_gone_is_not_detected() {
+    let fx = Fx::new();
+    let proj = fx.home().join("my_proj");
+    fx.scan(OLD, 1);
+    fx.scan(NEW, 1);
+    fx.log(&event("03", OLD, "claude-code", OLD, &proj));
+    let detected = || {
+        let (out, err, code) = fx.run(&["session", "subagents", "--json"]);
+        assert_eq!(code, 0, "{err}");
+        serde_json::from_str::<serde_json::Value>(&out).unwrap()["session"].clone()
+    };
+    assert_eq!(detected(), NEW);
+    fx.scan(MEMBER, 1);
+    fx.log(&event("04", THREAD, "codex", MEMBER, &proj));
+    assert_eq!(detected(), THREAD);
 }
 
 #[test]
