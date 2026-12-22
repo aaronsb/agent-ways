@@ -152,6 +152,12 @@ pub fn run(event: HookEvent) -> Result<()> {
             }
         }
         Request::State { session, hook_event, query } => {
+            // Keep the invocation directory for the startup macro without
+            // changing the project used for settings and way matching.
+            if hook_event == "SessionStart" {
+                let cwd = input.cwd().filter(|s| !s.contains('\0'));
+                std::env::set_var("WAYS_START_DIR", cwd.as_deref().unwrap_or(&project_dir));
+            }
             neutral::run_lane(&ways_hooks::Lane::State { hook_event, prompt: query }, &session, &project_dir, transcript)
         }
         Request::Tool { session, tool, hook_event } => scan::tool(&tool, &hook_event, &session, project, transcript),

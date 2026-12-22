@@ -14,6 +14,7 @@ use std::path::PathBuf;
 
 const GITIGNORE_CONTENT: &str = "\
 # Developer-local files (not committed) go below.
+/handoff.wrap.md
 
 # ways/ and ways.yaml ARE committed (shared team knowledge)
 ";
@@ -174,6 +175,21 @@ mod tests {
         assert!(d.join(".agents/ways.yaml").is_file());
         assert!(d.join(".agents/.gitignore").is_file());
         assert!(!d.join(".claude").exists(), "init writes nothing under .claude/");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_gitignore_keeps_the_shared_handoff_out_of_commits() {
+        let d = scratch("handoff");
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&d).args(args).output().unwrap();
+        assert!(git(&["init", "-q"]).status.success());
+        std::fs::create_dir_all(d.join(".agents")).unwrap();
+        for (name, text) in [(".gitignore", GITIGNORE_CONTENT), ("ways.yaml", ""), ("handoff.wrap.md", "note\n")] {
+            std::fs::write(d.join(".agents").join(name), text).unwrap();
+        }
+        let status = String::from_utf8(git(&["status", "--short", "--untracked-files=all"]).stdout).unwrap();
+        assert!(!status.contains("handoff.wrap.md"), "{status}");
+        assert!(status.contains(".agents/ways.yaml"), "the shared files still show: {status}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

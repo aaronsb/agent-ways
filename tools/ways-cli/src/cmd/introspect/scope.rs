@@ -23,7 +23,7 @@ pub(crate) fn resolve_project_scope(project: Option<&str>, all: bool) -> Result<
         Some(p) => Ok(Some(p)),
         None => bail!(
             "couldn't detect the current project: no project override, \
-             .agents/ or .git was found above the working directory. \
+             .agents/ or .git was found at or above the working directory. \
              Pass --project <path> to scope to a project, or --all to replay across every project."
         ),
     }

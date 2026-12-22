@@ -1,6 +1,6 @@
 ---
-description: Writing, trimming or refreshing the CLAUDE.md or AGENTS.md file that loads for every session in a repository, keeping only what every session needs and cannot infer from the repository, sending conventions for one kind of work to project ways, and keeping status and history out of the file
-vocabulary: claude.md agents.md guidance file at the root of the repo project instructions file loaded every session what belongs too long bloated trim prune stale agents ignore it forget how to run tests conventions commands gotchas
+description: Writing, trimming or refreshing AGENTS.md or CLAUDE.md, deciding what agents need when working in a directory and what guidance to surface during a particular task, and keeping session history out of the file
+vocabulary: claude.md agents.md directory guidance project instructions file nested scope root of the repo what belongs too long bloated trim prune stale agents ignore it forget how to run tests conventions commands gotchas
 pattern: \b(claude|agents)\.md\b
 refire: 0.15
 scope: agent, subagent
@@ -8,7 +8,11 @@ scope: agent, subagent
 <!-- epistemic: convention -->
 # Instruction Files
 
-An instruction file such as CLAUDE.md or AGENTS.md loads into every session that opens in its directory. Each line costs context in every one of those sessions, so a line earns its place only when it saves the agent work it could not do from the files alone.
+An agent reads the applicable `AGENTS.md` or `CLAUDE.md` when it starts work in a directory. A repository can have several, each covering a different part of the tree. For example, `web/AGENTS.md` can give the test command for the web client.
+
+Ways surface guidance during the conversation. A question about releasing the client, a build command or an edit to a package manifest can each trigger a way. It can fire again later when the same work comes up.
+
+Keep existing instruction files in place without asking about migration. If the user asks to move a rule into a way, preserve its directory scope and check what will trigger it.
 
 ## What goes where
 
@@ -16,7 +20,7 @@ An instruction file such as CLAUDE.md or AGENTS.md loads into every session that
 |---|---|
 | How to build, test and run the project, and where outputs land | The instruction file |
 | Facts that took research to find: ignored directories, IDs, external locations | The instruction file |
-| A convention that applies to one kind of work, such as migrations or releases | A project way, which fires when that work comes up |
+| A reminder tied to a particular question, command or edit | A way with a matching trigger |
 | A procedure run on request | A skill |
 | Open work, session state, recaps | Tasks and issues, and the wrap skill at handoff |
 | History and status narrative | Version control and the issue tracker |
@@ -48,4 +52,4 @@ Run each command an instruction describes and confirm it works today (delivery/g
 - knowledge/authoring(meta) — writing a project way for a convention
 - skills(meta) — choosing between a skill and a way
 - readme(documentation) — the human front door, distinct from agent instructions
-- writing/register(writing) — a writing style held across every session goes to the output style or this file
+- writing/register(writing) — keeping a writing style across sessions

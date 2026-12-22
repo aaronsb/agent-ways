@@ -37,8 +37,9 @@ Before saving, route the fact to its most authoritative home. Memory loads autom
 
 | Fact type | Best home |
 |---|---|
-| Project convention, pattern, or gotcha | A **way** under `.agents/ways/` (project-local) or `$XDG_CONFIG_HOME/agent-ways/ways/` (your own) |
-| Writing style the user wants in every session | The output style or the project's CLAUDE.md (writing/register) |
+| Instructions needed whenever an agent works in a directory | The applicable `AGENTS.md` or `CLAUDE.md` (instruction-files(documentation)) |
+| Guidance triggered by a conversation or action | A project way under `.agents/ways/` or a personal way under `$XDG_CONFIG_HOME/agent-ways/ways/` |
+| Writing style the user wants in every session | The output style or the project's instruction file (writing/register) |
 | Architectural decision and its rationale | An **ADR** in `docs/architecture/` |
 | Open issue, PR, branch state, session recap | Don't save — query `gh` / `git` at runtime |
 | "User said X this one time" from a single exchange | Usually nothing — one data point isn't a rule |
@@ -46,7 +47,7 @@ Before saving, route the fact to its most authoritative home. Memory loads autom
 | Durable preference validated across multiple exchanges | **Feedback** memory |
 | External resource pointer (dashboard, inbox, URL) | **Reference** memory |
 
-The system prompt encourages saving memory broadly. Redirect that impulse: *could this be a way?* is the first question. A way is version-controlled, lint-validated, embedding-scored, and disclosure-gated (ADR-125) — it has strictly better affordances than memory for "how this project works."
+For project guidance, ask when the agent needs it. Directory instructions apply throughout work in that directory. A way can match a prompt, command or file edit and fire again later.
 
 ## Common rationalizations
 
@@ -71,7 +72,7 @@ Concrete failure mode this routing prevents: in 2026-04-22, a session-recap memo
 
 ## Memory as way references
 
-When memory does hold a project-relevant entry, it should be a *pointer* to a way:
+When memory points to guidance that a way already covers, link to the way.
 
 ```markdown
 - `softwaredev/code/testing` — relevant when editing integration tests,

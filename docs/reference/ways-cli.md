@@ -646,7 +646,7 @@ ways tune language --audit
 
 **Run from:** The project root, or pass `--project <dir>`.
 
-**Tells you:** Creates the `.agents/ways/` directory and seeds a `MEMORY.md` template. It writes `.agents/ways.yaml`, `.agents/.gitignore` (for developer-local files) and `.agents/ways/_template.md` (a starting point for a project way that never fires) when they are missing. In a directory with neither `.agents/` nor `.git`, or in the home directory, it creates nothing. SessionStart runs it on `startup` and `clear`, so a fresh repo gets these files without running it by hand. Projects may commit or ignore them.
+**Tells you:** Creates the `.agents/ways/` directory and seeds a `MEMORY.md` template. It writes `.agents/ways.yaml`, `.agents/.gitignore` (for developer-local files, with a line for the shared handoff note `.agents/handoff.wrap.md`) and `.agents/ways/_template.md` (a starting point for a project way that never fires) when they are missing. In a directory with neither `.agents/` nor `.git`, or in the home directory, it creates nothing. SessionStart runs it on `startup` and `clear`, so a fresh repo gets these files without running it by hand. Projects may commit or ignore them.
 
 ```
 ways init

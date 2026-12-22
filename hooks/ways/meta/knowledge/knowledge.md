@@ -8,6 +8,10 @@ refire: 0.15
 <!-- epistemic: convention -->
 # Knowledge Way
 
+## Directory instructions and Ways
+
+An agent gets the instructions for its working directory from files such as `AGENTS.md`. Ways add guidance when the conversation or an action calls for it. A directory can tell you how to run its tests, and a way can remind you to run them when you edit a particular file. See instruction-files(documentation).
+
 ## Ways vs Skills
 
 **Skills** = semantically-discovered (Claude decides based on intent)

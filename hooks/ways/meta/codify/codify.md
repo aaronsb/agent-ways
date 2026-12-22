@@ -14,7 +14,7 @@ Every session starts cold. A rule the user states once in chat is gone next sess
 
 When the user says "from now on", or corrects the same thing a second time:
 
-1. Pick the home by the routing table in memory(meta). A rule a script can check becomes a hook, lint rule or test. A rule that should fire on a kind of work becomes a way. A procedure becomes a skill. A cross-project preference is memory.
+1. Pick the home by the routing table in memory(meta). A rule a script can check becomes a hook, lint rule or test. Put directory instructions in the applicable instruction file. A rule that should fire on a kind of work becomes a way. A procedure becomes a skill. A cross-project preference is memory.
 2. Write it there now, keeping the rules already in that file.
 3. Apply it to this turn's work, and redo any output from this session that broke it.
 4. Say in one line where it went.

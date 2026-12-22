@@ -17,7 +17,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 HOOKS="${WAYS_TEST_HOOKS:-$ROOT/hooks/ways}"
 BIN="${WAYS_TEST_BIN:-$ROOT/tools/target/debug/ways}"
 CAP=10000
-WORK=$(mktemp -d)
+WORK=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$WORK"' EXIT
 fail=0
 
@@ -49,6 +49,8 @@ has() {  # name needle haystack want(yes|no)
 
 # ── The shipped corpus fits ───────────────────────────────────────
 
+mkdir -p "$WORK/project/.agents"
+printf 'private handoff body\n' > "$WORK/project/.agents/handoff.wrap.md"
 ctx=$(scan "$HOOKS" SessionStart shipped)
 # Claude Code counts a JavaScript string length: UTF-16 code units.
 len=$(printf '%s' "$ctx" | iconv -f UTF-8 -t UTF-16LE | wc -c)
@@ -56,12 +58,26 @@ len=$((len / 2))
 
 has "core.md is in the SessionStart payload" "# Core Ways of Working" "$ctx" yes
 has "the ways list is in the SessionStart payload" "## Available Ways" "$ctx" yes
+has "SessionStart offers the project handoff path" "$WORK/project/.agents/handoff.wrap.md" "$ctx" yes
+has "SessionStart says who may have left the handoff" "left by this or another session" "$ctx" yes
+has "SessionStart omits the handoff text" "private handoff body" "$ctx" no
 if (( len > 0 && len <= CAP )); then
     echo "  PASS: SessionStart payload is $len of $CAP characters"
 else
     echo "  FAIL: SessionStart payload is $len characters, cap $CAP"
     fail=1
 fi
+
+# Claude Code can supply a more specific cwd than CLAUDE_PROJECT_DIR.
+mkdir -p "$WORK/project/client/.agents" "$WORK/project/client/src"
+printf 'private client note\n' > "$WORK/project/client/.agents/handoff.wrap.md"
+ctx=$(jq -n --arg cwd "$WORK/project/client/src" '{session_id:"local-start",hook_event_name:"SessionStart",cwd:$cwd}' |
+    env -i PATH="$PATH" HOME="$WORK/home-shipped" XDG_RUNTIME_DIR="$WORK/home-shipped/run" \
+        CLAUDE_PROJECT_DIR="$WORK/project" "$BIN" hook state |
+    jq -r '.hookSpecificOutput.additionalContext // empty')
+has "startup uses the invocation cwd" "$WORK/project/client/.agents/handoff.wrap.md" "$ctx" yes
+has "startup omits the less specific note" "$WORK/project/.agents/handoff.wrap.md" "$ctx" no
+has "startup omits the local body" "private client note" "$ctx" no
 
 # ── A state way that does not fit waits for the next prompt ───────
 # A corpus whose core leaves less room than its one session-start way

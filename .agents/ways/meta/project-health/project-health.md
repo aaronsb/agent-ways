@@ -42,7 +42,7 @@ The default window is feathered: anchored at our last release tag, expanded to i
 
 ## Release Mechanics
 
-A release ships a batch of merged changes that has been evaluated on this host with `make dev-install` (the cadence is in `.claude/CLAUDE.md`). Do not cut one to try a fix. A regression in the current release, such as a missing platform asset or a broken binary, ships as a patch at once.
+A release ships a batch of merged changes that has been evaluated on this host with `make dev-install` (the cadence is in `AGENTS.md`). Do not cut one to try a fix. A regression in the current release, such as a missing platform asset or a broken binary, ships as a patch at once.
 
 A release takes two steps, because `main` is branch-protected and takes changes only through a PR. One bump PR carries every component the release ships, so CI runs once for the whole release:
 

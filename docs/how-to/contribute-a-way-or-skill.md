@@ -78,7 +78,7 @@ MATRIX_OUT="$HOME/matrix-out" \
 make test-live-matrix
 ```
 
-A scenario is a directory under `tests/fixtures/docker/scenarios/`; [the fixture notes](../../tests/fixtures/docker/CLAUDE.md) say how to add one. When the trigger may not be firing, add `forced=$FORCED`, where `$FORCED` is a branch you commit as the reference describes. Each run writes its transcripts under `MATRIX_OUT/<model>/<arm>/t<k>`. Grade them by hand with a blind judge as [evaluative/ablation](../../hooks/ways/evaluative/ablation/ablation.md) describes. Tier 2 spends API tokens, so run it locally when the way is ready ([ADR-508](../architecture/platform/ADR-508-the-live-fixture-runs-locally-its-github-workflow-runs-on-manual-dispatch-only.md)).
+A scenario is a directory under `tests/fixtures/docker/scenarios/`; [the fixture notes](../../tests/fixtures/docker/AGENTS.md) say how to add one. When the trigger may not be firing, add `forced=$FORCED`, where `$FORCED` is a branch you commit as the reference describes. Each run writes its transcripts under `MATRIX_OUT/<model>/<arm>/t<k>`. Grade them by hand with a blind judge as [evaluative/ablation](../../hooks/ways/evaluative/ablation/ablation.md) describes. Tier 2 spends API tokens, so run it locally when the way is ready.
 
 For a skill, invoke it on a representative task and keep the transcript or the end state it left.
 
@@ -90,3 +90,7 @@ Send one way or one skill per pull request. The description carries:
 - the scenario that would show its effect, and the ablation result for a way when one was run, or the run for a skill
 - probe results against the held-out prompts, with the engine state from step 5
 - the output of `ways author lint <way-dir>`
+
+## References
+
+- [ADR-508](../architecture/platform/ADR-508-the-live-fixture-runs-locally-its-github-workflow-runs-on-manual-dispatch-only.md) — tier 2 of the live fixture runs locally, and its GitHub workflow runs on manual dispatch only.

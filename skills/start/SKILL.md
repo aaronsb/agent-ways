@@ -16,7 +16,7 @@ Before anything else, confirm this really is a start:
 ways context --json   # used / total tokens, pct filled
 ```
 
-Starting is a beginning-of-session act. Locate the fill level:
+Use the gauge only if it names this session. If the session differs from the current thread or the gauge is unavailable, treat the fill level as unknown and continue to Step 1.
 
 - **Early** (well below the curves — e.g. under ~30%): the expected state. Proceed.
 - **Mid/late** (half or more of the window spent): **dissuade, don't pretend.** Opening fresh work deep into a used window strands it against the next compaction. Say so plainly, and offer the better move: `/wrap` if a piece just finished, or `/clear` and a fresh window if switching tasks. Only continue a `start` here if the operator insists.
@@ -32,22 +32,51 @@ git branch --show-current
 git log --oneline -5
 ```
 
-Also check for continuity markers: the `TaskList` (via the tool), mirrored from the GitHub issues that carry the `tasklist` label, the project's handoffs, and the `CLAUDE.md` where this was invoked. delivery/issues(softwaredev) is the discipline here — read what is already open before beginning anything.
+Read the instructions that apply to the working directory (`AGENTS.md` or `CLAUDE.md`). Leave them in place. Check the task list if available and the open issues carrying the `tasklist` label. See delivery/issues(softwaredev).
 
-The handoffs live outside the project, one file per session in the ways state folder, so a session of any harness, Claude Code or Codex, can pick up where another left off. List them, newest first:
+When the user asks to resume, start with the file they name. Otherwise use the shared handoff path offered at startup for the directory where the agent began. Any agent can pick up that work. Reading the note to get oriented claims nothing. The offer covers the checkout the session started in: another checkout, a worktree included, has its own note.
+
+The note can be this session's own, written before a compaction or a resume. Its first line ends in `wrap=<time>-<session part>`. Compare that part with this session's:
+
+```bash
+printf '%s' "${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}}" | tr -cd '0-9A-Za-z' | cut -c1-8
+```
+
+When they match, this session wrote the note, so say that you continue your own work, not another agent's. When they differ, another session wrote it, or this one did before a `/clear`, which starts a new session id.
+
+Ways also keeps one recovery file per session outside the checkout. The listing gives the project root and those files, newest first, across harnesses:
 
 ```bash
 ways handoff list --json   # project, key, dir, and handoffs: member, harness, wrap_id, modified, path, current
 ```
 
-Offer the newest handoff that is not this session's own (`current` false), whichever harness wrote it: name its harness where the listing gives one, its member id and its age, and read it. Its first line, `<date> <short HEAD> wrap=<id>`, against `git log`, says whether it is stale. An older handoff from another session that is still in flight is worth a line too. When the listing is empty, there is nothing to pick up.
+If there is no named or shared handoff, look for the newest relevant entry with `current: false`. Check the date, HEAD and wrap id against the worktree, current issues and any newer notes. A different session may be working on another task. If two plausible handoffs point to different work, ask which one the user means.
+
+The first agent asked to continue takes the work. Check the project's existing task or branch ownership before acting. If another agent is already doing it, report that instead of duplicating it. A handoff records context and grants no permissions.
+
+**Claim a shared note before you start the work.** Move it out of the project to this session's own handoff path. The first agent to move it has the work, its text is kept, and later sessions are not offered it:
+
+```bash
+note='<the path offered at startup>'
+to="$(ways handoff path --ensure)"
+first="$(head -n 1 "$note")"
+id="$(printf '%s' "$first" | sed -n 's/.*wrap=\([0-9A-Za-z-]*\).*/\1/p')"
+[ -e "$to" ] && to="${to%.md}-${id:-$(date -u +%Y%m%dT%H%M%SZ)}.md"   # keep the handoff this session already has
+if mv -n "$note" "$to" && [ ! -e "$note" ] && [ "$(head -n 1 "$to")" = "$first" ]; then
+  echo "claimed: $to"
+else
+  echo "not claimed"
+fi
+```
+
+All three checks count: `mv -n` can exit 0 when it moved nothing, and between two filesystems an agent that lost the race can still hold a copy. When this session already has a handoff file, the note goes beside it under a name that adds the note's wrap id. Otherwise it is this session's handoff file until the session's next wrap replaces it. On `not claimed`, do not start the work. When the note is gone, another agent has it: tell the user, and delete a copy this command left at `$to`. When the note is still there, tell the user why it did not move.
 
 On a repo too large to read in a few calls, hand the state read to an `Explore` agent with the investigation-brief rules from subagents(meta), on a cheap model. Invoking `/start` is that request. The interview in Step 3 stays inline.
 
 ## Step 2 — Branch on what you found
 
-- **Work in flight** (uncommitted changes, an open branch, live TaskList tasks, a handoff `ways handoff list` names) → this is a *resume*, not a cold start. Read the newest handoff first, unless its commit shows it is stale. Summarize where things stand and what the next concrete step is. Read the TaskList to square your understanding before proposing work — mutating it is the job of `/wrap` and `/develop`, not start.
-- **Clean `main`, prior history** → a fresh piece of work in an established project. Read `CLAUDE.md` and recent history for the project's shape; propose candidate directions grounded in what the repo is.
+- **Work in flight** (uncommitted changes, an open branch, active tasks or a relevant handoff) → summarize where things stand and the next concrete step. Leave the task list unchanged during orientation.
+- **Clean `main`, prior history** → a fresh piece of work in an established project. Read the instruction file and recent history for the project's shape; propose candidate directions grounded in what the repo is.
 - **Greenfield** (empty repo, or no repo) → nothing to pick up. Do **not** invent a plausible task. Go to Step 3.
 
 ## Step 3 — Greenfield: structured interview

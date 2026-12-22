@@ -69,6 +69,47 @@ echo ""
 echo "A count is the number of ways nested under that way. Ways fire on their own triggers; \`ways_search\` and \`ways_read\` look one up by id, such as \`softwaredev/code\`."
 echo "Project-local ways: \`\$PROJECT/.agents/ways/{domain}/{way}/{way}.md\` override global."
 
+# ── Project notices ────────────────────────────────────────────
+source "$WAYS_DIR/project-root.sh"
+
+PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
+[[ -n "$PROJECT_DIR" && -d "$PROJECT_DIR" ]] && ! is_home "$PROJECT_DIR" || exit 0
+ROOT=$(project_root "$PROJECT_DIR")
+[[ -n "$ROOT" ]] && ! is_home "$ROOT" || exit 0
+
+# Set `real` to <dir> with its symlinks resolved and no slash at the end.
+# The `.` keeps a newline that ends the name, which $(...) would drop.
+resolve() {  # resolve <dir>
+  real=$(CDPATH='' cd -- "$1" >/dev/null 2>&1 && pwd -P && echo .) || return 1
+  real=${real%$'\n.'}
+}
+
+# Offer one path on the invocation's ancestry. Never read the note or
+# search siblings. A nested checkout or project has its own handoffs. The
+# root and the startup directory are resolved first, so that two spellings
+# of one directory compare equal. A path that holds a control character or
+# a backtick is skipped, because it could add text of its own to the
+# startup context.
+offer_handoff() {
+  local real root dir note
+  resolve "$PROJECT_DIR" || return 0
+  root=$(project_root "$real")
+  resolve "${WAYS_START_DIR:-$PROJECT_DIR}" || return 0
+  dir="$real"
+  while [[ "$dir" == "$root" || "$dir" == "$root/"* ]]; do
+    for note in "$dir/.agents/handoff.wrap.md" "$dir/handoff.wrap.md"; do
+      [[ "$note" == *[[:cntrl:]\`]* ]] && continue
+      if [[ -f "$note" && ! -L "$note" && -r "$note" ]]; then
+        printf '\nProject handoff available, left by this or another session, at `%s`.\n' "$note"
+        return 0
+      fi
+    done
+    [[ "$dir" == "$root" || -e "$dir/.git" || -d "$dir/.agents" ]] && break
+    dir=${dir%/*}
+  done
+}
+offer_handoff
+
 # ── Project files left in .claude/ ─────────────────────────────
 # A transition notice for the move of a project's files from .claude/ to
 # .agents/. A later release removes it once projects have moved their files.
@@ -79,26 +120,21 @@ echo "Project-local ways: \`\$PROJECT/.agents/ways/{domain}/{way}/{way}.md\` ove
 # `ways init`, which creates .agents/ in any git project before this macro
 # runs, so the test is what remains in .claude/, not whether .agents/ is
 # missing. A .claude/ways/ that holds only gen1's _template.md has nothing
-# to move.
+# to move. The notice names the root, so a root whose path could add text of
+# its own to the startup context gets none.
 #
 # References:
 # - ADR-519 item 1: gen2 reads a project's files only from .agents/, and
 #   the base guidance names the migration script for some releases.
 
-source "${BASH_SOURCE[0]%/*}/project-root.sh"
-
-PROJECT_DIR="$CLAUDE_PROJECT_DIR"
-ROOT=""
-[[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != "$HOME" && -d "$PROJECT_DIR" ]] && ROOT=$(project_root "$PROJECT_DIR")
-
-if [[ -n "$ROOT" && "$ROOT" != "$HOME" ]]; then
+if [[ -d "$ROOT/.claude" && "$ROOT" != *[[:cntrl:]\`]* ]]; then
   left=()
   if [[ -d "$ROOT/.claude/ways" ]]; then
     n=$(find "$ROOT/.claude/ways" ! -type d ! -path "$ROOT/.claude/ways/_template.md" 2>/dev/null | wc -l | tr -d ' ')
     [[ "$n" -eq 1 ]] && left+=("\`.claude/ways/\` (1 file)")
     [[ "$n" -gt 1 ]] && left+=("\`.claude/ways/\` (${n} files)")
   fi
-  for f in ways.yaml attend.yaml attend/sensors no-agents-migration no-doc-tooling no-adr-tooling; do
+  for f in ways.yaml attend.yaml attend/sensors no-doc-tooling no-adr-tooling; do
     [[ -e "$ROOT/.claude/$f" ]] && left+=("\`.claude/$f\`")
   done
 
@@ -115,41 +151,5 @@ if [[ -n "$ROOT" && "$ROOT" != "$HOME" ]]; then
     echo '    "${XDG_DATA_HOME:-$HOME/.local/share}/agent-ways/scripts/migrate-to-agents"'
     echo ""
     echo "The script previews the moves and changes nothing. Run it again with \`--apply\` to move the files. A \`skip ... already exists\` line names a file that \`.agents/\` already holds in another form: the user merges the two by hand, or runs it with \`--apply --force\`, which replaces the file in \`.agents/\` and keeps it as \`<name>.replaced-<timestamp>\`."
-  fi
-fi
-
-# ── AGENTS.md migration notice ─────────────────────────────────
-# AGENTS.md front-loads all instructions at once. Ways decompose guidance
-# into targeted fragments that surface on a spaced cadence when relevant.
-# The decline marker sits in the project root's .agents/, never in a
-# subdirectory, which a new .agents/ would make a project root of its own.
-
-if [[ -n "$ROOT" && "$ROOT" != "$HOME" \
-      && ! -f "$ROOT/.agents/no-agents-migration" ]]; then
-  agents_files=()
-  while IFS= read -r f; do
-    agents_files+=("$f")
-  done < <(find "$PROJECT_DIR" -maxdepth 3 -name "AGENTS.md" -type f 2>/dev/null | sort)
-
-  if [[ ${#agents_files[@]} -gt 0 ]]; then
-    echo ""
-    echo "## AGENTS.md Detected"
-    echo ""
-    echo "Found ${#agents_files[@]} AGENTS.md file(s):"
-    echo ""
-    for f in "${agents_files[@]}"; do
-      relpath="${f#$PROJECT_DIR/}"
-      linecount=$(wc -l < "$f" 2>/dev/null | tr -d ' ')
-      echo "- \`${relpath}\` (${linecount} lines)"
-    done
-    echo ""
-    echo "**Ways are already active** — this table was generated by the framework."
-    echo "AGENTS.md front-loads all instructions into context at once, which degrades"
-    echo "performance as context grows. Ways surface on a spaced cadence, only when relevant."
-    echo ""
-    echo "**Read the AGENTS.md file(s) above**, then ask the user:"
-    echo "1. **Migrate** — decompose into project-scoped ways (\`.agents/ways/\`)"
-    echo "2. **Keep** — leave untouched (may duplicate/conflict with ways)"
-    echo "3. **Decline** — create \`$ROOT/.agents/no-agents-migration\` to suppress this notice"
   fi
 fi

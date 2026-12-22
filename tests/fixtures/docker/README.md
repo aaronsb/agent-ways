@@ -182,7 +182,7 @@ Run `bash tests/codex-mvp-test.sh` after the same build for the CI version. It u
 
 | Path | Role |
 |------|------|
-| `CLAUDE.md` | How to run, change, and debug the fixture ([here](CLAUDE.md)) |
+| `AGENTS.md` | How to run, change, and debug the fixture ([here](AGENTS.md)) |
 | `Dockerfile` | Debian trixie, the installer prerequisites, `gh`, an unprivileged user, Claude Code at `CLAUDE_VERSION` through `CLAUDE_INSTALLER`. No C++ toolchain |
 | `compose.yaml` | The `tier1` service: mounts the checkout at `/src`, the binaries at `/binaries`, this directory at `/fixture` |
 | `test-live.sh` | Host-side entry point behind `make test-live`. Holds the Claude Code version pin |
@@ -205,4 +205,4 @@ The payloads name `/home/tester/project` as the working directory. The runner cr
 
 ## Tier 2
 
-Tier 2 runs tier 1, then drives the scenarios under `scenarios/` through `claude -p` with a real key, and checks the fired ways and the answer. It spends tokens, so it runs locally with `make test-live TIER=2`, or on GitHub only when `live-fixture.yml` is dispatched by hand (ADR-508). How to run it and add a scenario is in [CLAUDE.md](CLAUDE.md#tier-2).
+Tier 2 runs tier 1, then drives the scenarios under `scenarios/` through `claude -p` with a real key, and checks the fired ways and the answer. It spends tokens, so it runs locally with `make test-live TIER=2`, or on GitHub only when `live-fixture.yml` is dispatched by hand (ADR-508). How to run it and add a scenario is in [AGENTS.md](AGENTS.md#tier-2).

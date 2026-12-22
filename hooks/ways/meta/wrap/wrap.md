@@ -15,7 +15,7 @@ The user is signaling the session is ending — they want to close out, not keep
 Three things go wrong when an end-of-session wrap is done by feel:
 
 - **The TaskList lies.** Finished work sits marked pending; abandoned ideas linger as tasks; real remaining work has no entry. Post-reset-you inherits that list with zero memory of this conversation. The skill makes squaring it honestly the load-bearing step — close done, retire stale, write what's real with enough detail to resume cold.
-- **The handoff is too thin to resume from.** The skill produces a dense, copy-paste continuation prompt that survives even a hard reset (`/clear` + paste), not just compaction.
+- **The handoff is too thin to resume from.** Write the next step so a different agent can carry it out without this transcript. Keep this session's recovery file at the path from `ways handoff path --ensure`. For a shared project handoff, follow the wrap skill's instructions for `.agents/handoff.wrap.md`.
 - **Compaction is mis-timed.** Wrapping at 30% is not wrapping at 90%. The skill reads the context gauge *first* (`ways context`) and lets early-vs-late shape how heavy the handoff needs to be — and whether `/compact` is even worth it (early, it reclaims little and ends the live thread).
 
 ## The compaction caveat
