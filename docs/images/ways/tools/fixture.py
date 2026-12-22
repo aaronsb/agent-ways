@@ -33,7 +33,7 @@ D = "e92f3a08-7d4c-4b16-8e5a-1c6b0d9f2e33"
 events = []
 
 def ev(ts, event, sid=A, proj=PROJ, **kw):
-    e = {"ts": ts, "event": event, "project": proj, "session": sid}
+    e = {"ts": ts, "event": event, "project": proj, "session": sid, "harness": "claude-code", "member_id": sid}
     e.update({k: v for k, v in kw.items() if v is not None})
     events.append(e)
 
@@ -103,7 +103,7 @@ for d in ["2026-08-12", "2026-08-20", "2026-09-03", "2026-09-15"]:
 events.sort(key=lambda e: e["ts"])
 with open(os.path.join(F, "home/.local/state/agent-ways/events.jsonl"), "w") as f:
     for e in events:
-        f.write(json.dumps(e) + "\n")
+        f.write(json.dumps(e, separators=(",", ":")) + "\n")
 
 # Transcripts: assistant turns carrying usage, for the token gauge.
 def transcript(slug, sid, start, turns, cwd, mtime=None, title=None):
