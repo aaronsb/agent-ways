@@ -79,6 +79,10 @@ approval_mode = "approve"
     def attend(*args):
         return json.loads(run("attend", *args))
 
+    # Codex is given the installed app's adapter, so this home has an app.
+    app = home / ".local/share/agent-ways"
+    app.mkdir(parents=True, exist_ok=True)
+    (app / "bin").symlink_to(os.environ["WAYS_BINARIES"])
     run("ways", "config", "set", "ways.statusline", str(script))
     apply = ["ways", "config", "statusline", "--harness", "codex"]
     assert "Preview only" in run(*apply)
