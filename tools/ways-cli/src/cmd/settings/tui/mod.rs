@@ -183,11 +183,17 @@ const MODS_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl Ways {
     pub fn new(ctx: Ctx) -> Ways {
+        Self::with_approvals(ctx, None)
+    }
+
+    fn with_approvals(ctx: Ctx, targets: Option<Vec<super::approvals::Target>>) -> Ways {
         let mods = RefCell::new(modread::ModRead::new(ctx.mods, MODS_FRESH));
         Ways {
-            scoped_approvals: false,
+            scoped_approvals: targets.is_some(),
             search: RefCell::default(),
-            approvals: super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect(),
+            approvals: targets.unwrap_or_else(|| {
+                super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect()
+            }),
             ctx,
             reg: registry(),
             watched: RefCell::default(),
@@ -947,8 +953,7 @@ fn open_with(o: &Open, approvals: Option<Vec<super::approvals::Target>>) -> Out 
     if !headless && !(std::io::stdout().is_terminal() && std::io::stdin().is_terminal()) {
         return Err(fail(exit::USAGE, "the settings screens need a terminal; `ways settings list` prints the values"));
     }
-    let mut ways = Ways::new(Ctx::from_env(o.project.as_deref()));
-    if let Some(targets) = approvals { ways.approvals = targets; ways.scoped_approvals = true; }
+    let ways = Ways::with_approvals(Ctx::from_env(o.project.as_deref()), approvals);
     let depth = depth_of(o.depth.as_deref())?;
     let mut app = app(ways, o.tab.as_deref(), depth)?;
     if !headless {
