@@ -4,22 +4,17 @@
 
 use sensor_trait::{Focus, Sensor};
 use std::time::{Duration, Instant};
-use harness_claude::usage;
+use harness_api::Usage;
+use ways_core::context_fill::{self, Owner};
 
-/// Interoceptive sensor: watches Claude's own context window usage.
-/// Reads the session's fill through `harness_claude::usage`, the
-/// measurement `ways context` prints, tracks velocity, and projects when
-/// compaction will hit.
-///
-/// This is the canonical first sensor from ADR-113 — the one that
-/// prevents Claude from silently running off the context cliff.
+/// Project context pressure from a session's own usage provider. A host
+/// without a provider has no measurement and emits no pressure reports.
 pub struct ContextSensor {
     /// The session whose transcript is measured. With none there is no
     /// reading: the newest transcript in the project can be another
     /// session's, and its fill would be reported as this one's (#1361).
     session: Option<String>,
-    /// Where the session's transcript is looked for.
-    claude: claude_sessions::ClaudeDir,
+    usage: Option<Box<dyn Usage + Send + Sync>>,
     /// Previous reading
     prior: Option<ContextReading>,
     /// History of readings for velocity calculation
@@ -61,7 +56,7 @@ const BANDS: &[Band] = &[
     Band { at: 75, magnitude: 3.0, says: "past the todos capture at 75%; agent-ways captures memory at 80%, and the compaction checkpoint follows at 85%" },
     Band { at: 80, magnitude: 4.0, says: "past the memory capture at 80%; the compaction checkpoint fires at 85% — finish the current task and sync" },
     Band { at: 85, magnitude: 4.0, says: "past the compaction checkpoint at 85% — finish the current task and sync" },
-    Band { at: 90, magnitude: 5.0, says: "stop or compact right now — quality degrades past here, and auto-compact is off" },
+    Band { at: 90, magnitude: 5.0, says: "save your progress now and prepare for compaction" },
 ];
 
 /// How far under a spent band's start the fill must fall before the band
@@ -75,16 +70,15 @@ fn band_for(pct: u64) -> Option<&'static Band> {
 }
 
 impl ContextSensor {
-    /// The sensor for `session`, reading transcripts where `ways context`
-    /// reads them.
-    pub fn new(session: Option<&str>) -> Self {
-        Self::in_dir(session, harness_claude::claude_dir())
+    #[cfg(test)]
+    fn in_dir(session: Option<&str>, claude: claude_sessions::ClaudeDir) -> Self {
+        Self::new(session, Some(Box::new(harness_claude::ClaudeUsage::at(claude))))
     }
 
-    fn in_dir(session: Option<&str>, claude: claude_sessions::ClaudeDir) -> Self {
+    pub fn new(session: Option<&str>, usage: Option<Box<dyn Usage + Send + Sync>>) -> Self {
         Self {
             session: session.filter(|s| !s.is_empty()).map(str::to_string),
-            claude,
+            usage,
             prior: None,
             history: Vec::new(),
             disclosed_thresholds: Vec::new(),
@@ -94,7 +88,7 @@ impl ContextSensor {
 
     fn read_context(&self, focus: &Focus) -> Option<ContextReading> {
         let session = self.session.as_deref()?;
-        let fill = usage::measure_session(&self.claude, Some(&focus.working_dir), session)?;
+        let fill = context_fill::measure_session(self.usage.as_deref()?, Some(&focus.working_dir), session, Owner::Own)?;
         Some(ContextReading {
             pct_used: fill.percent(),
             pct_shown: fill.pct_used(),
@@ -210,7 +204,9 @@ impl Sensor for ContextSensor {
                 // References:
                 // - ADR-114: a high-salience observation carries an affordance.
                 if band.at >= 85 {
-                    msg.push_str(". Use `ways show attend context-pressure --session $CLAUDE_SESSION_ID` for reflection guidance");
+                    if let Some(id) = self.session.as_deref().filter(|id| ways_core::handoff::is_member_name(id)) {
+                        msg.push_str(&format!(". Use `ways show attend context-pressure --session {id}` for reflection guidance"));
+                    }
                 }
 
                 observations.push((band.magnitude, msg));
@@ -312,6 +308,24 @@ mod tests {
 
     fn focus(project: &str) -> Focus {
         Focus { description: String::new(), working_dir: project.to_string(), keywords: Vec::new() }
+    }
+
+    #[test]
+    fn an_unavailable_provider_gives_no_pressure_or_compaction_advice() {
+        let sensor = ContextSensor::new(Some("thread"), None);
+        assert!(sensor.read_context(&focus("/project")).is_none());
+        assert!(!band_for(90).unwrap().says.contains("auto-compact is off"));
+    }
+
+    #[test]
+    fn pressure_steering_names_the_measured_session() {
+        let project = "/srv/ctx-pressure";
+        let claude = claude_dir("pressure", project, &[("own", turn("claude-opus-5-5", 920_000))]);
+        let mut sensor = ContextSensor::in_dir(Some("own"), claude.clone());
+        assert!(sensor.poll(&focus(project)).is_empty());
+        let said = sensor.poll(&focus(project));
+        assert!(said[0].1.contains("ways show attend context-pressure --session own"), "{said:?}");
+        let _ = std::fs::remove_dir_all(claude.root());
     }
 
     /// #1361: a claude-opus-5-5 session at 173,884 tokens is 17% of its 1M
