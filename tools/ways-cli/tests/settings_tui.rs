@@ -205,7 +205,8 @@ fn approvals_review_one_tool_and_approve_only_the_missing_choices() {
     let (list, _, rc) = fx.run(&["settings", "approvals", "--list"]);
     assert_eq!(rc, 0);
     assert!(list.contains("attend_reply=approve"));
-    assert_eq!(list.matches("=inherit").count(), 6);
+    assert!(list.contains("approvals_reviewer=inherit"));
+    assert_eq!(list.lines().filter(|l| l.ends_with("=inherit") && !l.starts_with("approvals_reviewer=")).count(), 6);
     assert_eq!(fx.drive("approvals", "p y w a"), "nothing pending\n");
     let after = fx.read(file).unwrap();
     let (before, rest) = CODEX.split_once("[hooks.state]").unwrap();
@@ -214,6 +215,78 @@ fn approvals_review_one_tool_and_approve_only_the_missing_choices() {
     assert_eq!(fx.run(&["settings", "approvals", "--approve-missing"]).2, 0);
     assert_eq!(fx.read(file).unwrap(), after);
     assert!(!fx.path("proj/.agents/ways.yaml").exists());
+}
+
+#[test]
+fn approvals_reviewer_is_separate_from_the_tool_grants() {
+    let fx = Fx::new();
+    let file = ".codex/config.toml";
+    let before = format!("approval_policy = \"on-request\"\napprovals_reviewer = \"auto_review\" # keep\n{CODEX}");
+    fx.file(file, &before);
+    let set = |mode: &str| fx.run(&["manage", "approvals", "--harness", "codex", "--set-reviewer", mode]);
+    let list = || fx.run(&["settings", "approvals", "--list"]).0;
+    assert!(list().contains("approvals_reviewer=auto_review"));
+    assert_ne!(set("approve").2, 0);
+    assert_ne!(fx.run(&["manage", "approvals", "--set", "approvals_reviewer", "user"]).2, 0);
+    assert_ne!(fx.run(&["manage", "approvals", "--set-reviewer", "user", "--approve-missing"]).2, 0);
+    assert_eq!(fx.read(file).unwrap(), before);
+    for mode in ["user", "user", "auto_review"] {
+        let (_, err, rc) = set(mode);
+        assert_eq!(rc, 0, "{err}");
+        assert_eq!(fx.read(file).unwrap(), before.replace("auto_review", mode));
+        assert!(list().contains(&format!("approvals_reviewer={mode}")));
+    }
+    assert_eq!(set("inherit").2, 0);
+    assert!(list().contains("approvals_reviewer=inherit"));
+    assert!(!fx.read(file).unwrap().contains("approvals_reviewer"));
+    assert_eq!(fx.run(&["manage", "approvals", "--approve-missing"]).2, 0);
+    assert!(!fx.read(file).unwrap().contains("approvals_reviewer"));
+    assert_eq!(set("user").2, 0);
+    assert!(list().contains("approvals_reviewer=user"));
+    assert!(list().contains("attend_reply=approve"));
+    assert!(!fx.path("proj/.agents/ways.yaml").exists());
+}
+
+#[test]
+fn approvals_reviewer_screen_changes_only_the_reviewer() {
+    let fx = Fx::new();
+    fx.file(".codex/config.toml", CODEX);
+    let frame = fx.snap("approvals", "", "100x30", "none");
+    assert!(frame.contains("approvals_reviewer"), "{frame}");
+    let keys = format!("{}enter down enter w a", "down ".repeat(harness_api::MCP_TOOLS.len() + 1));
+    assert_eq!(fx.drive("approvals", &keys), "nothing pending\n");
+    let (list, _, rc) = fx.run(&["manage", "approvals", "--list"]);
+    assert_eq!(rc, 0);
+    assert!(list.contains("approvals_reviewer=user"), "{list}");
+    assert!(list.contains("attend_send=prompt"));
+    assert!(list.contains("attend_reply=inherit"));
+}
+
+#[test]
+fn approvals_reviewer_requires_one_supported_enabled_home() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "targets:\n  - path: ~/.codex\n    harness: codex\n  - path: ~/second\n    harness: codex\n  - path: ~/off\n    harness: codex\n    enabled: false\n  - path: ~/.claude\n");
+    for file in [".codex/config.toml", "second/config.toml", "off/config.toml"] {
+        fx.file(file, CODEX);
+    }
+    let server = fx.path(".local/share/agent-ways/bin/ways-mcp");
+    fx.file(".claude.json", &serde_json::json!({"mcpServers":{"agent-ways":{"command":server}}}).to_string());
+    fx.file(".claude/settings.json", "{}");
+    let set = |target: &str| fx.run(&["manage", "approvals", "--target", target, "--set-reviewer", "user"]);
+    assert_ne!(fx.run(&["manage", "approvals", "--harness", "codex", "--set-reviewer", "user"]).2, 0);
+    assert_ne!(set("~/.claude").2, 0);
+    assert_ne!(set("~/off").2, 0);
+    assert_eq!(set("~/second").2, 0);
+    assert!(fx.read("second/config.toml").unwrap().contains("approvals_reviewer = \"user\""));
+    assert_eq!(fx.read(".codex/config.toml").unwrap(), CODEX);
+    assert_eq!(fx.read("off/config.toml").unwrap(), CODEX);
+    assert_eq!(fx.read(".claude/settings.json").unwrap(), "{}");
+    for invalid in ["false", "\"future\""] {
+        let bad = format!("approvals_reviewer = {invalid}\n{CODEX}");
+        fx.file("second/config.toml", &bad);
+        assert_ne!(set("~/second").2, 0);
+        assert_eq!(fx.read("second/config.toml").unwrap(), bad);
+    }
 }
 
 #[test]

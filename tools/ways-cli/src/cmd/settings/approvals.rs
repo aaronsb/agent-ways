@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! Per-tool approvals live in the harness user's own document. Project
-//! settings, object imports, repair and updates cannot grant permissions.
+//! Reviewer choices and per-tool approvals live in the harness user's own
+//! document. Project settings, object imports, repair and updates cannot
+//! grant permissions.
 use super::{fail, tui, Out};
 use activation_core::codec::Doc;
 use agent_settings::{
@@ -22,7 +23,7 @@ pub const HELP: &str = "Approvals apply to future sessions across projects in th
 const PREFIX: &str = "approvals.";
 
 #[derive(clap::Args)]
-#[command(group(clap::ArgGroup::new("operation").args(["list","approve_missing","set","setup","review","hooks","review_hooks"]).multiple(false)))]
+#[command(group(clap::ArgGroup::new("operation").args(["list","approve_missing","set","set_reviewer","setup","review","hooks","review_hooks"]).multiple(false)))]
 pub struct Args {
     /// Restrict to this harness, e.g. codex or claude-code
     #[arg(long)]
@@ -48,6 +49,9 @@ pub struct Args {
     /// Change one tool to approve, prompt, writes, auto or inherit
     #[arg(long, num_args=2, value_names=["TOOL","MODE"])]
     set: Option<Vec<String>>,
+    /// Set who reviews eligible requests across one Codex home: user, auto_review or inherit
+    #[arg(long, value_name = "MODE")]
+    set_reviewer: Option<String>,
     /// Offer the initial opt-in on a terminal, otherwise just print the command
     #[arg(long, hide = true)]
     setup: bool,
@@ -148,6 +152,13 @@ impl Target {
     }
 
     fn read(&self, doc: &Doc, tool: &str) -> Result<String, String> {
+        if let Some(reviewer) = self.policy.reviewer.filter(|r| r.key == tool) {
+            return match doc.get(&format!("/{}", reviewer.key)) {
+                None => Ok("inherit".into()),
+                Some(Value::String(value)) if reviewer.modes.contains(&value.as_str()) => Ok(value),
+                _ => Err(format!("Unrecognized reviewer in {}", self.path.display())),
+            };
+        }
         if !MCP_TOOLS.iter().any(|(name, _)| *name == tool) {
             return Err(format!("Unknown tool {tool}. Run ways settings approvals --list"));
         }
@@ -205,6 +216,18 @@ impl Target {
                 return Err(format!("{tool} changed on disk. Review the current choice first."));
             }
             if current == mode {
+                continue;
+            }
+            if let Some(reviewer) = self.policy.reviewer.filter(|r| r.key == tool) {
+                let pointer = format!("/{}", reviewer.key);
+                if mode == "inherit" {
+                    doc.remove(&pointer);
+                } else if reviewer.modes.contains(&mode) {
+                    doc.set(&pointer, Value::String(mode.into()));
+                } else {
+                    return Err(format!("Choose inherit or {}", reviewer.modes.join(", ")));
+                }
+                changed += 1;
                 continue;
             }
             if mode != "inherit" && !self.policy.modes.contains(&mode) {
@@ -282,6 +305,18 @@ impl Target {
                     .store("user", self.path.clone(), format!("{PREFIX}{tool}"))
                     .shown_as(shown.clone());
             rows.push(Node::leaf(tool, format!("{description}\n\n{HELP}"), setting));
+        }
+        if let Some(reviewer) = self.policy.reviewer {
+            let current = match self.read(&doc, reviewer.key) {
+                Ok(value) => value,
+                Err(e) => return tab.with_finding(e),
+            };
+            let options = std::iter::once("inherit").chain(reviewer.modes.iter().copied()).map(str::to_owned).collect();
+            let setting = Setting::new(Kind::Choice { options, multi: false }, current, format!("user · {shown}"))
+                .default("inherit")
+                .store("user", self.path.clone(), format!("{PREFIX}{}", reviewer.key))
+                .shown_as(shown.clone());
+            rows.push(Node::leaf(reviewer.key, reviewer.help, setting));
         }
         tab.children = rows;
         if matches!(self.policy.hooks, HookReview::Host { .. }) {
@@ -373,14 +408,15 @@ pub fn run(args: Args) -> Out {
         }
         return Err(fail(exit::REJECTED, "No matching enabled home with Ways installed. Run ways manage target list."));
     }
-    if (args.approve_missing || args.set.is_some() || review) && found.len() != 1 {
+    let setting = args.set.is_some() || args.set_reviewer.is_some();
+    if (args.approve_missing || setting || review) && found.len() != 1 {
         for t in &found {
             eprintln!("  {}", t.selector());
         }
         return Err(fail(exit::USAGE, "Choose one enabled home with --target DIR or --harness NAME."));
     }
     let list = args.list || (args.snap.is_none() && args.keys.is_empty() && !std::io::stdout().is_terminal());
-    if !list && !review && !args.hooks && !args.approve_missing && !args.setup && args.set.is_none() {
+    if !list && !review && !args.hooks && !args.approve_missing && !args.setup && !setting {
         return tui::open_approvals(
             &tui::Open {
                 tab: Some("approvals".into()),
@@ -398,6 +434,19 @@ pub fn run(args: Args) -> Out {
     for t in found {
         println!("{} · user scope · {}", t.kind.registered().name, t.dir.display());
         let (_, doc) = t.load().map_err(|e| fail(exit::REJECTED, e))?;
+        if let Some(mode) = args.set_reviewer.as_deref() {
+            let reviewer = t.policy.reviewer.ok_or_else(|| fail(exit::USAGE, "This harness has no reviewer setting."))?;
+            if mode != "inherit" && !reviewer.modes.contains(&mode) {
+                return Err(fail(exit::USAGE, format!("Choose inherit or {}", reviewer.modes.join(", "))));
+            }
+            let current = t.read(&doc, reviewer.key).map_err(|e| fail(exit::REJECTED, e))?;
+            let edit = Change { tool: reviewer.key, mode, loaded: Some(&current) };
+            if t.edit(&[edit]).map_err(|e| fail(exit::WRITE_FAILED, e))? > 0 {
+                eprintln!("Updated {} in {}. Restart {} to load changes.", reviewer.key, t.path.display(), t.kind.registered().name);
+            }
+            println!("{}={mode}", reviewer.key);
+            continue;
+        }
         let choices = t.choices(&doc).map_err(|e| fail(exit::REJECTED, e))?;
         if args.hooks || review {
             hooks(&t, review)?;
@@ -458,6 +507,10 @@ pub fn run(args: Args) -> Out {
             }
             vec![Change { tool: &pair[0], mode: &pair[1], loaded: Some(current) }]
         } else {
+            if let Some(reviewer) = t.policy.reviewer {
+                let current = t.read(&doc, reviewer.key).map_err(|e| fail(exit::REJECTED, e))?;
+                println!("{}={current}", reviewer.key);
+            }
             for (tool, mode) in choices {
                 println!("{tool}={mode}");
             }

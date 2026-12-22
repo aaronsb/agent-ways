@@ -25,6 +25,8 @@ Open `ways settings approvals` to change a tool. Select the Codex group to appro
 
 For replies alone, run `ways settings approvals --harness codex --set attend_reply approve`. Use `prompt` to ask each time or `inherit` to remove that override. Use `--list` to see the current overrides and `--approve-missing` for all eight tools without replacing explicit choices. These commands leave the shell sandbox unchanged.
 
+If you want to review eligible requests yourself, run `ways manage approvals --harness codex --set-reviewer user` and restart Codex. This choice applies to the whole Codex home, including shell requests. It leaves each tool’s approval mode unchanged. See [Review each harness home](../install-guide.md#review-each-harness-home).
+
 A new interactive terminal can appear on the roster before you type anything. With the default `dormant` setting, messages wait for a turn boundary. Seeing a peer in the roster does not mean a message can start a turn or spend model credits. Run `ways settings get harnesses.codex.extensions.attend.listening` in each project to check its setting.
 
 To let Attend start a turn while Codex is idle, run the command below in the project before starting Codex. For a new directory outside Git, create the project marker first with `mkdir -p .agents`.

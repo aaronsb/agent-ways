@@ -76,7 +76,16 @@ pub struct ToolPolicy {
     pub registration: ToolRegistration,
     pub storage: ToolStorage,
     pub hooks: HookReview,
+    pub reviewer: Option<ReviewerPolicy>,
     pub modes: &'static [&'static str],
+}
+
+/// A home-wide reviewer setting. Bulk MCP grants never select a reviewer.
+#[derive(Clone, Copy, Debug)]
+pub struct ReviewerPolicy {
+    pub key: &'static str,
+    pub modes: &'static [&'static str],
+    pub help: &'static str,
 }
 
 /// Which installation check must pass before offering a grant.
@@ -215,6 +224,7 @@ const CLAUDE_CODE: Descriptor = Descriptor {
             deny: "/permissions/deny",
         },
         hooks: HookReview::Integrated,
+        reviewer: None,
         modes: &["approve", "prompt"],
     }),
     program: "claude",
@@ -247,6 +257,11 @@ const CODEX: Descriptor = Descriptor {
             field: "approval_mode",
         },
         hooks: HookReview::Host { fallback: "/hooks" },
+        reviewer: Some(ReviewerPolicy {
+            key: "approvals_reviewer",
+            modes: &["user", "auto_review"],
+            help: "Who reviews eligible requests across this Codex home, including commands and MCP tools. Choose user to ask you, auto_review for automatic review, or inherit to remove this setting. This grants no tool permissions. Restart Codex to load changes.",
+        }),
         modes: &["approve", "prompt", "auto", "writes"],
     }),
     program: "codex",
