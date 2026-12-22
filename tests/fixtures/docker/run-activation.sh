@@ -78,7 +78,9 @@ ways manage target list --json | jq -e '[.targets[].harness] == ["claude-code","
 check_codex active
 grep -F 'Open Codex and review the agent-ways hooks in /hooks.' install.log
 grep -F 'ways settings approvals --approve-missing' install.log
-test "$(ways settings approvals --harness codex --list | grep -c '=inherit$')" = 8
+ways settings approvals --harness codex --list > choices
+grep -Fx 'approvals_reviewer=inherit' choices
+test "$(grep -v '^approvals_reviewer=' choices | grep -c '=inherit$')" = 8
 # Exercise the installer's exact opt-in on a disposable terminal. The
 # first response declines, the second grants only this plugin's tools.
 python3 - <<'PY'

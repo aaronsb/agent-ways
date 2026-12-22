@@ -85,6 +85,25 @@ impl Doc {
             Doc::Toml(d) => toml_remove(d.as_item_mut(), &pointer::segments(ptr)),
         }
     }
+
+    /// [`Doc::remove`] for one TOML key, with the comment lines above it
+    /// left in place, so they stand above what follows it or end the
+    /// document. A comment on the key's own line goes with the key. Whatever
+    /// can have no comment line above it, such as a key in an inline table
+    /// or in JSON, is removed as [`Doc::remove`] does.
+    pub fn remove_keeping_comments(&mut self, ptr: &str) {
+        if let Doc::Toml(d) = self {
+            let mut text = d.to_string();
+            if let Some(lines) = toml_key_lines(&text, &pointer::segments(ptr)) {
+                text.replace_range(lines, "");
+                if let Ok(next) = text.parse() {
+                    *d = next;
+                    return;
+                }
+            }
+        }
+        self.remove(ptr);
+    }
 }
 
 /// The value at `segs` under `item`, as JSON. Past an index into an array,
@@ -242,6 +261,29 @@ fn remove_in_table(t: &mut dyn toml_edit::TableLike, key: &str, rest: &[String])
     }
 }
 
+/// The lines of `text` that hold the key at `segs` and its value, where
+/// comment lines stand above the key.
+fn toml_key_lines(text: &str, segs: &[String]) -> Option<std::ops::Range<usize>> {
+    let doc = toml_edit::ImDocument::parse(text).ok()?;
+    let (last, parents) = segs.split_last()?;
+    let mut table = doc.as_table();
+    let mut parents = parents.iter();
+    while let Some(seg) = parents.next() {
+        table = match table.get(seg)? {
+            toml_edit::Item::Table(t) => t,
+            toml_edit::Item::ArrayOfTables(a) => a.get(parents.next()?.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    let (key, item) = table.get_key_value(last)?;
+    if !text[key.leaf_decor().prefix()?.span()?].contains('#') {
+        return None;
+    }
+    let start = text[..key.span()?.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = item.as_value()?.span()?.end;
+    Some(start..text[end..].find('\n').map_or(text.len(), |i| end + i + 1))
+}
+
 fn table_to_json(t: &dyn toml_edit::TableLike) -> Value {
     Value::Object(t.iter().map(|(k, v)| (k.to_string(), item_to_json(v))).collect())
 }
@@ -368,6 +410,46 @@ mod tests {
         let mut unchanged = same.clone();
         unchanged.set("/mcp_servers/mine/args", json!(["a", "b"]));
         assert_eq!(unchanged.render(), USER, "an equal value is not rewritten");
+    }
+
+    #[test]
+    fn a_key_removed_on_its_own_leaves_the_comments_above_it() {
+        for (name, ptr, before, after) in [
+            ("a file header above the only root key", "/k", "# header\n\n# note\nk = 1 # gone\n\n[t]\na = 1\n", "# header\n\n# note\n\n[t]\na = 1\n"),
+            ("a block above a key in the middle", "/k", "a = 1\n\n# one\n# two\nk = 2\n# next\nb = 3\n", "a = 1\n\n# one\n# two\n# next\nb = 3\n"),
+            ("nothing follows", "/k", "# header\nk = 1", "# header\n"),
+            ("only comments follow", "/t/k", "[t]\n# note\nk = 1\n# tail\n", "[t]\n# note\n# tail\n"),
+            ("the last key before another table", "/t/k", "[t]\na = 1\n  # note\n  k = [1, # x\n  2]\n[u]\nb = 1\n", "[t]\na = 1\n  # note\n[u]\nb = 1\n"),
+            ("an emptied table keeps its header", "/t/k", "[t]\n# note\nk = 1\n\n# u's\n[u]\nb = 1\n", "[t]\n# note\n\n# u's\n[u]\nb = 1\n"),
+            ("tables out of order", "/t/k", "[t.s]\na = 1\n[u]\nb = 1\n[t]\n# note\nk = 1\n[v]\nc = 1\n", "[t.s]\na = 1\n[u]\nb = 1\n[t]\n# note\n[v]\nc = 1\n"),
+            ("a dotted key, with the table it alone made", "/t/s/k", "# note\nt.s.k = 1\na = 1\n", "# note\na = 1\n"),
+            ("an element of an array of tables", "/h/1/k", "[[h]]\nk = 1\n[[h]]\n# note\nk = 2\n[[h]]\nk = 3\n", "[[h]]\nk = 1\n[[h]]\n# note\n[[h]]\nk = 3\n"),
+        ] {
+            let mut d = toml(before);
+            d.remove_keeping_comments(ptr);
+            assert_eq!(d.render(), after, "{name}");
+            assert_eq!(toml(after).view(), d.view(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_key_with_no_comments_above_it_is_removed_as_remove_does() {
+        for (ptr, text) in [
+            ("/k", "a = 1\n\nk = 2\n\nb = 3\n"),
+            ("/k", "\n\nk = 2\n[t]\n"),
+            ("/t/k", "# t's\nt = { k = 1, a = 2 } # here\n"),
+            ("/t", "a = 1\n# t's\n[t]\nk = 1\n"),
+            ("/none/k", "# header\na = 1\n"),
+            ("/a/0", "# header\na = [1, 2]\n"),
+        ] {
+            let (mut own, mut plain) = (toml(text), toml(text));
+            own.remove_keeping_comments(ptr);
+            plain.remove(ptr);
+            assert_eq!(own.render(), plain.render(), "{ptr} in {text}");
+        }
+        let mut d = Doc::parse(Format::Json, "{\"a\": {\"k\": 1, \"b\": 2}}", Path::new("s.json")).unwrap();
+        d.remove_keeping_comments("/a/k");
+        assert_eq!(d.view(), json!({"a": {"b": 2}}));
     }
 
     #[test]

@@ -205,7 +205,8 @@ fn approvals_review_one_tool_and_approve_only_the_missing_choices() {
     let (list, _, rc) = fx.run(&["settings", "approvals", "--list"]);
     assert_eq!(rc, 0);
     assert!(list.contains("attend_reply=approve"));
-    assert_eq!(list.matches("=inherit").count(), 6);
+    assert!(list.contains("approvals_reviewer=inherit"));
+    assert_eq!(list.lines().filter(|l| l.ends_with("=inherit") && !l.starts_with("approvals_reviewer=")).count(), 6);
     assert_eq!(fx.drive("approvals", "p y w a"), "nothing pending\n");
     let after = fx.read(file).unwrap();
     let (before, rest) = CODEX.split_once("[hooks.state]").unwrap();
@@ -214,6 +215,155 @@ fn approvals_review_one_tool_and_approve_only_the_missing_choices() {
     assert_eq!(fx.run(&["settings", "approvals", "--approve-missing"]).2, 0);
     assert_eq!(fx.read(file).unwrap(), after);
     assert!(!fx.path("proj/.agents/ways.yaml").exists());
+}
+
+#[test]
+fn approvals_reviewer_is_separate_from_the_tool_grants() {
+    let fx = Fx::new();
+    let file = ".codex/config.toml";
+    let before = format!("approval_policy = \"on-request\"\napprovals_reviewer = \"auto_review\" # keep\n{CODEX}");
+    fx.file(file, &before);
+    let set = |mode: &str| fx.run(&["manage", "approvals", "--harness", "codex", "--set-reviewer", mode]);
+    let list = || fx.run(&["settings", "approvals", "--list"]).0;
+    assert!(list().contains("approvals_reviewer=auto_review"));
+    assert_ne!(set("approve").2, 0);
+    assert_ne!(fx.run(&["manage", "approvals", "--set", "approvals_reviewer", "user"]).2, 0);
+    assert_ne!(fx.run(&["manage", "approvals", "--set-reviewer", "user", "--approve-missing"]).2, 0);
+    assert_eq!(fx.read(file).unwrap(), before);
+    for mode in ["user", "user", "auto_review"] {
+        let (_, err, rc) = set(mode);
+        assert_eq!(rc, 0, "{err}");
+        assert_eq!(fx.read(file).unwrap(), before.replace("auto_review", mode));
+        assert!(list().contains(&format!("approvals_reviewer={mode}")));
+    }
+    assert_eq!(set("inherit").2, 0);
+    assert!(list().contains("approvals_reviewer=inherit"));
+    assert!(!fx.read(file).unwrap().contains("approvals_reviewer"));
+    assert_eq!(fx.run(&["manage", "approvals", "--approve-missing"]).2, 0);
+    assert!(!fx.read(file).unwrap().contains("approvals_reviewer"));
+    assert_eq!(set("user").2, 0);
+    assert!(list().contains("approvals_reviewer=user"));
+    assert!(list().contains("attend_reply=approve"));
+    assert!(!fx.path("proj/.agents/ways.yaml").exists());
+}
+
+#[test]
+fn approvals_reviewer_screen_changes_only_the_reviewer() {
+    let fx = Fx::new();
+    fx.file(".codex/config.toml", CODEX);
+    let frame = fx.snap("approvals", "", "100x30", "none");
+    assert!(frame.contains("approvals_reviewer"), "{frame}");
+    let keys = format!("{}enter down enter w a", "down ".repeat(harness_api::MCP_TOOLS.len() + 1));
+    assert_eq!(fx.drive("approvals", &keys), "nothing pending\n");
+    let (list, _, rc) = fx.run(&["manage", "approvals", "--list"]);
+    assert_eq!(rc, 0);
+    assert!(list.contains("approvals_reviewer=user"), "{list}");
+    assert!(list.contains("attend_send=prompt"));
+    assert!(list.contains("attend_reply=inherit"));
+}
+
+#[test]
+fn approvals_reviewer_reads_the_legacy_name_of_auto_review() {
+    let fx = Fx::new();
+    let file = ".codex/config.toml";
+    let legacy = format!("approvals_reviewer = \"guardian_subagent\"\n{CODEX}");
+    let set = |mode: &str| {
+        fx.file(file, &legacy);
+        let (_, err, rc) = fx.run(&["manage", "approvals", "--set-reviewer", mode]);
+        assert_eq!(rc, 0, "{err}");
+        fx.read(file).unwrap()
+    };
+    assert_eq!(set("auto_review"), legacy, "the same choice is not rewritten");
+    let (list, err, rc) = fx.run(&["manage", "approvals", "--list"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(list.contains("approvals_reviewer=auto_review\n"), "{list}");
+    let end = "down ".repeat(harness_api::MCP_TOOLS.len() + 1);
+    let frame = fx.snap("approvals", &end, "100x30", "none");
+    assert!(frame.contains("auto_review") && !frame.contains("finding"), "{frame}");
+    assert_eq!(fx.drive("approvals", &format!("{end}enter up enter w a")), "nothing pending\n");
+    assert_eq!(fx.read(file).unwrap(), legacy.replace("guardian_subagent", "user"));
+    assert_eq!(set("user"), legacy.replace("guardian_subagent", "user"));
+    assert_eq!(set("inherit"), CODEX);
+}
+
+#[test]
+fn approvals_with_an_unknown_reviewer_still_show_and_change_the_tools() {
+    for value in ["\"future\"", "false"] {
+        let fx = Fx::new();
+        let file = ".codex/config.toml";
+        let bad = format!("approvals_reviewer = {value}\n{CODEX}");
+        fx.file(file, &bad);
+        let (list, err, rc) = fx.run(&["manage", "approvals", "--list"]);
+        assert_eq!(rc, 0, "{err}");
+        assert!(list.contains("approvals_reviewer=unrecognized\n"), "{list}");
+        for (tool, _) in harness_api::MCP_TOOLS {
+            assert!(list.contains(&format!("{tool}=")), "{list}");
+        }
+        assert!(err.contains("approvals_reviewer") && err.contains("config.toml"), "{err}");
+
+        let frame = fx.snap("approvals", "", "100x30", "none");
+        for (tool, _) in harness_api::MCP_TOOLS {
+            assert!(frame.contains(tool), "{frame}");
+        }
+        assert!(frame.contains("approvals_reviewer · unrecognized"), "{frame}");
+        assert!(frame.contains("finding"), "{frame}");
+        let actions = fx.snap("approvals", "a", "100x30", "none");
+        for action in ["inspect hooks", "approve inherited tools", "review permissions"] {
+            assert!(actions.contains(action), "{actions}");
+        }
+
+        for mode in ["user", "auto_review", "inherit"] {
+            assert_ne!(fx.run(&["manage", "approvals", "--set-reviewer", mode]).2, 0);
+        }
+        let end = "down ".repeat(harness_api::MCP_TOOLS.len() + 1);
+        assert_eq!(fx.drive("approvals", &format!("{end}enter down enter w a")), "nothing pending\n");
+        assert_eq!(fx.read(file).unwrap(), bad);
+        assert_eq!(fx.drive("approvals", "down enter down enter w a"), "nothing pending\n");
+        let after = fx.read(file).unwrap();
+        assert!(after.starts_with(&bad[..bad.find('\n').unwrap()]) && after.contains("approval_mode = \"approve\""), "{after}");
+    }
+}
+
+#[test]
+fn approvals_inherit_keeps_the_comments_above_the_choice_it_removes() {
+    let fx = Fx::new();
+    let file = ".codex/config.toml";
+    let choice = "approval_mode = \"prompt\" # ask before sending\n";
+    let rest = CODEX.split_once("model = \"example\"\n").unwrap().1.replace(choice, &format!("# never without me\n{choice}"));
+    fx.file(file, &format!("# personal config\n\n# who reviews\napprovals_reviewer = \"user\"\n{rest}"));
+    let run = |args: &[&str]| fx.run(&[&["manage", "approvals"], args].concat());
+    assert_eq!(run(&["--set-reviewer", "inherit"]).2, 0);
+    let header = "# personal config\n\n# who reviews\n";
+    assert_eq!(fx.read(file).unwrap(), format!("{header}{rest}"));
+    assert_eq!(run(&["--set", "attend_send", "inherit"]).2, 0);
+    assert_eq!(fx.read(file).unwrap(), format!("{header}{}", rest.replace(choice, "")));
+}
+
+#[test]
+fn approvals_reviewer_requires_one_supported_enabled_home() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "targets:\n  - path: ~/.codex\n    harness: codex\n  - path: ~/second\n    harness: codex\n  - path: ~/off\n    harness: codex\n    enabled: false\n  - path: ~/.claude\n");
+    for file in [".codex/config.toml", "second/config.toml", "off/config.toml"] {
+        fx.file(file, CODEX);
+    }
+    let server = fx.path(".local/share/agent-ways/bin/ways-mcp");
+    fx.file(".claude.json", &serde_json::json!({"mcpServers":{"agent-ways":{"command":server}}}).to_string());
+    fx.file(".claude/settings.json", "{}");
+    let set = |target: &str| fx.run(&["manage", "approvals", "--target", target, "--set-reviewer", "user"]);
+    assert_ne!(fx.run(&["manage", "approvals", "--harness", "codex", "--set-reviewer", "user"]).2, 0);
+    assert_ne!(set("~/.claude").2, 0);
+    assert_ne!(set("~/off").2, 0);
+    assert_eq!(set("~/second").2, 0);
+    assert!(fx.read("second/config.toml").unwrap().contains("approvals_reviewer = \"user\""));
+    assert_eq!(fx.read(".codex/config.toml").unwrap(), CODEX);
+    assert_eq!(fx.read("off/config.toml").unwrap(), CODEX);
+    assert_eq!(fx.read(".claude/settings.json").unwrap(), "{}");
+    for invalid in ["false", "\"future\""] {
+        let bad = format!("approvals_reviewer = {invalid}\n{CODEX}");
+        fx.file("second/config.toml", &bad);
+        assert_ne!(set("~/second").2, 0);
+        assert_eq!(fx.read("second/config.toml").unwrap(), bad);
+    }
 }
 
 #[test]
