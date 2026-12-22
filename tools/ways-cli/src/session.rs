@@ -38,7 +38,7 @@ pub use engagement::{
     record_discarded_fire, record_way_fire, way_fire_outcome, way_refire_threshold, EngagementLock, FireDecision, FireOutcome,
     REFIRE_FLOOR,
 };
-pub use log::{hook_harness, log_decision, log_event, log_event_with, record_hook_markers, recorded_harness, set_hook_harness};
+pub use log::{harness_of_session, hook_harness, log_decision, log_event, log_event_with, record_hook_markers, recorded_harness, set_hook_harness};
 use log::append_jsonl_line;
 
 // ── Session directory ──────────────────────────────────────────

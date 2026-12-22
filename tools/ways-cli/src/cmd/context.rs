@@ -11,6 +11,7 @@
 use anyhow::Result;
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use harness_api::HarnessKind;
 use harness_claude::usage;
 use ways_core::context_fill::Owner;
 use ways_core::context_window::WindowSource;
@@ -83,6 +84,41 @@ pub fn get_context_for_transcript(transcript: &str) -> Result<ContextInfo> {
         anyhow::bail!("No transcript at: {transcript}");
     }
     context_from_transcript(path)
+}
+
+/// The project heuristic for a session already known by id: the newest
+/// transcript of `project_dir`, for a Claude Code session whose own is not
+/// found. An error for a session of another harness, whose figures no Claude
+/// Code transcript holds.
+pub fn get_context_near_session(session_id: &str, project_dir: &str) -> Result<ContextInfo> {
+    claude_only(crate::session::harness_of_session(session_id))?;
+    get_context(Some(project_dir))
+}
+
+/// Refuse a harness other than Claude Code: the gauge reads Claude Code's
+/// transcripts, so any figure it gave would be another session's.
+fn claude_only(harness: HarnessKind) -> Result<()> {
+    if harness != HarnessKind::ClaudeCode {
+        anyhow::bail!("context usage is unavailable for a {} session: ways reads it from Claude Code transcripts only", harness.registered().name);
+    }
+    Ok(())
+}
+
+/// The harness this process runs in, by the resolvers attend and the MCP
+/// server ask, in their order: Claude Code's process walk first, so a Claude
+/// Code session started from a Codex shell keeps its own gauge though it
+/// inherits `CODEX_THREAD_ID`, and a Codex session started from a Claude Code
+/// shell is Codex. Where neither finds one, the variable the tool shell sets
+/// decides. `None` in a person's own shell.
+///
+/// References:
+/// - ADR-420 item 2, Discover: the resolvers and their order.
+fn caller_harness() -> Option<HarnessKind> {
+    let claude = harness_claude::ClaudeCode::user();
+    let registered = attend_presence::registry::Registered::user();
+    harness_api::resolve_first(&[&claude, &registered], std::process::id())
+        .harness()
+        .or_else(|| ways_core::handoff::shell_member(&|name| std::env::var(name).ok()).map(|(harness, _)| harness))
 }
 
 /// Accurate context-fill percentage (0–100) from a transcript file path.
@@ -183,9 +219,18 @@ fn resolve_transcript(
 }
 
 pub fn run(project: Option<&str>, session: Option<&str>, json_out: bool) -> Result<()> {
-    let ctx = match session {
-        Some(sid) => get_context_for_session(sid)?,
-        None => get_context(project)?,
+    let ctx = match (session, project) {
+        (Some(sid), _) => {
+            claude_only(crate::session::harness_of_session(sid))?;
+            get_context_for_session(sid)?
+        }
+        (None, Some(_)) => get_context(project)?,
+        (None, None) => {
+            if let Some(harness) = caller_harness() {
+                claude_only(harness)?;
+            }
+            get_context(None)?
+        }
     };
 
     if json_out {
