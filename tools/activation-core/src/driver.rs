@@ -254,7 +254,8 @@ fn block(step: &mut Step, rule: &Rule, spec: &ActivationSpec) {
             Blocker::Process { pid, .. } => format!("{name} runs as pid {pid}"),
             Blocker::Reason(r) => r.clone(),
         };
-        step.detail = format!("{}; blocked: {who}. Close {name} and run the repair again, or add --force", step.detail);
+        step.detail = format!("{}; blocked: {who}. Close {name} and run this again", step.detail);
+        step.forceable = true;
         step.blocked_by = Some(b.clone());
     }
 }

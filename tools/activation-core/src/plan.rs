@@ -67,6 +67,10 @@ pub struct Step {
     pub review: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_by: Option<Blocker>,
+    /// Blocked by the running-harness rule, which force overrides. No other
+    /// block yields to it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forceable: bool,
     /// Notes the report adds, such as a harness session left open under
     /// `--force` or as an ancestor of the repair.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -75,7 +79,7 @@ pub struct Step {
 
 impl Step {
     pub(crate) fn new(kind: &'static str, subject: impl Into<String>, state: State, detail: impl Into<String>) -> Step {
-        Step { kind, subject: subject.into(), state, detail: detail.into(), review: Vec::new(), blocked_by: None, notes: Vec::new() }
+        Step { kind, subject: subject.into(), state, detail: detail.into(), review: Vec::new(), blocked_by: None, forceable: false, notes: Vec::new() }
     }
 }
 

@@ -505,6 +505,7 @@ fn an_extension_below_its_floor_is_pending() {
     let p = plan(&spec, Mode::Converge, &ctx(&f, &procs, &cli)).unwrap();
     assert_eq!(states(&p), [("extension", State::Blocked)]);
     assert!(p.steps[0].detail.contains("older than 3.0"), "{}", p.steps[0].detail);
+    assert!(!p.steps[0].forceable, "force does not raise a version");
 }
 
 fn running_spec(f: &Fixture) -> ActivationSpec {
@@ -528,7 +529,10 @@ fn a_running_harness_blocks_the_steps_that_write_its_config() {
     let p = plan(&spec, Mode::Converge, &c).unwrap();
     assert_eq!(states(&p), [("named-entry", State::Blocked), ("extension", State::Blocked)]);
     assert_eq!(p.steps[0].blocked_by, Some(Blocker::Process { pid: 4242, argv: tool(4242).argv }));
-    assert!(p.steps[0].detail.contains("--force"), "{}", p.steps[0].detail);
+    // Which command takes --force is the caller's to say.
+    let detail = &p.steps[0].detail;
+    assert!(detail.contains("run this again") && !detail.contains("--force"), "{detail}");
+    assert!(p.steps.iter().all(|s| s.forceable));
     let a = apply(&spec, Mode::Converge, &c).unwrap();
     assert_eq!(read(f.home.join("conf.toml")), USER_TOML, "nothing written while it runs");
     assert!(cli.writes().is_empty() && a.done.is_empty());
@@ -620,6 +624,7 @@ fn a_host_that_cannot_list_processes_blocks_the_step() {
     let p = plan(&spec, Mode::Converge, &ctx(&f, &procs, &cli)).unwrap();
     assert_eq!(states(&p)[0], ("named-entry", State::Blocked));
     assert!(matches!(&p.steps[0].blocked_by, Some(Blocker::Reason(r)) if r.contains("no listing here")));
+    assert!(p.steps[0].forceable);
     // A document the harness does not write is not blocked.
     let mut other = spec.clone();
     other.running.writes = vec![f.json_doc().path];

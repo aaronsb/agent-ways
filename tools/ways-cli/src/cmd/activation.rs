@@ -78,6 +78,12 @@ fn planned(t: &Target, how: Run) -> Result<Plan> {
     run(&paths::data_root(), &paths::state_root(), t, &Config::listed_targets()?, Run { dry_run: true, ..how })
 }
 
+/// What `plan` does, a line per fact. Every command that activates or
+/// withdraws prints it. Where an open harness blocks an install, it ends
+/// with the one command that overrides that for this home alone, because
+/// most of those commands take no `--force` and a forced repair reaches
+/// every home. A blocked withdrawal has no such command: `add` would enable
+/// the home.
 pub fn report(plan: &Plan) -> Vec<String> {
     let mut lines = vec![format!("{} ({})", plan.home, plan.harness)];
     for s in &plan.steps {
@@ -88,6 +94,12 @@ pub fn report(plan: &Plan) -> Vec<String> {
     }
     if plan.steps.iter().any(|s| !s.review.is_empty()) {
         lines.push(format!("  Review in Ways with ways manage approvals --target {} --review", agent_tui::tree::quote(&plan.home)));
+    }
+    if plan.mode == Mode::Converge && plan.steps.iter().any(|s| s.forceable) {
+        let name = plan.harness.registered().name;
+        lines.push(format!("  To install while {name} is open, select this home in 4 Install and press F, or run"));
+        lines.push(format!("    ways manage target add --force {} --harness {} --commit", agent_tui::tree::quote(&plan.home), plan.harness));
+        lines.push(format!("  Open sessions may overwrite changes, and settings or approvals saved in {name} during the install can be lost."));
     }
     lines
 }
@@ -104,9 +116,6 @@ pub fn print(t: &Target, force: bool, json: bool) -> Result<bool> {
         println!("{}", serde_json::to_string_pretty(&plan)?);
     } else {
         println!("{}", report(&plan).join("\n"));
-        if plan.steps.iter().any(|s| matches!(s.blocked_by, Some(activation_core::Blocker::Process { .. }))) {
-            println!("  To proceed while open, select this home in 4 Install and press F. Open sessions may overwrite changes.");
-        }
     }
     Ok(blocked(&plan))
 }
