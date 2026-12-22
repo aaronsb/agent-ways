@@ -111,7 +111,11 @@ Do not compress the descriptions here. This block and Step 3's prompt carry diff
 
 Write one self-contained continuation prompt. Save it at the path from `ways handoff path --ensure`. This creates the private folder under `$XDG_STATE_HOME/agent-ways/handoffs/`. Each session keeps its own file for compaction and recovery. Any harness can find the project's recovery files with `ways handoff list --json`.
 
-**Shared project handoff.** When the user asks to hand work to the next available agent or the project uses a shared handoff, also leave a short note at `.agents/handoff.wrap.md` in the project root. Use the same first line, then give the goal, branch or worktree, progress, open tasks, constraints and next step. Omit private details. Keep the note out of commits and preserve any unrelated handoff already there. Automatic compaction and relay leave this file alone. Startup offers its path. The next agent can use it without assuming the writer's identity.
+**Shared project handoff.** When the user asks to hand work to the next available agent or the project already uses a shared handoff, also leave a short note at `.agents/handoff.wrap.md` in the root of the checkout. Use the same first line, then give the goal, branch or worktree, progress, open tasks, constraints and next step. Omit private details. Automatic compaction and relay leave this file alone. Startup offers its path. The next agent can use it without assuming the writer's identity, and moves it out of the project when it takes the work (the start skill).
+
+- **A note is already there.** Update it when it is for the same work. When it is for different work, leave it as it is, keep your handoff in this session's own file, and tell the user both paths.
+- **Each checkout has its own note.** A worktree is a checkout, and the startup lookup stops there, so a session started in another checkout is not offered this note. Write it in the checkout where the next agent starts. Removing a worktree deletes an ignored note in it.
+- **Keep the note out of commits.** `ways init` lists it in the `.agents/.gitignore` it creates. In a project whose ignore files do not cover it, never stage it.
 
 **Session identity.** The path command uses `CODEX_THREAD_ID` in Codex and `CLAUDE_CODE_SESSION_ID` in Claude Code. For Claude Code it can recover the starting directory from the transcript's first recorded `cwd`. If the shell has moved, pass `--project <original directory>` when needed. A managed worktree keys by its main checkout. A boundary refusal names the path it checked.
 

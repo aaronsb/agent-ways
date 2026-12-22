@@ -86,7 +86,7 @@ mkdir -p "$Q/.agents" "$Q/src/deep"
 touch "$Q/.agents/handoff.wrap.md"
 ln -s q "$WORK/link"
 from() { CLAUDE_PROJECT_DIR="$1" WAYS_START_DIR="$2" bash "$CORE" 2>&1; }
-offer="available at \`$Q/.agents/handoff.wrap.md\`."
+offer="available, left by this or another session, at \`$Q/.agents/handoff.wrap.md\`."
 check "a symlinked project root meets a physical directory" contains "$offer" "$(from "$WORK/link" "$Q/src/deep")"
 check "a symlinked project root meets its own physical path" contains "$offer" "$(from "$WORK/link" "$Q")"
 check "a symlink into a project finds the project's note" contains "$offer" "$(ln -s q/src "$WORK/into"; from "$WORK/into" "$WORK/into")"
@@ -116,6 +116,11 @@ found=$(HOME="$WORK/homelink" root_of "$WORK/realhome/loose")
 check "project_root stops below it" contains "[$WORK/realhome/loose]" "[$found]"
 check "no offer from it for a directory below" lacks "Project handoff" "$(HOME="$WORK/homelink" core "$WORK/realhome/loose")"
 check "no offer from it for itself" lacks "Project handoff" "$(HOME="$WORK/homelink" core "$WORK/realhome")"
+
+echo "the shared handoff stays out of commits"
+ignored=$(git -C "$ROOT" check-ignore --no-index .agents/handoff.wrap.md docs/handoff.wrap.md)
+check "this repository ignores the shared note" contains ".agents/handoff.wrap.md" "$ignored"
+check "and one beside a subdirectory's files" contains "docs/handoff.wrap.md" "$ignored"
 
 echo "markers at the project root"
 check "doc catalog: a marker left in .claude/ declines nothing" lacks "tooling declined" "$(CLAUDE_PROJECT_DIR="$P/sub" bash "$DOC")"

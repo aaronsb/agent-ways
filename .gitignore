@@ -48,6 +48,11 @@ hooks/ways/.obsidian/
 # (from TEMPLATE_CONTENT in cmd/init.rs), not a tracked source.
 /.agents/ways/_template.md
 
+# --- Shared project handoff ---
+# The note one session leaves for the next agent (skills/wrap). The agent
+# that takes the work moves it out of the project.
+handoff.wrap.md
+
 # --- Claude Code mod declarations ---
 # Claude Code lays its API declarations in <plugin>/.claude-plugin/types/ each
 # time it loads a mod from a folder it hot-reloads (`claude --plugin-dir`).

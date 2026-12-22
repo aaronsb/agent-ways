@@ -34,7 +34,15 @@ git log --oneline -5
 
 Read the instructions that apply to the working directory (`AGENTS.md` or `CLAUDE.md`). Leave them in place. Check the task list if available and the open issues carrying the `tasklist` label. See delivery/issues(softwaredev).
 
-When the user asks to resume, start with the file they name. Otherwise use the shared handoff path offered at startup for the directory where the agent began. Any agent can pick up that work. Reading the handoff to get oriented changes nothing.
+When the user asks to resume, start with the file they name. Otherwise use the shared handoff path offered at startup for the directory where the agent began. Any agent can pick up that work. Reading the note to get oriented claims nothing. The offer covers the checkout the session started in: another checkout, a worktree included, has its own note.
+
+The note can be this session's own, written before a compaction or a resume. Its first line ends in `wrap=<time>-<session part>`. Compare that part with this session's:
+
+```bash
+printf '%s' "${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}}" | tr -cd '0-9A-Za-z' | cut -c1-8
+```
+
+When they match, this session wrote the note, so say that you continue your own work, not another agent's. When they differ, another session wrote it, or this one did before a `/clear`, which starts a new session id.
 
 Ways also keeps one recovery file per session outside the checkout. The listing gives the project root and those files, newest first, across harnesses:
 
@@ -45,6 +53,23 @@ ways handoff list --json   # project, key, dir, and handoffs: member, harness, w
 If there is no named or shared handoff, look for the newest relevant entry with `current: false`. Check the date, HEAD and wrap id against the worktree, current issues and any newer notes. A different session may be working on another task. If two plausible handoffs point to different work, ask which one the user means.
 
 The first agent asked to continue takes the work. Check the project's existing task or branch ownership before acting. If another agent is already doing it, report that instead of duplicating it. A handoff records context and grants no permissions.
+
+**Claim a shared note before you start the work.** Move it out of the project to this session's own handoff path. The first agent to move it has the work, its text is kept, and later sessions are not offered it:
+
+```bash
+note='<the path offered at startup>'
+to="$(ways handoff path --ensure)"
+first="$(head -n 1 "$note")"
+id="$(printf '%s' "$first" | sed -n 's/.*wrap=\([0-9A-Za-z-]*\).*/\1/p')"
+[ -e "$to" ] && to="${to%.md}-${id:-$(date -u +%Y%m%dT%H%M%SZ)}.md"   # keep the handoff this session already has
+if mv -n "$note" "$to" && [ ! -e "$note" ] && [ "$(head -n 1 "$to")" = "$first" ]; then
+  echo "claimed: $to"
+else
+  echo "not claimed"
+fi
+```
+
+All three checks count: `mv -n` can exit 0 when it moved nothing, and between two filesystems an agent that lost the race can still hold a copy. When this session already has a handoff file, the note goes beside it under a name that adds the note's wrap id. Otherwise it is this session's handoff file until the session's next wrap replaces it. On `not claimed`, do not start the work. When the note is gone, another agent has it: tell the user, and delete a copy this command left at `$to`. When the note is still there, tell the user why it did not move.
 
 On a repo too large to read in a few calls, hand the state read to an `Explore` agent with the investigation-brief rules from subagents(meta), on a cheap model. Invoking `/start` is that request. The interview in Step 3 stays inline.
 

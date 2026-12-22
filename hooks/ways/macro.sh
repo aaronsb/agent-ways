@@ -100,7 +100,7 @@ offer_handoff() {
     for note in "$dir/.agents/handoff.wrap.md" "$dir/handoff.wrap.md"; do
       [[ "$note" == *[[:cntrl:]\`]* ]] && continue
       if [[ -f "$note" && ! -L "$note" && -r "$note" ]]; then
-        printf '\nProject handoff available at `%s`.\n' "$note"
+        printf '\nProject handoff available, left by this or another session, at `%s`.\n' "$note"
         return 0
       fi
     done

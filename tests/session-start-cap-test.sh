@@ -59,6 +59,7 @@ len=$((len / 2))
 has "core.md is in the SessionStart payload" "# Core Ways of Working" "$ctx" yes
 has "the ways list is in the SessionStart payload" "## Available Ways" "$ctx" yes
 has "SessionStart offers the project handoff path" "$WORK/project/.agents/handoff.wrap.md" "$ctx" yes
+has "SessionStart says who may have left the handoff" "left by this or another session" "$ctx" yes
 has "SessionStart omits the handoff text" "private handoff body" "$ctx" no
 if (( len > 0 && len <= CAP )); then
     echo "  PASS: SessionStart payload is $len of $CAP characters"
