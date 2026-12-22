@@ -60,7 +60,7 @@ fn roots(fx: &Fixture) -> Vec<Node> {
     };
     // The shipped sensor files are a layer every install has.
     let shipped: Vec<_> = attend_config::sensors::SHIPPED.iter().map(|(n, t)| attend_config::sensors::file_layer(n, sensor_spec::Origin::Builtin, None, t)).collect();
-    // A developer may already have agents enrolled outside this fixture.
+    // This fixture has no enabled harness homes. Do not discover the developer's.
     Ways::with_approvals(ctx, Some(Vec::new())).build(&shipped)
 }
 
