@@ -51,7 +51,7 @@ pub struct Args {
     /// Change one tool to approve, prompt, writes, auto or inherit
     #[arg(long, num_args=2, value_names=["TOOL","MODE"])]
     set: Option<Vec<String>>,
-    /// Set who reviews eligible requests across one Codex home: user, auto_review or inherit
+    /// Set the default reviewer of eligible requests in one Codex home: user, auto_review or inherit
     #[arg(long, value_name = "MODE")]
     set_reviewer: Option<String>,
     /// Offer the initial opt-in on a terminal, otherwise just print the command
