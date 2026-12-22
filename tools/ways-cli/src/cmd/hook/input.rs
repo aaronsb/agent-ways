@@ -129,12 +129,16 @@ impl HookInput {
         self.v.pointer(pointer).and_then(Value::as_bool).unwrap_or(false)
     }
 
+    pub fn cwd(&self) -> Option<String> {
+        self.text("/cwd")
+    }
+
     pub fn common(&self, env_project: Option<String>) -> Common {
         Common {
             session: self.text("/session_id"),
             // Names marker files and state directories, so stored by its key.
             agent_id: self.text("/agent_id").map(|a| crate::session::agent_key(&a)),
-            project: env_project.filter(|p| !p.is_empty()).or_else(|| self.text("/cwd")),
+            project: env_project.filter(|p| !p.is_empty()).or_else(|| self.cwd()),
             transcript: self.text("/transcript_path"),
         }
     }
@@ -231,7 +235,7 @@ impl HookInput {
         };
         Some(harness_api::HookEvent {
             session_id: harness_api::NativeId::new(session).ok()?,
-            cwd: self.text("/cwd").unwrap_or_default(),
+            cwd: self.cwd().unwrap_or_default(),
             turn_id: None,
             kind,
         })

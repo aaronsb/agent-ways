@@ -34,7 +34,7 @@ git log --oneline -5
 
 Read the instructions that apply to the working directory (`AGENTS.md` or `CLAUDE.md`). Leave them in place. Check the task list if available and the open issues carrying the `tasklist` label. See delivery/issues(softwaredev).
 
-When the user asks to resume, start with the file they name. For a shared handoff, use the path offered at startup or check `.agents/handoff.wrap.md` at the project root. Any agent can pick up that work. Reading the handoff to get oriented changes nothing.
+When the user asks to resume, start with the file they name. Otherwise use the shared handoff path offered at startup for the directory where the agent began. Any agent can pick up that work. Reading the handoff to get oriented changes nothing.
 
 Ways also keeps one recovery file per session outside the checkout. The listing gives the project root and those files, newest first, across harnesses:
 

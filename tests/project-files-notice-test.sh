@@ -65,6 +65,21 @@ check "startup leaves the handoff body out" lacks "private handoff body" "$out"
 check "the separate legacy Ways notice still appears" contains "## Project Files Left in .claude/" "$out"
 check "a home directory is never a project" lacks "handoff.wrap.md" "$(HOME="$P" core "$P")"
 
+mkdir -p "$P/other/.agents" "$P/sub/deeper/with spaces"
+touch "$P/other/.agents/handoff.wrap.md" "$P/sub/handoff.wrap.md"
+out=$(core "$P/sub/deeper/with spaces")
+check "nearest handoff wins over the project default" contains "$P/sub/handoff.wrap.md" "$out"
+check "no second offer at the root" lacks "$P/.agents/handoff.wrap.md" "$out"
+check "no sibling offer" lacks "$P/other/" "$out"
+mkdir -p "$P/sub/deeper/with spaces/.agents"
+touch "$P/sub/deeper/with spaces/.agents/handoff.wrap.md" "$P/sub/deeper/with spaces/handoff.wrap.md"
+out=$(core "$P/sub/deeper/with spaces")
+check "shared note wins in the same directory" contains "$P/sub/deeper/with spaces/.agents/handoff.wrap.md" "$out"
+check "one offer per invocation" lacks "$P/sub/deeper/with spaces/handoff.wrap.md" "$out"
+mkdir -p "$P/worktree/src"
+touch "$P/worktree/.git"
+check "a nested checkout stops the search" lacks "handoff.wrap.md" "$(core "$P/worktree/src")"
+
 echo "markers at the project root"
 check "doc catalog: a marker left in .claude/ declines nothing" lacks "tooling declined" "$(CLAUDE_PROJECT_DIR="$P/sub" bash "$DOC")"
 touch "$P/.agents/no-doc-tooling"

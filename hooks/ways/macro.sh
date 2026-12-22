@@ -72,16 +72,28 @@ echo "Project-local ways: \`\$PROJECT/.agents/ways/{domain}/{way}/{way}.md\` ove
 # ── Project notices ────────────────────────────────────────────
 source "$WAYS_DIR/project-root.sh"
 
-PROJECT_DIR="${CLAUDE_PROJECT_DIR:-}"
+PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
 [[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != "$HOME" && -d "$PROJECT_DIR" ]] || exit 0
 ROOT=$(project_root "$PROJECT_DIR")
 [[ -n "$ROOT" && "$ROOT" != "$HOME" ]] || exit 0
 
-# The shared handoff is optional. Leave its contents for a requested resume.
-handoff="$ROOT/.agents/handoff.wrap.md"
-if [[ -f "$handoff" && ! -L "$handoff" && -r "$handoff" ]]; then
-  printf '\nProject handoff available at `%s`.\n' "$handoff"
-fi
+# Offer one path on the invocation's ancestry. Never read the note or
+# search siblings. A nested checkout or project has its own handoffs.
+offer_handoff() {
+  local dir="${WAYS_START_DIR:-$PROJECT_DIR}" note
+  [[ -d "$dir" && "/$dir/" != */../* ]] || return 0
+  while [[ "$dir" == "$ROOT" || "$dir" == "$ROOT/"* ]]; do
+    for note in "$dir/.agents/handoff.wrap.md" "$dir/handoff.wrap.md"; do
+      if [[ -f "$note" && ! -L "$note" && -r "$note" ]]; then
+        printf '\nProject handoff available at `%s`.\n' "$note"
+        return 0
+      fi
+    done
+    [[ "$dir" == "$ROOT" || -e "$dir/.git" || -d "$dir/.agents" ]] && break
+    dir=${dir%/*}
+  done
+}
+offer_handoff
 
 # ── Project files left in .claude/ ─────────────────────────────
 # A transition notice for the move of a project's files from .claude/ to

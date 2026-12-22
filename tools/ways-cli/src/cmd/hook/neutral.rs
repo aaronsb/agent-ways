@@ -137,6 +137,8 @@ fn run_call(call: &Call) -> Reply {
     // they do under Claude Code; the call carries the harness's own value.
     // The caller is the session's main agent.
     std::env::set_var("CLAUDE_PROJECT_DIR", &call.project);
+    // A neutral call already carries the hook event's cwd as its project.
+    std::env::set_var("WAYS_START_DIR", &call.project);
     std::env::remove_var("CLAUDE_AGENT_ID");
     // A project with `enabled: false` injects nothing; the reset still runs.
     //
