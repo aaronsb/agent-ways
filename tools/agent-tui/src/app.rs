@@ -721,7 +721,9 @@ impl App {
                 self.mode = Mode::Browse;
                 self.msg = if outs.is_empty() { "flow finished; nothing to queue".into() } else { format!("queued {} from the flow", outs.len()) };
                 for o in outs {
-                    self.queue.push(Queued::new(key.clone(), o.label, o.command, o.confirm));
+                    let mut queued = Queued::new(key.clone(), o.label, o.command, o.confirm);
+                    queued.slot = o.slot;
+                    self.queue.push(queued);
                 }
             }
         }

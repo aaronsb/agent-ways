@@ -301,6 +301,24 @@ impl Env<'static> {
 ///   any other harness's host for its spec.
 pub(crate) const IN_PROCESS: harness_api::HarnessKind = harness_api::HarnessKind::ClaudeCode;
 
+/// How a run goes over its targets.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Run {
+    pub dry_run: bool,
+    pub quiet: bool,
+    pub force: bool,
+    /// The operator named this one home with `ways manage target add`, so an
+    /// extension they removed by hand is installed again. A repair of every
+    /// target and an update leave it off. It reaches the homes an external
+    /// host activates. Claude Code's mods do not read it: repair has written
+    /// `mods.<name>.install: false` for one removed by hand, and `ways manage
+    /// mod install` is the request that turns it on again.
+    ///
+    /// References:
+    /// - ADR-512 item 3: a mod removed by hand and its way back.
+    pub asked: bool,
+}
+
 /// What one repair did beyond its targets' own reports.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Ran {
@@ -504,13 +522,13 @@ pub(crate) fn withdraw_all_in(env: &Env, cc: &ClaudeCode, quiet: bool) -> Result
 /// Converge every enabled target and withdraw from every disabled one
 /// (ADR-184). Each target is attempted; the first error is returned after the
 /// rest have run, so one refused directory never blocks the others.
-pub(crate) fn run_targets(cc: &ClaudeCode, targets: &[crate::config::Target], dry_run: bool, quiet: bool, force: bool) -> Result<()> {
+pub(crate) fn run_targets(cc: &ClaudeCode, targets: &[crate::config::Target], how: Run) -> Result<()> {
     // A single-target command must still account for links shared by
     // enabled targets outside this run.
     let mut active = crate::config::Config::listed_targets()?;
     active.retain(|t| !targets.iter().any(|changed| changed.matches_dir(&t.dir())));
     active.extend_from_slice(targets);
-    run_selected(&paths::state_root(), cc, targets, &active, dry_run, quiet, force).map(|_| ())
+    run_selected(&paths::state_root(), cc, targets, &active, how).map(|_| ())
 }
 
 /// `run_targets` with the state root explicit, so tests keep their merge
@@ -529,7 +547,7 @@ pub(crate) fn run_targets_in(
     quiet: bool,
     force: bool,
 ) -> Result<Vec<PathBuf>> {
-    run_selected(state_root, cc, targets, targets, dry_run, quiet, force)
+    run_selected(state_root, cc, targets, targets, Run { dry_run, quiet, force, asked: false })
 }
 
 fn run_selected(
@@ -537,10 +555,9 @@ fn run_selected(
     cc: &ClaudeCode,
     targets: &[crate::config::Target],
     active: &[crate::config::Target],
-    dry_run: bool,
-    quiet: bool,
-    force: bool,
+    how: Run,
 ) -> Result<Vec<PathBuf>> {
+    let Run { dry_run, quiet, force, .. } = how;
     if targets.is_empty() {
         if !quiet {
             eprintln!(
@@ -562,7 +579,7 @@ fn run_selected(
         }
         let base = base_path_for(state_root, &dest_root);
         let result = if !t.is_claude_code() {
-            crate::cmd::activation::run(&cc.source, state_root, t, active, !dry_run, force).map(|plan| {
+            crate::cmd::activation::run(&cc.source, state_root, t, active, how).map(|plan| {
                 if !quiet {
                     eprintln!("{}", crate::cmd::activation::report(&plan).join("\n"));
                 }
@@ -596,7 +613,7 @@ pub(crate) fn unsupported_line(t: &crate::config::Target) -> String {
 
 /// Resolve the source and roots once and run the given targets. The config
 /// verbs (`ways manage target …`) reach reconcile through here.
-pub fn run_for_targets(targets: &[crate::config::Target], dry_run: bool, quiet: bool, force: bool) -> Result<()> {
+pub fn run_for_targets(targets: &[crate::config::Target], how: Run) -> Result<()> {
     let source_root = paths::data_root();
     if !source_root.is_dir() {
         bail!("source checkout not found: {}", source_root.display());
@@ -605,7 +622,7 @@ pub fn run_for_targets(targets: &[crate::config::Target], dry_run: bool, quiet: 
     if cc.roots.is_empty() {
         bail!("no projection roots found under {}", source_root.display());
     }
-    run_targets(&cc, targets, dry_run, quiet, force)
+    run_targets(&cc, targets, how)
 }
 
 /// The plan for one target against the installed source.

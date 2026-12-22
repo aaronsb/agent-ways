@@ -290,7 +290,7 @@ pub enum Read {
 
 /// A plugin or extension installed through the harness's command line, with
 /// an ownership record, a version floor and the rule that one removed by
-/// hand is not installed again. In the command arguments, `{id}` is the
+/// hand is not installed again until the operator asks for it. In the command arguments, `{id}` is the
 /// extension's id, `{marketplace}` the marketplace's name, `{dir}` the
 /// marketplace folder, and `{listed}` the name the harness lists the
 /// extension under.

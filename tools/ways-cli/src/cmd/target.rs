@@ -16,7 +16,7 @@
 
 use crate::cmd::lifecycle::{self, Mark, Mode, Report};
 use crate::cmd::activation;
-use crate::cmd::reconcile::{self, Plan};
+use crate::cmd::reconcile::{self, Plan, Run};
 use crate::config::{Config, Target};
 use crate::paths;
 use agent_fmt::{Align, Table};
@@ -395,7 +395,7 @@ pub fn add(dir: &str, harness: Option<&str>, force: bool, mode: Mode, json: bool
     let target = chosen.expect("set unless the harness conflicts");
     // Under --json the plan document is the whole of stdout; the apply logs
     // to stderr.
-    if let Err(e) = reconcile::run_for_targets(&[target], false, json, force) {
+    if let Err(e) = reconcile::run_for_targets(&[target], Run { quiet: json, force, asked: true, ..Run::default() }) {
         eprintln!(
             "target recorded in {} but the reconcile failed; `ways manage repair --commit` retries it, \
              `ways manage target remove <dir> --commit` forgets it",
@@ -427,7 +427,7 @@ fn whatif(verb: &str, dir: &str, mut target: Target, enabled: bool, record: &str
         head.print();
         use std::io::Write as _;
         let _ = std::io::stdout().flush();
-        reconcile::run_for_targets(&[target], true, false, false)?;
+        reconcile::run_for_targets(&[target], Run { dry_run: true, ..Run::default() })?;
     } else {
         head.print();
     }
@@ -454,7 +454,7 @@ fn set_enabled(dir: &str, enabled: bool, mode: Mode) -> Result<()> {
         bail!("{} does not exist; a target must be a directory to enable", check.dir().display());
     }
     if !check.is_claude_code() && activation::available(&paths::data_root(), &paths::state_root(), &check) {
-        let plan = activation::preview(&check, false)?;
+        let plan = activation::preview(&check)?;
         if activation::blocked(&plan) {
             bail!("{}", activation::report(&plan).join("\n"));
         }
@@ -479,7 +479,7 @@ fn set_enabled(dir: &str, enabled: bool, mode: Mode) -> Result<()> {
     if enabled && !target.dir().is_dir() {
         bail!("{} does not exist; a target must be a directory to enable", target.dir().display());
     }
-    reconcile::run_for_targets(&[target], false, false, false)
+    reconcile::run_for_targets(&[target], Run::default())
 }
 
 pub fn enable(dir: &str, mode: Mode) -> Result<()> {
@@ -512,7 +512,7 @@ pub fn remove(dir: &str, mode: Mode) -> Result<()> {
     let _ = list;
     target.enabled = false;
     if target.dir().is_dir() {
-        reconcile::run_for_targets(&[target.clone()], false, false, false)?;
+        reconcile::run_for_targets(&[target.clone()], Run::default())?;
     }
     let (path, _) = Config::edit_user_targets(|current| {
         let mut list = current.unwrap_or_default();

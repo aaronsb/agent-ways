@@ -1362,7 +1362,11 @@ struct RepairArgs {
     quiet: bool,
     /// When a projection root is already a real directory or file, rename
     /// it to a timestamped sibling (<name>.ways-backup-<seconds>) instead
-    /// of stopping. Never deletes.
+    /// of stopping. Never deletes. Also skips the check for a running Codex
+    /// in every recorded Codex home, so open sessions may overwrite changes
+    /// and settings or approvals saved in Codex meanwhile can be lost.
+    /// `ways manage target add <dir> --commit --force` does either for one
+    /// home alone.
     #[arg(long)]
     force: bool,
 }
@@ -1395,7 +1399,7 @@ enum TargetCommand {
     /// Record a harness home as a target and activate agent-ways there
     ///
     /// With --commit, activate Claude Code or install the Codex plugin.
-    /// Close Codex before installation, then review its hooks in /hooks.
+    /// Close Codex first if possible. After installation, review its hooks in /hooks.
     /// A target without an installed host is recorded as unsupported.
     /// Remove a listed target before assigning it to another harness.
     Add {
@@ -1405,7 +1409,12 @@ enum TargetCommand {
         /// claude-code, ~/.codex for codex), else claude-code
         #[arg(long)]
         harness: Option<String>,
-        /// Move real paths at projection roots aside and proceed past a blocked plan
+        /// Allow installation while Codex is running. Open sessions may
+        /// overwrite changes, and settings or approvals saved in Codex during
+        /// the install can be lost. config.toml is first copied to
+        /// config.toml.bak beside it. Restart all sessions and verify the
+        /// installation afterward.
+        /// For Claude Code, move real paths at projection roots aside.
         #[arg(long)]
         force: bool,
         #[command(flatten)]
