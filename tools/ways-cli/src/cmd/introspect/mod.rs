@@ -121,7 +121,8 @@ pub fn replay(session: Option<&str>, project: Option<&str>, all: bool, speed: Op
                 println!("No sessions found.");
                 return Ok(());
             };
-            let opener: screen::Opener = Box::new(move |id, live| open_session(id, live).map(with_speed));
+            let scope = scope.clone();
+            let opener: screen::Opener = Box::new(move |id, live| open_session(id, live, scope.as_deref()).map(with_speed));
             Introspect::picking(picker, opener, reports, palette, shape)
         }
     };
@@ -148,9 +149,12 @@ fn picker(content: &str, scope: Option<&str>, shown: String) -> Option<Picker> {
 }
 
 /// Open session `id` from the log read back to its own start, so a session
-/// the list found in an archive opens as the newest one does.
-fn open_session(id: &str, live: bool) -> Result<Replay, String> {
-    Replay::load(&ways_core::firing::load_events_text_for_session(id), id, None, live)
+/// the list found in an archive opens as the newest one does. It shows the
+/// project its row in `scope` does.
+fn open_session(id: &str, live: bool, scope: Option<&str>) -> Result<Replay, String> {
+    let content = ways_core::firing::load_events_text_for_session(id);
+    let project = frames::find_session_project(&content, id, scope);
+    Replay::load(&content, id, project.as_deref(), live)
 }
 
 /// The text to show session `id` from. A session the caller named was read
@@ -213,7 +217,8 @@ pub fn live(session: Option<&str>, project: Option<&str>, open: &Open) -> Result
     let screen = match list {
         Some(mut p) => {
             p.select(&id);
-            Introspect::picking(p, Box::new(open_session), reports, palette, shape).opened(replay)
+            let opener: screen::Opener = Box::new(move |id, live| open_session(id, live, Some(root.as_str())));
+            Introspect::picking(p, opener, reports, palette, shape).opened(replay)
         }
         None => Introspect::showing(replay, reports, palette, shape),
     };
@@ -277,7 +282,7 @@ pub fn dump(session: Option<&str>, project: Option<&str>, all: bool, matched: bo
     // session id if the slug misses, so a wrong path here still resolves the join.
     let project_path = scope
         .clone()
-        .or_else(|| frames::find_session_project(&content, &session_id))
+        .or_else(|| frames::find_session_project(&content, &session_id, None))
         .unwrap_or_default();
     let source = source::Source::for_session(&content, &session_id);
     let window_k = source.window() / 1000;

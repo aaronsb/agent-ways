@@ -252,7 +252,7 @@ Bare `ways projects` on a terminal opens the projects screen. In a pipe it runs 
 
 **When:** Seeing which ways fired in a session and why, following the current session as ways fire, switching ways off for a session's subagents, or clearing a session's state.
 
-**Run from:** The project directory, which scopes the sessions to that project and the paths under it. An agent's worktree in `.claude/worktrees/` counts toward its project; `/a/foo-bar` is not part of `/a/foo`. The tune commands and `ways agent cost --project` match a project the same way. A relative `--project`, such as `.`, is resolved against the working directory. For a default replay, the newest session at the project itself wins, then the newest under it. The live view follows the most recent activity in scope. `--project <dir>` picks another project on `replay`, `live`, `list`, `dump` and `fires`, and `--all` takes every project on `replay`, `list`, `dump` and `fires`. `ways` and `subagents` take neither: they read the current session or `--session`. On `reset`, `--all` means every session's state. When the current project cannot be detected, the command fails rather than reading every project.
+**Run from:** The project directory, which scopes the sessions to that project and the paths under it. An agent's worktree in `.claude/worktrees/` counts toward its project; `/a/foo-bar` is not part of `/a/foo`. The tune commands and `ways agent cost --project` match a project the same way. A relative `--project`, such as `.`, is resolved against the working directory. A session belongs to every project it was started or resumed in. For a default replay, the session most recently started, resumed or compacted at the project itself wins, then the most recent under it. The live view follows the most recent activity in scope. `--project <dir>` picks another project on `replay`, `live`, `list`, `dump` and `fires`, and `--all` takes every project on `replay`, `list`, `dump` and `fires`. `ways` and `subagents` take neither: they read the current session or `--session`. On `reset`, `--all` means every session's state. When the current project cannot be detected, the command fails rather than reading every project.
 
 **Tells you:** Depends on the verb.
 
@@ -314,7 +314,7 @@ With `--session`, the sessions tab is absent and the others move up one digit. E
 
 #### Sessions tab
 
-The picker lists Claude Code and Codex sessions together. It uses the first retained Ways event as the date in UTC. A resumed thread can appear before its first recorded start. Compaction keeps the session in one row. Only Gen 2 sessions with retained Ways events appear. The screen does not enumerate every chat in the harness's own history.
+The picker lists Claude Code and Codex sessions together. It uses the first retained Ways event as the date in UTC. A resumed thread can appear before its first recorded start. Compaction keeps the session in one row. A session resumed in another project is listed in both, each showing its own path. Only Gen 2 sessions with retained Ways events appear. The screen does not enumerate every chat in the harness's own history.
 
 **Turns** counts retained decision scans that start a turn, excluding detached judgments. Tool scans, pulls and additional events do not increment it. A dash (`null` in JSON) means no scan data remains. These counts can differ from a transcript's message count and the replay's firing epochs.
 

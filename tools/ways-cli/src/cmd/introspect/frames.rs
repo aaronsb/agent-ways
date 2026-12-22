@@ -601,8 +601,10 @@ pub(crate) fn load_session_events(content: &str, session_id: &str) -> Vec<WayEve
     events
 }
 
-pub(crate) fn find_session_project(content: &str, session_id: &str) -> Option<String> {
-    super::sessions::recorded(content, session_id).map(|s| s.project)
+/// The project of `session_id`: in `scope` when it ran there, else where it
+/// first started.
+pub(crate) fn find_session_project(content: &str, session_id: &str, scope: Option<&str>) -> Option<String> {
+    super::sessions::recorded(content, session_id, scope).map(|s| s.project)
 }
 
 #[cfg(test)]

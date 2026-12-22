@@ -376,6 +376,38 @@ fn a_claude_session_whose_transcript_is_gone_is_not_detected() {
     assert_eq!(detected(), THREAD);
 }
 
+/// A session started in one project and resumed in another is in the list of
+/// both, each row showing the project it was asked for. The default replay in
+/// the later project is the resumed session, whose newest start there is the
+/// newest, though it began before the session opened there in between.
+#[test]
+fn a_session_resumed_in_another_project_is_listed_in_both() {
+    let fx = Fx::new();
+    let first = fx.home().join("first");
+    let later = fx.home().join("my_proj");
+    let start = |day, id, dir: &std::path::Path| event(day, id, "claude-code", id, dir).replace("way_fired", "session_start");
+    fx.log(&start("03", "moved", &first));
+    fx.log(&event("04", "moved", "claude-code", "moved", &first));
+    fx.log(&start("05", "between", &later));
+    fx.log(&event("05", "between", "claude-code", "between", &later));
+    fx.log(&start("06", "moved", &later));
+    let json = |args: &[&str]| {
+        let (out, err, code) = fx.run(args);
+        assert_eq!(code, 0, "{err}");
+        serde_json::from_str::<serde_json::Value>(&out).unwrap()
+    };
+    for dir in [&first, &later] {
+        let dir = dir.to_str().unwrap();
+        let list = json(&["session", "list", "--json", "--project", dir]);
+        let row = list["sessions"].as_array().unwrap().iter().find(|s| s["id"] == "moved").unwrap_or_else(|| panic!("not listed in {dir}: {list}"));
+        assert_eq!((row["project"].as_str(), row["event_count"].as_u64()), (Some(dir), Some(3)), "{row}");
+        let replay = json(&["session", "replay", "--json", "--project", dir]);
+        assert_eq!((replay["session"].as_str(), replay["project"].as_str()), (Some("moved"), Some(dir)));
+    }
+    let named = json(&["session", "replay", "--json", "--session", "moved"]);
+    assert_eq!(named["project"], first.to_str().unwrap(), "named, the project it began in");
+}
+
 #[test]
 fn the_short_id_opens_one_session_and_refuses_a_collision() {
     let fx = Fx::new();

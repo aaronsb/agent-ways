@@ -32,7 +32,7 @@ pub(super) struct Source {
 
 impl Source {
     pub fn for_session(content: &str, id: &str) -> Self {
-        super::sessions::recorded(content, id)
+        super::sessions::recorded(content, id, None)
             .map(|s| Sources::installed().resolve(&s))
             .unwrap_or_default()
     }

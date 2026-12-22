@@ -22,7 +22,11 @@ pub(crate) struct SessionInfo {
     pub(crate) turns: Option<u64>,
     pub(crate) ts: String,
     pub(crate) last_event: String,
+    /// The project of a start in scope, as [`place`] picks it.
     pub(crate) project: String,
+    /// When that start was, or of several in scope the newest.
+    #[serde(skip)]
+    pub(crate) opened: String,
     pub(crate) event_count: u32,
     pub(crate) way_fires: u32,
     pub(crate) duration_secs: u64,
@@ -94,19 +98,53 @@ impl SessionInfo {
 }
 
 /// Group by member, so equal native ids from different harnesses stay apart.
-/// The first project-bearing event anchors a resumed session if startup
-/// predates retention. Later compactions do not change its origin.
+/// A session belongs to each project it was started, resumed or compacted
+/// in, one `session_start` each. The first project-bearing event places a
+/// session whose starts all predate retention.
 pub(crate) fn gather_sessions(content: &str, project_filter: Option<&str>) -> Vec<SessionInfo> {
     gather_lines(content.lines(), project_filter)
 }
 
-pub(super) fn recorded(content: &str, id: &str) -> Option<SessionInfo> {
-    gather_lines(content.lines().filter(|l| l.contains(id)), None).into_iter().find(|s| s.id == id)
+/// Session `id`, placed in `scope` when it has a start there, else where it
+/// first started.
+pub(super) fn recorded(content: &str, id: &str, scope: Option<&str>) -> Option<SessionInfo> {
+    let find = |scope| gather_lines(content.lines().filter(|l| l.contains(id)), scope).into_iter().find(|s| s.id == id);
+    scope.and_then(|p| find(Some(p))).or_else(|| find(None))
+}
+
+/// One place a session ran: when it started there, and the project.
+struct Place {
+    ts: String,
+    project: String,
+}
+
+/// Where a session ran, as its events say it.
+#[derive(Default)]
+struct Places {
+    starts: Vec<Place>,
+    /// Its first event with a project, start or not.
+    first: Option<Place>,
+}
+
+/// The project a session shows in `scope`, and when it last started there:
+/// the project itself before one under it, then the newest start. With no
+/// scope, the project of its first start. `None` when it never ran there.
+fn place(places: Places, scope: Option<&str>) -> Option<(String, String)> {
+    let mut ran = if places.starts.is_empty() { places.first.into_iter().collect() } else { places.starts };
+    let Some(scope) = scope else {
+        let opened = ran.iter().map(|p| &p.ts).max()?.clone();
+        return Some((ran.swap_remove(0).project, opened));
+    };
+    ran.into_iter()
+        .filter(|p| project_matches(&p.project, scope))
+        .max_by_key(|p| (ways_core::util::in_project(scope, &p.project), p.ts.clone()))
+        .map(|p| (p.project, p.ts))
 }
 
 fn gather_lines<'a>(lines: impl Iterator<Item = &'a str>, project_filter: Option<&str>) -> Vec<SessionInfo> {
     let mut rows = HashMap::new();
     let mut sessions = Vec::<SessionInfo>::new();
+    let mut places = Vec::<Places>::new();
     for line in lines.filter(|l| l.trim_start().starts_with('{')) {
         let Ok(v) = serde_json::from_str::<LogLine>(line) else { continue };
         let Some(id) = v.session.as_str().filter(|s| !s.is_empty() && *s != "unknown") else { continue };
@@ -115,6 +153,7 @@ fn gather_lines<'a>(lines: impl Iterator<Item = &'a str>, project_filter: Option
         let member = v.member_id.as_deref().unwrap_or(id);
         let delivered = v.is_delivered_fire();
         let i = *rows.entry(member.to_owned()).or_insert_with(|| {
+            places.push(Places::default());
             sessions.push(SessionInfo {
                 id: id.into(),
                 harness: v.harness.unwrap_or_else(|| ways_core::config::DEFAULT_HARNESS.to_string()),
@@ -122,6 +161,7 @@ fn gather_lines<'a>(lines: impl Iterator<Item = &'a str>, project_filter: Option
                 ts: ts.into(),
                 last_event: ts.into(),
                 project: String::new(),
+                opened: String::new(),
                 event_count: 0,
                 way_fires: 0,
                 turns: None,
@@ -134,8 +174,12 @@ fn gather_lines<'a>(lines: impl Iterator<Item = &'a str>, project_filter: Option
             sessions.len() - 1
         });
         let s = &mut sessions[i];
-        if s.project.is_empty() && !project.is_empty() && project != "unknown" {
-            s.project = project.into();
+        if !project.is_empty() && project != "unknown" {
+            let at = || Place { ts: ts.into(), project: project.into() };
+            if v.event.as_str() == Some("session_start") {
+                places[i].starts.push(at());
+            }
+            places[i].first.get_or_insert_with(at);
         }
         s.event_count += 1;
         s.way_fires += u32::from(delivered);
@@ -146,14 +190,17 @@ fn gather_lines<'a>(lines: impl Iterator<Item = &'a str>, project_filter: Option
             s.last_event = ts.into();
         }
     }
-    sessions.retain(|s| !s.project.is_empty() && project_filter.is_none_or(|pf| project_matches(&s.project, pf)));
-    for s in &mut sessions {
+    let mut placed = Vec::with_capacity(sessions.len());
+    for (mut s, places) in sessions.into_iter().zip(places) {
+        let Some((project, opened)) = place(places, project_filter) else { continue };
+        (s.project, s.opened) = (project, opened);
         if let (Some(start), Some(end)) = (parse_utc_iso(&s.ts), parse_utc_iso(&s.last_event)) {
             s.duration_secs = end.saturating_sub(start);
         }
+        placed.push(s);
     }
-    sessions.sort_by(|a, b| a.ts.cmp(&b.ts));
-    sessions
+    placed.sort_by(|a, b| a.ts.cmp(&b.ts));
+    placed
 }
 
 pub(super) fn inventory(content: &str, scope: Option<&str>) -> Vec<SessionInfo> {
@@ -259,6 +306,28 @@ mod tests {
         assert_eq!(sessions[0].ts, "2026-01-01T00:00:00Z", "keeps the origin start");
         assert_eq!(sessions[0].event_count, 4, "counts aggregate across the whole session");
         assert_eq!(sessions[0].way_fires, 2);
+    }
+
+    /// Among starts in scope, the one at the project itself gives the row its
+    /// project, before a later one in a worktree under it. Events that are not
+    /// starts place a session only when it has no start.
+    #[test]
+    fn a_start_in_scope_places_the_session() {
+        let line = |event: &str, id: &str, day: u32, project: &str| {
+            format!("{{\"event\":\"{event}\",\"session\":\"{id}\",\"ts\":\"2026-01-0{day}T00:00:00Z\",\"project\":\"{project}\"}}\n")
+        };
+        let content = line("session_start", "s1", 1, "/q")
+            + &line("session_start", "s1", 2, "/p")
+            + &line("session_start", "s1", 3, "/p/.claude/worktrees/w")
+            + &line("way_fired", "s1", 4, "/r")
+            + &line("way_fired", "s2", 1, "/r")
+            + &line("way_fired", "s2", 2, "/p");
+        let placed = |scope| gather_sessions(&content, scope).into_iter().map(|s| (s.id, s.project)).collect::<Vec<_>>();
+        let at = |id: &str, project: &str| (id.to_string(), project.to_string());
+        assert_eq!(placed(Some("/p")), [at("s1", "/p")]);
+        assert_eq!(placed(Some("/p/.claude/worktrees/w")), [at("s1", "/p/.claude/worktrees/w")]);
+        assert_eq!(placed(Some("/r")), [at("s2", "/r")]);
+        assert_eq!(placed(None), [at("s1", "/q"), at("s2", "/r")]);
     }
 
     #[test]

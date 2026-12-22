@@ -190,7 +190,10 @@ pub fn replay_json(session: Option<&str>, project: Option<&str>, all: bool, matc
     };
 
     let content = super::session_text(&content, session.is_some(), &session_id);
-    match build_dump(&content, &session_id, matched) {
+    // A session named by id shows the project it began in, wherever the
+    // command runs. One picked from a scope shows that scope's.
+    let scope = scope.filter(|_| session.is_none());
+    match build_dump(&content, &session_id, scope.as_deref(), matched) {
         Some(dump) => println!("{}", serde_json::to_string_pretty(&dump)?),
         None => println!("{{\"error\":\"no events for session\",\"session\":\"{session_id}\"}}"),
     }
@@ -227,9 +230,9 @@ pub fn run_list_json(project: Option<&str>, all: bool) -> Result<()> {
 
 /// `matched` keeps the ways the relevance judge blocked; without it a
 /// frame lists what reached the session.
-fn build_dump(content: &str, session_id: &str, matched: bool) -> Option<SessionDump> {
+fn build_dump(content: &str, session_id: &str, scope: Option<&str>, matched: bool) -> Option<SessionDump> {
     let project =
-        frames::find_session_project(content, session_id).unwrap_or_else(|| "unknown".to_string());
+        frames::find_session_project(content, session_id, scope).unwrap_or_else(|| "unknown".to_string());
     let events = frames::load_session_events(content, session_id);
     if events.is_empty() {
         return None;
@@ -438,10 +441,11 @@ fn session_events<'a>(
         .filter(move |v| v["session"].as_str() == Some(session_id))
 }
 
-/// Prefer the project itself over nested worktrees.
+/// The session with the newest start in `scope`. Prefer the project itself
+/// over nested worktrees.
 pub(crate) fn most_recent_session(content: &str, scope: Option<&str>) -> Option<String> {
     sessions::gather_sessions(content, scope).into_iter()
-        .max_by_key(|s| (scope.is_none_or(|p| ways_core::util::in_project(p, &s.project)), s.ts.clone()))
+        .max_by_key(|s| (scope.is_none_or(|p| ways_core::util::in_project(p, &s.project)), s.opened.clone()))
         .map(|s| s.id)
 }
 
@@ -482,7 +486,7 @@ mod tests {
 
     /// The rows of the first frame as (id, outcome, p_yes, ancestor).
     fn rows(matched: bool) -> Vec<(String, String, String, String)> {
-        let dump = serde_json::to_value(build_dump(LOG, "dump-test", matched).unwrap()).unwrap();
+        let dump = serde_json::to_value(build_dump(LOG, "dump-test", None, matched).unwrap()).unwrap();
         let s = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
         dump["frames"][0]["active_ways"]
             .as_array()
@@ -501,7 +505,7 @@ mod tests {
             r#"{"event":"way_judged","session":"dump-det","ts":"2026-01-01T00:00:01Z","way":"d/h","verdict":"block","gate_ms":"30000","detached":"true","held_refire":"true"}"#, "\n",
             r#"{"event":"gate_fallback","session":"dump-det","ts":"2026-01-01T00:00:02Z","reason":"deadline","gate_ms":"30000","detached":"true"}"#, "\n",
         );
-        let dump = serde_json::to_value(build_dump(log, "dump-det", false).unwrap()).unwrap();
+        let dump = serde_json::to_value(build_dump(log, "dump-det", None, false).unwrap()).unwrap();
         let gate = &dump["summary"]["gate"];
         assert_eq!((gate["judged"].as_u64(), gate["blocked"].as_u64()), (Some(1), Some(1)), "{gate}");
         assert!(gate["blocked_ways"].get("d/h").is_none(), "{gate}");
@@ -518,7 +522,7 @@ mod tests {
             r#"{"event":"way_judged","session":"dump-sh","ts":"2026-01-01T00:00:02Z","way":"d/a","verdict":"would_block","gate_ms":"30000","detached":"true"}"#, "\n",
             r#"{"event":"way_judged","session":"dump-sh","ts":"2026-01-01T00:00:02Z","way":"d/h","verdict":"would_block","gate_ms":"30000","detached":"true","held_refire":"true"}"#, "\n",
         );
-        let dump = serde_json::to_value(build_dump(log, "dump-sh", false).unwrap()).unwrap();
+        let dump = serde_json::to_value(build_dump(log, "dump-sh", None, false).unwrap()).unwrap();
         let gate = &dump["summary"]["gate"];
         assert_eq!((gate["judged"].as_u64(), gate["would_block"].as_u64(), gate["blocked"].as_u64()), (Some(1), Some(1), Some(0)), "{gate}");
         assert!(gate["gate_ms_p50"].is_null(), "{gate}");
@@ -533,7 +537,7 @@ mod tests {
             r#"{"event":"way_fired","session":"dump-skip","ts":"2026-01-01T00:00:00Z","way":"d/a","trigger":"command"}"#, "\n",
             r#"{"event":"judge_detach_skipped","session":"dump-skip","ts":"2026-01-01T00:00:00Z","reason":"claude-code engine has no host outside a hook","candidates":"1","lane":"command","agent_id":"main"}"#, "\n",
         );
-        let dump = serde_json::to_value(build_dump(log, "dump-skip", false).unwrap()).unwrap();
+        let dump = serde_json::to_value(build_dump(log, "dump-skip", None, false).unwrap()).unwrap();
         let gate = &dump["summary"]["gate"];
         assert_eq!((gate["judged"].as_u64(), gate["would_block"].as_u64(), gate["blocked"].as_u64()), (Some(0), Some(0), Some(0)), "{gate}");
         assert!(gate["fallbacks"].as_object().is_none_or(|f| f.is_empty()), "{gate}");
@@ -561,7 +565,7 @@ mod tests {
             r#"{"event":"way_fired","session":"dump-agents","ts":"2026-01-01T00:00:10Z","way":"d/s","trigger":"keyword","agent_id":"a1"}"#, "\n",
             r#"{"event":"way_fired","session":"dump-agents","ts":"2026-01-01T00:00:20Z","way":"d/t","trigger":"keyword","agent_id":"a1"}"#, "\n",
         );
-        let dump = serde_json::to_value(build_dump(log, "dump-agents", false).unwrap()).unwrap();
+        let dump = serde_json::to_value(build_dump(log, "dump-agents", None, false).unwrap()).unwrap();
         let last = &dump["frames"][2];
         assert_eq!(last["epoch"], 1, "main's epoch");
         assert_eq!(last["clocks"]["a1"]["epoch"], 2);

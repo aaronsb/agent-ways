@@ -159,7 +159,7 @@ impl Replay {
     pub(crate) fn load(content: &str, session_id: &str, project: Option<&str>, live: bool) -> Result<Replay, String> {
         let project = project
             .map(str::to_string)
-            .or_else(|| super::frames::find_session_project(content, session_id))
+            .or_else(|| super::frames::find_session_project(content, session_id, None))
             .unwrap_or_else(|| "unknown".to_string());
         let events = super::frames::load_session_events(content, session_id);
         let short = super::short_id(session_id);
