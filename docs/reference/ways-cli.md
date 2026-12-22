@@ -320,7 +320,7 @@ The picker lists Claude Code and Codex sessions together. It uses the first reta
 
 **Activity** uses a native transcript when available, otherwise the member's Ways epoch file. A write in the last two minutes marks the session `●`. An idle process can still be running. `last_write` is the file's modification time or null if neither file is available. The caller's row reads `this session`. An `events only` row can replay firings without a transcript join. Its window size for threshold calculations uses the default estimate.
 
-Select a row to open it without typing an ID. The plain list and wide picker also show a 12-character ID. The read-only `replay`, `live`, `dump` and `fires` commands accept it when unique. Use the full native ID from `list --json` when prefixes collide. See [Harness interfaces](harness-interfaces.md) for the sources and their limits.
+Select a row to open it without typing an ID. The plain list and wide picker also show a 12-character ID. The read-only `ways`, `replay`, `live`, `dump` and `fires` commands accept it when unique. Use the full native ID from `list --json` when prefixes collide. See [Harness interfaces](harness-interfaces.md) for the sources and their limits.
 
 | Key | Does |
 |---|---|

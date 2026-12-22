@@ -383,10 +383,22 @@ fn the_short_id_opens_one_session_and_refuses_a_collision() {
     let (out, _, code) = fx.run(&args);
     assert_eq!(code, 0);
     assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap()["session"], NEW);
+    // `ways` reads the session's state, kept under the full id.
+    fx.scan(NEW, 1);
+    let fired = fx.home().join("runtime/agent-ways/sessions").join(NEW).join("way-epochs/softwaredev/docs/adr");
+    std::fs::create_dir_all(&fired).unwrap();
+    std::fs::write(fired.join(".value"), "1").unwrap();
+    let ways = ["session", "ways", "--session", &NEW[..12], "--json"];
+    let (out, err, code) = fx.run(&ways);
+    assert_eq!(code, 0, "{err}");
+    let listed: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    assert_eq!(listed["ways"][0]["id"], "softwaredev/docs/adr", "{listed}");
     let path = fx.home().join(".local/state/agent-ways/events.jsonl");
     let content = std::fs::read_to_string(&path).unwrap();
     std::fs::write(path, content.replace(OLD, "bbbbbbbb-0000-4000-8000-000000000001")).unwrap();
-    let (_, err, code) = fx.run(&args);
-    assert_ne!(code, 0);
-    assert!(err.contains("ambiguous"), "{err}");
+    for args in [&args, &ways] {
+        let (_, err, code) = fx.run(args);
+        assert_ne!(code, 0, "{args:?}");
+        assert!(err.contains("ambiguous"), "{err}");
+    }
 }

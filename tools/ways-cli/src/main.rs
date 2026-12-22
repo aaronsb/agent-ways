@@ -344,7 +344,7 @@ enum HandoffCommand {
 enum SessionCommand {
     /// Ways fired in this session, with epoch and disclosure state
     Ways {
-        /// Session ID (if omitted, auto-detects current session)
+        /// Session ID or unique 12-character prefix (if omitted, auto-detects current session)
         #[arg(long)]
         session: Option<String>,
         /// Sort order: epoch (default, conversation order), name, distance
@@ -1801,7 +1801,9 @@ fn run() -> Result<()> {
             bare_group(&["session"], || cmd::introspect::replay(None, None, false, None, false, false, &cmd::introspect::Open::default()))
         }
         Commands::Session { action: Some(action) } => match action {
-            SessionCommand::Ways { session, sort, json, matched } => cmd::list::run(session.as_deref(), &sort, json, matched),
+            SessionCommand::Ways { session, sort, json, matched } => {
+                cmd::list::run(cmd::introspect::expand_id(session)?.as_deref(), &sort, json, matched)
+            }
             SessionCommand::Replay { session, project, all, speed, json, matched, keys, snap, depth } => {
                 let open = cmd::introspect::Open { keys, snap, depth };
                 cmd::introspect::replay(cmd::introspect::expand_id(session)?.as_deref(), project.as_deref(), all, speed, json, matched, &open)
