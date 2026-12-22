@@ -322,6 +322,13 @@ impl Follow {
         Follow::new(Rc::new(move || sources_probe(transcript.as_deref())), system_clock())
     }
 
+    /// Follow the session's activity in `activity` from now on. The last
+    /// stat stands, so the file's first one reads as a write, and nothing
+    /// written while the file was being found is missed.
+    pub(crate) fn retarget(&mut self, activity: Option<PathBuf>) {
+        self.probe = Rc::new(move || sources_probe(activity.as_deref()));
+    }
+
     /// Re-state the source when due. True when it was written: read it
     /// again.
     pub(crate) fn poll(&mut self) -> bool {

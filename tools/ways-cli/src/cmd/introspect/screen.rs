@@ -510,12 +510,14 @@ impl Replay {
     /// new frames, the newest shown while following, and the why index
     /// read afresh. The log's text.
     fn refresh(&mut self) -> String {
-        // At launch the transcript may hold no model turn yet, so the window
-        // read then is the 200K default; a later read corrects it. Only an
-        // upgrade is taken: a real window never shrinks mid-session.
+        let content = ways_core::firing::load_events_text_for_session(&self.session_id);
+        self.find_transcript(&content);
+        // At launch the transcript may be missing or hold no model turn yet,
+        // so the window read then is the 200K default; a later read corrects
+        // it. Only an upgrade is taken: a real window never shrinks
+        // mid-session.
         let detected = self.source.window() / 1000;
         self.window_k = self.window_k.max(detected);
-        let content = ways_core::firing::load_events_text_for_session(&self.session_id);
         let events = super::frames::load_session_events(&content, &self.session_id);
         let frames = super::frames::reconstruct_all(&events, &self.project, &self.session_id, self.window_k * 1000, &self.source);
         self.spend = session_spend(&content, &self.session_id);
@@ -526,6 +528,22 @@ impl Replay {
             self.take_frames(frames);
         }
         content
+    }
+
+    /// Look for the transcript again while there is none: the hooks log a
+    /// session's first events before its harness creates the file. The
+    /// follow moves to the activity file found.
+    fn find_transcript(&mut self, content: &str) {
+        if self.source.transcript.is_some() {
+            return;
+        }
+        let found = super::source::Source::for_session(content, &self.session_id);
+        if found.activity != self.source.activity {
+            if let Some(f) = &mut self.follow {
+                f.retarget(found.activity.clone());
+            }
+        }
+        self.source = found;
     }
 
     /// The frames read again: the newest shown while following, the
