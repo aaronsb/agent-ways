@@ -96,6 +96,9 @@ pub fn print(t: &Target, force: bool, json: bool) -> Result<bool> {
         println!("{}", serde_json::to_string_pretty(&plan)?);
     } else {
         println!("{}", report(&plan).join("\n"));
+        if plan.steps.iter().any(|s| matches!(s.blocked_by, Some(activation_core::Blocker::Process { .. }))) {
+            println!("  To proceed while open, select this home in 4 Install and press F. Open sessions may overwrite changes.");
+        }
     }
     Ok(blocked(&plan))
 }

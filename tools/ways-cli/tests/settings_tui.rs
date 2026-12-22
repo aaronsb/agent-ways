@@ -1225,3 +1225,48 @@ fn manually_entered_profiles_keep_their_harness_through_confirmation() {
     let unknown = glyphs(&fx.snap("install", "M text:~/proj enter", "120x32", "16"));
     assert!(unknown.contains("unrecognized home"), "{unknown}");
 }
+
+#[test]
+fn force_is_an_explicit_alternative_for_one_home() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "targets: []\n");
+    fx.file(".codex/config.toml", "model = 'example'\n");
+    let frame = |keys| glyphs(&fx.snap("install", keys, "126x36", "16"));
+    let row = frame("down down");
+    assert!(row.contains("F force install") && row.contains("overwrite changes"), "{row}");
+    assert!(!frame("down").contains("F force"), "Claude --force moves files");
+    assert!(!fx.drive("install", "down down F n").contains("--force"));
+    let pending = fx.drive("install", "down down i y F y");
+    assert!(pending.contains("1 command") && pending.contains("target add --force ~/.codex --harness codex --commit"), "{pending}");
+    let normal = fx.drive("install", "down down F y i y");
+    assert!(normal.contains("1 command") && !normal.contains("--force"), "{normal}");
+    let review = frame("down down F y w down");
+    assert!(review.contains("--force") && review.contains("Restart all"), "{review}");
+    let from_picker = fx.drive("install", "t down space right right enter down down F y");
+    assert_eq!(from_picker, pending);
+    assert_eq!(fx.read(".config/agent-ways/config.yaml").unwrap(), "targets: []\n");
+
+    for (enabled, label) in [(false, "F force enable"), (true, "F force repair")] {
+        fx.file(".config/agent-ways/config.yaml", &format!("targets:\n  - path: ~/.codex\n    harness: codex\n    enabled: {enabled}\n"));
+        assert!(frame("down").contains(label), "{}", frame("down"));
+        assert_eq!(fx.drive("install", "down F y"), pending);
+    }
+}
+
+#[test]
+fn force_in_the_picker_is_per_home_and_resets_on_reselection() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "targets: []\n");
+    fx.file(".codex/config.toml", "model = 'example'\n");
+    fx.file("codex-work/config.toml", "model = 'example'\n");
+    let confirm = "t space down space down space right right";
+    let run = |keys: &str| fx.drive("install", &format!("{confirm} {keys}"));
+    assert!(!run("enter").contains("--force"));
+    let pending = run("down space enter");
+    assert_eq!(pending.matches("--force").count(), 1, "{pending}");
+    assert!(pending.lines().any(|l| l.contains("--force") && l.contains("codex-work --harness codex")), "{pending}");
+    assert!(!run("space left left right right enter").contains("--force"));
+    fx.file("profiles/second/config.toml", "model = 'example'\n");
+    let manual = fx.drive("install", "M text:~/profiles/second enter right right space enter");
+    assert!(manual.contains("--force") && manual.contains("profiles/second --harness codex"), "{manual}");
+}

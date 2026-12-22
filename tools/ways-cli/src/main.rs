@@ -1395,7 +1395,7 @@ enum TargetCommand {
     /// Record a harness home as a target and activate agent-ways there
     ///
     /// With --commit, activate Claude Code or install the Codex plugin.
-    /// Close Codex before installation, then review its hooks in /hooks.
+    /// Close Codex first if possible. After installation, review its hooks in /hooks.
     /// A target without an installed host is recorded as unsupported.
     /// Remove a listed target before assigning it to another harness.
     Add {
@@ -1405,7 +1405,9 @@ enum TargetCommand {
         /// claude-code, ~/.codex for codex), else claude-code
         #[arg(long)]
         harness: Option<String>,
-        /// Move real paths at projection roots aside and proceed past a blocked plan
+        /// Allow installation while Codex is running. It may overwrite
+        /// changes. Restart all sessions and verify the installation afterward.
+        /// For Claude Code, move real paths at projection roots aside.
         #[arg(long)]
         force: bool,
         #[command(flatten)]

@@ -60,7 +60,8 @@ fn roots(fx: &Fixture) -> Vec<Node> {
     };
     // The shipped sensor files are a layer every install has.
     let shipped: Vec<_> = attend_config::sensors::SHIPPED.iter().map(|(n, t)| attend_config::sensors::file_layer(n, sensor_spec::Origin::Builtin, None, t)).collect();
-    Ways::new(ctx).build(&shipped)
+    // A developer may already have agents enrolled outside this fixture.
+    Ways::with_approvals(ctx, Some(Vec::new())).build(&shipped)
 }
 
 fn app_with(fx: &Fixture, env: Env) -> (App, Rc<RefCell<Vec<String>>>) {

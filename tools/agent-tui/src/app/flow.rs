@@ -85,11 +85,13 @@ pub struct Out {
     pub label: String,
     pub command: String,
     pub confirm: bool,
+    /// Same identity as an equivalent row action, if there is one.
+    pub slot: Option<String>,
 }
 
 impl Out {
     pub fn new(label: impl Into<String>, command: impl Into<String>, confirm: bool) -> Self {
-        Out { label: label.into(), command: command.into(), confirm }
+        Out { label: label.into(), command: command.into(), confirm, slot: None }
     }
 }
 
@@ -123,6 +125,7 @@ struct Hits {
 
 type PreviewFn = Box<dyn Fn(&[&Candidate]) -> Vec<PLine>>;
 type FinishFn = Box<dyn Fn(&[&Candidate], &[bool]) -> Vec<Out>>;
+type OptionsFn = Box<dyn Fn(&[&Candidate]) -> Vec<String>>;
 type OtherFn = Box<dyn Fn(&str) -> Candidate>;
 
 const STEPS: [&str; 3] = ["pick", "preview", "confirm"];
@@ -146,6 +149,7 @@ pub struct Flow {
     /// Rows the preview showed at the last draw.
     view: usize,
     checks: Vec<Check>,
+    options: Option<OptionsFn>,
     check_at: usize,
     finish: FinishFn,
     step: usize,
@@ -178,6 +182,7 @@ impl Flow {
             scroll: 0,
             view: 10,
             checks: Vec::new(),
+            options: None,
             check_at: 0,
             finish: Box::new(finish),
             step: 0,
@@ -211,6 +216,13 @@ impl Flow {
     /// A checkbox on the confirm step; `finish` gets its state.
     pub fn check(mut self, label: impl Into<String>, on: bool) -> Self {
         self.checks.push(Check { label: label.into(), on });
+        self
+    }
+
+    /// Replace the confirm options for each new selection. Each starts off,
+    /// so backing up and choosing different candidates never carries consent.
+    pub fn checks_for(mut self, options: impl Fn(&[&Candidate]) -> Vec<String> + 'static) -> Self {
+        self.options = Some(Box::new(options));
         self
     }
 
@@ -351,7 +363,11 @@ impl Flow {
                     }
                     return FlowEvent::Stay;
                 }
-                self.lines = (self.preview)(&picks);
+                let lines = (self.preview)(&picks);
+                if let Some(options) = &self.options {
+                    self.checks = options(&picks).into_iter().map(|label| Check { label, on: false }).collect();
+                }
+                self.lines = lines;
                 self.scroll = 0;
                 self.step = 1;
             }

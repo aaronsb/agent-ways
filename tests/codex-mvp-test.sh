@@ -59,6 +59,7 @@ rc=0
 fixture ways manage target add "$home/.codex" --harness codex --commit > "$home/blocked" || rc=$?
 test "$rc" -eq 3
 grep -q 'blocked:' "$home/blocked"
+grep -q '4 Install and press F' "$home/blocked"
 test ! -e "$home/writes"
 fixture ways manage target list --json | jq -e 'all(.targets[]; .harness != "codex")'
 fixture ways manage target add "$home/.codex" --commit --force > "$home/plan"

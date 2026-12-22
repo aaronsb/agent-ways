@@ -183,11 +183,19 @@ const MODS_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl Ways {
     pub fn new(ctx: Ctx) -> Ways {
+        Self::with_approvals(ctx, None)
+    }
+
+    fn active_approvals() -> Vec<super::approvals::Target> {
+        super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect()
+    }
+
+    fn with_approvals(ctx: Ctx, approvals: Option<Vec<super::approvals::Target>>) -> Ways {
         let mods = RefCell::new(modread::ModRead::new(ctx.mods, MODS_FRESH));
         Ways {
-            scoped_approvals: false,
+            scoped_approvals: approvals.is_some(),
             search: RefCell::default(),
-            approvals: super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect(),
+            approvals: approvals.unwrap_or_else(Self::active_approvals),
             ctx,
             reg: registry(),
             watched: RefCell::default(),
@@ -597,7 +605,7 @@ impl Adapter for Ways {
             self.mods.borrow_mut().owe();
         }
         if !self.scoped_approvals {
-            self.approvals = super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect();
+            self.approvals = Self::active_approvals();
         }
         self.files.set(Some(files));
         Some(self.roots())
@@ -947,8 +955,7 @@ fn open_with(o: &Open, approvals: Option<Vec<super::approvals::Target>>) -> Out 
     if !headless && !(std::io::stdout().is_terminal() && std::io::stdin().is_terminal()) {
         return Err(fail(exit::USAGE, "the settings screens need a terminal; `ways settings list` prints the values"));
     }
-    let mut ways = Ways::new(Ctx::from_env(o.project.as_deref()));
-    if let Some(targets) = approvals { ways.approvals = targets; ways.scoped_approvals = true; }
+    let ways = Ways::with_approvals(Ctx::from_env(o.project.as_deref()), approvals);
     let depth = depth_of(o.depth.as_deref())?;
     let mut app = app(ways, o.tab.as_deref(), depth)?;
     if !headless {

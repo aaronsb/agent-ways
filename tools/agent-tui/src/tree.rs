@@ -303,6 +303,9 @@ pub struct Action {
     /// What a run of it answers with, and so how the outcome of a reading
     /// action shows.
     pub response: Response,
+    /// Mutually exclusive choices share a slot. Only the last confirmed
+    /// choice in a slot is queued, even across a picker and a row action.
+    pub slot: Option<String>,
 }
 
 /// What an action's command answers with (#778). It decides how the outcome
@@ -324,7 +327,7 @@ pub enum Response {
 
 impl Action {
     pub fn new(label: impl Into<String>, command: impl Into<String>) -> Self {
-        Action { label: label.into(), command: command.into(), arg: Arg::None, confirm: false, doc: String::new(), touches: String::new(), key: None, reads: false, response: Response::Write }
+        Action { label: label.into(), command: command.into(), arg: Arg::None, confirm: false, doc: String::new(), touches: String::new(), key: None, reads: false, response: Response::Write, slot: None }
     }
     pub fn doc(mut self, doc: impl Into<String>) -> Self {
         self.doc = doc.into();
@@ -440,11 +443,13 @@ pub struct Queued {
     /// Masked text typed for the command's stdin. It reaches only the
     /// command it was typed for, when the command runs.
     pub stdin: Option<SecretBuf>,
+    /// See [`Action::slot`]. Unset actions always append.
+    pub slot: Option<String>,
 }
 
 impl Queued {
     pub fn new(key: impl Into<String>, label: impl Into<String>, command: impl Into<String>, confirm: bool) -> Self {
-        Queued { key: key.into(), label: label.into(), command: command.into(), confirm, stdin: None }
+        Queued { key: key.into(), label: label.into(), command: command.into(), confirm, stdin: None, slot: None }
     }
 }
 
@@ -454,6 +459,9 @@ pub struct Queue(Vec<Queued>);
 
 impl Queue {
     pub fn push(&mut self, q: Queued) {
+        if q.slot.is_some() {
+            self.0.retain(|old| old.slot != q.slot);
+        }
         self.0.push(q);
     }
     /// Drop the most recent action.

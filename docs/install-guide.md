@@ -44,12 +44,16 @@ Each target can carry its own configuration set, a `config.yaml` under `$XDG_CON
 
 ### Set up agents in Ways Manage
 
-Close the agents you want to configure, then run `ways manage`. **4 Install** lists recorded and detected Claude Code and Codex homes. Each row shows the configuration directory and its status.
+If possible, close the agents you want to configure before running `ways manage`. **4 Install** lists recorded and detected Claude Code and Codex homes. Each row shows the configuration directory and its status.
 
 1. Select an available home. Press `p` for a preview or `i` to install Ways and Attend. Confirm with `y`. To set up several homes, select the targets heading and press `t`.
-2. Press `w` to review the queue and `a` to apply it. If a running agent blocks installation, close it and retry. A home marked **needs repair** offers `r` to retry setup.
+2. Press `w` to review the queue and `a` to apply it. A home marked **needs repair** offers `r` to retry setup.
 3. On the installed row, press `R` to review permissions for that home. Choose which hooks and tools to allow. Press Enter to skip. The Approvals tab also lets you change individual tools.
 4. To let eligible messages start billable turns while idle, press `L` and review the change. This sets the user default across that harness's homes. Individual projects can override it. Restart the agent to load your choices.
+
+**If Codex is running**, you can close it and retry, or press `F` on its home to force installation, re-enrollment or repair. Confirm with `y`, review with `w` and apply with `a`. This replaces an earlier queued installation for that home. In the multi-home or manual picker, use Space on the confirmation screen to opt in for each home separately.
+
+Open Codex sessions can overwrite configuration changes. After a forced install, restart all Codex processes, including any managed app server, and check the home in **4 Install**. If it needs repair, press `r`. Review permissions separately with `R`. The override leaves running processes alone and grants no permissions.
 
 The targets heading offers `M` to check a configuration directory and `s` to search your home and XDG configuration directory recursively. Press `s` again to stop. The search skips Git internals and directory symlinks. It checks for multiple signs of a user profile to avoid mistaking project settings for an installation. Use manual entry for a sparse profile or a path outside those roots.
 

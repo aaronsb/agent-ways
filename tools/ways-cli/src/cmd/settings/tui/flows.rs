@@ -17,7 +17,7 @@ use agent_tui::flow::{Candidate, Flow, Out, PLine, Tone, Verb};
 use agent_tui::tree::quote;
 
 use super::build::tilde;
-use super::homes::{identity, inventory, Discovery, Home};
+use super::homes::{activation_slot, allow_running, force_command, identity, inventory, Discovery, Home};
 use harness_api::HarnessKind;
 use crate::config::Target;
 
@@ -87,6 +87,7 @@ pub fn activate_flow(env: &Env) -> Flow {
     };
     let candidates = rows.into_iter().map(&remember).collect();
     let preview = homes.clone();
+    let options = homes.clone();
     let plan = env.plan.clone();
     let home = env.home.clone();
     Flow::new(
@@ -102,20 +103,33 @@ pub fn activate_flow(env: &Env) -> Flow {
             }
             lines
         },
-        move |picks, _| {
-            picks
-                .iter()
-                .map(|c| {
-                    let (kind, enabled) = homes.borrow()[&c.id];
-                    if enabled == Some(false) {
-                        Out::new("enable", format!("ways manage target enable {} --commit", quote(&c.id)), true)
-                    } else {
-                        Out::new("install", format!("ways manage target add {} --harness {kind} --commit", quote(&c.id)), true)
-                    }
-                })
-                .collect()
+        move |picks, on| {
+            let mut checks = on.iter();
+            picks.iter().map(|c| {
+                let (kind, enabled) = homes.borrow()[&c.id];
+                let force = allow_running(kind) && checks.next() == Some(&true);
+                let arg = quote(&c.id);
+                let mut out = if force {
+                    let label = if enabled == Some(false) { "force enable" } else { "force install" };
+                    Out::new(label, force_command(&arg, kind), true)
+                } else if enabled == Some(false) {
+                    Out::new("enable", format!("ways manage target enable {arg} --commit"), true)
+                } else {
+                    Out::new("install", format!("ways manage target add {arg} --harness {kind} --commit"), true)
+                };
+                if allow_running(kind) {
+                    out.slot = Some(activation_slot(kind, Path::new(&c.id)));
+                }
+                out
+            }).collect()
         },
     )
+    .checks_for(move |picks| {
+        picks.iter()
+            .filter(|c| allow_running(options.borrow()[&c.id].0))
+            .map(|c| format!("Force {} · open sessions may overwrite changes. Restart after setup.", c.label))
+            .collect()
+    })
     .other(move |text| {
         let dir = expand(text.trim(), &home);
         remember(Home::checked(dir, "typed path".into(), None, None))
