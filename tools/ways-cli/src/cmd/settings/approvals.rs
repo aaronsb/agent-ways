@@ -221,7 +221,7 @@ impl Target {
             if let Some(reviewer) = self.policy.reviewer.filter(|r| r.key == tool) {
                 let pointer = format!("/{}", reviewer.key);
                 if mode == "inherit" {
-                    doc.remove(&pointer);
+                    doc.remove_keeping_comments(&pointer);
                 } else if reviewer.modes.contains(&mode) {
                     doc.set(&pointer, Value::String(mode.into()));
                 } else {
@@ -237,7 +237,7 @@ impl Target {
                 ToolStorage::Fields { tools, field, .. } => {
                     let pointer = format!("{tools}/{tool}/{field}");
                     if mode == "inherit" {
-                        doc.remove(&pointer);
+                        doc.remove_keeping_comments(&pointer);
                     } else {
                         doc.set(&pointer, Value::String(mode.into()));
                     }

@@ -263,6 +263,21 @@ fn approvals_reviewer_screen_changes_only_the_reviewer() {
 }
 
 #[test]
+fn approvals_inherit_keeps_the_comments_above_the_choice_it_removes() {
+    let fx = Fx::new();
+    let file = ".codex/config.toml";
+    let choice = "approval_mode = \"prompt\" # ask before sending\n";
+    let rest = CODEX.split_once("model = \"example\"\n").unwrap().1.replace(choice, &format!("# never without me\n{choice}"));
+    fx.file(file, &format!("# personal config\n\n# who reviews\napprovals_reviewer = \"user\"\n{rest}"));
+    let run = |args: &[&str]| fx.run(&[&["manage", "approvals"], args].concat());
+    assert_eq!(run(&["--set-reviewer", "inherit"]).2, 0);
+    let header = "# personal config\n\n# who reviews\n";
+    assert_eq!(fx.read(file).unwrap(), format!("{header}{rest}"));
+    assert_eq!(run(&["--set", "attend_send", "inherit"]).2, 0);
+    assert_eq!(fx.read(file).unwrap(), format!("{header}{}", rest.replace(choice, "")));
+}
+
+#[test]
 fn approvals_reviewer_requires_one_supported_enabled_home() {
     let fx = Fx::new();
     fx.file(".config/agent-ways/config.yaml", "targets:\n  - path: ~/.codex\n    harness: codex\n  - path: ~/second\n    harness: codex\n  - path: ~/off\n    harness: codex\n    enabled: false\n  - path: ~/.claude\n");
