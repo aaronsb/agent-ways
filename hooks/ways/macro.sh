@@ -69,6 +69,20 @@ echo ""
 echo "A count is the number of ways nested under that way. Ways fire on their own triggers; \`ways_search\` and \`ways_read\` look one up by id, such as \`softwaredev/code\`."
 echo "Project-local ways: \`\$PROJECT/.agents/ways/{domain}/{way}/{way}.md\` override global."
 
+# ── Project notices ────────────────────────────────────────────
+source "$WAYS_DIR/project-root.sh"
+
+PROJECT_DIR="${CLAUDE_PROJECT_DIR:-}"
+[[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != "$HOME" && -d "$PROJECT_DIR" ]] || exit 0
+ROOT=$(project_root "$PROJECT_DIR")
+[[ -n "$ROOT" && "$ROOT" != "$HOME" ]] || exit 0
+
+# The shared handoff is optional. Leave its contents for a requested resume.
+handoff="$ROOT/.agents/handoff.wrap.md"
+if [[ -f "$handoff" && ! -L "$handoff" && -r "$handoff" ]]; then
+  printf '\nProject handoff available at `%s`.\n' "$handoff"
+fi
+
 # ── Project files left in .claude/ ─────────────────────────────
 # A transition notice for the move of a project's files from .claude/ to
 # .agents/. A later release removes it once projects have moved their files.
@@ -85,13 +99,7 @@ echo "Project-local ways: \`\$PROJECT/.agents/ways/{domain}/{way}/{way}.md\` ove
 # - ADR-519 item 1: gen2 reads a project's files only from .agents/, and
 #   the base guidance names the migration script for some releases.
 
-source "${BASH_SOURCE[0]%/*}/project-root.sh"
-
-PROJECT_DIR="$CLAUDE_PROJECT_DIR"
-ROOT=""
-[[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != "$HOME" && -d "$PROJECT_DIR" ]] && ROOT=$(project_root "$PROJECT_DIR")
-
-if [[ -n "$ROOT" && "$ROOT" != "$HOME" ]]; then
+if [[ -d "$ROOT/.claude" ]]; then
   left=()
   if [[ -d "$ROOT/.claude/ways" ]]; then
     n=$(find "$ROOT/.claude/ways" ! -type d ! -path "$ROOT/.claude/ways/_template.md" 2>/dev/null | wc -l | tr -d ' ')

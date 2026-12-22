@@ -50,11 +50,22 @@ git -C "$T" init -q
 touch "$T/.claude/ways/_template.md" "$T/.claude/settings.json"
 check "quiet for a template and Claude Code's own files" lacks "Project Files Left" "$(core "$T")"
 
-echo "markers at the project root"
-mkdir -p "$P/sub/deeper"
-printf 'x\n' > "$P/sub/AGENTS.md"
-check "an AGENTS.md draws no notice" lacks "AGENTS.md" "$(core "$P/sub")"
+echo "directory instructions and the shared handoff"
+mkdir -p "$P/sub/deeper" "$P/other"
+for dir in "$P" "$P/sub" "$P/sub/deeper" "$P/other"; do
+    printf 'Instructions for %s\n' "$dir" > "$dir/AGENTS.md"
+done
+check "four instruction files draw no migration question" lacks "AGENTS.md" "$(core "$P")"
+check "nested instructions draw no migration question" lacks "AGENTS.md" "$(core "$P/sub")"
+check "no hint for an absent handoff" lacks "handoff.wrap.md" "$(core "$P/sub")"
+printf 'private handoff body\n' > "$P/.agents/handoff.wrap.md"
+out=$(core "$P/sub/deeper")
+check "startup offers the root handoff from a subdirectory" contains "$P/.agents/handoff.wrap.md" "$out"
+check "startup leaves the handoff body out" lacks "private handoff body" "$out"
+check "the separate legacy Ways notice still appears" contains "## Project Files Left in .claude/" "$out"
+check "a home directory is never a project" lacks "handoff.wrap.md" "$(HOME="$P" core "$P")"
 
+echo "markers at the project root"
 check "doc catalog: a marker left in .claude/ declines nothing" lacks "tooling declined" "$(CLAUDE_PROJECT_DIR="$P/sub" bash "$DOC")"
 touch "$P/.agents/no-doc-tooling"
 check "doc catalog: the root's marker holds in a subdirectory" contains "Documentation catalog tooling declined" "$(CLAUDE_PROJECT_DIR="$P/sub/deeper" bash "$DOC")"

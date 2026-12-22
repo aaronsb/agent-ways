@@ -18,7 +18,7 @@ The operator is opening a working session — they want to get oriented and *beg
 
 Three things go wrong when the open is done by feel:
 
-- **You start in the wrong place.** A repo with work in flight, a clean `main`, an empty directory, and no repo at all each demand a different opening move. The skill checks the actual state — git status, the TaskList and the open issues it mirrors, the CLAUDE.md where it was invoked — before proposing anything, instead of guessing.
+- **You start in the wrong place.** Check git status, the applicable `AGENTS.md` or `CLAUDE.md`, open issues and any task list. On a request to resume, look first for the handoff the user names, then the project's `.agents/handoff.wrap.md`. The startup hint gives its path only. Any agent can pick up the work. Check who has already taken it. The start skill also finds per-session notes with `ways handoff list --json`.
 - **Greenfield gets no interview.** With nothing to pick up, the temptation is to invent a plausible-looking task. The skill runs a *structured interview* instead — the referent of "let's start" is itself the uncertainty; name it, don't hunt for it.
 - **Planning starts cold.** The skill gathers state *first*, so when it recommends planning the context is already warm — plan mode inherits an oriented situation, not a blank page. That's the whole reason the order is start-then-plan.
 

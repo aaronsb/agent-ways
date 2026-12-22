@@ -28,7 +28,7 @@ The children of this way cover two levels: the **model**, which defines the grap
 | Model | The type-checker — `doclint`, the invariant set, the coverage matrix | `linting` *(forthcoming)* |
 | Model | Projecting the graph for human readers — folders, nav, mkdocs, Obsidian | `serialization` *(forthcoming)* |
 | Craft | The README, the page a newcomer opens first | `readme` |
-| Craft | The CLAUDE.md or AGENTS.md file every session in a repository loads | `instruction-files` |
+| Craft | Directory instructions in AGENTS.md or CLAUDE.md | `instruction-files` |
 | Craft | Reference for HTTP/REST surfaces | `api` |
 | Craft | Code-level docs (docstrings, JSDoc, rustdoc) | `docstrings` |
 | Craft | Structural diagrams | `mermaid` |
@@ -50,5 +50,5 @@ The model ways marked *forthcoming* get written as ADR-302 is implemented. Until
 - standards(documentation) — documentation house norms
 - mermaid(documentation) — structural diagrams
 - validate(documentation) — a fresh agent given only the entry point grades the docs; a wrong answer is a docs defect
-- instruction-files(documentation) — the CLAUDE.md or AGENTS.md file every session loads
+- instruction-files(documentation) — choosing between directory instructions and guidance for a particular task
 - writing/plain(writing) — plain sentences, the present tense and terms defined on first use in a page

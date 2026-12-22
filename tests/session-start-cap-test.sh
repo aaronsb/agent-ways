@@ -49,6 +49,8 @@ has() {  # name needle haystack want(yes|no)
 
 # ── The shipped corpus fits ───────────────────────────────────────
 
+mkdir -p "$WORK/project/.agents"
+printf 'private handoff body\n' > "$WORK/project/.agents/handoff.wrap.md"
 ctx=$(scan "$HOOKS" SessionStart shipped)
 # Claude Code counts a JavaScript string length: UTF-16 code units.
 len=$(printf '%s' "$ctx" | iconv -f UTF-8 -t UTF-16LE | wc -c)
@@ -56,6 +58,8 @@ len=$((len / 2))
 
 has "core.md is in the SessionStart payload" "# Core Ways of Working" "$ctx" yes
 has "the ways list is in the SessionStart payload" "## Available Ways" "$ctx" yes
+has "SessionStart offers the project handoff path" "$WORK/project/.agents/handoff.wrap.md" "$ctx" yes
+has "SessionStart omits the handoff text" "private handoff body" "$ctx" no
 if (( len > 0 && len <= CAP )); then
     echo "  PASS: SessionStart payload is $len of $CAP characters"
 else

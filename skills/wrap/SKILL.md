@@ -73,7 +73,7 @@ The sweep only records. It deletes nothing, stops nothing, commits nothing and a
 
 ## Step 2 — TaskList honesty pass (load-bearing)
 
-This is the point of the skill, not a footnote. Post-compaction-you (or a fresh session) inherits the TaskList with **zero memory of this conversation** — so the list must be *true*, not optimistic. Use `TaskList` to read current state, then reconcile it:
+Use `TaskList` when available. Otherwise reconcile the working checklist against issues and the checkout, and carry that list in the handoff.
 
 **Close the books** (`TaskUpdate`):
 - Mark genuinely-finished tasks `completed`.
@@ -109,19 +109,23 @@ Do not compress the descriptions here. This block and Step 3's prompt carry diff
 
 ## Step 3 — Write the continuation prompt
 
-Produce a single copy-pastable block. Compaction keeps the session alive; this prompt is the harder guarantee — it survives even a `/clear` or a brand-new window. Also save it to this session's handoff file, where `start`, the attend mod and a successor session look for it, in this harness or another. The file lives in the ways state folder, `$XDG_STATE_HOME/agent-ways/handoffs/<project key>/<member id>.md`, never in the project, so it shows in no `git status`. Each session has its own file, so two sessions in one project never overwrite each other's handoff, and every session of the project, Claude Code's or Codex's, finds the others' in one folder (`ways handoff list`). Do not build the path by hand: `ways handoff path --ensure` prints it and creates its folder. It names the session from the tool shell (`CODEX_THREAD_ID` in Codex, `CLAUDE_CODE_SESSION_ID` in Claude Code), and keys the project by the directory the session started in. A Claude Code Bash shell carries no `CLAUDE_PROJECT_DIR`, so for a Claude Code session the verb reads that directory from the session's transcript, its first recorded `cwd`, which a later `cd` or EnterWorktree does not move; only where no transcript names one does it take the shell's working directory. Pass `--project <dir>` only to name the directory yourself. A managed worktree keys by its main checkout, as attend keys it. When the boundary tool refuses a call because the handoff is missing, its refusal names the path it read.
+Write one self-contained continuation prompt. Save it at the path from `ways handoff path --ensure`. This creates the private folder under `$XDG_STATE_HOME/agent-ways/handoffs/`. Each session keeps its own file for compaction and recovery. Any harness can find the project's recovery files with `ways handoff list --json`.
+
+**Shared project handoff.** When the user asks to hand work to the next available agent or the project uses a shared handoff, also leave a short note at `.agents/handoff.wrap.md` in the project root. Use the same first line, then give the goal, branch or worktree, progress, open tasks, constraints and next step. Omit private details. Keep the note out of commits and preserve any unrelated handoff already there. Automatic compaction and relay leave this file alone. Startup offers its path. The next agent can use it without assuming the writer's identity.
+
+**Session identity.** The path command uses `CODEX_THREAD_ID` in Codex and `CLAUDE_CODE_SESSION_ID` in Claude Code. For Claude Code it can recover the starting directory from the transcript's first recorded `cwd`. If the shell has moved, pass `--project <original directory>` when needed. A managed worktree keys by its main checkout. A boundary refusal names the path it checked.
 
 The file's first line is `<YYYY-MM-DD> <short HEAD> wrap=<wrap id>` in both modes, such as `2026-11-26 e6bbfbdd wrap=20261126T214012Z-3f9a1c2e`, and the prompt starts on the next line. The wrap id names this one wrap. The attend mod and the PreCompact hook treat the file as fresh when its first line carries the id of the wrap they judge, so a handoff left over from an earlier wrap is not taken for this one. Where attend recorded no id, the PreCompact hook takes the file as fresh when its first line names today's date and the current HEAD. When a wrap turn from the attend mod names a wrap id, set `WRAP_ID` to that id and skip the two lines that make one. Otherwise make one from the UTC time and the first 8 letters and digits of the session id, or, where no session id is set, the shell's process id and a random number. In either case record the id with attend, in both modes, so the PreCompact hook knows this wrap:
 
 ```bash
-SID="$(printf '%s' "${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID}}" | tr -cd '0-9A-Za-z' | cut -c1-8)"
+SID="$(printf '%s' "${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}}" | tr -cd '0-9A-Za-z' | cut -c1-8)"
 WRAP_ID="$(date -u +%Y%m%dT%H%M%SZ)-${SID:-p$$r${RANDOM:-0}}"
 attend keepwarm wrap-id --record "$WRAP_ID" >/dev/null 2>&1 || true   # no attend, nothing recorded
 echo "$(date +%F) $(git rev-parse --short HEAD) wrap=$WRAP_ID"        # the handoff's first line
 ways handoff path --ensure                                             # this session's handoff file
 ```
 
-Shell variables do not survive between Bash calls, so keep the printed id and path: the relay marker and the boundary call in Step 4 repeat the id, and the handoff is written to the path. Where `ways handoff path` exits 1, because the shell names no session, pass `--session` with the `session` field of Step 0's `ways context --json`.
+Keep the printed wrap id and path across shell calls. Step 4 uses the same id. If the shell names no session, use `--session` and `--harness` with the verified native id and harness. Never use a gauge or id from another session.
 
 Tailor sections to the work, but cover:
 
@@ -129,7 +133,7 @@ Tailor sections to the work, but cover:
 Continue work on <project> (<path>) — <one-line what it is and its purpose>.
 <build/test status: how to build, what's green>.
 
-RESUME — claude --resume <session id>. Only the transcript holds: <what a cold reload would recover that this handoff leaves out, or "nothing this handoff lacks">.
+RESUME — <optional command to reopen the original session, and what only the transcript holds>.
 
 LANDED — <what shipped this session, with PR #s / commit refs; "merged to main, green">.
 
@@ -142,7 +146,7 @@ running), and why it still matters. "none" when the sweep found nothing.>
 INVARIANTS / GOTCHAS — <things NOT recoverable from git: crash-safety rules, ordering
 constraints, "X is noise, trust Y", env quirks. Skip if none.>
 
-TASKS — recreate these with the task list tool before starting; they are the working set.
+TASKS — check these against any existing task list before continuing.
 <the Step 2 enumeration verbatim — number, status, subject, full description>.
 
 WORKING MODE — <for complex work only: steer from the main session, delegate the heavy
@@ -159,7 +163,7 @@ quirks, verification patterns>.
 KEY FILES / BRANCHES — <the handful that matter, with paths>.
 ```
 
-The `RESUME` line names this session so the operator can reload it cold, and it says what only the transcript holds, so the operator can tell whether the reload is worth its price. The session id is the `session` field of Step 0's `ways context --json`, the same value as `$CLAUDE_CODE_SESSION_ID`. What only the transcript holds is detail this handoff leaves out and a later session would want, such as long tool output, a review's full text, or the reasoning behind a call. Write "nothing this handoff lacks" when the handoff carries everything that matters.
+The optional `RESUME` line helps the operator recover details such as a long test log. Use the original harness's command and verified native id (`codex resume <thread id>` or `claude --resume <session id>`). Any agent should be able to continue from the handoff alone.
 
 The `ARTIFACTS` section is where the next session finds what lives beyond `git status`: a Claude artifact by its link, a file in another tree by its path. Start each line with the item's name, not a heading or a capitalized label such as `URL:`: the handoff parser reads a line that opens with three or more capitals followed by a colon or `—` as a new section, and a size cut can then drop part of the list. Write `none` when the Step 1 sweep found nothing, so the next session can tell the sweep ran.
 
@@ -167,7 +171,7 @@ Each `DECISIONS` line states three things after the question. `blocks:` lists th
 
 If a `/goal` is active, **restate the goal condition** at the top, under the first line — it's the anchor the post-compaction turns steer by, and it survives compaction. Never write that the goal is met: only the goal's evaluator judges that.
 
-The `TASKS` section carries the Step 2 enumeration in full and tells the next session to rehydrate it with `TaskCreate`. Pasting this prompt into a `/clear`ed or brand-new window arrives with an empty task list, so spell the instruction out — "recreate these as tasks before starting" — rather than assuming the list travels with the prompt.
+The `TASKS` section carries the Step 2 enumeration in full. Where task tools exist, restore missing tasks only. Otherwise the list in the handoff is the working checklist.
 
 Keep it dense and concrete. The gold standard is a prompt a stranger could resume from. Test that before moving on. A stranger holding only the repository and this prompt can: run the project, run the verification gates, find the current plan, and name the next step. Fix the prompt for any of the four that fails.
 
