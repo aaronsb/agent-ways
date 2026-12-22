@@ -177,17 +177,18 @@ fn transcript_live(content: &str, id: &str) -> bool {
         .is_some_and(|p| live::is_live(p.mtime_ms, now))
 }
 
-/// `ways session live` — monitor the current session's way firings, following
-/// the newest frame as ways fire. The "current" session is the most recent one in
-/// scope (the one actively writing events); `--session` overrides it. Scoping
-/// mirrors `replay`: defaults to the current project, `--project` for a specific
-/// one, and fails loud rather than silently globalizing when detection fails.
+/// `ways session live` — monitor a session's way firings, following the
+/// newest frame as ways fire. `--session` names it, and `--project` takes
+/// the most recently active session in that project. With neither it is the
+/// session the command runs in; from a shell outside one, the most recently
+/// active session in the current project; and outside any project, the most
+/// recently active session anywhere.
 ///
 /// It is the replay screen opened on that session, following (#780): the
 /// sessions tab lists the project's sessions behind it, and Esc goes there.
+/// Outside any project the session shows alone.
 pub fn live(session: Option<&str>, project: Option<&str>, open: &Open) -> Result<()> {
-    let resolved = scope::resolve_project_scope(project, false);
-    let scope = if session.is_some() { resolved.unwrap_or(None) } else { resolved? };
+    let scope = scope::resolve_project_scope(project, false).unwrap_or(None);
     // The picker behind a live session needs all sources. Use that same
     // inventory for selection so a resumed session in an archive can win.
     let content = ways_core::firing::load_events_text();
@@ -196,17 +197,27 @@ pub fn live(session: Option<&str>, project: Option<&str>, open: &Open) -> Result
         return Ok(());
     }
     let list = scope.as_ref().and_then(|root| picker(&content, Some(root), root.clone()));
-    let id = session.or_else(|| {
-        list.as_ref()?.sessions.iter().max_by_key(|s| &s.last_event).map(|s| s.id.as_str())
-    });
-    let Some(id) = id.map(str::to_owned) else {
-        println!("No sessions found in the current project.");
+    let id = session
+        .map(str::to_owned)
+        .or_else(|| project.is_none().then(|| calling_session(&content)).flatten())
+        .or_else(|| match &scope {
+            Some(_) => most_recently_active(&list.as_ref()?.sessions),
+            None => most_recently_active(&sessions::gather_sessions(&content, None)),
+        });
+    let Some(id) = id else {
+        println!("No sessions found{}.", scope.map(|root| format!(" in {root}")).unwrap_or_default());
         return Ok(());
     };
     need_terminal(open, "live")?;
     let (palette, shape) = look(depth_of(open.depth.as_deref())?);
-    let root = scope.unwrap_or_else(crate::util::project_dir);
-    let replay = match Replay::load(&content, &id, Some(&root), true) {
+    let root = scope
+        .or_else(|| frames::find_session_project(&content, &id, None))
+        .unwrap_or_else(crate::util::project_dir);
+    // A session that never ran in the current project shows its own.
+    let ran_in = frames::find_session_project(&content, &id, Some(&root))
+        .filter(|p| !scope::project_matches(p, &root))
+        .unwrap_or_else(|| root.clone());
+    let replay = match Replay::load(&content, &id, Some(&ran_in), true) {
         Ok(r) => r,
         Err(e) => {
             println!("{e}");
@@ -223,6 +234,17 @@ pub fn live(session: Option<&str>, project: Option<&str>, open: &Open) -> Result
         None => Introspect::showing(replay, reports, palette, shape),
     };
     show(screen.into_app(), open)
+}
+
+/// The session this process runs in, when the log `content` holds it.
+fn calling_session(content: &str) -> Option<String> {
+    let (kind, id) = crate::session::caller()?;
+    sessions::recorded(content, &id?, None).filter(|s| s.harness == kind.as_str()).map(|s| s.id)
+}
+
+/// The session whose last event is the newest.
+fn most_recently_active(sessions: &[sessions::SessionInfo]) -> Option<String> {
+    sessions.iter().max_by_key(|s| &s.last_event).map(|s| s.id.clone())
 }
 
 /// `ways session list` — enumerate candidate sessions in scope, as a table or

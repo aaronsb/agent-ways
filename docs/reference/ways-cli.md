@@ -252,7 +252,7 @@ Bare `ways projects` on a terminal opens the projects screen. In a pipe it runs 
 
 **When:** Seeing which ways fired in a session and why, following the current session as ways fire, switching ways off for a session's subagents, or clearing a session's state.
 
-**Run from:** The project directory, which scopes the sessions to that project and the paths under it. An agent's worktree in `.claude/worktrees/` counts toward its project; `/a/foo-bar` is not part of `/a/foo`. The tune commands and `ways agent cost --project` match a project the same way. A relative `--project`, such as `.`, is resolved against the working directory. A session belongs to every project it was started or resumed in. For a default replay, the session most recently started, resumed or compacted at the project itself wins, then the most recent under it. The live view follows the most recent activity in scope. `--project <dir>` picks another project on `replay`, `live`, `list`, `dump` and `fires`, and `--all` takes every project on `replay`, `list`, `dump` and `fires`. `ways` and `subagents` take neither: they read the current session or `--session`. On `reset`, `--all` means every session's state. When the current project cannot be detected, the command fails rather than reading every project.
+**Run from:** The project directory, which scopes the sessions to that project and the paths under it. An agent's worktree in `.claude/worktrees/` counts toward its project; `/a/foo-bar` is not part of `/a/foo`. The tune commands and `ways agent cost --project` match a project the same way. A relative `--project`, such as `.`, is resolved against the working directory. A session belongs to every project it was started or resumed in. For a default replay, the session most recently started, resumed or compacted at the project itself wins, then the most recent under it. `live` opens the session it runs in. From a shell outside a session it opens the most recently active session in the project, and outside any project the most recently active session anywhere. `live --project <dir>` opens the most recently active session in that project. `--project <dir>` picks another project on `replay`, `live`, `list`, `dump` and `fires`, and `--all` takes every project on `replay`, `list`, `dump` and `fires`. `ways` and `subagents` take neither: they read the current session or `--session`. On `reset`, `--all` means every session's state. When the current project cannot be detected, `replay`, `list`, `dump` and `fires` fail rather than reading every project.
 
 **Tells you:** Depends on the verb.
 
@@ -260,7 +260,7 @@ Bare `ways projects` on a terminal opens the projects screen. In a pipe it runs 
 |---|---|
 | `ways` | The ways fired in this session's current compaction window, with epoch, distance, trigger, re-disclosure forecast and agent. `--sort epoch` (default), `name` or `distance`. |
 | `replay` | Opens the session screen. `--json` prints the reconstructed timeline instead. |
-| `live` | Opens the session screen on the session writing events now, following it. |
+| `live` | Opens the session screen on the session you are in, or else on the most recently active one, following it. |
 | `list` | Sessions by date, harness and turns. `--json` includes the native `id`, `harness`, `member_id`, `turns`, `last_event`, `transcript`, `last_write` and `live`. |
 | `dump` | The session's introspection model as JSON: turns, fired ways, their criteria, the keyed transcript join and matched spans. |
 | `fires` | The session's semantic fires with their scores, lowest first, and the text each matched. `--max-score` keeps the low tail and `--limit` caps the rows. |
@@ -285,7 +285,7 @@ ways session replay --session <id>                  # one session
 ways session replay --all                           # sessions across every project
 ways session replay --speed 500                     # faster playback (ms per frame)
 ways session replay --session <id> --json           # the timeline as JSON
-ways session live                                   # follow the active session
+ways session live                                   # follow the session you are in
 ways session list --json
 ways session dump --session <id>
 ways session fires --session <id> --max-score 0.6   # the borderline semantic fires
@@ -334,7 +334,7 @@ Liveness comes from `stat` alone, never a read of the transcript. The list stats
 
 ![the timeline at its last frame in the miami-nights theme, matched view: six agents and every outcome](../images/ways/session-timeline.png)
 
-`ways session live` opens the same tab on the session writing now. It follows the newest frame, and the header reads `● LIVE` with the age of the last event:
+`ways session live` opens the same tab on the session you are in, or else on the most recently active one. It follows the newest frame, and the header reads `● LIVE` with the age of the last event:
 
 ![ways session live following a session, its newest frame seconds old](../images/ways/session-live.png)
 

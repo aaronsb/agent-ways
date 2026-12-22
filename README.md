@@ -226,7 +226,7 @@ Matching has two channels: regex patterns for known keywords/commands/files, and
 
 <sub>Shown in Miami Nights. If you want it less neon, twelve other themes ship, from paper to nord; see [Configuration](#configuration).</sub>
 
-The [CLI reference](docs/reference/ways-cli.md#timeline-tab) explains each column and mark. `ways session live` opens the same screen on the session you are in and follows it as ways fire:
+The [CLI reference](docs/reference/ways-cli.md#timeline-tab) explains each column and mark. `ways session live` opens the same screen on the session you are in and follows it as ways fire. From a shell outside a session, it takes the most recently active session in the project:
 
 <img src="docs/images/ways/session-live.png" alt="ways session live in the agent-ways theme: the timeline following the current session, its header reading LIVE, 8 seconds since the last event" width="800" />
 

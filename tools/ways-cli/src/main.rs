@@ -427,12 +427,14 @@ enum SessionCommand {
     ///
     /// The replay screen opened on it, following the newest frame as the
     /// session writes, with the project's sessions behind it. Defaults to
-    /// the most recent session in the current project.
+    /// the session it runs in; from a shell outside one, the most recently
+    /// active session in the current project; and outside any project, the
+    /// most recently active session anywhere.
     Live {
-        /// Session ID or unique 12-character prefix to monitor (default: most recent in the current project)
+        /// Session ID or unique 12-character prefix to monitor (default: the session you are in, else the most recently active)
         #[arg(long)]
         session: Option<String>,
-        /// Scope to this project path (default: current project)
+        /// Follow the most recently active session in this project path
         #[arg(long)]
         project: Option<String>,
         /// Feed these keys and clicks to the screens, headless (tokens as `ways settings --keys`)

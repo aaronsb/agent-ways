@@ -79,10 +79,15 @@ impl Fx {
     /// `run`, from inside session `own` when one is named, as Claude Code
     /// sets `CLAUDE_CODE_SESSION_ID` for the commands it runs.
     fn run_as(&self, args: &[&str], own: Option<&str>) -> (String, String, i32) {
+        self.run_in("my_proj", args, own)
+    }
+
+    /// `run_as`, in the directory `dir` of the home.
+    fn run_in(&self, dir: &str, args: &[&str], own: Option<&str>) -> (String, String, i32) {
         let home = self.home();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
         cmd.args(args)
-            .current_dir(home.join("my_proj"))
+            .current_dir(home.join(dir))
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &home)
@@ -213,6 +218,50 @@ fn live_opens_the_replay_following_with_the_list_behind_it() {
     assert!(live.contains("1 sessions") && live.contains("2 timeline") && live.contains("● LIVE"), "{live}");
     let back = fx.snap(&["session", "live", "--depth", "none", "--keys", "esc", "--snap", "100x12"]);
     assert!(back.contains("2 sessions in") && back.lines().any(|l| l.contains("▌●") && l.contains("bbbbbbbb")), "the list, on the session followed: {back}");
+}
+
+/// Which session `live` opens: the one it runs in, whichever is more active;
+/// else the project's most recently active; else, outside any project, the
+/// most recently active anywhere. `--project` skips the first.
+#[test]
+fn live_opens_the_calling_session_then_the_projects_then_any() {
+    let fx = Fx::new();
+    let home = fx.home();
+    for dir in ["elsewhere/.git", "empty/.git", "outside"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    fx.log(&event("03", THREAD, "codex", MEMBER, &home.join("my_proj")));
+    fx.log(&event("04", "far", "claude-code", "far", &home.join("elsewhere")));
+    let opened = |dir: &str, args: &[&str], own: Option<&str>| {
+        let (out, err, code) = fx.run_in(dir, &[&["session", "live", "--depth", "none", "--snap", "120x20"], args].concat(), own);
+        assert_eq!(code, 0, "{err}");
+        out.split("\nstyles\n").next().unwrap_or(&out).to_string()
+    };
+    let follows = |frame: &str, id: &str| assert!(frame.contains(&format!("Session {id} ")) && frame.contains("● LIVE"), "not {id}: {frame}");
+
+    // The Claude Code and the Codex session share the project; the Codex one
+    // is the more recently active.
+    follows(&opened("my_proj", &[], Some(NEW)), NEW);
+    follows(&opened("my_proj", &[], Some(THREAD)), THREAD);
+    follows(&opened("my_proj", &[], None), THREAD);
+    fx.log(&event("05", NEW, "claude-code", NEW, &home.join("my_proj")));
+    follows(&opened("my_proj", &[], Some(THREAD)), THREAD);
+    follows(&opened("my_proj", &[], None), NEW);
+    // A caller the log holds nothing of has nothing to show.
+    follows(&opened("my_proj", &[], Some("eeeeeeee-0000-4000-8000-000000000005")), NEW);
+    follows(&opened("my_proj", &["--project", "."], Some(THREAD)), NEW);
+
+    fx.log(&event("06", "far", "claude-code", "far", &home.join("elsewhere")));
+    follows(&opened("my_proj", &[], None), NEW);
+    let any = opened("outside", &[], None);
+    follows(&any, "far");
+    assert!(any.contains("home/elsewhere") && !any.contains("sessions"), "its own project, with no list behind it: {any}");
+    follows(&opened("outside", &[], Some(THREAD)), THREAD);
+    let own = opened("my_proj", &[], Some("far"));
+    follows(&own, "far");
+    assert!(own.contains("home/elsewhere"), "the header names the session's project, not the current one: {own}");
+    let none = opened("empty", &[], None);
+    assert!(none.contains("No sessions found in ") && none.contains("home/empty"), "{none}");
 }
 
 #[test]
