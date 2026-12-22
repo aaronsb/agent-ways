@@ -73,23 +73,38 @@ echo "Project-local ways: \`\$PROJECT/.agents/ways/{domain}/{way}/{way}.md\` ove
 source "$WAYS_DIR/project-root.sh"
 
 PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
-[[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != "$HOME" && -d "$PROJECT_DIR" ]] || exit 0
+[[ -n "$PROJECT_DIR" && -d "$PROJECT_DIR" ]] && ! is_home "$PROJECT_DIR" || exit 0
 ROOT=$(project_root "$PROJECT_DIR")
-[[ -n "$ROOT" && "$ROOT" != "$HOME" ]] || exit 0
+[[ -n "$ROOT" ]] && ! is_home "$ROOT" || exit 0
+
+# Set `real` to <dir> with its symlinks resolved and no slash at the end.
+# The `.` keeps a newline that ends the name, which $(...) would drop.
+resolve() {  # resolve <dir>
+  real=$(CDPATH='' cd -- "$1" >/dev/null 2>&1 && pwd -P && echo .) || return 1
+  real=${real%$'\n.'}
+}
 
 # Offer one path on the invocation's ancestry. Never read the note or
-# search siblings. A nested checkout or project has its own handoffs.
+# search siblings. A nested checkout or project has its own handoffs. The
+# root and the startup directory are resolved first, so that two spellings
+# of one directory compare equal. A path that holds a control character or
+# a backtick is skipped, because it could add text of its own to the
+# startup context.
 offer_handoff() {
-  local dir="${WAYS_START_DIR:-$PROJECT_DIR}" note
-  [[ -d "$dir" && "/$dir/" != */../* ]] || return 0
-  while [[ "$dir" == "$ROOT" || "$dir" == "$ROOT/"* ]]; do
+  local real root dir note
+  resolve "$PROJECT_DIR" || return 0
+  root=$(project_root "$real")
+  resolve "${WAYS_START_DIR:-$PROJECT_DIR}" || return 0
+  dir="$real"
+  while [[ "$dir" == "$root" || "$dir" == "$root/"* ]]; do
     for note in "$dir/.agents/handoff.wrap.md" "$dir/handoff.wrap.md"; do
+      [[ "$note" == *[[:cntrl:]\`]* ]] && continue
       if [[ -f "$note" && ! -L "$note" && -r "$note" ]]; then
         printf '\nProject handoff available at `%s`.\n' "$note"
         return 0
       fi
     done
-    [[ "$dir" == "$ROOT" || -e "$dir/.git" || -d "$dir/.agents" ]] && break
+    [[ "$dir" == "$root" || -e "$dir/.git" || -d "$dir/.agents" ]] && break
     dir=${dir%/*}
   done
 }

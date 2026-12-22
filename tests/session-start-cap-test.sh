@@ -17,7 +17,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 HOOKS="${WAYS_TEST_HOOKS:-$ROOT/hooks/ways}"
 BIN="${WAYS_TEST_BIN:-$ROOT/tools/target/debug/ways}"
 CAP=10000
-WORK=$(mktemp -d)
+WORK=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$WORK"' EXIT
 fail=0
 
