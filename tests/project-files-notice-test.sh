@@ -53,10 +53,7 @@ check "quiet for a template and Claude Code's own files" lacks "Project Files Le
 echo "markers at the project root"
 mkdir -p "$P/sub/deeper"
 printf 'x\n' > "$P/sub/AGENTS.md"
-check "AGENTS.md notice without a marker" contains "## AGENTS.md Detected" "$(core "$P/sub")"
-check "AGENTS.md notice names the root's marker" contains "\`$P/.agents/no-agents-migration\`" "$(core "$P/sub")"
-touch "$P/.agents/no-agents-migration"
-check "the root's marker holds in a subdirectory" lacks "AGENTS.md Detected" "$(core "$P/sub")"
+check "an AGENTS.md draws no notice" lacks "AGENTS.md" "$(core "$P/sub")"
 
 check "doc catalog: a marker left in .claude/ declines nothing" lacks "tooling declined" "$(CLAUDE_PROJECT_DIR="$P/sub" bash "$DOC")"
 touch "$P/.agents/no-doc-tooling"

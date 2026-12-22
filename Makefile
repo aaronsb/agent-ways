@@ -192,7 +192,7 @@ sync-to-home:
 # Force-rebuild every binary `ways manage update` is responsible for refreshing.
 update-binaries: $(SUITE_BINS:%=%-rebuild) way-embed-rebuild
 
-# Contributor dev cadence (.claude/CLAUDE.md). dev-install builds every suite
+# Contributor dev cadence (AGENTS.md). dev-install builds every suite
 # binary for this host from this checkout and swaps each one in the installed
 # app's bin/ for a link to that build, keeping a copy of the installed binary
 # in bin/$(DEV_KEPT)/, or a <name>.absent marker when the app has none. The

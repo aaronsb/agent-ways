@@ -182,7 +182,7 @@ Run `bash tests/codex-mvp-test.sh` after the same build for the CI version. It u
 
 | Path | Role |
 |------|------|
-| `CLAUDE.md` | How to run, change, and debug the fixture ([here](CLAUDE.md)) |
+| `AGENTS.md` | How to run, change, and debug the fixture ([here](AGENTS.md)) |
 | `Dockerfile` | Debian trixie, the installer prerequisites, `gh`, an unprivileged user, Claude Code at `CLAUDE_VERSION` through `CLAUDE_INSTALLER`. No C++ toolchain |
 | `compose.yaml` | The `tier1` service: mounts the checkout at `/src`, the binaries at `/binaries`, this directory at `/fixture` |
 | `test-live.sh` | Host-side entry point behind `make test-live`. Holds the Claude Code version pin |

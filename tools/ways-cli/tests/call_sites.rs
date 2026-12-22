@@ -645,7 +645,7 @@ fn md_hints(root: &Path) -> (Vec<String>, usize) {
     let mut scanned = 0;
     for path in tracked_files(root) {
         let md = path.ends_with(".md");
-        let roots = ["docs/", "skills/", "hooks/", "plugins/"].iter().any(|r| path.starts_with(r)) || path == "README.md" || path == ".claude/CLAUDE.md";
+        let roots = ["docs/", "skills/", "hooks/", "plugins/"].iter().any(|r| path.starts_with(r)) || path == "README.md" || path == "AGENTS.md";
         let history = path.starts_with("docs/architecture/") || path.starts_with("docs/research/") || path.contains("CHANGELOG") || path.contains("/node_modules/");
         if !md || !roots || history {
             continue;

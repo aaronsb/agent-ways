@@ -32,7 +32,7 @@ git branch --show-current
 git log --oneline -5
 ```
 
-Also check for continuity markers: the `TaskList` (via the tool), mirrored from the GitHub issues that carry the `tasklist` label, the project's handoffs, and the `CLAUDE.md` where this was invoked. delivery/issues(softwaredev) is the discipline here — read what is already open before beginning anything.
+Also check for continuity markers: the `TaskList` (via the tool), mirrored from the GitHub issues that carry the `tasklist` label, the project's handoffs, and the project's instruction file (`AGENTS.md` or `CLAUDE.md`) where this was invoked. delivery/issues(softwaredev) is the discipline here — read what is already open before beginning anything.
 
 The handoffs live outside the project, one file per session in the ways state folder, so a session of any harness, Claude Code or Codex, can pick up where another left off. List them, newest first:
 
@@ -47,7 +47,7 @@ On a repo too large to read in a few calls, hand the state read to an `Explore` 
 ## Step 2 — Branch on what you found
 
 - **Work in flight** (uncommitted changes, an open branch, live TaskList tasks, a handoff `ways handoff list` names) → this is a *resume*, not a cold start. Read the newest handoff first, unless its commit shows it is stale. Summarize where things stand and what the next concrete step is. Read the TaskList to square your understanding before proposing work — mutating it is the job of `/wrap` and `/develop`, not start.
-- **Clean `main`, prior history** → a fresh piece of work in an established project. Read `CLAUDE.md` and recent history for the project's shape; propose candidate directions grounded in what the repo is.
+- **Clean `main`, prior history** → a fresh piece of work in an established project. Read the instruction file and recent history for the project's shape; propose candidate directions grounded in what the repo is.
 - **Greenfield** (empty repo, or no repo) → nothing to pick up. Do **not** invent a plausible task. Go to Step 3.
 
 ## Step 3 — Greenfield: structured interview

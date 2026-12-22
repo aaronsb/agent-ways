@@ -3,8 +3,7 @@
 # From agent-ways: https://github.com/aaronsb/agent-ways
 
 # Sourced by the macros that read a project's opt-out markers
-# (.agents/no-agents-migration, .agents/no-doc-tooling,
-# .agents/no-adr-tooling). project_root prints the project root for a
+# (.agents/no-doc-tooling, .agents/no-adr-tooling). project_root prints the project root for a
 # directory, by the rule the ways binaries use: walking up from it, the
 # nearest directory that holds .agents/, else the nearest that holds .git
 # (a directory, or a worktree's file). The walk stops below $HOME, which is

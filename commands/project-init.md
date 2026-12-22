@@ -62,7 +62,7 @@ Check for each concern — report what exists and what's missing:
 | **Doc catalog** | `docs/scripts/doc` + `docs/scripts/doclint` (tools), catalog frontmatter (`id`/`domain`/`mode`) on `docs/*.md` |
 | **GitHub** | `.github/` directory, CODEOWNERS, issue/PR templates, workflows |
 | **Ways** | `.agents/ways/` directory, any `{name}.md` way files |
-| **CLAUDE.md** | `.claude/CLAUDE.md` or root `CLAUDE.md` |
+| **Instruction file** | Root `AGENTS.md`, `.claude/CLAUDE.md` or root `CLAUDE.md` |
 | **Docs** | `README.md`, `docs/` directory, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE` |
 | **Config** | `.env.example`, `.gitignore` |
 | **Package manager** | `package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `Gemfile`, etc. |
