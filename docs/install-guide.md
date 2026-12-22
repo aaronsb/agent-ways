@@ -107,14 +107,23 @@ If `~/.claude/` is your **own** git repo (you version-control your config), that
 
 Check `ways --version`. On a native 1.x install, use the standalone upgrader once. The 1.x updater can report success with a mixture of new source and old binaries if a download fails. The compatibility hook commands keep 1.65.0 working in this case. Run the standalone upgrader to finish the upgrade. Avoid `ways manage update --commit` and pulling the app checkout yourself during this transition.
 
-On Linux or macOS, use Python 3, Git, Bash and an authenticated GitHub CLI. Run the following in an empty directory. These commands use the 2.1.1 upgrader. For a later 2.x release substitute its Ways tag.
+On Linux or macOS, use Python 3, Git, Bash and an authenticated GitHub CLI (`gh auth login`). If you used `make dev-install`, run `make dev-restore` in your development checkout first.
+
+In an empty directory, download the [upgrade helper](https://github.com/aaronsb/agent-ways/blob/main/scripts/upgrade.sh) and preview your migration.
 
 ```bash
-gh release download ways-v2.1.1 -R aaronsb/agent-ways -p upgrade-1-to-2 -p checksums.txt
-grep '  upgrade-1-to-2$' checksums.txt | shasum -a 256 -c - && python3 upgrade-1-to-2
+curl -fsSLO https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/upgrade.sh && bash upgrade.sh
 ```
 
-Check the checksum result and preview. Close Claude Code, Codex and attend-chat, then run `python3 upgrade-1-to-2 --apply`. If you used `make dev-install`, run `make dev-restore` in your development checkout first.
+The helper downloads the latest stable Ways 2.x upgrader and its checksums into a temporary directory. It verifies the upgrader with Python's SHA-256 support and removes the downloads on exit. The preview leaves your installation unchanged.
+
+Review the version and enabled homes. Close Claude Code, Codex and attend-chat, then run the helper again from the same directory.
+
+```bash
+bash upgrade.sh --apply
+```
+
+The helper checks for the latest release on each run. If you prefer to fetch the standalone upgrader yourself, download `upgrade-1-to-2` and `checksums.txt` from the latest stable Ways 2.x release. Verify its SHA-256 checksum, then run `python3 upgrade-1-to-2` to preview and `python3 upgrade-1-to-2 --apply` to install.
 
 The upgrader selects the newest stable Ways 2.x tag on the installed origin, checks that the old commit is in its history on main, and downloads the exact component versions it names. All eight packages must pass checksum and version checks on your platform before anything switches. If a platform asset is late, retry later. The previous checkout and private settings backup stay beside the app in `agent-ways-v1.*`. Treat the backup as sensitive. Untracked files in the old checkout stay there. A failed activation attempts to restore 1.x. A power loss during the directory switch can require manual recovery from that backup.
 

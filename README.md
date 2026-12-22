@@ -162,7 +162,13 @@ Runs on **Linux** and **macOS**. The installer needs `git`, `jq` and `make`, and
 
 ## Quick Start
 
-**Already on 1.x?** Follow the [upgrade guide](docs/install-guide.md#from-1x-to-2x) before updating or running the installer.
+**Already on 1.x?** In an empty directory, download the [upgrade helper](scripts/upgrade.sh) and preview the upgrade.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/upgrade.sh && bash upgrade.sh
+```
+
+Review the plan, close agents and attend-chat, then run `bash upgrade.sh --apply`. See the [upgrade guide](docs/install-guide.md#from-1x-to-2x) for prerequisites and backup details.
 
 For a fresh install, close active sessions and run the following command.
 

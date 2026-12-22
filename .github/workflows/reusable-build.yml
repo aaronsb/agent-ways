@@ -283,6 +283,7 @@ jobs:
             scripts/ci-merge-checksums.sh
             scripts/ci-release-notes.sh
             scripts/upgrade-1-to-2
+            scripts/upgrade.sh
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@v5
@@ -292,7 +293,7 @@ jobs:
 
       - name: Include the standalone 1.x upgrader in Ways 2.x checksums and assets
         if: inputs.component == 'ways' && startsWith(github.ref, 'refs/tags/ways-v2.')
-        run: cp scripts/upgrade-1-to-2 binaries/
+        run: cp scripts/upgrade-1-to-2 scripts/upgrade.sh binaries/
 
       # A release that exists already can hold a best-effort binary and its
       # checksum line. The upload replaces checksums.txt, so the script keeps

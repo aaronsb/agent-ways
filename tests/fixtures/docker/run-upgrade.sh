@@ -85,6 +85,11 @@ if [[ $2 == view ]]; then
     exit 0
 fi
 test "$2" = download
+if [[ $6 == --dir && $8 == --pattern && $9 == upgrade-1-to-2 ]]; then
+    cp "$HOME/release/scripts/upgrade-1-to-2" "$7/"
+    (cd "$7"; sha256sum upgrade-1-to-2 > checksums.txt)
+    exit 0
+fi
 if [[ $7 == checksums.txt ]]; then
     (cd "$9"; sha256sum "$asset") > "$9/checksums.txt"
     if [[ ${FAULT:-} == corrupt && "$name" == way-embed ]]; then echo broken >> "$9/$asset"; fi
@@ -110,7 +115,9 @@ git -C "$app" remote set-url origin https://github.com/aaronsb/agent-ways.git
 if (cd release && bash scripts/install.sh) > log 2>&1; then cat log; exit 1; fi
 grep 'Stopped before writing 2.x hooks' log
 git -C "$app" remote set-url origin "$HOME/release"
-python3 upgrade-1-to-2
+# Point the helper's public tag discovery at the fixture as well.
+git config --global url."file://$HOME/release".insteadOf https://github.com/aaronsb/agent-ways.git
+bash release/scripts/upgrade.sh
 sha256sum -c before
 for fault in missing corrupt activate; do
     if FAULT=$fault python3 upgrade-1-to-2 --apply >log 2>&1; then exit 1; fi
@@ -126,7 +133,7 @@ done
 # A different harness on PATH during upgrade must not opt the user in.
 printf '#!/bin/sh\nexit 22\n' > .local/bin/codex
 chmod +x .local/bin/codex
-python3 upgrade-1-to-2 --apply >log 2>&1
+bash release/scripts/upgrade.sh --apply >log 2>&1
 test "$(ways --version | awk '{print $2}')" = "$ways_version"
 ways manage target list --json | jq -e '[.targets[].harness] == ["claude-code"] and all(.targets[]; .state == "active")'
 test ! -e .codex

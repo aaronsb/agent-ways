@@ -516,13 +516,13 @@ check_generation() {
   if [[ "$("$binary" --version 2>/dev/null)" == "ways 1."* ]]; then
     mark fail "Found a 1.x Ways binary. Stopped before writing 2.x hooks."
     echo "  For a fresh install, wait for the 2.x packages or build the suite from source."
-    echo "  To upgrade an existing install, close agents and use the standalone upgrader."
+    echo "  To preview an upgrade, run the following command in an empty directory."
     if [[ -n "${AGENT_WAYS_BOOTSTRAPPED:-}" ]]; then
-      echo "  Download upgrade-1-to-2 from the Ways 2.x release and run python3 upgrade-1-to-2"
+      echo "  curl -fsSLO https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/upgrade.sh && bash upgrade.sh"
     else
       printf '  python3 "%s/scripts/upgrade-1-to-2"\n' "$SRC"
     fi
-    echo "  Review the plan, then repeat with --apply."
+    echo "  Review the plan, close agents and attend-chat, then repeat the script with --apply."
     exit 1
   fi
 }
