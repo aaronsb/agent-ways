@@ -1283,6 +1283,15 @@ fn force_in_the_picker_is_per_home_and_resets_on_reselection() {
     let claude = glyphs(&fx.snap("install", "t space right right", "80x24", "16"));
     assert!(claude.contains("3 confirm") && !claude.contains("Force") && !claude.contains(".bak"), "{claude}");
     assert!(!run("space left left right right enter").contains("--force"));
+    // More homes than the confirm step has rows for: the box under the
+    // cursor and its labelled command stay on screen.
+    for i in 1..=8 {
+        fx.file(&format!("codex-{i}/config.toml"), "model = 'example'\n");
+    }
+    let many = format!("t {} right right {} space", "down space ".repeat(10), "down ".repeat(9));
+    let screen = glyphs(&fx.snap("install", &many, "80x24", "16"));
+    assert!(screen.contains("[x] Force Codex"), "{screen}");
+    assert!(screen.contains(". force install  $ "), "{screen}");
     fx.file("profiles/second/config.toml", "model = 'example'\n");
     let manual = fx.drive("install", "M text:~/profiles/second enter right right space enter");
     assert!(manual.contains("--force") && manual.contains("profiles/second --harness codex"), "{manual}");
