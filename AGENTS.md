@@ -2,7 +2,7 @@
 
 agent-ways gives a coding agent contextual ways of working, disclosed by hooks, with GitHub-first collaboration. Architecture decisions are recorded as ADRs, which is one thread among several in the method.
 
-This file is for contributors, whichever harness they work in. The install does not copy it into a harness's home, so it loads only for a session opened in a checkout or in the app dir (`$XDG_DATA_HOME/agent-ways`, itself a git clone). Claude Code reads it only while the checkout and the directories above it hold no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`, so add none of them here.
+This file is for contributors, whichever harness they work in. The install does not copy it into a harness's home, so it loads only for a session opened in a checkout or in the app dir (`$XDG_DATA_HOME/agent-ways`, itself a git clone). Claude Code reads it only while the checkout and the directories above it hold no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`, so add none of them here. Your own `~/.claude/CLAUDE.md` does not count: it loads alongside this file, also for a checkout under your home directory.
 
 ## Where the guidance lives
 

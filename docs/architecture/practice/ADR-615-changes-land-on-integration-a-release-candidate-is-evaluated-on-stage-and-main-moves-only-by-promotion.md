@@ -138,7 +138,9 @@ Two things key on the default branch and must not follow it to integration. The 
 ### 5. Who merges what
 
 - The agent merges a reviewed pull request with green CI into integration without asking. The operator's standing grant already covers it.
-- Promotion pull requests into stage and main, hotfix pull requests into main, and releases wait for the operator's word. The standing grant as written would also cover a promotion, so this project's `.claude/CLAUDE.md` narrows it, as the grant allows.
+- Promotion pull requests into stage and main, hotfix pull requests into main, and releases wait for the operator's word. The standing grant as written would also cover a promotion, so this project's `AGENTS.md` narrows it, as the grant allows.
+
+  > Edited 2026-12-22: the contributor instructions moved from `.claude/CLAUDE.md` to the root `AGENTS.md`. It read: "so this project's `.claude/CLAUDE.md` narrows it, as the grant allows."
 - ADR-611 stands. stage and main are protected branches and so consequential branches. integration is the default branch and so also consequential under ADR-611's definition, and the standing grant is the source that covers merging into it.
 
 ### 6. Hotfixes
@@ -166,7 +168,9 @@ Each item is a file or a setting. None of them changes before this record is acc
 5. **A promotion helper:** `scripts/promote.sh`, run as `make promote TO=stage` or `make promote TO=main`, opens the promotion pull request with `gh pr create --base <to> --head <from>` and lists the pull requests the promotion carries in its body.
 6. **`skills/merge/SKILL.md`, `hooks/ways/softwaredev/delivery/merge/merge.md` and `hooks/ways/softwaredev/delivery/github/github.md`:** replace the hard-coded `main` in the merge target and the cleanup (`git log main..HEAD`, `git checkout main && git pull`) with the default branch. These ship to every project, so they read the default branch and do not describe this project's three tiers. **`skills/release/SKILL.md`:** replace `git push origin main --tags` and "the work should already be on main" with the branch the project tags.
 7. **`.claude/ways/meta/project-health/project-health.md`, Release Mechanics:** the bump into integration, the two promotions, the evaluation on stage, the tag on main, the hotfix path and the CI per tier.
-8. **`.claude/CLAUDE.md`:** steps 3 and 4 of the build cadence name integration as the pull request base and add the promotions. Add the grant line: "In this repository, merge a reviewed pull request with green CI into integration without asking. Promotion pull requests into stage and main, hotfix pull requests into main, and releases wait for my ask."
+8. **`AGENTS.md`:** steps 3 and 4 of the build cadence name integration as the pull request base and add the promotions. Add the grant line: "In this repository, merge a reviewed pull request with green CI into integration without asking. Promotion pull requests into stage and main, hotfix pull requests into main, and releases wait for my ask."
+
+   > Edited 2026-12-22: the build cadence is in the root `AGENTS.md`, which replaced `.claude/CLAUDE.md`. The item named `.claude/CLAUDE.md`.
 9. **`CONTRIBUTING.md`:** pull requests target integration; the weekly clippy canary runs on integration.
 10. **ADR-613 on acceptance:** a dated note at item 1 and in its Summary citing this record, with the text it replaces.
 11. **No change needed:** `tools/ways-cli/src/cmd/update/` (follows `@{u}`, origin/main), `hooks/check-config-updates.sh` (compares with origin/main), the curl one-liner in `README.md` and `docs/install-guide.md` (fetches `install.sh` from main), `.github/workflows/live-fixture.yml` (clones main) and `.github/workflows/pages.yml` (deploys on tags).
