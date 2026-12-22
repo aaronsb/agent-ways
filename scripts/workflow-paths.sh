@@ -69,7 +69,7 @@ expected_paths() {
   embedded "${dirs[@]}"
   # The Ways release also ships the standalone upgrader outside Cargo.
   if [[ "$1" == ways ]]; then
-    printf '%s\n' scripts/upgrade-1-to-2
+    printf '%s\n' scripts/upgrade-1-to-2 scripts/upgrade.sh
   fi
   printf '%s\n' tools/Cargo.toml tools/Cargo.lock ".github/workflows/build-$1.yml" .github/workflows/reusable-build.yml
 }

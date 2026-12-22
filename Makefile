@@ -439,6 +439,7 @@ test-hooks:
 	@bash tests/session-start-cap-test.sh
 	@bash tests/make-link-test.sh
 	@bash tests/installer-report-test.sh
+	@bash tests/upgrade-helper-test.sh
 	@bash tests/make-targets-test.sh
 	@bash tests/release-plugin-test.sh
 	@bash tests/release-bump-test.sh
