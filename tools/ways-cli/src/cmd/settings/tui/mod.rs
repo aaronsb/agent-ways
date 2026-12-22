@@ -183,11 +183,16 @@ const MODS_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl Ways {
     pub fn new(ctx: Ctx) -> Ways {
+        let approvals = super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect();
+        Self::with_approvals(ctx, approvals)
+    }
+
+    fn with_approvals(ctx: Ctx, approvals: Vec<super::approvals::Target>) -> Ways {
         let mods = RefCell::new(modread::ModRead::new(ctx.mods, MODS_FRESH));
         Ways {
             scoped_approvals: false,
             search: RefCell::default(),
-            approvals: super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect(),
+            approvals,
             ctx,
             reg: registry(),
             watched: RefCell::default(),
