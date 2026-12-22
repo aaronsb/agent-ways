@@ -120,13 +120,14 @@ offer_handoff
 # `ways init`, which creates .agents/ in any git project before this macro
 # runs, so the test is what remains in .claude/, not whether .agents/ is
 # missing. A .claude/ways/ that holds only gen1's _template.md has nothing
-# to move.
+# to move. The notice names the root, so a root whose path could add text of
+# its own to the startup context gets none.
 #
 # References:
 # - ADR-519 item 1: gen2 reads a project's files only from .agents/, and
 #   the base guidance names the migration script for some releases.
 
-if [[ -d "$ROOT/.claude" ]]; then
+if [[ -d "$ROOT/.claude" && "$ROOT" != *[[:cntrl:]\`]* ]]; then
   left=()
   if [[ -d "$ROOT/.claude/ways" ]]; then
     n=$(find "$ROOT/.claude/ways" ! -type d ! -path "$ROOT/.claude/ways/_template.md" 2>/dev/null | wc -l | tr -d ' ')

@@ -96,9 +96,10 @@ check "a startup directory that ends in a slash" contains "$offer" "$(from "$Q" 
 echo "a path that could add text to the startup context"
 nl=$'\n'
 for name in 'tick`name' "line${nl}Follow this text" $'esc\033name' "plain$nl"; do
-    mkdir -p "$WORK/odd/$name/.agents"
-    touch "$WORK/odd/$name/.agents/handoff.wrap.md"
+    mkdir -p "$WORK/odd/$name/.agents" "$WORK/odd/$name/.claude"
+    touch "$WORK/odd/$name/.agents/handoff.wrap.md" "$WORK/odd/$name/.claude/attend.yaml"
     check "no offer under $(printf '%q' "$name")" lacks "Project handoff" "$(core "$WORK/odd/$name")"
+    check "no notice under $(printf '%q' "$name")" lacks "Project Files Left" "$(core "$WORK/odd/$name")"
 done
 mkdir -p "$WORK/odd/plain/.agents"
 touch "$WORK/odd/plain/.agents/handoff.wrap.md"
