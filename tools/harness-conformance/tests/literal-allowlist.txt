@@ -34,10 +34,6 @@ ways-cli/src/cmd/hook/post_tool.rs | CLAUDE_ | 2 | #1497 | Claude Code's hook ho
 ways-cli/src/cmd/hook/pre_compact.rs | .claude | 2 | #1497 | Claude Code's hook host reads its home and CLAUDE_ variables; its decoding moves into harness-claude in a later card
 ways-cli/src/cmd/hook/pre_compact.rs | CLAUDE_ | 1 | #1497 | Claude Code's hook host reads its home and CLAUDE_ variables; its decoding moves into harness-claude in a later card
 ways-cli/src/cmd/hook/subagent.rs | .claude | 1 | #1497 | Claude Code's hook host names its home; its decoding moves into harness-claude in a later card
-ways-cli/src/cmd/introspect/mod.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
-ways-cli/src/cmd/introspect/scope.rs | .claude | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
-ways-cli/src/cmd/introspect/scope.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
-ways-cli/src/cmd/introspect/scope.rs | settings.json | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/lint/tool_lane.rs | settings.json | 2 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/mcp_register.rs | .claude | 1 | #1530 | claude mcp registration under CLAUDE_CONFIG_DIR, which card B moves into the Claude Code spec
 ways-cli/src/cmd/mcp_register.rs | CLAUDE_ | 4 | #1530 | claude mcp registration under CLAUDE_CONFIG_DIR, which card B moves into the Claude Code spec
@@ -57,7 +53,6 @@ ways-cli/src/cmd/settings_merge.rs | settings.json | 6 | #1530 | the settings.js
 ways-cli/src/cmd/show/helpers.rs | CLAUDE_ | 2 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/show/metrics.rs | .claude | 3 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/show/mod.rs | .claude | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
-ways-cli/src/cmd/subagents.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/target.rs | .claude | 3 | #1530 | target verbs name Claude Code's home and settings.json; card B renders the one plan shape
 ways-cli/src/cmd/target.rs | settings.json | 1 | #1530 | target verbs name Claude Code's home and settings.json; card B renders the one plan shape
 ways-cli/src/cmd/update/whatif.rs | .claude | 2 | #1530 | the update preview reads the Claude Code plugin manifests the app ships
