@@ -352,7 +352,11 @@ features:
     adrs: [153, 154, 189]
     status: shipped
     relies_on: [transcript]
-    support: {claude-code: yes, codex: unknown}
+    support:
+      claude-code: yes
+      codex:
+        value: partial
+        note: "The picker, live view and JSON show recorded Ways activity and retained turns. Native transcript joins and token timelines are unavailable."
   - id: tune-stats
     feature: Fire statistics and tuning
     component: ways
@@ -642,7 +646,11 @@ features:
     adrs: [166]
     status: shipped
     relies_on: [skills-dir, transcript]
-    support: {claude-code: yes, codex: unknown}
+    support:
+      claude-code: yes
+      codex:
+        value: no
+        note: "Codex has no usage provider. The command reports unavailable for a Codex caller."
   - id: localization
     feature: Ways in the operator's language
     component: skills

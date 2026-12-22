@@ -59,3 +59,16 @@ fn detect_reports_every_harness_and_changes_nothing() {
     assert!(left.is_empty(), "detect wrote {left:?}");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn every_facility_has_an_interface_review() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/harness-interfaces.md");
+    let review = std::fs::read_to_string(path).expect("the harness interface review");
+    let rows: Vec<_> = review.lines().filter_map(|line| line.strip_prefix("| `")).map(|line| {
+        let (facility, cells) = line.split_once("` | ").expect("facility row");
+        let (contract, check) = cells.split_once(" | ").expect("contract and verification");
+        assert!(!contract.trim().is_empty() && !check.trim_end_matches('|').trim().is_empty(), "{facility}");
+        facility
+    }).collect();
+    assert_eq!(rows, harness_api::Facility::ALL.map(|f| f.as_str()));
+}
