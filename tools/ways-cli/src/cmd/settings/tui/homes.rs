@@ -51,6 +51,30 @@ pub fn identity(dir: &Path) -> PathBuf {
     dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())
 }
 
+// External activation uses --force only for the running-process check.
+// The in-process projection uses it to move real paths aside instead.
+pub(super) fn allow_running(kind: HarnessKind) -> bool {
+    kind != crate::cmd::reconcile::IN_PROCESS && kind.registered().host.is_some()
+}
+
+pub(super) fn activation_slot(kind: HarnessKind, dir: &Path) -> String {
+    format!("install:{kind}:{}", identity(dir).display())
+}
+
+pub(super) fn force_command(arg: &str, kind: HarnessKind) -> String {
+    // add also re-enables a disabled record, preserving its other fields.
+    format!("ways manage target add --force {arg} --harness {kind} --commit")
+}
+
+/// What forcing an install while `name` runs can cost, and the way back.
+pub(super) fn force_warning(name: &str) -> String {
+    format!(
+        "Open sessions may overwrite changes, and settings or approvals saved in {name} during the install can be lost. \
+         Its configuration file is first copied to a .bak beside it. \
+         Restart all {name} sessions after applying and check the home again."
+    )
+}
+
 impl Home {
     pub fn name(&self) -> &'static str {
         self.kind.map_or("Unknown", |k| k.registered().name)

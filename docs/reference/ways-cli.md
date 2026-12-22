@@ -751,7 +751,7 @@ A plugin of a mod's name from another marketplace is reported and left alone, an
 ```
 ways manage repair                       # what it would do; prints "refused <root>" for real paths, exit 0
 ways manage repair --commit              # every target in config.yaml; default: ~/.claude
-ways manage repair --commit --force      # rename each real path to <name>.ways-backup-<seconds>, then link
+ways manage repair --commit --force      # rename each real path to <name>.ways-backup-<seconds>, then link; skip the running check in every Codex home
 ways manage repair --commit --source <checkout> --dest <dir>   # dogfood a development checkout
 ways manage repair --commit --mode copy  # copy files instead of symlinking (default: symlink)
 ways manage repair --commit --quiet      # no summary line
@@ -808,6 +808,8 @@ ways manage detect --json
 Each target names its harness. A target written without one is a Claude Code target. `add <dir>` takes `--harness claude-code|codex`; without it the harness is the one whose default home the directory is, `~/.claude` for Claude Code and `~/.codex` for Codex, and Claude Code otherwise. A target of a harness this release cannot activate, Codex in this release, is recorded and reported `unsupported`; nothing in its home is converged or withdrawn, and `disable`, `remove`, the repair and an uninstall leave it as it is. A listed target keeps its harness: `add` of a listed directory under another harness is refused, and `remove` comes first.
 
 `plan <dir>` previews activation and touches nothing. It shows every projection root as `linked`, `link`, `relink` or `refused`, and the settings merge as what is kept of yours, what is added, what of a prior install is replaced and what would be removed. `add <dir>` prints that plan and changes nothing; with `--commit` it records the target and reconciles into it, and stops with exit 3 when a real path sits at a root or an entry of yours would go; `--force` moves real paths aside and proceeds. `disable` withdraws and keeps the record; `enable` reconciles into it again; `remove` withdraws and drops the record. Each of the four reports what it would change until `--commit` is given ([ADR-511](../architecture/platform/ADR-511-every-mutating-lifecycle-verb-reports-what-it-would-change-until-commit.md)). `list`, `plan` and `add` take `--json`.
+
+On a Codex home, `add <dir> --commit` stops with exit 3 while Codex runs. `--force` installs anyway, after copying `config.toml` to `config.toml.bak` beside it. When the agent-ways plugin is gone from the home, `add <dir> --commit` installs it again, where the repair of every target reads the missing plugin as removed by hand and leaves it out.
 
 A target can carry its own configuration: a `config.yaml` at `$XDG_CONFIG_HOME/agent-ways/targets/<key>/config.yaml`, or the path in the entry's `config:` field. It has the same keys as the user config and is layered over it for sessions under that target's config directory. `ways settings list` names the layer it applied.
 

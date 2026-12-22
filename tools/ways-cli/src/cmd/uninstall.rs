@@ -264,7 +264,7 @@ impl Uninstall {
         // No target retains a shared link after an uninstall.
         let withdrawn: Vec<_> = p.targets.iter().cloned().map(|t| Target { enabled: false, ..t }).collect();
         if !withdrawn.is_empty() {
-            if let Err(e) = crate::cmd::reconcile::run_for_targets(&withdrawn, false, false, false) {
+            if let Err(e) = crate::cmd::reconcile::run_for_targets(&withdrawn, crate::cmd::reconcile::Run::default()) {
                 eprintln!("withdrawal failed: {e:#}; nothing was deleted");
                 return Err(e);
             }

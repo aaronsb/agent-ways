@@ -418,7 +418,7 @@ impl<'a> Driver<'a> {
 
     fn run<T>(&self, f: impl FnOnce(&Context) -> T) -> T {
         let runner = SystemRunner::default();
-        let ctx = Context { base: &self.store, others: &self.others, processes: &HostProcesses, runner: &runner, force: self.force, support: None };
+        let ctx = Context { base: &self.store, others: &self.others, processes: &HostProcesses, runner: &runner, force: self.force, asked: false, support: None };
         f(&ctx)
     }
 

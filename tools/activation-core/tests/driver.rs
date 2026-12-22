@@ -153,7 +153,7 @@ impl Runner for Cli {
 }
 
 fn ctx<'a>(f: &'a Fixture, procs: &'a dyn Processes, cli: &'a dyn Runner) -> Context<'a> {
-    Context { base: &f.store, others: &[], processes: procs, runner: cli, force: false, support: None }
+    Context { base: &f.store, others: &[], processes: procs, runner: cli, force: false, asked: false, support: None }
 }
 
 fn read(p: impl AsRef<Path>) -> String {
@@ -473,6 +473,21 @@ fn a_rendered_extension_bundle_is_versioned_by_its_content() {
     cli.exts.borrow_mut().clear();
     assert_eq!(states(&plan(&changed, Mode::Converge, &c).unwrap()), [("extension", State::KeptForUser)]);
 
+    // Asked for, it is, whether or not its marketplace went with it.
+    let asked = Context { asked: true, ..ctx(&f, &procs, &cli) };
+    for market_gone in [false, true] {
+        cli.exts.borrow_mut().clear();
+        if market_gone {
+            cli.markets.borrow_mut().clear();
+        }
+        assert_eq!(states(&apply(&changed, Mode::Converge, &c).unwrap().plan), [("extension", State::KeptForUser)], "marketplace gone: {market_gone}");
+        let a = apply(&changed, Mode::Converge, &asked).unwrap();
+        assert!(a.failed.is_empty(), "{:?}", a.failed);
+        assert_eq!(states(&a.plan), [("extension", State::Add)]);
+        assert_eq!((cli.markets.borrow().len(), cli.exts.borrow().len()), (1, 1));
+    }
+    assert_eq!(states(&plan(&changed, Mode::Converge, &asked).unwrap()), [("extension", State::Keep)], "asking changes nothing that is in place");
+
     let w = apply(&changed, Mode::Withdraw, &c).unwrap();
     assert!(w.failed.is_empty(), "{:?}", w.failed);
     assert!(cli.markets.borrow().is_empty() && cli.exts.borrow().is_empty());
@@ -490,6 +505,7 @@ fn an_extension_below_its_floor_is_pending() {
     let p = plan(&spec, Mode::Converge, &ctx(&f, &procs, &cli)).unwrap();
     assert_eq!(states(&p), [("extension", State::Blocked)]);
     assert!(p.steps[0].detail.contains("older than 3.0"), "{}", p.steps[0].detail);
+    assert!(!p.steps[0].forceable, "force does not raise a version");
 }
 
 fn running_spec(f: &Fixture) -> ActivationSpec {
@@ -513,7 +529,10 @@ fn a_running_harness_blocks_the_steps_that_write_its_config() {
     let p = plan(&spec, Mode::Converge, &c).unwrap();
     assert_eq!(states(&p), [("named-entry", State::Blocked), ("extension", State::Blocked)]);
     assert_eq!(p.steps[0].blocked_by, Some(Blocker::Process { pid: 4242, argv: tool(4242).argv }));
-    assert!(p.steps[0].detail.contains("--force"), "{}", p.steps[0].detail);
+    // Which command takes --force is the caller's to say.
+    let detail = &p.steps[0].detail;
+    assert!(detail.contains("run this again") && !detail.contains("--force"), "{detail}");
+    assert!(p.steps.iter().all(|s| s.forceable));
     let a = apply(&spec, Mode::Converge, &c).unwrap();
     assert_eq!(read(f.home.join("conf.toml")), USER_TOML, "nothing written while it runs");
     assert!(cli.writes().is_empty() && a.done.is_empty());
@@ -523,6 +542,66 @@ fn a_running_harness_blocks_the_steps_that_write_its_config() {
     assert_eq!(states(&a.plan), [("named-entry", State::Add), ("extension", State::Add)]);
     assert!(a.plan.steps[0].notes.iter().any(|n| n.contains("--force") && n.contains("4242")), "{:?}", a.plan.steps[0].notes);
     assert!(read(f.home.join("conf.toml")).contains("agent-ways"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_forced_command_backs_up_the_document_it_rewrites() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("backup");
+    let (doc, bak) = (f.home.join("conf.toml"), f.home.join("conf.toml.bak"));
+    let spec = f.spec(vec![extension(&f, "{bin}/h")]);
+    let cli = Cli::default();
+    let procs = no_procs();
+    let c = ctx(&f, &procs, &cli);
+    let forced = Context { force: true, asked: true, ..ctx(&f, &procs, &cli) };
+
+    // With no document there is nothing to copy, and the install runs.
+    let a = apply(&spec, Mode::Converge, &forced).unwrap();
+    assert!(a.failed.is_empty() && !bak.exists(), "{:?}", a.failed);
+
+    std::fs::write(&doc, USER_TOML).unwrap();
+    std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(plan(&spec, Mode::Converge, &forced).unwrap().steps[0].notes.is_empty(), "nothing runs, so nothing is copied");
+    cli.exts.borrow_mut().clear();
+    plan(&spec, Mode::Converge, &forced).unwrap();
+    assert!(!bak.exists(), "a plan copies nothing");
+    let a = apply(&spec, Mode::Converge, &forced).unwrap();
+    assert_eq!(read(&bak), USER_TOML);
+    assert_eq!(std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(a.plan.steps[0].notes.iter().any(|n| n.contains(&bak.display().to_string())), "{:?}", a.plan.steps[0].notes);
+
+    // A write cut short leaves an empty document. Forcing again keeps the
+    // copy that still holds the user's settings.
+    std::fs::write(&doc, "").unwrap();
+    cli.exts.borrow_mut().clear();
+    apply(&spec, Mode::Converge, &forced).unwrap();
+    assert_eq!(read(&bak), USER_TOML);
+
+    // A command that fails names the copy.
+    std::fs::write(&doc, "model = \"new\"\n").unwrap();
+    cli.exts.borrow_mut().clear();
+    let broken = Broken(&cli);
+    let a = apply(&spec, Mode::Converge, &Context { runner: &broken, ..forced }).unwrap();
+    assert!(a.failed.len() == 1 && a.failed[0].contains(&bak.display().to_string()), "{:?}", a.failed);
+    assert_eq!(read(&bak), "model = \"new\"\n");
+
+    // A run without force keeps no copy.
+    std::fs::remove_file(&bak).unwrap();
+    apply(&spec, Mode::Withdraw, &c).unwrap();
+    assert!(!bak.exists());
+}
+
+/// A command line that lists and then fails to install.
+struct Broken<'a>(&'a Cli);
+
+impl Runner for Broken<'_> {
+    fn run(&self, program: &str, args: &[String], env: &[(String, String)]) -> Result<Output, String> {
+        if args.starts_with(&["ext".into(), "add".into()]) {
+            return Ok(Output { success: false, stdout: String::new(), stderr: "cut short".into() });
+        }
+        self.0.run(program, args, env)
+    }
 }
 
 #[test]
@@ -545,6 +624,7 @@ fn a_host_that_cannot_list_processes_blocks_the_step() {
     let p = plan(&spec, Mode::Converge, &ctx(&f, &procs, &cli)).unwrap();
     assert_eq!(states(&p)[0], ("named-entry", State::Blocked));
     assert!(matches!(&p.steps[0].blocked_by, Some(Blocker::Reason(r)) if r.contains("no listing here")));
+    assert!(p.steps[0].forceable);
     // A document the harness does not write is not blocked.
     let mut other = spec.clone();
     other.running.writes = vec![f.json_doc().path];

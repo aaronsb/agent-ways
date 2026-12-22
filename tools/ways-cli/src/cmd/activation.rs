@@ -8,6 +8,7 @@
 //! References:
 //! - ADR-520 item 3
 
+use crate::cmd::reconcile::Run;
 use crate::config::{Config, Target};
 use crate::paths;
 use activation_core::{BaseStore, Context, HostProcesses, Mode, Plan, Runner, State, SystemRunner};
@@ -47,14 +48,14 @@ fn spec(app: &Path, t: &Target, runner: &dyn Runner) -> Result<ActivationSpec> {
     Ok(spec)
 }
 
-pub fn run(app: &Path, state: &Path, target: &Target, active: &[Target], commit: bool, force: bool) -> Result<Plan> {
+pub fn run(app: &Path, state: &Path, target: &Target, active: &[Target], how: Run) -> Result<Plan> {
     let runner = SystemRunner { timeout: std::time::Duration::from_secs(15) };
     let spec = spec(app, target, &runner)?;
     let base = store(state, target);
     let others: Vec<_> = active.iter().filter(|t| t.enabled && !t.matches_dir(&target.dir())).map(|t| store(state, t)).collect();
-    let ctx = Context { base: &base, others: &others, processes: &HostProcesses, runner: &runner, force, support: None };
+    let ctx = Context { base: &base, others: &others, processes: &HostProcesses, runner: &runner, force: how.force, asked: how.asked, support: None };
     let mode = if target.enabled { Mode::Converge } else { Mode::Withdraw };
-    if !commit {
+    if how.dry_run {
         return Ok(activation_core::plan(&spec, mode, &ctx)?);
     }
     let result = activation_core::apply(&spec, mode, &ctx)?;
@@ -68,10 +69,21 @@ pub fn run(app: &Path, state: &Path, target: &Target, active: &[Target], commit:
     Ok(result.plan)
 }
 
-pub fn preview(t: &Target, force: bool) -> Result<Plan> {
-    run(&paths::data_root(), &paths::state_root(), t, &Config::listed_targets()?, false, force)
+/// What a repair of every target would do in `t`.
+pub fn preview(t: &Target) -> Result<Plan> {
+    planned(t, Run::default())
 }
 
+fn planned(t: &Target, how: Run) -> Result<Plan> {
+    run(&paths::data_root(), &paths::state_root(), t, &Config::listed_targets()?, Run { dry_run: true, ..how })
+}
+
+/// What `plan` does, a line per fact. Every command that activates or
+/// withdraws prints it. Where an open harness blocks an install, it ends
+/// with the one command that overrides that for this home alone, because
+/// most of those commands take no `--force` and a forced repair reaches
+/// every home. A blocked withdrawal has no such command: `add` would enable
+/// the home.
 pub fn report(plan: &Plan) -> Vec<String> {
     let mut lines = vec![format!("{} ({})", plan.home, plan.harness)];
     for s in &plan.steps {
@@ -83,6 +95,12 @@ pub fn report(plan: &Plan) -> Vec<String> {
     if plan.steps.iter().any(|s| !s.review.is_empty()) {
         lines.push(format!("  Review in Ways with ways manage approvals --target {} --review", agent_tui::tree::quote(&plan.home)));
     }
+    if plan.mode == Mode::Converge && plan.steps.iter().any(|s| s.forceable) {
+        let name = plan.harness.registered().name;
+        lines.push(format!("  To install while {name} is open, select this home in 4 Install and press F, or run"));
+        lines.push(format!("    ways manage target add --force {} --harness {} --commit", agent_tui::tree::quote(&plan.home), plan.harness));
+        lines.push(format!("  Open sessions may overwrite changes, and settings or approvals saved in {name} during the install can be lost."));
+    }
     lines
 }
 
@@ -90,8 +108,10 @@ pub fn blocked(plan: &Plan) -> bool {
     plan.steps.iter().any(|s| s.state == State::Blocked)
 }
 
+/// Print what `ways manage target add` would do in `t`, and say whether a
+/// step is blocked.
 pub fn print(t: &Target, force: bool, json: bool) -> Result<bool> {
-    let plan = preview(t, force)?;
+    let plan = planned(t, Run { force, asked: true, ..Run::default() })?;
     if json {
         println!("{}", serde_json::to_string_pretty(&plan)?);
     } else {
@@ -101,7 +121,7 @@ pub fn print(t: &Target, force: bool, json: bool) -> Result<bool> {
 }
 
 pub fn state(t: &Target) -> String {
-    match preview(t, false) {
+    match preview(t) {
         Err(e) => format!("unreadable ({e})"),
         Ok(p) if p.steps.iter().any(|s| s.state == State::Blocked) => "blocked".into(),
         Ok(p) if p.changes() => if t.enabled { "pending" } else { "stale" }.into(),

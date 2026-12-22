@@ -59,9 +59,36 @@ rc=0
 fixture ways manage target add "$home/.codex" --harness codex --commit > "$home/blocked" || rc=$?
 test "$rc" -eq 3
 grep -q 'blocked:' "$home/blocked"
+grep -q '4 Install and press F' "$home/blocked"
 test ! -e "$home/writes"
 fixture ways manage target list --json | jq -e 'all(.targets[]; .harness != "codex")'
+test ! -e "$home/.codex/config.toml.bak"
+chmod 600 "$home/.codex/config.toml"
+# Enabling a disabled home is blocked too. enable takes no --force, so the
+# message names the command for this home that does.
+printf 'targets:\n  - path: %s\n    harness: codex\n    enabled: false\n' "$home/.codex" > "$home/.config/agent-ways/config.yaml"
+force_one="ways manage target add --force $home/.codex --harness codex --commit"
+for flag in --commit --what-if; do
+    fixture ways manage target enable "$home/.codex" "$flag" > "$home/enable" 2>&1 || test "$flag" = --commit
+    grep -q 'Close Codex and run this again' "$home/enable"
+    grep -Fq "$force_one" "$home/enable"
+    if grep -v 'target add --force' "$home/enable" | grep -e '--force'; then
+        echo 'target enable offers a flag it does not have' >&2
+        exit 1
+    fi
+done
+test ! -e "$home/writes"
 fixture ways manage target add "$home/.codex" --commit --force > "$home/plan"
+# The forced commands rewrite config.toml, so a copy with the same mode
+# comes first, and the plan names it.
+cmp "$home/.codex/config.toml" "$home/.codex/config.toml.bak"
+test -n "$(find "$home/.codex/config.toml.bak" -perm 600)"
+grep -Fq "$home/.codex/config.toml.bak" "$home/plan"
+# Disabling is blocked as well. Forcing an add would enable the home, so the
+# message only says to close Codex.
+if fixture ways manage target disable "$home/.codex" --commit > "$home/disable" 2>&1; then exit 1; fi
+grep -q 'Close Codex and run this again' "$home/disable"
+if grep -e '--force' "$home/disable"; then exit 1; fi
 kill "$pid"
 wait "$pid" || true
 trap 'rm -rf "$home"' EXIT
@@ -73,6 +100,30 @@ root=$(cat "$home/.codex/market")/plugins/agent-ways
 jq -e --arg cmd "\"$app/bin/agent-ways-codex\"" '(.hooks|length)==5 and all(.hooks[][]; .hooks[0].command==$cmd)' "$root/hooks/hooks.json"
 jq -e --arg cmd "$app/bin/ways-mcp" '.mcpServers."agent-ways".command==$cmd' "$root/.mcp.json"
 fixture ways manage repair --commit
+# --force on that repair does two things, and its help names both.
+fixture ways manage repair --help > "$home/help"
+grep -q 'ways-backup' "$home/help"
+grep -q 'every recorded Codex home' "$home/help"
+grep -q 'ways manage target add <dir> --commit --force' "$home/help"
+# An open Codex that writes back an older config.toml drops our plugin table,
+# and in the second case our marketplace table too. The repair of every home
+# reads that as a removal by hand. Adding this one home asks for it again.
+left_out() {
+    fixture ways manage repair --commit 2> "$home/repair"
+    grep -q 'was removed by hand' "$home/repair"
+    test ! -e "$home/.codex/plugin"
+}
+version=$(cat "$home/.codex/plugin")
+rm "$home/.codex/plugin"
+left_out
+fixture ways manage target add "$home/.codex" --commit
+test "$(cat "$home/.codex/plugin")" = "$version"
+rm "$home/.codex/plugin" "$home/.codex/market"
+left_out
+test ! -e "$home/.codex/market"
+fixture ways manage target add "$home/.codex" --commit --force
+test "$(cat "$home/.codex/plugin")" = "$version"
+test -e "$home/.codex/market"
 # The Claude-specific MCP and mod probes would report false drift here.
 fixture ways status > "$home/status"
 if grep -E '^  (mcp|mod):' "$home/status"; then
@@ -142,5 +193,5 @@ fixture ways manage target remove "$home/.codex" --commit
 test -L "$home/.agents/skills"
 fixture ways manage target remove "$home/profile" --commit
 test ! -L "$home/.agents/skills"
-diff -u <(printf 'market-add\nadd\nmarket-add\nadd\nremove\nmarket-remove\nremove\nmarket-remove\n') "$home/writes"
+diff -u <(printf 'market-add\nadd\nadd\nmarket-add\nadd\nmarket-add\nadd\nremove\nmarket-remove\nremove\nmarket-remove\n') "$home/writes"
 sha256sum -c "$home/user.hash"

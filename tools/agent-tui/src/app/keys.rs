@@ -609,6 +609,7 @@ impl App {
         }
         let mut queued = Queued::new(tree::key(&self.roots, path), a.label.clone(), a.render(text), a.confirm);
         queued.stdin = stdin;
+        queued.slot = a.slot.clone();
         if a.confirm {
             self.mode = Mode::Confirm { queued };
         } else {
