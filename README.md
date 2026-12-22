@@ -162,18 +162,30 @@ Runs on **Linux** and **macOS**. The installer needs `git`, `jq` and `make`, and
 
 ## Quick Start
 
-**Already on 1.x?** In an empty directory, download the [upgrade helper](scripts/upgrade.sh) and preview the upgrade.
+**Upgrading from 1.x?** Preview the upgrade with either command. You can also [download and inspect the helper](scripts/upgrade.sh) before running it.
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/upgrade.sh && bash upgrade.sh
+curl -fsSL https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/upgrade.sh | bash -s --
 ```
 
-Review the plan, close agents and attend-chat, then run `bash upgrade.sh --apply`. See the [upgrade guide](docs/install-guide.md#from-1x-to-2x) for prerequisites and backup details.
-
-For a fresh install, close active sessions and run the following command.
+Or use wget.
 
 ```bash
-curl -sL https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/install.sh | bash -s -- --bootstrap
+wget -qO- https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/upgrade.sh | bash -s --
+```
+
+Review the plan, close agents and attend-chat, then append `--apply` to the same command so it ends in `bash -s -- --apply`. See the [upgrade guide](docs/install-guide.md#from-1x-to-2x) for prerequisites and backup details.
+
+**Fresh install** — Close active sessions and run either command.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/install.sh | bash -s -- --bootstrap
+```
+
+Or use wget.
+
+```bash
+wget -qO- https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/install.sh | bash -s -- --bootstrap
 ```
 
 A fresh install takes these steps.

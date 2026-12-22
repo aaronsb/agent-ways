@@ -5,7 +5,21 @@
 
 # Exercise the same stdin and file invocations users run, entirely offline.
 set -euo pipefail
-helper="$(cd "$(dirname "$0")/.." && pwd)/scripts/upgrade.sh"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+helper="$repo/scripts/upgrade.sh"
+# Keep the copyable commands identical across the README and shell help.
+installer_help=$(bash "$repo/scripts/install.sh" --help)
+helper_help=$(bash "$helper" --help)
+for client in 'curl -fsSL' 'wget -qO-'; do
+    prefix="$client https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts"
+    preview="$prefix/upgrade.sh | bash -s --"
+    install="$prefix/install.sh | bash -s -- --bootstrap"
+    grep -Fxq "$preview" "$repo/README.md"
+    grep -Fxq "$install" "$repo/README.md"
+    [[ $installer_help == *"$install"* && $installer_help == *"$preview"* ]]
+    [[ $helper_help == *"$preview"* ]]
+done
+
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 cd "$root"
@@ -42,8 +56,10 @@ chmod +x bin/gh
 
 echo preserve > upgrade-1-to-2
 echo preserve > checksums.txt
-bash -s < "$helper"
+bash -s -- < "$helper"
 [[ $(cat ran) == preview ]]
+bash -s -- --apply < "$helper"
+[[ $(cat ran) == --apply ]]
 bash "$helper" --apply
 [[ $(cat ran) == --apply ]]
 rm ran

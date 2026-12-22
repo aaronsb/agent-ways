@@ -8,8 +8,15 @@
 set -euo pipefail
 
 usage() {
-    echo 'Usage: bash upgrade.sh [--apply]'
-    echo 'Preview the Ways 1.x to 2.x upgrade. Close agents and attend-chat before using --apply.'
+    cat <<'HELP'
+Usage: bash upgrade.sh [--apply]
+
+Preview the Ways 1.x to 2.x upgrade with either command.
+  curl -fsSL https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/upgrade.sh | bash -s --
+  wget -qO- https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/upgrade.sh | bash -s --
+
+Review the plan and close agents and attend-chat before appending --apply.
+HELP
 }
 
 fail() { echo "upgrade.sh: $*" >&2; exit 1; }

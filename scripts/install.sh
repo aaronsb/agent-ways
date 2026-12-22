@@ -41,6 +41,7 @@ set -euo pipefail
 
 UPSTREAM_REPO="aaronsb/agent-ways"
 UPSTREAM_URL="https://github.com/${UPSTREAM_REPO}"
+RAW_SCRIPTS="https://raw.githubusercontent.com/${UPSTREAM_REPO}/main/scripts"
 
 # The application root (1.0 XDG layout). The repo is staged here; each target is
 # activated from it. Honours XDG_DATA_HOME so sandbox installs stay contained.
@@ -120,6 +121,13 @@ indent() {
 
 # --- Help ---
 
+upgrade_help() {
+  echo "Preview the 1.x to 2.x upgrade with either command."
+  echo "  curl -fsSL $RAW_SCRIPTS/upgrade.sh | bash -s --"
+  echo "  wget -qO- $RAW_SCRIPTS/upgrade.sh | bash -s --"
+  echo "Review the plan, close agents and attend-chat, then append --apply to the command."
+}
+
 show_help() {
   cat <<HELP
 ${BOLD}agent-ways installer${RESET}
@@ -127,7 +135,12 @@ ${BOLD}agent-ways installer${RESET}
 ${CYAN}Usage:${RESET}
   scripts/install.sh                           Install from local clone
   scripts/install.sh --bootstrap               Clone latest and install
-  curl -sL <raw-url> | bash -s -- --bootstrap  Self-bootstrap from internet
+
+For a fresh install, run either command.
+  curl -fsSL $RAW_SCRIPTS/install.sh | bash -s -- --bootstrap
+  wget -qO- $RAW_SCRIPTS/install.sh | bash -s -- --bootstrap
+
+$(upgrade_help)
 
 ${CYAN}Options:${RESET}
   --bootstrap               Clone latest release to temp, then install
@@ -515,14 +528,13 @@ check_generation() {
   [[ -x "$binary" ]] || return 0
   if [[ "$("$binary" --version 2>/dev/null)" == "ways 1."* ]]; then
     mark fail "Found a 1.x Ways binary. Stopped before writing 2.x hooks."
-    echo "  For a fresh install, wait for the 2.x packages or build the suite from source."
-    echo "  To preview an upgrade, run the following command in an empty directory."
     if [[ -n "${AGENT_WAYS_BOOTSTRAPPED:-}" ]]; then
-      echo "  curl -fsSLO https://raw.githubusercontent.com/aaronsb/agent-ways/main/scripts/upgrade.sh && bash upgrade.sh"
+      upgrade_help
     else
+      echo "  Preview the upgrade with the local script."
       printf '  python3 "%s/scripts/upgrade-1-to-2"\n' "$SRC"
+      echo "  Review the plan, close agents and attend-chat, then repeat with --apply."
     fi
-    echo "  Review the plan, close agents and attend-chat, then repeat the script with --apply."
     exit 1
   fi
 }
