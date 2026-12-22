@@ -31,6 +31,10 @@ impl Fx {
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("ways-introspect-tui-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // The command finds its project from the working directory, whose path
+        // is resolved. macOS reaches its temporary folder through a link.
+        let root = ways_core::util::strip_verbatim(&std::fs::canonicalize(&root).unwrap());
         let home = root.join("home");
         for d in [".config", "my_proj/.git", ".local/state/agent-ways", ".cache", ".local/share"] {
             std::fs::create_dir_all(home.join(d)).unwrap();
