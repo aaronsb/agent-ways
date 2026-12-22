@@ -319,7 +319,7 @@ fn claim_crates(all: &mut [Hosted]) {
 /// A compiled sensor's description and source, when this build has it.
 pub fn compiled(id: &str) -> Option<Compiled> {
     let s: Box<dyn Sensor> = match id {
-        "context" => Box::new(ContextSensor::new(None)),
+        "context" => Box::new(ContextSensor::new(None, None)),
         "git" => Box::new(GitSensor::new()),
         #[cfg(feature = "sensor-peers")]
         "peers" => Box::new(PeerSensor::new()),
@@ -365,7 +365,19 @@ pub fn file_sensor(h: &Hosted, ctx: &Ctx, project: &str, record: bool) -> Result
         _ => return Err(h.state.detail().unwrap_or("its kind is not hosted").to_string()),
     };
     let inner: Box<dyn Sensor> = match c.id.as_str() {
-        "context" => Box::new(ContextSensor::new(ctx.session)),
+        "context" => {
+            // Hosts pass a member id. Older Claude Code hosts can predate
+            // registration. A registered harness never uses that fallback.
+            let kind = ctx.session.and_then(|id| attend_presence::registry::Registry::user().read(id))
+                .map(|record| record.harness).unwrap_or(ways_core::config::DEFAULT_HARNESS);
+            let usage: Option<Box<dyn harness_api::Usage + Send + Sync>> = match kind {
+                harness_api::HarnessKind::ClaudeCode => Some(Box::new(harness_claude::ClaudeUsage::at(
+                    claude_sessions::ClaudeDir::at(harness_claude::current_config_dir()),
+                ))),
+                harness_api::HarnessKind::Codex => None,
+            };
+            Box::new(ContextSensor::new(ctx.session, usage))
+        }
         "git" => Box::new(GitSensor::new()),
         #[cfg(feature = "sensor-processes")]
         "processes" => Box::new(match c.fields.get("watch").and_then(|w| w.as_sequence()) {
@@ -373,7 +385,8 @@ pub fn file_sensor(h: &Hosted, ctx: &Ctx, project: &str, record: bool) -> Result
             Some(list) => ProcessSensor::with_watch(list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()),
             None => ProcessSensor::new(),
         }
-        .with_root(ctx.root)),
+        .with_root(ctx.root)
+        .with_session(ctx.session.filter(|id| ways_core::handoff::is_member_name(id)))),
         #[cfg(feature = "sensor-peers")]
         "peers" => Box::new(PeerSensor::new()),
         id => return Err(format!("crate {id} is not compiled into this attend")),

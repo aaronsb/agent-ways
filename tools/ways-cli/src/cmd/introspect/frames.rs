@@ -40,9 +40,10 @@ pub(crate) fn reconstruct_frames(
     project_name: &str,
     session_id: &str,
     context_window: u64,
+    source: &super::source::Source,
     matched: bool,
 ) -> Vec<Frame> {
-    let frames = reconstruct_all(events, project_name, session_id, context_window);
+    let frames = reconstruct_all(events, project_name, session_id, context_window, source);
     if matched {
         frames
     } else {
@@ -57,16 +58,16 @@ pub(crate) fn reconstruct_all(
     project_name: &str,
     session_id: &str,
     context_window: u64,
+    source: &super::source::Source,
 ) -> Vec<Frame> {
     let context_window_k = context_window / 1000;
-    let claude = harness_claude::claude_dir();
     let mut agents: Vec<String> = events.iter().map(fired_by).collect();
     agents.sort();
     agents.dedup();
     let timelines: HashMap<String, Vec<(String, u64)>> = agents
         .into_iter()
         .map(|agent| {
-            let transcript = session::transcript_in(&claude, None, project_name, session_id, &agent);
+            let transcript = source.agent_transcript(project_name, session_id, &agent);
             let timeline = transcript.map(|t| cached_token_timeline(&t)).unwrap_or_default();
             (agent, timeline)
         })
@@ -77,7 +78,7 @@ pub(crate) fn reconstruct_all(
         .keys()
         .map(|agent| {
             let own = (agent != MAIN)
-                .then(|| session::transcript_in(&claude, None, project_name, session_id, agent))
+                .then(|| source.agent_transcript(project_name, session_id, agent))
                 .flatten()
                 .and_then(|t| crate::cmd::context::get_context_for_transcript(&t.to_string_lossy()).ok())
                 .map(|c| c.tokens_total);
@@ -600,18 +601,10 @@ pub(crate) fn load_session_events(content: &str, session_id: &str) -> Vec<WayEve
     events
 }
 
-pub(crate) fn find_session_project(content: &str, session_id: &str) -> Option<String> {
-    for line in content.lines() {
-        if !line.contains(session_id) || !line.contains("session_start") {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
-            if v["session"].as_str() == Some(session_id) {
-                return v["project"].as_str().map(|s| s.to_string());
-            }
-        }
-    }
-    None
+/// The project of `session_id`: in `scope` when it ran there, else where it
+/// first started.
+pub(crate) fn find_session_project(content: &str, session_id: &str, scope: Option<&str>) -> Option<String> {
+    super::sessions::recorded(content, session_id, scope).map(|s| s.project)
 }
 
 #[cfg(test)]

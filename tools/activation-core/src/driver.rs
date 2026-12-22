@@ -29,6 +29,10 @@ pub struct Context<'a> {
     pub runner: &'a dyn Runner,
     /// Run steps the running-harness rule blocks.
     pub force: bool,
+    /// The operator asked for this one target, so an extension that was
+    /// removed by hand is installed again. A repair or an update that runs
+    /// over every target leaves this off.
+    pub asked: bool,
     /// The facility table to read in place of the harness's registry row.
     pub support: Option<&'a dyn Fn(Facility) -> Support>,
 }
@@ -82,7 +86,10 @@ pub fn apply(spec: &ActivationSpec, mode: Mode, ctx: &Context) -> Result<Applied
     }
     for (i, u) in prepared.extensions.iter().enumerate() {
         if u.work.step.state.changes() {
-            ok.extensions[i] = note(registrar::apply_extension(&u.work, &u.ext, ctx.runner, &roots, u.mode));
+            ok.extensions[i] = note(copied(u.copy.as_deref()).and_then(|bak| {
+                let done = registrar::apply_extension(&u.work, &u.ext, ctx.runner, &roots, u.mode);
+                done.map_err(|e| bak.map_or_else(|| e.clone(), |b| format!("{e}\nThe file from before the commands ran is {}", b.display())))
+            }));
         }
     }
     if mode == Mode::Withdraw {
@@ -127,6 +134,8 @@ struct ExtensionUnit {
     work: ExtensionWork,
     ext: Extension,
     mode: Mode,
+    /// The document its commands rewrite, to copy before they run.
+    copy: Option<PathBuf>,
 }
 
 struct Prepared<'a> {
@@ -217,6 +226,25 @@ fn running_rule(spec: &ActivationSpec, writes: Option<&str>, ctx: &Context) -> R
     rule
 }
 
+/// Where the backup of the document at `path` goes.
+fn backup_path(path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.bak", path.display()))
+}
+
+/// Copy `doc`, with its permissions, to its backup. An empty document is
+/// not copied: a write cut short leaves one, and the backup from before
+/// that write is the one worth keeping.
+fn copied(doc: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    let Some(doc) = doc.filter(|d| has_text(d)) else { return Ok(None) };
+    let backup = backup_path(doc);
+    std::fs::copy(doc, &backup).map_err(|e| format!("backing up {}: {e}", doc.display()))?;
+    Ok(Some(backup))
+}
+
+fn has_text(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
+}
+
 fn block(step: &mut Step, rule: &Rule, spec: &ActivationSpec) {
     step.notes.extend(rule.notes.iter().cloned());
     if let (Some(b), true) = (&rule.blocker, step.state.changes()) {
@@ -226,7 +254,8 @@ fn block(step: &mut Step, rule: &Rule, spec: &ActivationSpec) {
             Blocker::Process { pid, .. } => format!("{name} runs as pid {pid}"),
             Blocker::Reason(r) => r.clone(),
         };
-        step.detail = format!("{}; blocked: {who}. Close {name} and run the repair again, or add --force", step.detail);
+        step.detail = format!("{}; blocked: {who}. Close {name} and run this again", step.detail);
+        step.forceable = true;
         step.blocked_by = Some(b.clone());
     }
 }
@@ -364,12 +393,18 @@ impl<'a> Prepared<'a> {
         }
         let mut ext_units = Vec::new();
         for (ext, m) in extensions {
-            let mut w = registrar::plan_extension(ext, m, record.extensions.get(&ext.id), ctx.base, ctx.runner, &prepared.roots, review);
+            let mut w = registrar::plan_extension(ext, m, record.extensions.get(&ext.id), ctx, &prepared.roots, review);
             // Writing a bundle's files again runs no command, so it writes
             // no document of the harness.
             let runs = w.step.state.changes() && !w.calls.is_empty();
             let rule = running_rule(spec, runs.then_some(()).and(ext.writes.as_deref()), ctx);
             block(&mut w.step, &rule, spec);
+            // The commands rewrite the whole document with no lock, and force
+            // runs them while the harness may write it too.
+            let copy = ext.writes.as_ref().filter(|_| ctx.force && runs).map(PathBuf::from);
+            if let Some(doc) = copy.as_ref().filter(|d| has_text(d)) {
+                w.step.notes.push(format!("{} rewrites {}, which is first copied to {}", ext.program, doc.display(), backup_path(doc).display()));
+            }
             if w.step.state == State::Blocked {
                 // A blocked install has no new hooks to review yet.
                 w.step.review.clear();
@@ -379,7 +414,7 @@ impl<'a> Prepared<'a> {
                     registered.name, ext.id
                 ));
             }
-            ext_units.push(ExtensionUnit { work: w, ext: ext.clone(), mode: m });
+            ext_units.push(ExtensionUnit { work: w, ext: ext.clone(), mode: m, copy });
         }
         prepared.named = named_units;
         prepared.extensions = ext_units;
@@ -432,7 +467,7 @@ impl<'a> Prepared<'a> {
             }
             return Ok(None);
         }
-        let backup = PathBuf::from(format!("{}.bak", path.display()));
+        let backup = backup_path(path);
         if let Some(text) = &fresh.text {
             std::fs::write(&backup, text).map_err(|e| format!("backing up {}: {e}", path.display()))?;
         }

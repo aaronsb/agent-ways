@@ -227,6 +227,12 @@ pub(crate) fn resolve(id: &str) -> (HarnessKind, String) {
     resolve_in(&crate::session::sessions_root(), id)
 }
 
+/// The harness of the session `id` names, a native id or a member id;
+/// Claude Code where nothing names another.
+pub fn harness_of_session(id: &str) -> HarnessKind {
+    resolve(id).0
+}
+
 /// [`resolve`] under the sessions root `root`, for a caller that has
 /// looked the root up already.
 pub(crate) fn resolve_in(root: &str, id: &str) -> (HarnessKind, String) {

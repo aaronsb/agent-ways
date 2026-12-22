@@ -3,7 +3,7 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! The sessions tab: the sessions in scope, newest first, one of which
-//! the screen opens. A session whose transcript is being written to is
+//! the screen opens. A session with recent writes to its activity file is
 //! marked live, from the stat [`Sampler`] (#780), and the session the
 //! screen was opened from is marked as this session.
 
@@ -27,9 +27,9 @@ pub(crate) struct Picker {
     /// Where the sessions come from: a project, or every project.
     pub(crate) scope: String,
     pub(crate) sel: usize,
-    /// The transcripts' stats, one schedule per session in list order.
+    /// The activity files’ stats, one schedule per session in list order.
     pub(crate) sampler: Sampler,
-    /// The session the screen was opened from (`CLAUDE_CODE_SESSION_ID`).
+    /// The session the screen was opened from (registry session variable).
     pub(crate) own: Option<String>,
     table: TableState,
     /// Where the last frame drew the list.
@@ -37,7 +37,7 @@ pub(crate) struct Picker {
 }
 
 impl Picker {
-    /// The list, its transcripts not yet stated: nothing is marked live
+    /// The list, its activity files not yet checked: nothing is marked live
     /// until [`Picker::watching`] states them.
     pub(crate) fn new(mut sessions: Vec<SessionInfo>, scope: String) -> Picker {
         sessions.reverse();
@@ -45,10 +45,10 @@ impl Picker {
         Picker { sessions, scope, sel: 0, sampler, own: None, table: TableState::default(), area: Rect::default() }
     }
 
-    /// State each session's transcript now, and re-state it on its backoff
+    /// Stat each session's activity file now, and re-state it on its backoff
     /// while the list is shown.
     pub(crate) fn watching(mut self, stat: Stat, clock: Clock) -> Picker {
-        let paths = self.sessions.iter().map(|s| s.transcript_path.clone()).collect();
+        let paths = self.sessions.iter().map(|s| s.activity_path.clone()).collect();
         self.sampler = Sampler::new(paths, stat, clock);
         self
     }
@@ -125,53 +125,40 @@ pub(crate) fn draw_picker(f: &mut Draw, p: &mut Picker, main: Rect) {
         f.render_widget(Paragraph::new(Line::styled("no sessions recorded", theme::muted())).block(pane(title, main)), main);
     } else {
         let right = |t: String| Cell::from(Line::from(t).alignment(Alignment::Right));
-        let header = Row::new(vec![
-            Cell::from(""),
-            Cell::from("Session"),
-            Cell::from("Date"),
-            Cell::from("Project"),
-            right("Events".into()),
-            right("Ways".into()),
-            right("Duration".into()),
-            Cell::from("Transcript"),
-        ])
-        .style(Style::new().add_modifier(Modifier::BOLD));
-        let rows: Vec<Row> = p
-            .sessions
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let project = s.project.rsplit('/').next().unwrap_or(&s.project).to_string();
-                let date = s.ts.replace('T', " ");
-                let own = p.own.as_deref() == Some(s.id.as_str());
-                let transcript = match (own, s.transcript) {
-                    (true, _) => Span::styled("this session", theme::accent().add_modifier(Modifier::BOLD)),
-                    (false, true) => Span::styled("yes", theme::ok()),
-                    (false, false) => Span::styled("gone", theme::muted()),
-                };
-                let mark = if p.sampler.live(i) { Span::styled(theme::presence()[0], theme::ok().add_modifier(Modifier::BOLD)) } else { Span::raw("") };
-                Row::new(vec![
-                    Cell::from(mark),
-                    Cell::from(s.id.chars().take(12).collect::<String>()),
-                    Cell::from(date.chars().take(16).collect::<String>()),
-                    Cell::from(project),
-                    right(s.event_count.to_string()),
-                    right(s.way_fires.to_string()),
-                    right(agent_fmt::when::duration(s.duration_secs)),
-                    Cell::from(transcript),
-                ])
-            })
-            .collect();
-        let widths = [
-            Constraint::Length(1),
-            Constraint::Length(12),
-            Constraint::Length(16),
-            Constraint::Min(8),
-            Constraint::Length(6),
-            Constraint::Length(5),
-            Constraint::Length(8),
-            Constraint::Length(12),
+        let wide = main.width >= 100;
+        let mut headings = vec![
+            Cell::from(""), Cell::from("Date (UTC)"), Cell::from("Agent"),
+            right("Turns".into()), Cell::from("Project"), right("Ways".into()),
         ];
+        let mut widths = vec![
+            Constraint::Length(1), Constraint::Length(19), Constraint::Length(11),
+            Constraint::Length(5), Constraint::Min(8), Constraint::Length(4),
+        ];
+        if wide {
+            headings.extend([right("Events".into()), right("Duration".into()), Cell::from("Session")]);
+            widths.extend([Constraint::Length(6), Constraint::Length(8), Constraint::Length(12)]);
+        }
+        headings.push(Cell::from("Detail"));
+        widths.push(Constraint::Length(12));
+        let header = Row::new(headings).style(Style::new().add_modifier(Modifier::BOLD));
+        let rows: Vec<Row> = p.sessions.iter().enumerate().map(|(i, s)| {
+            let project = s.project.rsplit('/').next().unwrap_or(&s.project);
+            let transcript = match (p.own.as_deref() == Some(&s.member_id), s.transcript) {
+                (true, _) => Span::styled("this session", theme::accent().add_modifier(Modifier::BOLD)),
+                (false, true) => Span::styled("transcript", theme::ok()),
+                (false, false) => Span::styled("events only", theme::muted()),
+            };
+            let mark = if p.sampler.live(i) { Span::styled(theme::presence()[0], theme::ok().add_modifier(Modifier::BOLD)) } else { Span::raw("") };
+            let mut cells = vec![
+                Cell::from(mark), Cell::from(s.date()),
+                Cell::from(s.agent()), right(s.turn_label()), Cell::from(project), right(s.way_fires.to_string()),
+            ];
+            if wide {
+                cells.extend([right(s.event_count.to_string()), right(agent_fmt::when::duration(s.duration_secs)), Cell::from(super::short_id(&s.id))]);
+            }
+            cells.push(Cell::from(transcript));
+            Row::new(cells)
+        }).collect();
         let t = Table::new(rows, widths)
             .header(header)
             .column_spacing(1)

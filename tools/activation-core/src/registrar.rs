@@ -13,6 +13,7 @@
 use crate::base::{BaseStore, ExtensionRecord};
 use crate::codec::Doc;
 use crate::doc::named_decision;
+use crate::driver::Context;
 use crate::env::Runner;
 use crate::link::same_path;
 use crate::plan::{Blocker, Mode, State, Step};
@@ -192,8 +193,9 @@ pub(crate) struct ExtensionWork {
     pub record: Option<ExtensionRecord>,
 }
 
-pub(crate) fn plan_extension(ext: &Extension, mode: Mode, recorded: Option<&ExtensionRecord>, store: &BaseStore, runner: &dyn Runner, roots: &Roots, review: Option<&str>) -> ExtensionWork {
-    let rendered = render(ext, store, roots);
+pub(crate) fn plan_extension(ext: &Extension, mode: Mode, recorded: Option<&ExtensionRecord>, ctx: &Context, roots: &Roots, review: Option<&str>) -> ExtensionWork {
+    let runner = ctx.runner;
+    let rendered = render(ext, ctx.base, roots);
     let dir = rendered.dir.display().to_string();
     let listed = ext.listed.replace("{id}", &ext.id).replace("{marketplace}", &ext.marketplace);
     let vars = [("id", ext.id.as_str()), ("marketplace", ext.marketplace.as_str()), ("dir", dir.as_str()), ("listed", listed.as_str())];
@@ -243,6 +245,12 @@ pub(crate) fn plan_extension(ext: &Extension, mode: Mode, recorded: Option<&Exte
         return ExtensionWork { step, rendered, write_files: false, calls, record: None };
     }
 
+    // The record says it was installed and the harness no longer lists it. The
+    // user may have removed it, or an open harness may have written back a
+    // configuration from before the install. The listing cannot tell the two
+    // apart, so only a request for this target puts it back.
+    let removed = !ctx.asked && installed.is_none() && recorded.is_some_and(|r| r.installed);
+    let keep_out = || Step::new("extension", subject.clone(), State::KeptForUser, format!("{listed} was removed by hand; `ways manage target add` on this home installs it again"));
     let files_differ = rendered.files.iter().any(|(p, c)| std::fs::read_to_string(rendered.dir.join(p)).ok().as_deref() != Some(c.as_str()));
     let record = Some(ExtensionRecord { marketplace_dir: Some(dir.clone()), installed: true, version: Some(rendered.version.clone()), item: Some(ext.clone()) });
     let (state, detail) = match market {
@@ -257,9 +265,8 @@ pub(crate) fn plan_extension(ext: &Extension, mode: Mode, recorded: Option<&Exte
             (State::Replace, format!("move the {} marketplace from {src} to {dir} and install {listed} again", ext.marketplace))
         }
         None => {
-            if recorded.is_some_and(|r| r.installed) && installed.is_none() {
-                let step = Step::new("extension", subject, State::KeptForUser, format!("{listed} was removed by hand; it is not installed again until asked"));
-                return ExtensionWork { step, rendered, write_files: false, calls, record: recorded.cloned() };
+            if removed {
+                return ExtensionWork { step: keep_out(), rendered, write_files: false, calls, record: recorded.cloned() };
             }
             calls.push(f(&ext.market_add));
             if installed.is_some_and(|v| *v == rendered.version) {
@@ -273,9 +280,8 @@ pub(crate) fn plan_extension(ext: &Extension, mode: Mode, recorded: Option<&Exte
             }
         }
         Some(_) => match installed {
-            None if recorded.is_some_and(|r| r.installed) => {
-                let step = Step::new("extension", subject, State::KeptForUser, format!("{listed} was removed by hand; it is not installed again until asked"));
-                return ExtensionWork { step, rendered, write_files: false, calls, record: recorded.cloned() };
+            None if removed => {
+                return ExtensionWork { step: keep_out(), rendered, write_files: false, calls, record: recorded.cloned() };
             }
             None => {
                 calls.push(f(&ext.add));

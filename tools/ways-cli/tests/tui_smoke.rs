@@ -61,6 +61,8 @@ struct Fx {
     root: PathBuf,
     harness: Harness,
     names: Vec<String>,
+    /// The start of each session as the list prints it, the older first.
+    starts: Vec<String>,
 }
 
 impl Fx {
@@ -75,15 +77,17 @@ impl Fx {
         // Recent days, so the reports' default window holds them.
         let now = agent_fmt::when::now_secs();
         let mut log = String::new();
+        let mut starts = Vec::new();
         for (id, ago) in [("aaaaaaaa-0000-4000-8000-000000000001", 2), (SESSION, 1)] {
             let at = |secs: u64| agent_fmt::when::utc_iso(now - ago * 86_400 + secs);
+            starts.push(at(0).replace('T', " ").replace('Z', ""));
             log += &format!("{{\"ts\":\"{}\",\"event\":\"session_start\",\"session\":\"{id}\",\"harness\":\"claude-code\",\"member_id\":\"{id}\",\"project\":\"{proj}\"}}\n", at(0));
             log += &format!("{{\"ts\":\"{}\",\"event\":\"way_fired\",\"session\":\"{id}\",\"harness\":\"claude-code\",\"member_id\":\"{id}\",\"project\":\"{proj}\",\"way\":\"softwaredev/code/testing\",\"trigger\":\"keyword\"}}\n", at(1));
             log += &format!("{{\"ts\":\"{}\",\"event\":\"way_fired\",\"session\":\"{id}\",\"harness\":\"claude-code\",\"member_id\":\"{id}\",\"project\":\"{proj}\",\"way\":\"softwaredev/docs/adr\",\"trigger\":\"file\"}}\n", at(60));
         }
         std::fs::write(home.join(".local/state/agent-ways/events.jsonl"), log).unwrap();
         let harness = Harness::new(root.join("th"));
-        Fx { root, harness, names: Vec::new() }
+        Fx { root, harness, names: Vec::new(), starts }
     }
 
     fn home(&self) -> PathBuf {
@@ -145,7 +149,8 @@ fn replay_picker_timeline_and_stats() {
 
     let pane = s.wait_for("2 sessions in", WAIT).unwrap();
     assert!(pane.contains("1 sessions") && pane.contains("2 timeline"), "tabs missing:\n{pane}");
-    assert!(pane.contains("bbbbbbbb-000") && pane.contains("aaaaaaaa-000"), "a session is missing:\n{pane}");
+    // At 80 columns a row names its session by its start and has no id column.
+    assert!(fx.starts.iter().all(|at| pane.contains(at.as_str())), "a session is missing:\n{pane}");
     assert_eq!(pane.lines().count(), 25, "pane was:\n{pane}");
 
     s.send(&["Enter"]).unwrap();

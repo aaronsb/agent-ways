@@ -875,6 +875,13 @@ impl Ways {
             }
             if row.issue.is_none() {
                 let preview = format!("ways manage target add {arg} --harness {kind}");
+                let allow_running = super::homes::allow_running(kind);
+                let slot = allow_running.then(|| super::homes::activation_slot(kind, &row.dir));
+                let enroll = |label: &str, command: String, why: &str| {
+                    let mut action = change(label, command, why);
+                    action.slot = slot.clone();
+                    action
+                };
                 if row.enabled == Some(true) {
                     if let Some(target) = self.approvals.iter().find(|t| t.matches(kind, &row.dir)) {
                         status = "installed".into();
@@ -888,7 +895,7 @@ impl Ways {
                         change("disable", format!("ways manage target disable {arg} --commit"), "Withdraw Ways and Attend and keep this home on the list.")
                             .key('D'),
                     );
-                    actions.push(change("repair", format!("{preview} --commit"), "Reapply the integration for this home."));
+                    actions.push(enroll("repair", format!("{preview} --commit"), "Reapply the integration for this home."));
                 } else {
                     let (label, cmd) = if row.enabled == Some(false) {
                         status = "disabled".into();
@@ -896,8 +903,22 @@ impl Ways {
                     } else {
                         ("install", format!("{preview} --commit"))
                     };
-                    actions.push(change(label, cmd, "Enroll this agent home in Ways and Attend.").key('i'));
-                    doc.push_str("\nClose the agent. Press i to enroll and y to confirm. Press w to review, then a to apply. Return here and press R to review permissions.\n");
+                    actions.push(enroll(label, cmd, "Enroll this agent home in Ways and Attend.").key('i'));
+                    if allow_running {
+                        doc.push_str("\nPress i for normal setup. Confirm with y, review with w and apply with a. R reviews permissions after setup.\n");
+                    } else {
+                        doc.push_str("\nClose the agent. Press i to enroll and y to confirm. Press w to review, then a to apply. Return here and press R to review permissions.\n");
+                    }
+                }
+                if allow_running {
+                    let label = match row.enabled {
+                        None => "force install",
+                        Some(false) => "force enable",
+                        Some(true) => "force repair",
+                    };
+                    let warning = super::homes::force_warning(name);
+                    doc.push_str(&format!("\nPress F to {label} while {name} runs.\n{warning}\n"));
+                    actions.push(enroll(label, super::homes::force_command(&arg, kind), &warning).key('F'));
                 }
                 actions.push(Action::new("preview", format!("{preview} --what-if")).reads().reports().key('p').doc("Show what installation would change."));
                 if row.enabled == Some(true) {

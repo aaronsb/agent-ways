@@ -54,6 +54,10 @@ fn fixture<'a>(cmd: &'a mut Command, home: &Path) -> &'a mut Command {
         .env("SHELL", "/bin/sh")
         .env_remove("COLORTERM")
         .stdin(Stdio::null());
+    // A fixture starts outside every harness, including the one running Cargo.
+    for descriptor in harness_api::REGISTRY {
+        cmd.env_remove(descriptor.session_var);
+    }
     for var in ["NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "CLAUDE_PROJECT_DIR", "CLAUDE_SESSION_ID", "CLAUDE_CONFIG_DIR"] {
         cmd.env_remove(var);
     }

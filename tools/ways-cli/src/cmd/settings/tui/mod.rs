@@ -186,14 +186,16 @@ impl Ways {
         Self::with_approvals(ctx, None)
     }
 
-    fn with_approvals(ctx: Ctx, targets: Option<Vec<super::approvals::Target>>) -> Ways {
+    fn active_approvals() -> Vec<super::approvals::Target> {
+        super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect()
+    }
+
+    fn with_approvals(ctx: Ctx, approvals: Option<Vec<super::approvals::Target>>) -> Ways {
         let mods = RefCell::new(modread::ModRead::new(ctx.mods, MODS_FRESH));
         Ways {
-            scoped_approvals: targets.is_some(),
+            scoped_approvals: approvals.is_some(),
             search: RefCell::default(),
-            approvals: targets.unwrap_or_else(|| {
-                super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect()
-            }),
+            approvals: approvals.unwrap_or_else(Self::active_approvals),
             ctx,
             reg: registry(),
             watched: RefCell::default(),
@@ -603,7 +605,7 @@ impl Adapter for Ways {
             self.mods.borrow_mut().owe();
         }
         if !self.scoped_approvals {
-            self.approvals = super::approvals::targets().unwrap_or_default().into_iter().filter(|t| t.active()).collect();
+            self.approvals = Self::active_approvals();
         }
         self.files.set(Some(files));
         Some(self.roots())

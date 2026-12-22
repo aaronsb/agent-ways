@@ -110,7 +110,7 @@ impl MacroFacts for LiveFacts {
         let ctx = super::firing_transcript()
             .and_then(|t| cx::get_context_for_transcript(t).ok())
             .or_else(|| (!run.session_id.is_empty()).then(|| cx::get_context_for_session(run.session_id).ok()).flatten())
-            .or_else(|| cx::get_context(Some(run.project_dir)).ok())?;
+            .or_else(|| cx::get_context_near_session(run.session_id, run.project_dir).ok())?;
         Some((ctx.tokens_used, ctx.tokens_remaining, ctx.pct_remaining))
     }
 

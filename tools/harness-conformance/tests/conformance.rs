@@ -364,7 +364,7 @@ fn unsupported_items_plan_so(row: &harness_api::Descriptor) -> usize {
         }
         let runner = activation_core::SystemRunner::default();
         let store = env.store();
-        let ctx = activation_core::Context { base: &store, others: &[], processes: &activation_core::HostProcesses, runner: &runner, force: false, support: Some(&support) };
+        let ctx = activation_core::Context { base: &store, others: &[], processes: &activation_core::HostProcesses, runner: &runner, force: false, asked: false, support: Some(&support) };
         let plan = activation_core::plan(&spec, Mode::Converge, &ctx).expect("a plan");
         let step = plan.steps.iter().find(|st| st.kind == "hook-entries").expect("the hook step");
         assert_eq!(step.state, State::Unsupported, "{f}");

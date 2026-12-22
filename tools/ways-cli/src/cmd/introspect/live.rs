@@ -4,8 +4,8 @@
 
 //! Which sessions are being written to, read from `stat` alone (#780).
 //!
-//! A session is live while Claude Code writes its transcript. The sessions
-//! screen learns that from each transcript's size and mtime, never from its
+//! A session is live while its transcript or Ways epoch file changes. The
+//! screen learns that from the activity file's size and mtime, never from its
 //! text: one stat pass when the list is built, then each session re-stated
 //! on its own interval. The interval is short right after a write and
 //! doubles with each quiet sample up to a ceiling; a write resets it. A
@@ -320,6 +320,13 @@ impl Follow {
     /// the floor until its hooks log. Their summed length and newest mtime.
     pub(crate) fn session(transcript: Option<PathBuf>) -> Follow {
         Follow::new(Rc::new(move || sources_probe(transcript.as_deref())), system_clock())
+    }
+
+    /// Follow the session's activity in `activity` from now on. The last
+    /// stat stands, so the file's first one reads as a write, and nothing
+    /// written while the file was being found is missed.
+    pub(crate) fn retarget(&mut self, activity: Option<PathBuf>) {
+        self.probe = Rc::new(move || sources_probe(activity.as_deref()));
     }
 
     /// Re-state the source when due. True when it was written: read it

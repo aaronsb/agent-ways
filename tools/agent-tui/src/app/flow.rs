@@ -21,6 +21,7 @@ use super::dialog::{Button, Dialog};
 use super::render::elide;
 use super::theme::{self, Ground, Shape};
 use super::Btn;
+use crate::wrap::wrap_line;
 
 /// The colour family of a badge.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,11 +86,13 @@ pub struct Out {
     pub label: String,
     pub command: String,
     pub confirm: bool,
+    /// Same identity as an equivalent row action, if there is one.
+    pub slot: Option<String>,
 }
 
 impl Out {
     pub fn new(label: impl Into<String>, command: impl Into<String>, confirm: bool) -> Self {
-        Out { label: label.into(), command: command.into(), confirm }
+        Out { label: label.into(), command: command.into(), confirm, slot: None }
     }
 }
 
@@ -123,6 +126,7 @@ struct Hits {
 
 type PreviewFn = Box<dyn Fn(&[&Candidate]) -> Vec<PLine>>;
 type FinishFn = Box<dyn Fn(&[&Candidate], &[bool]) -> Vec<Out>>;
+type OptionsFn = Box<dyn Fn(&[&Candidate]) -> (String, Vec<String>)>;
 type OtherFn = Box<dyn Fn(&str) -> Candidate>;
 
 const STEPS: [&str; 3] = ["pick", "preview", "confirm"];
@@ -146,6 +150,9 @@ pub struct Flow {
     /// Rows the preview showed at the last draw.
     view: usize,
     checks: Vec<Check>,
+    /// What the options have in common, shown above them.
+    checks_note: String,
+    options: Option<OptionsFn>,
     check_at: usize,
     finish: FinishFn,
     step: usize,
@@ -178,6 +185,8 @@ impl Flow {
             scroll: 0,
             view: 10,
             checks: Vec::new(),
+            checks_note: String::new(),
+            options: None,
             check_at: 0,
             finish: Box::new(finish),
             step: 0,
@@ -211,6 +220,14 @@ impl Flow {
     /// A checkbox on the confirm step; `finish` gets its state.
     pub fn check(mut self, label: impl Into<String>, on: bool) -> Self {
         self.checks.push(Check { label: label.into(), on });
+        self
+    }
+
+    /// Replace the confirm options for each new selection. Each starts off,
+    /// so backing up and choosing different candidates never carries consent.
+    /// `options` returns a note to show above the options and their labels.
+    pub fn checks_for(mut self, options: impl Fn(&[&Candidate]) -> (String, Vec<String>) + 'static) -> Self {
+        self.options = Some(Box::new(options));
         self
     }
 
@@ -351,7 +368,13 @@ impl Flow {
                     }
                     return FlowEvent::Stay;
                 }
-                self.lines = (self.preview)(&picks);
+                let lines = (self.preview)(&picks);
+                if let Some(options) = &self.options {
+                    let (note, labels) = options(&picks);
+                    self.checks = labels.into_iter().map(|label| Check { label, on: false }).collect();
+                    self.checks_note = note;
+                }
+                self.lines = lines;
                 self.scroll = 0;
                 self.step = 1;
             }
@@ -617,25 +640,51 @@ impl Flow {
         f.render_widget(Paragraph::new(lines), body);
     }
 
+    /// The commands finishing queues, then the options. When both do not
+    /// fit, each list shows the rows around the option under the cursor, and
+    /// its heading counts the rest.
     fn draw_confirm(&mut self, f: &mut Frame, body: Rect) {
-        let on: Vec<bool> = self.checks.iter().map(|c| c.on).collect();
-        let outs = (self.finish)(&self.picks(), &on);
+        let mut on: Vec<bool> = self.checks.iter().map(|c| c.on).collect();
+        let picks = self.picks();
+        let outs = (self.finish)(&picks, &on);
+        // The command the option changes is the first that differs with it.
+        let mut at = 0;
+        if let Some(c) = on.get_mut(self.check_at) {
+            *c = !*c;
+            at = (self.finish)(&picks, &on).iter().zip(&outs).position(|(a, b)| a != b).unwrap_or(0);
+        }
         let room = (body.width as usize).saturating_sub(1);
-        let mut lines = vec![Line::styled(" queues, in order", Style::new().add_modifier(Modifier::BOLD))];
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let mut head = Vec::new();
+        if !self.checks.is_empty() && !self.checks_note.is_empty() {
+            let note = wrap_line(&Line::styled(self.checks_note.clone(), theme::hint()), room.saturating_sub(2));
+            head.extend(note.into_iter().map(|mut l| {
+                l.spans.insert(0, Span::raw("  "));
+                l
+            }));
+        }
+        // Two headings and the blank row between, or the one heading.
+        let fixed = if self.checks.is_empty() { 1 } else { 3 + head.len() };
+        let (above, below) = split(outs.len().max(1), self.checks.len(), (body.height as usize).saturating_sub(fixed));
+        let shown = window(outs.len(), at, above);
+        let mut lines = vec![Line::styled(format!(" queues, in order{}", place(&shown, outs.len())), bold)];
         if outs.is_empty() {
             lines.push(Line::styled("   nothing: this choice has no command to queue", theme::hint()));
         }
-        for (i, o) in outs.iter().enumerate() {
-            let mut row = vec![Span::raw(format!("  {}. ", i + 1)), Span::styled(format!("$ {}", elide(&o.command, room.saturating_sub(24))), theme::queued())];
-            if o.confirm {
-                row.push(Span::styled("  ▲ asks first", theme::warn().add_modifier(Modifier::BOLD)));
-            }
-            lines.push(Line::from(row));
+        for (i, o) in outs.iter().enumerate().take(shown.end).skip(shown.start) {
+            lines.push(out_line(i + 1, o, room));
         }
         if !self.checks.is_empty() {
+            let shown = window(self.checks.len(), self.check_at, below);
+            let mut title = format!(" options{}", place(&shown, self.checks.len()));
+            let ticked = self.checks.iter().filter(|c| c.on).count();
+            if shown.len() < self.checks.len() && ticked > 0 {
+                title.push_str(&format!(" · {ticked} on"));
+            }
             lines.push(Line::raw(""));
-            lines.push(Line::styled(" options", Style::new().add_modifier(Modifier::BOLD)));
-            for (i, c) in self.checks.iter().enumerate() {
+            lines.push(Line::styled(title, bold));
+            lines.extend(head);
+            for (i, c) in self.checks.iter().enumerate().take(shown.end).skip(shown.start) {
                 let y = body.y + lines.len() as u16;
                 if y < body.y + body.height {
                     self.hits.checks.push((Rect { y, height: 1, ..body }, i));
@@ -646,6 +695,35 @@ impl Flow {
         }
         f.render_widget(Paragraph::new(lines), body);
     }
+}
+
+/// Share `room` rows between two lists of `a` and `b` rows: half each, and
+/// what one does not need goes to the other.
+fn split(a: usize, b: usize, room: usize) -> (usize, usize) {
+    let above = a.min(room - b.min(room.div_ceil(2)));
+    (above, b.min(room - above))
+}
+
+/// The `room` rows of `n` around `at`.
+fn window(n: usize, at: usize, room: usize) -> std::ops::Range<usize> {
+    let start = at.saturating_sub(room / 2).min(n.saturating_sub(room));
+    start..(start + room).min(n)
+}
+
+/// Which rows of `n` a list shows, when it does not show them all.
+fn place(shown: &std::ops::Range<usize>, n: usize) -> String {
+    if shown.len() == n { String::new() } else { format!(" · {}-{} of {n}", shown.start + 1, shown.end) }
+}
+
+/// One queued command: its label, then the command cut in the middle to
+/// `room` columns. The label says what a cut command no longer shows.
+fn out_line(n: usize, o: &Out, room: usize) -> Line<'static> {
+    let name = format!("  {n}. {}  $ ", o.label);
+    let left = room.saturating_sub(name.chars().count());
+    let (long, short) = if o.confirm { ("  ▲ asks first", "  ▲") } else { ("", "") };
+    let mark = if o.command.chars().count() + long.chars().count() <= left { long } else { short };
+    let command = elide(&o.command, left.saturating_sub(mark.chars().count()));
+    Line::from(vec![Span::raw(name), Span::styled(command, theme::queued()), Span::styled(mark, theme::warn().add_modifier(Modifier::BOLD))])
 }
 
 fn badge_style(t: Tone) -> Style {
@@ -745,6 +823,77 @@ mod tests {
         keys(&mut back, &[KeyCode::Enter]);
         click_on(&mut back, "Back (Esc)");
         assert_eq!(back.step(), 0);
+    }
+
+    /// `n` homes, all picked, with one option each but the first, which has
+    /// none, on the confirm step.
+    fn homes(n: usize) -> Flow {
+        let cands = (0..n).map(|i| Candidate::new(format!("/h{i}"), format!("/h{i}"), "", "available", Tone::Accent)).collect();
+        let mut f = Flow::new(
+            "t",
+            true,
+            cands,
+            |_| Vec::new(),
+            |p, on| {
+                let forced = |i: usize| i > 0 && on.get(i - 1) == Some(&true);
+                p.iter().enumerate().map(|(i, c)| Out::new(if forced(i) { "force install" } else { "install" }, format!("ways manage target add {}{} --harness codex --commit", if forced(i) { "--force " } else { "" }, c.id), true)).collect()
+            },
+        )
+        .checks_for(|p| ("what forcing costs, in a note long enough to take a second row of the dialog at eighty columns".into(), p.iter().skip(1).map(|c| format!("Force {}", c.label)).collect()));
+        for _ in 0..n {
+            keys(&mut f, &[KeyCode::Char(' '), KeyCode::Down]);
+        }
+        keys(&mut f, &[KeyCode::Right, KeyCode::Right]);
+        assert_eq!((f.step(), f.picked_ids().len()), (2, n));
+        f
+    }
+
+    fn rows(f: &mut Flow, w: u16, h: u16) -> Vec<String> {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+        term.draw(|fr| f.draw(fr, fr.area(), crate::theme::Shape::PLAIN)).unwrap();
+        let buf = term.backend().buffer();
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect()).collect()
+    }
+
+    /// The option under the cursor and the command it changes stay on
+    /// screen, so no key turns an option on out of view.
+    #[test]
+    fn the_confirm_step_keeps_the_option_and_its_command_in_view() {
+        for (h, n) in [(24, 9), (24, 30), (18, 12), (40, 9)] {
+            let mut f = homes(n);
+            for i in 1..n {
+                keys(&mut f, &[KeyCode::Char(' ')]);
+                let shown = rows(&mut f, 80, h);
+                let row = |what: &str| shown.iter().find(|r| r.contains(what)).unwrap_or_else(|| panic!("{what} is out of view, home {i} of {n} in {h} rows:\n{}", shown.join("\n")));
+                assert!(row(&format!("] Force /h{i} ")).contains("[x]"), "{}", shown.join("\n"));
+                assert!(row(&format!(" {}. force install ", i + 1)).contains(&format!("/h{i} --harness")), "{}", shown.join("\n"));
+                assert!(shown.iter().any(|r| r.contains("Finish (Enter)")));
+                keys(&mut f, &[KeyCode::Char(' '), KeyCode::Down]);
+            }
+        }
+    }
+
+    /// What is out of view is counted: how many rows there are, and how many
+    /// options are on.
+    #[test]
+    fn a_confirm_step_that_scrolls_says_what_is_out_of_view() {
+        let mut f = homes(9);
+        keys(&mut f, &[KeyCode::Char(' '), KeyCode::End]);
+        let shown = rows(&mut f, 80, 24).join("\n");
+        assert!(!shown.contains("[x]"), "{shown}");
+        assert!(shown.contains("-9 of 9") && shown.contains("-8 of 8 · 1 on"), "{shown}");
+        let all = rows(&mut homes(3), 80, 24).join("\n");
+        assert!(!all.contains(" of 3") && !all.contains(" of 2"), "{all}");
+    }
+
+    #[test]
+    fn a_click_on_a_scrolled_option_toggles_that_one() {
+        let mut f = homes(9);
+        keys(&mut f, &[KeyCode::End]);
+        let shown = rows(&mut f, 80, 24);
+        let y = shown.iter().position(|r| r.contains("] Force /h7 ")).unwrap();
+        f.click(Position::new(10, y as u16));
+        assert_eq!(f.checks.iter().map(|c| c.on).collect::<Vec<_>>(), (1..9).map(|i| i == 7).collect::<Vec<_>>());
     }
 
     #[test]

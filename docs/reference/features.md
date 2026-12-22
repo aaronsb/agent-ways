@@ -35,7 +35,7 @@ The counts cover the shipped rows only; proposed and retired rows are listed bel
 | Harness | Checked against | yes | partial | planned | no | unknown |
 |---|---|---|---|---|---|---|
 | Claude Code | 2.1.347 | 72 | 3 | 0 | 0 | 0 |
-| Codex | not yet checked | 1 | 0 | 0 | 0 | 74 |
+| Codex | not yet checked | 1 | 1 | 0 | 1 | 72 |
 
 ## Harness facilities
 
@@ -103,7 +103,7 @@ The hooks and the `ways` binary that match ways to prompts and tool calls, injec
 | Bounded-command guard<br>`bash-bound-guard` | Refuses a shell command that kills by pattern, waits on an interactive prompt, never returns, or pipes a download into a shell, and names the accepted form; the operator switches it on. | config | 181 | `hook:pre-tool` | shipped | yes | unknown |
 | Project setup and memory seed<br>`memory-seed` | `ways init` creates the project's .agents/ways folder and writes routing guidance into the harness's MEMORY.md at session start, keeping a dated diff and asking for a review when the text has drifted. | method | 128 | `hook:session-start`, `memory-dir` | shipped | yes | unknown |
 | Matching corpus and way-embed<br>`corpus-embed` | Embeds every way's matching text with a local model into the corpus the matcher reads, and rebuilds the corpus at session start when it is stale. | matching | 107, 108, 109, 111 | `hook:session-start` | shipped | yes | unknown |
-| Session introspection<br>`session-introspection` | The ways session commands show which ways fired in a session, at which turn and token position, with the judge's verdicts and the near misses, as a screen, a live view, a replay or JSON. | cli | 153, 154, 189 | `transcript` | shipped | yes | unknown |
+| Session introspection<br>`session-introspection` | The ways session commands show which ways fired in a session, at which turn and token position, with the judge's verdicts and the near misses, as a screen, a live view, a replay or JSON. | cli | 153, 154, 189 | `transcript` | shipped | yes | partial: The picker, live view and JSON show recorded Ways activity and retained turns. Native transcript joins and token timelines are unavailable. |
 | Fire statistics and tuning<br>`tune-stats` | The ways tune commands report how often each way fires and flags ways that fire in sessions outside their domain, from the event log the hooks write. | matching | 134 | `none` | shipped | yes | unknown |
 | Way authoring tools<br>`authoring-tools` | The ways author commands check way frontmatter and trigger patterns, repair hard-wrapped prose, compare a way's required permissions with the settings, scaffold a new way, and analyse the disclosure tree and way similarity. | authoring | 100, 105, 110, 116, 155 | `settings-merge` | shipped | yes | unknown |
 | Match diagnostics and probe sets<br>`match-diagnostics` | Shows how a query scores against each way, runs probe files through the real prompt scan, and exports golden prompt sets; the ways-tests skill drives these from a session. | testing | 160, 701, 703 | `skills-dir` | shipped | yes | unknown |
@@ -159,7 +159,7 @@ The skills agent-ways installs into the harness's skills folder.
 | Development loop skills<br>`loop-skills` | /start orients a session, /develop carries work through a task list, /merge lands a pull request through a review gate, and /release cuts a versioned release. | loop | 165, 176, 611, 613, 614, 615 | `skills-dir`, `task-list`, `harness-tools` | shipped | yes | unknown |
 | Wrap and handoff<br>`wrap-skill` | /wrap lands work in flight, squares the task list, writes a continuation prompt and ends with attend_boundary, or with a /compact line where the tool is absent. | loop | 417, 418, 610 | `skills-dir`, `task-list`, `transcript`, `mod` | shipped | yes | unknown |
 | Supervising a relay worker<br>`supervise-skill` | /supervise checks a relay-mode worker over attend every 30 minutes, asks it neutral questions, and passes decisions to the operator. | loop | 419 | `skills-dir`, `mod`, `harness-tools` | shipped | yes | unknown |
-| Context gauge<br>`context-gauge` | `ways context` and the context-status skill report the tokens used and left in the session's context window, read from its transcript. | cli | 166 | `skills-dir`, `transcript` | shipped | yes | unknown |
+| Context gauge<br>`context-gauge` | `ways context` and the context-status skill report the tokens used and left in the session's context window, read from its transcript. | cli | 166 | `skills-dir`, `transcript` | shipped | yes | no: Codex has no usage provider. The command reports unavailable for a Codex caller. |
 | Ways in the operator's language<br>`localization` | The ways-localize skill translates every way's matching text, checks the translation, switches ways to that language and sets the harness's language setting. | disclosure | 107, 139, 183 | `skills-dir`, `settings-merge`, `harness-tools` | shipped | yes | unknown |
 | GitHub watcher<br>`gh-monitor` | /gh-monitor starts a background watcher on a pull request's CI checks or on GitHub notifications and reports when they change. | loop | none | `skills-dir`, `harness-tools` | shipped | yes | unknown |
 | Goal authoring<br>`goal-author` | /goal-author interviews the operator for the end state, evidence and bounds of a /goal condition and returns the condition without setting it. | loop | none | `skills-dir`, `harness-tools` | shipped | yes | unknown |

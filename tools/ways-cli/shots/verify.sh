@@ -72,6 +72,7 @@ theme-claude-paths | ways settings theme --project $PS      | End c End
 theme-claude-tampa | ways settings theme --project $PS      | End Up c Right | Left
 flow-pick  | ways settings install --project $PS            | t
 flow-other | ways settings install --project $PS            | t Down Enter text:~/work Enter
+flow-force | ways settings install --project $PS            | t Down Space Down Space Down Space Down Space Down Space Down Space Down Space Down Space Right Right Down Down Down Down Down Down Space
 card-mod   | ways settings mod --project $PS                |
 card-sensor | ways settings sensors --project $PS           | Down Down Down Down
 card-extended-sensor | ways settings sensors --project $PS  | Down Down Down Down
@@ -223,6 +224,16 @@ setup_patterns() {
   printf 'ways:\n  softwaredev/code/supplychain/**: false\n  softwaredev/code/quality: false\n  softwaredev/code/supplychain/depscan: true\n' >"$SHOP_WAYS"
 }
 teardown_patterns() { rm -f "$SHOP_WAYS"; }
+
+# More Codex homes than the confirm step has rows for.
+setup_flow_force() {
+  local i
+  for i in 1 2 3 4 5 6 7 8; do
+    mkdir -p "$F/home/codex-$i"
+    printf 'model = "example"\n' >"$F/home/codex-$i/config.toml"
+  done
+}
+teardown_flow_force() { rm -rf "$F"/home/codex-[1-8]; }
 
 want() { [ $# -eq 1 ] || [[ " ${*:2} " == *" $1 "* ]]; }
 trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; printf '%s' "${s%"${s##*[![:space:]]}"}"; }

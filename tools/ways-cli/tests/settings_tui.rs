@@ -170,6 +170,14 @@ fn glyphs(frame: &str) -> String {
     frame.split("\nstyles\n").next().unwrap_or(frame).to_string()
 }
 
+/// The words of a frame's rightmost pane or dialog, with its wraps undone.
+fn words(frame: &str) -> String {
+    let rows = frame.lines().map(|l| l.trim_matches('|').trim_end_matches('│'));
+    rows.map(|l| l.rsplit("││").next().unwrap_or(l).trim_matches('│').trim()).collect::<Vec<_>>().join(" ")
+}
+
+const FORCE_LOSS: &str = "settings or approvals saved in Codex during the install can be lost. Its configuration file is first copied to a .bak beside it.";
+
 fn goldens() -> Goldens {
     // Read at run time: a test binary reused from another checkout keeps the
     // path it was built at.
@@ -1374,4 +1382,67 @@ fn manually_entered_profiles_keep_their_harness_through_confirmation() {
     assert!(fx.read(".config/agent-ways/config.yaml").is_none());
     let unknown = glyphs(&fx.snap("install", "M text:~/proj enter", "120x32", "16"));
     assert!(unknown.contains("unrecognized home"), "{unknown}");
+}
+
+#[test]
+fn force_is_an_explicit_alternative_for_one_home() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "targets: []\n");
+    fx.file(".codex/config.toml", "model = 'example'\n");
+    let frame = |keys| glyphs(&fx.snap("install", keys, "126x36", "16"));
+    let row = frame("down down");
+    assert!(row.contains("F force install") && row.contains("overwrite changes"), "{row}");
+    assert!(!frame("down").contains("F force"), "Claude --force moves files");
+    assert!(words(&row).contains(FORCE_LOSS), "{row}");
+    assert!(!fx.drive("install", "down down F n").contains("--force"));
+    let pending = fx.drive("install", "down down i y F y");
+    assert!(pending.contains("1 command") && pending.contains("target add --force ~/.codex --harness codex --commit"), "{pending}");
+    let normal = fx.drive("install", "down down F y i y");
+    assert!(normal.contains("1 command") && !normal.contains("--force"), "{normal}");
+    let review = frame("down down F y w down");
+    assert!(review.contains("--force") && review.contains("Restart all"), "{review}");
+    let from_picker = fx.drive("install", "t down space right right enter down down F y");
+    assert_eq!(from_picker, pending);
+    assert_eq!(fx.read(".config/agent-ways/config.yaml").unwrap(), "targets: []\n");
+
+    for (enabled, label) in [(false, "F force enable"), (true, "F force repair")] {
+        fx.file(".config/agent-ways/config.yaml", &format!("targets:\n  - path: ~/.codex\n    harness: codex\n    enabled: {enabled}\n"));
+        assert!(frame("down").contains(label), "{}", frame("down"));
+        assert_eq!(fx.drive("install", "down F y"), pending);
+    }
+    // r names the one home, so it can install a plugin a repair of every
+    // home leaves out.
+    let repair = fx.drive("install", "down r y");
+    assert!(repair.contains("ways manage target add ~/.codex --harness codex --commit"), "{repair}");
+}
+
+#[test]
+fn force_in_the_picker_is_per_home_and_resets_on_reselection() {
+    let fx = Fx::new();
+    fx.file(".config/agent-ways/config.yaml", "targets: []\n");
+    fx.file(".codex/config.toml", "model = 'example'\n");
+    fx.file("codex-work/config.toml", "model = 'example'\n");
+    let confirm = "t space down space down space right right";
+    let run = |keys: &str| fx.drive("install", &format!("{confirm} {keys}"));
+    assert!(!run("enter").contains("--force"));
+    let pending = run("down space enter");
+    assert_eq!(pending.matches("--force").count(), 1, "{pending}");
+    assert!(pending.lines().any(|l| l.contains("--force") && l.contains("codex-work --harness codex")), "{pending}");
+    let screen = glyphs(&fx.snap("install", confirm, "80x24", "16"));
+    assert!(words(&screen).contains(FORCE_LOSS), "{screen}");
+    let claude = glyphs(&fx.snap("install", "t space right right", "80x24", "16"));
+    assert!(claude.contains("3 confirm") && !claude.contains("Force") && !claude.contains(".bak"), "{claude}");
+    assert!(!run("space left left right right enter").contains("--force"));
+    // More homes than the confirm step has rows for: the box under the
+    // cursor and its labelled command stay on screen.
+    for i in 1..=8 {
+        fx.file(&format!("codex-{i}/config.toml"), "model = 'example'\n");
+    }
+    let many = format!("t {} right right {} space", "down space ".repeat(10), "down ".repeat(9));
+    let screen = glyphs(&fx.snap("install", &many, "80x24", "16"));
+    assert!(screen.contains("[x] Force Codex"), "{screen}");
+    assert!(screen.contains(". force install  $ "), "{screen}");
+    fx.file("profiles/second/config.toml", "model = 'example'\n");
+    let manual = fx.drive("install", "M text:~/profiles/second enter right right space enter");
+    assert!(manual.contains("--force") && manual.contains("profiles/second --harness codex"), "{manual}");
 }
