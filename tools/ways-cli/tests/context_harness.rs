@@ -16,6 +16,23 @@ use std::process::{Command, Output};
 const SID: &str = "3f9a1c2e-0000-0000-0000-000000000000";
 const THREAD: &str = "019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f";
 
+/// The `ways` binary, run by a shell whose name is `agent`, which stands in
+/// for that agent's process. The nearest agent process decides whose shell
+/// this is, and the tests may themselves run under one.
+#[cfg(unix)]
+fn ways_under(agent: &str) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = Command::new("bash");
+    cmd.arg0(agent).args(["-c", "\"$0\" \"$@\"; exit $?", env!("CARGO_BIN_EXE_ways")]);
+    cmd
+}
+
+/// Where no test runs under an agent, the variable alone names it.
+#[cfg(not(unix))]
+fn ways_under(_: &str) -> Command {
+    Command::new(env!("CARGO_BIN_EXE_ways"))
+}
+
 struct Fixture {
     base: PathBuf,
     project: PathBuf,
@@ -55,8 +72,16 @@ impl Fixture {
 
     /// `ways context --json` with `args`, only `env` naming a session.
     fn context(&self, env: &[(&str, &str)], args: &[&str]) -> Output {
+        self.context_of(Command::new(env!("CARGO_BIN_EXE_ways")), env, args)
+    }
+
+    /// [`Fixture::context`], from a Codex process's shell.
+    fn codex_context(&self, env: &[(&str, &str)], args: &[&str]) -> Output {
+        self.context_of(ways_under("codex"), env, args)
+    }
+
+    fn context_of(&self, mut cmd: Command, env: &[(&str, &str)], args: &[&str]) -> Output {
         let home = self.base.join("home");
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
         cmd.current_dir(&self.project).args(["context", "--json"]).args(args);
         for v in ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR", "CLAUDE_CONTEXT_WINDOW"] {
             cmd.env_remove(v);
@@ -86,7 +111,7 @@ fn assert_reads_claude(o: &Output) {
 #[test]
 fn a_codex_shell_is_not_given_a_claude_sessions_figures() {
     let f = Fixture::new("codex");
-    assert_unavailable(&f.context(&[("CODEX_THREAD_ID", THREAD)], &[]));
+    assert_unavailable(&f.codex_context(&[("CODEX_THREAD_ID", THREAD)], &[]));
 }
 
 /// A Codex session started from a Claude Code tool shell inherits its
@@ -94,7 +119,7 @@ fn a_codex_shell_is_not_given_a_claude_sessions_figures() {
 #[test]
 fn a_codex_shell_that_inherits_claudes_variable_is_still_codex() {
     let f = Fixture::new("inherits");
-    assert_unavailable(&f.context(&[("CODEX_THREAD_ID", THREAD), ("CLAUDE_CODE_SESSION_ID", SID)], &[]));
+    assert_unavailable(&f.codex_context(&[("CODEX_THREAD_ID", THREAD), ("CLAUDE_CODE_SESSION_ID", SID)], &[]));
 }
 
 /// The other nesting: the Claude Code process is the nearest harness, and

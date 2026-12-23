@@ -54,6 +54,9 @@
 # $CLAUDE_CODE_SESSION_ID. Hooks pass stdin session_id via --session; skills
 # and subagent shells fall through to the environment.
 #
+# The store is Claude Code's, so in a Codex session every verb writes nothing,
+# says that the mirror needs Claude Code, and exits 1.
+#
 # Env: GH_TASKS_LABEL (default tasklist), GH_TASKS_TTL seconds (default 300),
 #      GH_TASKS_LIMIT issues per pull (default 100), CLAUDE_CONFIG_DIR.
 
@@ -99,7 +102,20 @@ run_gh() { if [[ -n "$TIMEOUT_BIN" ]]; then "$TIMEOUT_BIN" "$GH_TIMEOUT" gh "$@"
 # ── identity ─────────────────────────────────────────────────────
 # ADR-172 Decision 4: never write under an unresolved identity.
 
+# Whether this runs for a Codex session: its tool shells carry
+# CODEX_THREAD_ID. A Claude Code session started from a Codex shell inherits
+# that, and a Codex session started from a Claude Code shell inherits
+# CLAUDE_CODE_SESSION_ID, so with both set the nearest process decides. An id
+# given for another session is taken as it stands.
+in_codex() {
+  [[ -n "${CODEX_THREAD_ID:-}" ]] || return 1
+  [[ -n "$SESSION" && "$SESSION" != "$CODEX_THREAD_ID" ]] || return 0
+  [[ "$SESSION" == "${CLAUDE_CODE_SESSION_ID:-}" && -n "$(ancestor_pid codex claude)" ]] || return 1
+  return 0
+}
+
 require_session() {
+  ! in_codex || die "the issue mirror needs Claude Code: it keeps Claude Code's task list, and this is a Codex session. Read the issues with \`gh issue list --label $LABEL\`."
   [[ -n "$SESSION" ]] || die "no session id: pass --session or set CLAUDE_CODE_SESSION_ID"
   [[ "$SESSION" =~ ^[A-Za-z0-9_-]+$ ]] || die "session id has unexpected shape"
 }
@@ -471,12 +487,16 @@ elapsed_seconds() {
   printf '%s' $(( 10#$d * 86400 + 10#$h * 3600 + 10#$m * 60 + 10#$sec ))
 }
 
+# Where the process table is read; the tests point it at an absent folder to
+# take the `ps` route of a host without /proc, such as macOS.
+PROC="${GH_TASKS_PROC:-/proc}"
+
 # Name and parent pid of `pid`, tab-separated. /proc where it exists (read
 # with builtins, no fork), ps elsewhere.
 proc_comm_ppid() {
   local stat comm rest
-  if [[ -r "/proc/$1/stat" ]]; then
-    read -r stat <"/proc/$1/stat" 2>/dev/null || return 0
+  if [[ -r "$PROC/$1/stat" ]]; then
+    read -r stat <"$PROC/$1/stat" 2>/dev/null || return 0
     comm="${stat#*(}"; comm="${comm%)*}"; rest="${stat##*) }"
     read -r _ rest _ <<<"$rest"
     printf '%s\t%s\n' "$comm" "$rest"
@@ -487,18 +507,57 @@ proc_comm_ppid() {
   printf '%s\t%s\n' "${comm##*/}" "$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')"   # macOS prints the full path
 }
 
-# Pid of the nearest ancestor named claude, or nothing.
-claude_pid() {
+# Whether process $2, named $3, runs the agent $1: `claude` or `codex`. Its
+# name says so, or its command line does. A background Claude Code session
+# runs its versioned binary, so its name is the version, and an npm install
+# can run under node. A command line that only mentions the agent, such as a
+# shell reading a file under ~/.claude/, does not count
+# (`is_claude_argv` in tools/attend-presence/src/process.rs).
+runs_agent() {
+  [[ "$3" == "$1"* ]] && return 0
+  local w program="" script=""
+  while IFS= read -r -d '' w || [[ -n "$w" ]]; do
+    if [[ -z "$program" ]]; then
+      program="$w"
+      case "${program##*/}" in node|bun|deno) ;; *) break ;; esac
+    elif [[ -n "$w" && "$w" != -* ]]; then
+      script="$w"; break
+    fi
+  done < <(cmdline "$2")
+  [[ "${program##*/}" == "$1" || "${script##*/}" == "$1" ]] && return 0
+  case "$1:$program:$script" in
+    claude:*/claude/versions/*:* | claude:*:*@anthropic-ai/claude-code/* | claude:*:*@anthropic-ai/claude-agent-sdk/cli.js) return 0 ;;
+    codex:*:*@openai/codex/*) return 0 ;;
+  esac
+  return 1
+}
+
+# The arguments of process $1, each ended by a NUL. `ps` does not say where
+# one ends, so there each space does.
+cmdline() {
+  if [[ -r "$PROC/$1/cmdline" ]]; then
+    cat "$PROC/$1/cmdline" 2>/dev/null || true
+  else
+    ps -ww -o args= -p "$1" 2>/dev/null | tr -s ' \n' '\0\0' || true
+  fi
+}
+
+# Pid of the nearest ancestor that runs the agent $1 (`runs_agent`), or
+# nothing. Nothing too when an ancestor that runs the agent $2 is nearer.
+ancestor_pid() {
   local pid=$$ comm ppid i
   for ((i = 0; i < 12; i++)); do
     IFS=$'\t' read -r comm ppid < <(proc_comm_ppid "$pid") || return 0
     [[ -n "$comm" ]] || return 0
-    [[ "$comm" == claude* ]] && { printf '%s' "$pid"; return 0; }
+    runs_agent "$1" "$pid" "$comm" && { printf '%s' "$pid"; return 0; }
+    [[ -n "${2:-}" ]] && runs_agent "$2" "$pid" "$comm" && return 0
     pid="$ppid"
     [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || return 0
   done
   return 0
 }
+
+claude_pid() { ancestor_pid claude; }
 
 # Start time in ms of the claude process, or nothing.
 # GH_TASKS_PROCESS_START_MS overrides it for tests.
@@ -519,9 +578,9 @@ process_key() {
   if [[ -n "${GH_TASKS_PROCESS:-}" ]]; then printf '%s' "$GH_TASKS_PROCESS"; return 0; fi
   local pid stat start f
   pid="$(claude_pid)"; [[ -n "$pid" ]] || return 0
-  if [[ -r "/proc/$pid/stat" ]]; then
+  if [[ -r "$PROC/$pid/stat" ]]; then
     # Field 22, starttime in clock ticks since boot.
-    read -r stat <"/proc/$pid/stat" 2>/dev/null || return 0
+    read -r stat <"$PROC/$pid/stat" 2>/dev/null || return 0
     read -r -a f <<<"${stat##*) }"
     start="${f[19]:-}"
   else

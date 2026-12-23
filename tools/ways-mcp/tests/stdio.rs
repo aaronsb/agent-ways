@@ -93,6 +93,54 @@ esac
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A Codex client's lookup names Codex to `ways`, for a thread nothing has
+/// registered and for a call that names no thread. For another client the
+/// nearest agent process decides, though no record names its session and it
+/// inherits the other agent's variable. A shell named like the agent stands
+/// in for its process.
+#[cfg(unix)]
+#[test]
+fn a_lookup_names_the_agent_that_asked_without_a_session_record() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    let dir = std::env::temp_dir().join(format!("ways-mcp-harness-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let stub = dir.join("ways");
+    std::fs::write(&stub, "#!/bin/sh\nprintf '{\"contract\":1,\"argv\":\"%s\"}\\n' \"$*\"\n").unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ran = |agent: &str, client: &str, meta: &str| {
+        let mut child = Command::new("bash")
+            .arg0(agent)
+            .args(["-c", "\"$0\"; true", env!("CARGO_BIN_EXE_ways-mcp")])
+            .env("WAYS_BIN", &stub)
+            .env("HOME", &dir)
+            .env("XDG_STATE_HOME", dir.join("state"))
+            .env("XDG_CACHE_HOME", dir.join("cache"))
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env("CODEX_THREAD_ID", "thread-outer")
+            .env("CLAUDE_CODE_SESSION_ID", "3f9a1c2e-0000-0000-0000-000000000000")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn ways-mcp");
+        let input = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"{client}","version":"0"}}}}}}
+{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"ways_read","arguments":{{"id":"research"}},"_meta":{meta}}}}}
+"#
+        );
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+        let reply: Value = serde_json::from_str(out.lines().nth(1).unwrap()).unwrap();
+        reply["result"]["structuredContent"]["argv"].as_str().unwrap_or_else(|| panic!("{reply}")).to_string()
+    };
+    assert_eq!(ran("codex", "codex-mcp-client", r#"{"threadId":"019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f"}"#), "lookup --harness codex read -- research");
+    assert_eq!(ran("codex", "codex-mcp-client", "{}"), "lookup --harness codex read -- research");
+    assert_eq!(ran("claude", "claude-code", "{}"), "lookup --harness claude-code read -- research");
+    assert_eq!(ran("codex", "another-client", "{}"), "lookup --harness codex read -- research");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The installed layout: `bin/ways-mcp` is a link to a binary elsewhere, and
 /// `bin/ways` sits beside the link. The server finds `ways` from the path it was
 /// launched by; resolving the link would look beside the target, where the

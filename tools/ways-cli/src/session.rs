@@ -396,6 +396,15 @@ impl AgentState<'_> {
     }
 }
 
+/// The harness this command runs under ([`caller`]), for a command that names
+/// no session or names the caller's own, by native id or by member id. Another
+/// session's harness is not the caller's to say.
+pub(crate) fn caller_harness(session: Option<&str>) -> Option<harness_api::HarnessKind> {
+    let (harness, own) = caller()?;
+    let same = |s: &str| own.as_deref().is_some_and(|own| own == s || log::member_id(harness, own) == s);
+    session.is_none_or(same).then_some(harness)
+}
+
 /// Bind CLI commands to the same session as Attend.
 /// A nested harness can inherit another harness's environment variable.
 /// Prefer the process binding, then the identified harness's own variable
@@ -404,9 +413,8 @@ impl AgentState<'_> {
 /// References:
 /// - ADR-420: Attend's registry records which session a process runs in.
 pub(crate) fn caller() -> Option<(harness_api::HarnessKind, Option<String>)> {
-    let claude = harness_claude::ClaudeCode::user();
     let registered = attend_presence::registry::Registered::user();
-    let resolution = harness_api::resolve_first(&[&claude, &registered], std::process::id());
+    let resolution = harness_claude::ClaudeCode::user().resolve_caller(std::process::id(), &registered);
     if let Some(s) = resolution.session() {
         return Some((s.harness, Some(s.native_id.to_string())));
     }
@@ -417,7 +425,9 @@ pub(crate) fn caller() -> Option<(harness_api::HarnessKind, Option<String>)> {
         ways_core::handoff::shell_member(&|name| std::env::var(name).ok()).map(|(kind, _)| kind)
     })?;
     let id = std::env::var(harness.registered().session_var).ok().filter(|s| is_plain_session_id(s));
-    Some((harness, id))
+    // A Claude Code process that nothing names a session for is answered as a
+    // shell no harness runs, so a report falls back to the project's sessions.
+    (harness != harness_api::HarnessKind::ClaudeCode || id.is_some()).then_some((harness, id))
 }
 
 // ── Epochs ──────────────────────────────────────────────────────

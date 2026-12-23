@@ -46,7 +46,7 @@ export XDG_CACHE_HOME="$WORK/cache" XDG_DATA_HOME="$WORK/data"
 # check-config-updates.sh runs git in the app dir; stop git at $WORK so it
 # cannot find an enclosing repository.
 export GIT_CEILING_DIRECTORIES="$WORK"
-unset CLAUDE_PROJECT_DIR CLAUDE_AGENT_ID
+unset CLAUDE_PROJECT_DIR CLAUDE_AGENT_ID WAYS_HARNESS CODEX_THREAD_ID
 mkdir -p "$XDG_DATA_HOME/agent-ways/bin"
 ln -s "$WAYS_TEST_BIN" "$XDG_DATA_HOME/agent-ways/bin/ways"
 SESSIONS="$XDG_RUNTIME_DIR/agent-ways/sessions"
@@ -435,6 +435,7 @@ ATTEND_SHIMS="$WORK/attend-shims" FIX="$WORK/attend-fix"
 mkdir -p "$ATTEND_SHIMS" "$FIX"
 cat > "$ATTEND_SHIMS/attend" <<'SHIM'
 #!/bin/sh
+echo "${CODEX_THREAD_ID-unset}" >> "$FIX/thread"
 case "$*" in
     "listen status --json") f=listen ;;
     "channel --joined --json") f=channels ;;
@@ -519,6 +520,24 @@ check "attend macro: attend not installed, a ways with --commit" \
 check "attend macro: attend not installed, a ways from before --commit" \
     '**Note**: attend is not installed. Run `ways manage update` to install it.' \
     "$(PATH="$WORK/ways-old:$SYSBIN" "$BASH_BIN" "$HOOKS/softwaredev/environment/attend/macro.sh" 2>&1)"
+# In Codex the macro names the session to attend, which finds none in a hook
+# process, and no line names the Claude Code mod or its tools.
+codex_attend() { WAYS_HARNESS=codex CLAUDE_SESSION_ID=thread-9 attend_macro "$@"; }
+check "attend macro in Codex: listening" \
+    $'**Status**: listening. Messages that wait are delivered when a turn ends. Send with the agent-ways MCP tools `attend_send` and `attend_reply`.\n**Channels**: this session hears project, #open, #deploy' \
+    "$(codex_attend agent "$(listen true null)" "$DEPLOY" '')"
+check "attend macro in Codex: every attend call names the thread" "thread-9" "$(sort -u "$FIX/thread")"
+check "attend macro in Codex: not listening" \
+    $'**Status**: not listening, so nothing is delivered to this session. If the user asks to use attend, run `attend listen on`.\n**Channels**: this session joined #deploy; nothing is delivered until it listens\n**Unread**: 3 for this session' \
+    "$(codex_attend agent "$(listen false null)" "$DEPLOY" '' '{"unread":3}')"
+check "attend macro in Codex: subagent, parent listening" \
+    $'**Status**: the parent session is listening.\n**Channels**: the parent session hears project, #open' \
+    "$(codex_attend subagent "$(listen true null)" '[]' '')"
+check "attend macro in Claude Code: leaves the thread variable alone" "unset" \
+    "$(WAYS_HARNESS=claude-code CLAUDE_SESSION_ID=s1 attend_macro agent "$(listen true '"mod"')" '[]' "$MOD_ON" >/dev/null; sort -u "$FIX/thread")"
+check "attend macro: the same text for Claude Code named and unnamed" \
+    "$(attend_macro agent "$(listen true null)" "$DEPLOY" "$MOD_ON" '{"unread":4}')" \
+    "$(WAYS_HARNESS=claude-code attend_macro agent "$(listen true null)" "$DEPLOY" "$MOD_ON" '{"unread":4}')"
 check "attend macro: calls attend only with the argv it expects" "" "$(cat "$WORK/attend-unexpected" 2>/dev/null)"
 
 # The github macro fits under the 3 s macro deadline, and a check whose
@@ -595,6 +614,28 @@ done
 gh_label() { ( cd "$1" && PATH="$GH_SHIMS:$PATH" bash "$HOOKS/softwaredev/delivery/github/macro.sh" 2>/dev/null ) | sed -n 's/^\*\*Session-link trailer.*\[\(.*\)\]$/\1/p'; }
 check "github macro names a settings file by its path" "$WORK/gh-plain/.claude/settings.json" "$(gh_label "$WORK/gh-plain")"
 check "github macro leaves out a root that could add text" ".claude/settings.json" "$(gh_label "$WORK/gh-tick\`root")"
+# The session link and the footers are Claude Code's settings. With no
+# settings file Claude Code is told its link is on; Codex is told nothing of
+# it, and still gets the repository checks.
+gh_macro WAYS_HARNESS=claude-code
+check "github macro tells Claude Code its unset session link is on" "1" "$(grep -c 'Session-link trailer.*ON (default)' "$WORK/gh.out")"
+cp "$WORK/gh.out" "$WORK/gh-claude.out"
+gh_macro GH_X=1
+check "github macro: the same text for Claude Code named and unnamed" "" "$(diff "$WORK/gh-claude.out" "$WORK/gh.out")"
+gh_macro WAYS_HARNESS=codex
+check "github macro tells Codex nothing of Claude Code's settings" "" "$(grep -iE 'session-link|transcript|attribution|claude' "$WORK/gh.out")"
+check "github macro gives Codex the repository checks" \
+    "**Repo health**: 11/12 — missing: README badges (you have push access)" "$(health)"
+# A team repository, where the macro suggests automated review.
+mkdir -p "$WORK/gh-team"
+git -C "$WORK/gh-team" init -q
+for a in ann bob cy; do
+    git -C "$WORK/gh-team" -c user.name="$a" -c user.email="$a@example.com" -c commit.gpgsign=false commit -q --allow-empty -m "$a"
+done
+gh_review() { ( cd "$WORK/gh-team" && WAYS_HARNESS="$1" PATH="$GH_SHIMS:$PATH" bash "$HOOKS/softwaredev/delivery/github/macro.sh" 2>/dev/null ) | grep '^- Consider'; }
+check "github macro names Claude Code Review to Claude Code" "yes" "$([[ $(gh_review claude-code) == *'[Claude Code Review]('* ]] && echo yes || echo no)"
+check "github macro names no product to Codex" "- Consider automated PR review" "$(gh_review codex)"
+
 # Without `timeout` (stock macOS) the macro still runs, its calls unbounded.
 GH_NOTIMEOUT="$WORK/gh-notimeout"
 mkdir -p "$GH_NOTIMEOUT"

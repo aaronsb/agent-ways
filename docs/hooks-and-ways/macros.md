@@ -19,16 +19,33 @@ A macro gets no stdin and no arguments. The `ways` binary runs it with bash and 
 
 | Variable | Value |
 |----------|-------|
-| `CLAUDE_SESSION_ID` | The session the way fires for. Inside a subagent this is the parent's id, since subagent hooks report it |
+| `CLAUDE_SESSION_ID` | The session the way fires for, as its agent names it: the Codex thread id in Codex. Inside a subagent this is the parent's id, since subagent hooks report it |
 | `CLAUDE_PROJECT_DIR` | The resolved project directory, never empty |
 | `WAYS_SESSIONS_ROOT` | The per-user root of session state (`{root}/{session}/…`) |
 | `WAYS_SESSION_DIR` | This session's runtime folder under `WAYS_SESSIONS_ROOT`, named by its member id: a Claude Code session's own id, and an id derived from the native id for another harness, such as Codex. `CLAUDE_SESSION_ID` stays the native id, so a script keeps session state in `${WAYS_SESSION_DIR:-$WAYS_SESSIONS_ROOT/$CLAUDE_SESSION_ID}` rather than joining the root and the native id. Unset when the run names no session |
 | `WAYS_SCOPE` | `agent`, `teammate` or `subagent`: who the way is rendered for. `subagent` means injected at SubagentStart; a way a subagent's own tool hooks fire reads `agent`, with `CLAUDE_AGENT_ID` set to the subagent's id. A macro that consumes session state skips `subagent`, or it would take the parent's |
+| `WAYS_HARNESS` | The agent the way is rendered for: `claude-code` or `codex`. Unset when `ways` does not know, as in a run from a person's own shell that names no session ([below](#text-for-each-agent)) |
 | `WAYS_CONTEXT_USED`, `WAYS_CONTEXT_REMAINING`, `WAYS_CONTEXT_PCT_REMAINING` | The context budget, read from the session's transcript |
 | `WAYS_ENABLED_PLUGINS` | Enabled plugin ids (`name@marketplace`), one per line, from the `enabledPlugins` maps in Claude Code's settings files |
 | `WAYS_ADR_TOOL`, `WAYS_DOC_TOOL` | The project-relative path of the first executable `docs/scripts/`, `scripts/` or `tools/` `adr` (`doc`), when there is one |
 
 The last three rows cost a transcript read, a settings read or a few stats, so the binary computes each only for a macro whose source names the variable. A value is set only when the macro's own source names it: every other name in those rows is removed from the macro's environment, so a value exported by the shell that ran the hook never leaks in. A named variable with no value is unset too. A `postcheck.sh` gets `CLAUDE_SESSION_ID`, `CLAUDE_PROJECT_DIR`, `WAYS_SESSIONS_ROOT` and `WAYS_SESSION_DIR`, with the hook payload on stdin. A project-local postcheck runs under the same trust rule as a project-local macro (below).
+
+## Text for Each Agent
+
+One corpus serves every agent, so a macro's text has to hold for the agent that reads it. Prefer wording that suits any agent. Branch on `WAYS_HARNESS` where the text names one agent's tools, settings, files or commands, and print nothing where a check does not apply to the agent.
+
+`WAYS_HARNESS` is the harness of the hook that fired the way, or the client's when an agent reads a way over MCP. Else it is the one a hook recorded for the session. Else it is the one the environment shows: a `CODEX_THREAD_ID` that names the session gives `codex`, and `ways lookup` with no `--session` takes the agent whose shell runs it, the nearest one where one agent started the other. When none of these names one, the variable is removed from the macro's environment, so a macro never sees a value the calling shell exported. The engine takes a session it knows nothing about to be Claude Code's, and the shipped macros do the same:
+
+```bash
+if [[ "${WAYS_HARNESS:-claude-code}" == claude-code ]]; then
+  echo 'Run each task in its own worktree with `Agent(isolation: "worktree")`.'
+else
+  echo 'Run each task in its own worktree with `git worktree add`.'
+fi
+```
+
+Test for `claude-code` rather than for `codex`, so that an agent added later gets the wording that names no agent. `WAYS_CONTEXT_*` and `WAYS_ENABLED_PLUGINS` come from Claude Code's files and are unset for any other agent.
 
 ## Why Macros Exist
 

@@ -49,7 +49,7 @@ Fire-bearing ways should carry a `refire:` field: a fraction of the session's co
 
 ## Other
 
-- `macro:` - `prepend` or `append` to run `macro.sh` for dynamic context
+- `macro:` - `prepend` or `append` to run `macro.sh` for dynamic context. It gets `WAYS_HARNESS` (`claude-code` or `codex`, unset when unknown), so branch on it where the text names one agent's tools, settings or commands. `docs/hooks-and-ways/macros.md` lists the other variables
 - `scope:` - `agent`, `subagent`, `teammate` (comma-separated, default: agent). `agent` means any agent that is not a teammate, so it also fires on a plain subagent's own tool calls. `subagent` reaches a subagent only through the Task stash at dispatch. `teammate` fires for team members.
 
 ## See Also

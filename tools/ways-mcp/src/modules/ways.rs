@@ -39,7 +39,7 @@ impl Module for Ways {
 
     fn call(&self, tool: &str, args: &Value, ctx: &Context) -> ToolResult {
         if lookup::handles(tool) {
-            return lookup::Lookup::current(session::identity(&ctx.session)).call(tool, args);
+            return lookup::Lookup::current(session::identity(&ctx.session), ctx.session.harness()).call(tool, args);
         }
         let content = json!({
             "server": SERVER_NAME,
