@@ -210,8 +210,9 @@ mod tests {
         let pid = std::fs::read_to_string(&pidfile).unwrap().trim().to_string();
         std::fs::remove_file(&pidfile).ok();
         // Reaped by init once killed; the poll ends as soon as it is gone,
-        // and gives a slow runner 10 s to get there.
-        let alive = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "));
+        // and gives a slow runner 10 s to get there. A killed process reads
+        // `Z` until it is reaped and `X` while it is being reaped.
+        let alive = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z ") && !s.contains(") X "));
         for _ in 0..500 {
             if !alive() {
                 break;
