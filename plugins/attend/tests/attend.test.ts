@@ -19,6 +19,7 @@ import {
   relayStopOf,
   rowAfterResume,
   keepaliveSegment,
+  canListenLater,
   isUnknownFlag,
   policyArgv,
   skillsFrom,
@@ -5097,6 +5098,8 @@ describe('keepalive policy: the pure pieces', () => {
     expect(policyArgv('off', { names: ['a'], isPartial: false }, true)).toEqual(base)
     expect(isUnknownFlag({ exitCode: 2, stderr: "error: unexpected argument '--skills' found" })).toBe(true)
     expect(isUnknownFlag({ exitCode: 1, stderr: 'unexpected argument' })).toBe(false)
+    // attend asks again for an unknown session, not for a failed write.
+    expect([0, 1, 2, 3, 4].filter(exitCode => canListenLater({ exitCode }))).toEqual([1, 3])
   })
 
   test('the compaction after the wrap: its plan, its focus and its report', () => {

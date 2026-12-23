@@ -7,12 +7,17 @@
 
 use crate::cli::{ListenCmd, ListenHost};
 use attend_presence::enrollment::Host;
-use crate::verbs::listen::{self, Listening};
+use crate::verbs::listen::{self, ListenError, Listening};
 use crate::verbs::unread;
+
+/// The exit code for a record that could not be written. The attend mod asks
+/// again after 1, since a session can become known, and not after this.
+const UNWRITABLE: i32 = 4;
 
 /// `attend listen on|off|status|beat|finish`. Prints the state that results,
 /// `listening` or `not listening`, with `, finished` while the session is
-/// marked finished; `--json` prints [`Listening`].
+/// marked finished; `--json` prints [`Listening`]. Exits 1 when attend knows
+/// no session here, and [`UNWRITABLE`] when it could not write the record.
 pub(crate) fn cmd_listen(sub: ListenCmd, json: bool) {
     let result = match sub {
         ListenCmd::On { host, unless_off } => listen::on(host.map(|ListenHost::Mod| Host::Mod), unless_off),
@@ -28,7 +33,7 @@ pub(crate) fn cmd_listen(sub: ListenCmd, json: bool) {
                 crate::cmd::print_json_error(&e, &e.to_string());
             }
             eprintln!("attend listen: {e}");
-            std::process::exit(1);
+            std::process::exit(if matches!(e, ListenError::Unwritable { .. }) { UNWRITABLE } else { 1 });
         }
     };
     if !state.resolved {

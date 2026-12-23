@@ -113,6 +113,20 @@ fn listen_on_asked_again_gives_way_to_an_off() {
     assert_eq!(again(), "listening\n", "the off is spent");
 }
 
+/// A record that cannot be written has an exit code of its own: the attend
+/// mod asks again only where attend did not know the session.
+#[test]
+fn a_record_that_cannot_be_written_is_not_an_unknown_session() {
+    let f = Fixture::new("listen-unwritable");
+    let records = f.marker(&f.sid).parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(records.parent().unwrap()).unwrap();
+    std::fs::write(&records, "a file where the folder goes").unwrap();
+    let out = f.attend(&["listen", "on"]);
+    assert_eq!(out.status.code(), Some(4), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("could not record"));
+    f.without_session(|| assert_eq!(f.attend(&["listen", "on"]).status.code(), Some(1)));
+}
+
 /// A resumed session's record names the process it ran in before, which has
 /// exited. An off there holds nothing back in this one, and an off here is
 /// recorded under this one, so a sweep from any shell leaves it.
