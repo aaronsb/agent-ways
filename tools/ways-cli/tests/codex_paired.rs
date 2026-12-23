@@ -444,6 +444,50 @@ fn a_codex_macro_gets_the_member_folder_as_its_session_dir() {
     assert_eq!(line, want, "the macro's WAYS_SESSION_DIR is not the member folder");
 }
 
+/// Each host tells a macro which agent it runs for, and the id that agent
+/// knows its session by. A pull over MCP names a Codex session by member id;
+/// its macro still gets the thread id. A run by hand that names no session
+/// leaves the variable unset, whatever the calling shell exported.
+#[cfg(unix)]
+#[test]
+fn a_macro_is_told_which_agent_it_runs_for() {
+    let f = Fixture::new();
+    let body = "echo \"for=[${WAYS_HARNESS-unset}] id=[$CLAUDE_SESSION_ID]\"";
+    f.write_macro(body);
+    let (c, x) = (session("harness-claude"), session("harness-codex"));
+    let (claude, codex) = both_starts(&f, &c, &x);
+    assert!(claude.contains(&format!("for=[claude-code] id=[{c}]")), "{claude}");
+    assert!(codex.contains(&format!("for=[codex] id=[{x}]")), "{codex}");
+
+    let way = f.base.join("home/.local/share/agent-ways/hooks/ways/paired/told");
+    std::fs::create_dir_all(&way).unwrap();
+    std::fs::write(way.join("told.md"), "---\ndescription: told\nscope: agent\nrefire: 0.15\nmacro: append\n---\n# Told\n").unwrap();
+    std::fs::write(way.join("macro.sh"), format!("{body}\n")).unwrap();
+    let pull = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ways"))
+            .args(["lookup", "read", "paired/told"])
+            .args(args)
+            .current_dir(&f.project)
+            .env("WAYS_HARNESS", "inherited")
+            .env_remove("CODEX_THREAD_ID")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let by_member = pull(&["--session", &member(&x)]);
+    assert!(by_member.contains(&format!("for=[codex] id=[{x}]")), "{by_member}");
+    let by_hand = pull(&[]);
+    assert!(by_hand.contains("for=[unset] id=[]"), "{by_hand}");
+}
+
+/// The session-start text of Claude Code session `c` and Codex session `x`.
+#[cfg(unix)]
+fn both_starts(f: &Fixture, c: &str, x: &str) -> (String, String) {
+    let start = json!({ "hook_event_name": "SessionStart", "source": "startup" });
+    let claude = claude(f, &[("session-start", claude_payload(f, c, start.clone())), ("state", claude_payload(f, c, start))]);
+    (claude, codex_context(&codex_payload(f, "session-start", x)))
+}
+
 /// A folder named by the thread id that holds no native file, as an
 /// earlier build left one or a commit made while the member folder had
 /// none, does not take the session's disclosures: each commit writes to
