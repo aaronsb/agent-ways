@@ -256,15 +256,6 @@ fn send_flags_cannot_retarget_another_session() {
     a.wait_for("-dash-text", WAIT).unwrap();
 }
 
-fn raw_tmux(args: &[&str]) {
-    let _ = Command::new("tmux")
-        .args(["-L", TMUX_SOCKET, "-f", "/dev/null"])
-        .args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
 fn alive(tmux_name: &str) -> bool {
     Command::new("tmux")
         .args([
@@ -279,6 +270,8 @@ fn alive(tmux_name: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// On a server of its own: `prune --untagged` kills every untagged session it
+/// sees, whichever run they belong to.
 #[test]
 fn prune_and_down_all_never_kill_untagged_sessions() {
     if !tmux_or_skip("prune_and_down_all_never_kill_untagged_sessions") {
@@ -287,44 +280,36 @@ fn prune_and_down_all_never_kill_untagged_sessions() {
     let mut scratch = Scratch::new("untagged");
     let raw = scratch.name("untagged-raw");
     let unset = scratch.name("untagged-unset");
-    let h = Harness::new(&scratch.root);
+    let own = OwnServer::new("untagged");
+    let run = |args: &[&str]| {
+        let out = cli(&scratch.root).args(args).env("TMUX_TMPDIR", &own.0).output().unwrap();
+        ok(&out);
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let both = [format!("tui-{raw}"), format!("tui-{unset}")];
+    let sessions = || {
+        let list = own.tmux(&["list-sessions", "-F", "#{session_name}"]);
+        let mut names: Vec<String> = list.lines().map(str::to_string).collect();
+        names.sort();
+        names
+    };
 
-    // A tui-* session nobody tagged, as from a manual tmux command.
-    raw_tmux(&[
-        "new-session",
-        "-d",
-        "-s",
-        &format!("tui-{raw}"),
-        "sleep",
-        "60",
-    ]);
     // One of this root's sessions whose tag was unset.
-    let s = h
-        .launch(&unset, &LaunchOptions::default(), &marker_cmd("u-ok"))
-        .unwrap();
-    raw_tmux(&[
-        "set-option",
-        "-u",
-        "-t",
-        &format!("=tui-{unset}:"),
-        "@tui_harness_root",
-    ]);
+    let cmd = marker_cmd("u-ok");
+    let mut launch = vec!["launch", unset.as_str(), "--"];
+    launch.extend(cmd.iter().map(String::as_str));
+    run(&launch);
+    own.tmux(&["set-option", "-u", "-t", &format!("={}:", both[1]), "@tui_harness_root"]);
+    // A tui-* session nobody tagged, as from a manual tmux command.
+    own.tmux(&["new-session", "-d", "-s", &both[0], "sleep", "60"]);
+    assert_eq!(sessions(), both);
 
-    h.prune(false).unwrap();
-    assert!(
-        alive(&format!("tui-{raw}")),
-        "prune killed an untagged session"
-    );
-    h.down_all().unwrap();
-    assert!(
-        alive(&format!("tui-{raw}")),
-        "down --all killed an untagged session"
-    );
-    assert!(s.alive(), "down --all killed this root's untagged session");
+    run(&["prune"]);
+    assert_eq!(sessions(), both, "after prune");
+    run(&["down", "--all"]);
+    assert_eq!(sessions(), both, "after down --all");
 
-    let out = cli(&scratch.root).arg("ls").output().unwrap();
-    ok(&out);
-    let ls = String::from_utf8_lossy(&out.stdout);
+    let ls = run(&["ls"]);
     assert!(
         ls.lines()
             .any(|l| l.starts_with(&raw) && l.contains("untagged")),
@@ -332,18 +317,19 @@ fn prune_and_down_all_never_kill_untagged_sessions() {
     );
 
     // Only an explicit opt-in kills them.
-    let out = cli(&scratch.root)
-        .args(["prune", "--untagged"])
-        .output()
-        .unwrap();
-    ok(&out);
-    assert!(!alive(&format!("tui-{raw}")));
-    assert!(!s.alive());
+    run(&["prune", "--untagged"]);
+    assert_eq!(sessions(), Vec::<String>::new(), "after prune --untagged");
 }
 
 /// A PATH whose `setsid` waits before starting tmux, so a launch stays in
 /// progress (state written, no session yet) long enough to interfere with.
 fn slow_setsid_path(scratch: &Scratch) -> std::ffi::OsString {
+    held_setsid_path(scratch, "sleep 2")
+}
+
+/// A PATH whose `setsid` runs the shell command `hold` before it starts
+/// tmux.
+fn held_setsid_path(scratch: &Scratch, hold: &str) -> std::ffi::OsString {
     let bin = scratch.path("slowbin");
     std::fs::create_dir_all(&bin).unwrap();
     let real = which("setsid");
@@ -362,7 +348,7 @@ fn slow_setsid_path(scratch: &Scratch) -> std::ffi::OsString {
     let shim = bin.join(name);
     std::fs::write(
         &shim,
-        format!("#!/bin/sh\nsleep 2\nexec '{}' \"$@\"\n", real.display()),
+        format!("#!/bin/sh\n{hold}\nexec '{}' \"$@\"\n", real.display()),
     )
     .unwrap();
     #[cfg(unix)]
@@ -456,6 +442,197 @@ fn a_launch_whose_state_is_removed_midway_fails() {
         !alive(&format!("tui-{name}")),
         "the session was left running"
     );
+}
+
+/// A tmux server of the test's own, in a directory `TMUX_TMPDIR` names.
+/// Dropping it ends the server and removes the directory.
+struct OwnServer(PathBuf);
+
+impl OwnServer {
+    /// Under `/tmp`, as tmux's own default is: a socket path has a length
+    /// limit that a long `TMPDIR` passes. `tag` keeps the servers of tests
+    /// that run at once apart.
+    fn new(tag: &str) -> OwnServer {
+        let dir = PathBuf::from(format!("/tmp/tui-harness-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        OwnServer(dir)
+    }
+
+    fn tmux(&self, args: &[&str]) -> String {
+        let out = Command::new("tmux")
+            .args(["-L", TMUX_SOCKET])
+            .args(args)
+            .env("TMUX_TMPDIR", &self.0)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn pid(&self) -> String {
+        self.tmux(&["display-message", "-p", "#{pid}"])
+    }
+
+    /// The sockets on this server's path: the one it listens on, and one
+    /// per client connected, accepted or not.
+    #[cfg(target_os = "linux")]
+    fn sockets(&self) -> usize {
+        let dir = self.0.display().to_string();
+        std::fs::read_to_string("/proc/net/unix")
+            .unwrap()
+            .lines()
+            .filter(|l| l.contains(&dir))
+            .count()
+    }
+}
+
+impl Drop for OwnServer {
+    fn drop(&mut self) {
+        self.tmux(&["kill-server"]);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn signal(sig: &str, pid: &str) {
+    assert!(!pid.is_empty(), "no server pid");
+    let sent = Command::new("sh").args(["-c", &format!("kill -{sig} {pid}")]).status().unwrap();
+    assert!(sent.success(), "kill -{sig} {pid}");
+}
+
+/// A launch whose tmux client has connected to a server that exits before
+/// it accepts the client starts its session on a new server. That is what a
+/// launch meets when another run ends the server's last session: here the
+/// server is stopped, so that it accepts nothing, until the launch has
+/// connected, and is then killed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_launch_dropped_by_an_exiting_server_starts_on_a_new_one() {
+    if !tmux_or_skip("a_launch_dropped_by_an_exiting_server_starts_on_a_new_one") {
+        return;
+    }
+    let mut scratch = Scratch::new("exiting");
+    let own = OwnServer::new("own");
+    let mut launch = |base: &str, path: std::ffi::OsString| {
+        let name = scratch.name(base);
+        let child = cli(&scratch.root)
+            .args(["launch", &name, "--cols", "60", "--rows", "4", "--"])
+            .args(marker_cmd("exiting-ok"))
+            .env("TMUX_TMPDIR", &own.0)
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        (name, child)
+    };
+    let (_, first) = launch("exiting-first", std::env::var_os("PATH").unwrap());
+    ok(&first.wait_with_output().unwrap());
+    let old = own.pid();
+
+    // The launch asks the server whether the name is taken before it writes
+    // its state, so the server stops only once the state is there. Until
+    // then the launch's own tmux client waits for the file `go`.
+    let bin = Scratch::new("exiting-bin");
+    let go = bin.path("go");
+    let held = held_setsid_path(&bin, &format!("while [ ! -e '{}' ]; do sleep 0.01; done", go.display()));
+    let (name, child) = launch("exiting-second", held);
+    let deadline = std::time::Instant::now() + WAIT;
+    let environ = scratch.root.join("sessions").join(&name).join("environ");
+    while !environ.exists() {
+        assert!(std::time::Instant::now() < deadline, "launch never wrote its state");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    signal("STOP", &old);
+    std::fs::write(&go, b"").unwrap();
+    // The listening socket, the launch's client, and the launch's question
+    // whether its session is up, which it asks once its client has started.
+    while own.sockets() < 3 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let connected = own.sockets();
+    // Killed before any assertion: a stopped server would hang the cleanup.
+    signal("KILL", &old);
+    assert!(connected >= 3, "the launch never connected: {connected} sockets");
+
+    ok(&child.wait_with_output().unwrap());
+    assert_ne!(own.pid(), old, "the session runs on a new server");
+    let sessions = own.tmux(&["list-sessions", "-F", "#{session_name}"]);
+    assert_eq!(sessions, format!("tui-{name}"));
+}
+
+/// A tmux that loses its server on every start ends the launch with the
+/// reason, after a bounded number of starts when it fails at once, and at the
+/// deadline when it is slow, though the newest start has said nothing yet.
+#[cfg(unix)]
+#[test]
+fn a_launch_whose_server_never_stays_up_fails_with_the_reason() {
+    use std::os::unix::fs::PermissionsExt;
+    for (tag, delay) in [("lost-fast", "0"), ("lost-slow", "0.8")] {
+        let mut scratch = Scratch::new(tag);
+        let bin = scratch.path("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let starts = scratch.path("starts");
+        // Only the launch's command list creates a session; its questions
+        // about sessions get tmux's answer for "no server".
+        let stub = format!(
+            "#!/bin/sh\ncase \"$*\" in\n*new-session*) echo x >> '{}'; sleep {delay}; echo 'server exited unexpectedly' >&2;;\nesac\nexit 1\n",
+            starts.display()
+        );
+        let tmux = bin.join("tmux");
+        std::fs::write(&tmux, stub).unwrap();
+        std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut paths = vec![bin];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+        let name = scratch.name(tag);
+        let out = cli(&scratch.root)
+            .args(["launch", &name, "--"])
+            .args(marker_cmd("never"))
+            .env("PATH", std::env::join_paths(paths).unwrap())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && err.contains("server exited unexpectedly"), "{tag}: {err}");
+        let n = std::fs::read_to_string(&starts).unwrap().lines().count();
+        assert!((2..=11).contains(&n), "{tag}: tmux was started {n} times");
+    }
+}
+
+/// A launch that lost one server and then fails for its own reason gives
+/// that reason alone.
+#[cfg(unix)]
+#[test]
+fn a_restarted_launch_reports_only_its_own_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    if !tmux_or_skip("a_restarted_launch_reports_only_its_own_failure") {
+        return;
+    }
+    let mut scratch = Scratch::new("restarted");
+    let bin = scratch.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let lost = scratch.path("lost");
+    // The first `new-session` loses its server; the rest is real tmux.
+    let stub = format!(
+        "#!/bin/sh\ncase \"$*\" in\n*new-session*) if [ ! -e '{0}' ]; then : > '{0}'; echo 'server exited unexpectedly' >&2; exit 1; fi;;\nesac\nexec '{1}' \"$@\"\n",
+        lost.display(),
+        which("tmux").display()
+    );
+    let tmux = bin.join("tmux");
+    std::fs::write(&tmux, stub).unwrap();
+    std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    let name = scratch.name("restarted");
+    let out = cli(&scratch.root)
+        .args(["launch", &name, "--", "/nonexistent/program"])
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(lost.exists(), "the stub never lost a server");
+    assert!(!out.status.success() && err.contains("cannot start"), "{err}");
+    assert!(!err.contains("server exited unexpectedly"), "{err}");
 }
 
 /// A root spelled through `..`, whose directory does not exist until the

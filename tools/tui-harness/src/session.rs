@@ -56,6 +56,14 @@ const EXEC_ERR: &str = "exec.err";
 /// launch in progress. A launch gives up after 5 s.
 const STALE_AFTER: Duration = Duration::from_secs(10);
 
+/// What a tmux client prints when the server goes away before answering it.
+const SERVER_LOST: &str = "server exited unexpectedly";
+
+/// How many times one launch starts tmux again after [`SERVER_LOST`]. Losing
+/// a server that is on its way out takes one more start; a tmux that loses
+/// its server every time is broken, and the launch says so.
+const MAX_RESTARTS: usize = 10;
+
 /// Server-wide options, applied in the same command list that creates a
 /// session, so they hold before the first pane exists (`history-limit` only
 /// affects panes created after it is set).
@@ -678,15 +686,27 @@ impl Harness {
                 l => anyhow::anyhow!("{msg}: {l}"),
             }
         };
-        let status = match spawn("setsid", &["-f", "tmux"]) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => spawn("tmux", &[]),
-            other => other,
+        // Whether the server went away without running this launch's command
+        // list. A tmux server exits when its last session ends, and a client
+        // that has connected and is not yet accepted is dropped with it. The
+        // environment file still being there says the command never started.
+        let refused = || {
+            env_file.exists()
+                && std::fs::read_to_string(&log_path).is_ok_and(|l| l.contains(SERVER_LOST))
         };
-        match status {
-            Ok(s) if s.success() => {}
-            Ok(s) => return Err(fail(format!("tmux new-session exited with {s}"))),
-            Err(e) => return Err(fail(format!("running tmux new-session: {e}"))),
-        }
+        let start = || -> std::result::Result<(), String> {
+            let status = match spawn("setsid", &["-f", "tmux"]) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => spawn("tmux", &[]),
+                other => other,
+            };
+            match status {
+                Ok(s) if s.success() || refused() => Ok(()),
+                Ok(s) => Err(format!("tmux new-session exited with {s}")),
+                Err(e) => Err(format!("running tmux new-session: {e}")),
+            }
+        };
+        let mut restarts = 0;
+        start().map_err(&fail)?;
 
         // setsid -f returns before tmux has made the session. Wait until the
         // session is up and tagged (the same command list tags it) or has
@@ -712,6 +732,18 @@ impl Harness {
                     "the state of '{name}' was removed while it launched"
                 )));
             }
+            // Another session was the server's last and ended as this launch
+            // reached it. That server is gone, so the next client starts one.
+            if refused() && Instant::now() <= deadline {
+                if restarts == MAX_RESTARTS {
+                    return Err(fail(format!(
+                        "tmux lost its server on each of {} starts of '{tmux_name}'",
+                        MAX_RESTARTS + 1
+                    )));
+                }
+                restarts += 1;
+                start().map_err(&fail)?;
+            }
             let tagged = session_owner(&tmux_name).flatten().as_deref() == Some(root_tag.as_str());
             let taken = !env_file.exists();
             if let Ok(msg) = std::fs::read_to_string(&err_path) {
@@ -727,7 +759,12 @@ impl Harness {
                 break;
             }
             if Instant::now() > deadline {
-                let why = if !tagged {
+                let log_empty = std::fs::read_to_string(&log_path).map_or(true, |l| l.trim().is_empty());
+                let why = if !tagged && restarts > 0 && log_empty {
+                    // Each start empties the log, and the newest has not
+                    // spoken yet: the reason is that of the last restart.
+                    format!("tmux session '{tmux_name}' did not appear: {SERVER_LOST}")
+                } else if !tagged {
                     format!("tmux session '{tmux_name}' did not appear")
                 } else if !taken {
                     format!("the command in '{tmux_name}' never took its environment file")

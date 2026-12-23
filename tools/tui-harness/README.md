@@ -106,14 +106,17 @@ s.down()?;
 `__exec-env` subcommand), so the binary must exist. From another crate's
 tests, run `cargo build -p tui-harness` first; the library finds the binary
 beside the test executable or on `PATH`. `TUI_HARNESS_BIN` or
-`LaunchOptions::helper` names it explicitly.
+`LaunchOptions::helper` names it explicitly, which a test needs when Cargo's
+`build-dir` setting puts the test executable outside the target directory.
 
 `Renderer::without_fonts` gives fixed-size cells and draws no glyphs, so pixel
 checks on background colours hold on any machine. `Renderer` is `Send` and
 `Sync`. `tests/drive.rs` is a worked example; its `common` module has a `Drop`
 guard that kills a test's sessions and removes its root even when the test
 panics. CI installs tmux and sets `TUI_HARNESS_REQUIRE_TMUX=1`, which turns
-those tests' skip into a failure.
+those tests' skip into a failure. `make test-unit` sets it where tmux is
+installed. A test that does skip prints a `SKIPPED` line past the test
+runner's capture, so a plain `cargo test` shows it.
 
 ## The swatch: the regression target
 
@@ -163,6 +166,7 @@ fails rather than skips.
   removes its own stale state and leaves the session running. A launch that
   times out or whose command cannot start kills what it started and removes
   its state. A root path holding a newline or tab is refused.
+- A tmux server exits when its last session ends, and drops a client that is connecting at that moment with `server exited unexpectedly`. `launch` starts its session again when that happens, up to 10 times, so one run's last `down` does not fail another run's launch.
 - The pane's process is `tui-harness __exec-env FILE -- CMD...`. The file, in
   the session's state directory and created `0600` with `O_EXCL`, holds the
   working directory and the environment as NUL-separated records. The helper
