@@ -164,6 +164,7 @@ One provider call made by the judge. `ways agent cost` sums these.
 
 | Field | Meaning |
 |-------|---------|
+| `purpose` | `continuance` on a call of the work-boundary judge, which also leaves a [record of what it read](#the-work-boundary-judges-records). Left out on a relevance call. |
 | `outcome` | `judged`, or `fallback` when the call ended in a fallback |
 | `reason` | The fallback reason, on `fallback` |
 | `engine`, `provider`, `model`, `candidates` | The call |
@@ -237,7 +238,44 @@ jq -r 'select(.event=="way_fired" and .team) | .team' "$(ways events-log-path)" 
 
 See [stats.md](../hooks-and-ways/stats.md) for the summary reports built on this log.
 
+## The work-boundary judge's records
+
+At a [work boundary](../attend-and-monitor/keepwarm.md#the-boundary-tool), `ways judge continuance` asks a model whether the session stops, compacts or continues. Each call leaves one record of what the judge read and what it answered, on either kind of engine. A call that falls back before it reaches a model leaves one too. The records let you replay a verdict, find out why the judge doubted, or build an eval from real boundaries.
+
+They are in `$XDG_STATE_HOME/agent-ways/briefs/continuance/` (usually `~/.local/state/agent-ways/briefs/continuance/`), one JSON file per call, and never in the project. **A record holds the whole text of the session's handoff**, which can name private work, so the folder and its files are readable by you alone (modes 0700 and 0600). Nothing sends them anywhere. Read one before you share it.
+
+| Field | Meaning |
+|-------|---------|
+| `schema` | The version of this layout, `1` |
+| `ts`, `session`, `project`, `ways_version` | When the call began, the session, the directory the judge ran in, and the version and build of `ways` |
+| `wrap_id` | The `wrap=<id>` on the handoff's first line |
+| `engine`, `provider`, `model`, `timeout_ms` | The call and its deadline. The first three are `null` when the session had no engine to judge on. |
+| `handoff` | The handoff exactly as the judge read it. `null` when the file could not be read. |
+| `conditions` | The conditions the session measured, with the compaction's `focus` among them |
+| `system`, `prompt` | The two texts the model gets, rendered from the handoff and the conditions. When no model was called, they are the texts it would have got. |
+| `outcome` | `{"status": "verdict", "verdict": {…}}`, `{"status": "fallback", "reason": "…"}`, or `{"status": "pending"}` while a job waits for its answer |
+| `usage` | The call's tokens, when the engine reported them |
+
+On the `claude-code` engine a call takes two steps: `ways` prints a job, and the attend mod sends it to the model and passes the answer to `ways judge continuance --parse`. The first step writes the record as pending, and the second fills in the outcome and the usage. They find each other by session: the answer goes into the session's pending record while that job's deadline is at most a minute past. When no such record exists, or when two processes run the same session and two jobs wait at once, the answer becomes a record of its own, with no handoff. A record that stays pending is a job whose answer never came.
+
+Each write removes records older than 90 days, then the oldest ones past 2,000 records or 64 MiB together. A record that cannot be written costs one line on stderr and changes nothing about the verdict. To delete the records, remove the folder; the next call makes it again:
+
+```bash
+rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/agent-ways/briefs"
+```
+
+`ways manage uninstall --commit --purge` removes them with the rest of the state.
+
+```bash
+# Why the judge fell back, oldest first
+jq -r 'select(.outcome.status=="fallback") | [.ts, .engine, .outcome.reason] | @tsv' \
+  "${XDG_STATE_HOME:-$HOME/.local/state}"/agent-ways/briefs/continuance/*.json
+```
+
+A Rust tool reads them with `ways_agent_core::briefs`: `Store::continuance().records()` lists the files, `read` reads one, and `Brief::render` renders the prompt again from the handoff and the conditions.
+
 ## References
 
+- ADR-418 §10: the work-boundary judge reads the handoff, the focus and the measured conditions, and gives a verdict.
 - ADR-712: every candidate in every lane and agent thread is judged, after the refire check and before the fire is recorded. It retired `gate_capped`.
 - ADR-519 item 4: each line of the event log and the decision log carries `harness` and `member_id`, and the readers skip a line without them.
