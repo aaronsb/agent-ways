@@ -88,6 +88,12 @@ Numeric form pins the cadence to today's model. Preset form tracks the project's
 ";
 
 pub fn run(project: Option<&str>) -> Result<()> {
+    run_in(&harness_claude::claude_dir(), project)
+}
+
+/// [`run`] with the Claude Code config dir `claude`, which `MEMORY.md` is
+/// seeded under. A test passes one of its own.
+fn run_in(claude: &claude_sessions::ClaudeDir, project: Option<&str>) -> Result<()> {
     let project_dir = project
         .map(|s| s.to_string())
         .unwrap_or_else(crate::util::project_dir);
@@ -124,7 +130,7 @@ pub fn run(project: Option<&str>) -> Result<()> {
 
     // ADR-128: seed MEMORY.md with routing guidance, detect drift, preserve
     // diffs. Idempotent — only emits output when drift is detected.
-    harness_claude::memory_seed::apply(&project_dir)?;
+    harness_claude::memory_seed::apply(claude, &project_dir)?;
 
     Ok(())
 }
@@ -168,14 +174,16 @@ mod tests {
 
     #[test]
     fn a_checkout_gets_agents_and_nothing_under_claude() {
-        let d = scratch("git");
+        let top = scratch("git");
+        let (d, claude) = (top.join("repo"), claude_sessions::ClaudeDir::at(top.join("home/.claude")));
         std::fs::create_dir_all(d.join(".git")).unwrap();
-        run(Some(d.to_str().unwrap())).unwrap();
+        run_in(&claude, Some(d.to_str().unwrap())).unwrap();
         assert!(d.join(".agents/ways/_template.md").is_file());
         assert!(d.join(".agents/ways.yaml").is_file());
         assert!(d.join(".agents/.gitignore").is_file());
         assert!(!d.join(".claude").exists(), "init writes nothing under .claude/");
-        let _ = std::fs::remove_dir_all(&d);
+        assert!(claude.project_dir(d.to_str().unwrap()).join("memory/MEMORY.md").is_file(), "the seed is in the test's own home");
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     #[test]
