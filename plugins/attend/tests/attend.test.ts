@@ -133,6 +133,8 @@ type World = {
   noHostFlag?: boolean
   /** An attend that predates `listen beat --mod`. */
   noModFlag?: boolean
+  /** An attend from before `keepwarm wrapped --at` (2.1.2): a usage error. */
+  noWrappedAt?: boolean
   /** Submits that fail before one enters. */
   submitFails?: number
   /** The session id `$.session.id()` reads; `s1` when not given. */
@@ -483,7 +485,7 @@ function host(on: On, world: World) {
     if (e.argv.slice(1, 3).join(' ') === 'keepwarm wrapped' && world.holdWrapped) await world.holdWrapped
     if (e.argv.slice(1, 3).join(' ') === 'message send' && world.holdSend) await world.holdSend
     // attend writes the wrap file from stdin: the file it would write.
-    if (e.argv.includes('--save')) {
+    if (e.argv.includes('--save') && !(world.noWrappedAt && e.argv.includes('--at'))) {
       const ev = e as unknown as { stdin?: string; init?: { stdin?: string } }
       writes.push({ path: e.argv[e.argv.indexOf('--path') + 1] ?? '', text: ev.stdin ?? ev.init?.stdin ?? '' })
     }
@@ -663,6 +665,7 @@ function host(on: On, world: World) {
       world.writeFailsFor = world.writeFailsFor! - 1
       return { ...ok(), exitCode: 5, stderr: 'attend listen: could not record the listening state: No space left on device' }
     }
+    if (cmd.startsWith('keepwarm wrapped') && argv.includes('--at') && world.noWrappedAt) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--at' found" }
     if (cmd.startsWith('listen beat --mod') && world.noModFlag) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--mod' found" }
     if (cmd.includes('--host') && world.noHostFlag) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--host' found" }
     if (cmd.startsWith('listen on')) {
@@ -2929,6 +2932,34 @@ describe('keepalive policy', () => {
     })
   }
 
+  // Sessions run the mod from the app source, which can be newer than the
+  // last released attend: 2.1.2 refuses `wrapped --at` and records nothing.
+  test('an attend from before wrapped --at still writes the reply and records it', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { autocompact: false, noWrappedAt: true, policy: [wrap(route('file'))] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await wrapTurn($, 'Continuation prompt: carry on.')
+    const plain = ['attend', 'keepwarm', 'wrapped', 'file', '--detail', '', '--path', '/state/wrap/s1.md', '--save']
+    expect(h.argvs.filter(a => a[2] === 'wrapped')).toEqual([[...plain, '--at', String(clock.now() / 1000)], plain])
+    expect(h.writes).toEqual([{ path: '/state/wrap/s1.md', text: 'Continuation prompt: carry on.' }])
+  })
+
+  test('an attend from before wrapped --at still writes a refused reply that a prompt overtook', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    let release = () => {}
+    const holdSend = new Promise<void>(r => (release = r))
+    const h = host(on, { autocompact: false, noWrappedAt: true, holdSend, sendRefused: 'no live session answers to aaron', policy: [wrap(route('send')), decision()] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    const ended = wrapTurn($, 'carry on')
+    await clock.advance(3_000)
+    await typed($, 'back now')
+    release()
+    await ended
+    expect(h.writes).toEqual([{ path: '/state/wrap/s1.md', text: 'carry on' }])
+  })
+
   test('a wrap turn that ends other than with an answer is written nowhere', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
     const h = host(on, { autocompact: false, policy: [wrap(route('file'))] })
@@ -3427,6 +3458,42 @@ describe('relay mode', () => {
     expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER, '--at', String(clock.now() / 1000)])
     await clock.advance(2_000)
     expect(h.compacts).toEqual([INSTRUCTIONS])
+  })
+
+  // Sessions run the mod from the app source, which can be newer than the
+  // last released attend: 2.1.2 refuses `wrapped --at` and records nothing.
+  test('an attend from before wrapped --at gets the marker without it, and later markers go without it at once', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: RELAY, autocompact: false, noWrappedAt: true, policy: [decision({ relay: true }), compact, decision({ relay: true })] })
+    await started($, clock)
+    const reports = () => h.argvs.filter(a => a[2] === 'wrapped')
+    const plain = ['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER]
+    await turn($, 't1', '/wrap', MARKER)
+    expect(reports()).toEqual([[...plain, '--at', String(clock.now() / 1000)], plain])
+    await clock.advance(2_000)
+    expect(h.compacts).toEqual([INSTRUCTIONS])
+    await turn($, 't2', '/wrap', MARKER)
+    expect(reports().slice(2)).toEqual([plain])
+  })
+
+  test('an attend from before wrapped --at, which cannot tell an overtaken report, gets none', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: RELAY, autocompact: false, noWrappedAt: true, policy: [decision({ relay: true })] })
+    await started($, clock)
+    // The prompt comes between the turn's end and its report. The first time
+    // attend refuses the flag; the second time the mod knows.
+    for (const id of ['t1', 't2']) {
+      let release = () => {}
+      h.world.holdTurnEnd = new Promise<void>(r => (release = r))
+      await $.turn.start({ text: '/wrap', turnId: id } as never)
+      const ended = $.turn.complete({ turnId: id, reason: 'answer', answer: MARKER, durationMs: 1, isAborted: false } as never)
+      await clock.advance(2_000)
+      await typed($, 'back now')
+      release()
+      await ended
+      await clock.advance(2_000)
+    }
+    expect(h.argvs.filter(a => a[2] === 'wrapped').map(a => a.includes('--at'))).toEqual([true])
   })
 
   test('the marker carries the time its turn ended, not the time attend hears of it', async ($, on) => {
@@ -3969,6 +4036,33 @@ describe('the armed exit', () => {
       await turn('t2')
       await clock.advance(60_000)
       expect(said().length).toBe(2)
+    })
+
+    // attend 2.1.2 exits 1 for each failure of a reset.
+    test('an older attend that could not clear the finished mark has taken the reset: the checks go on', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, policy: [decision({ relay: true })] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      const checks = policyChecks(h).length
+      h.world.resetRuns = Array.from({ length: 99 }, () => ({ ...failed(1), stdout: 'keepalive count reset\n', stderr: 'keepwarm: could not clear the finished mark: No space left on device' }))
+      await typed($)
+      await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+      await $.turn.complete(done('t1'))
+      await clock.advance(70 * 60_000)
+      expect(resets(h).length).toBe(1)
+      expect(policyChecks(h).length).toBeGreaterThan(checks)
+    })
+
+    test('an older attend that cannot write its ledger holds the checks, which is said', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, policy: [decision({ relay: true })] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      h.world.resetRuns = [{ ...failed(1), stderr: 'keepwarm: could not write the ledger: No space left on device' }]
+      await typed($)
+      await clock.advance(1_000)
+      expect(h.logs.filter(l => l.includes('could not record your last prompt')).length).toBe(1)
     })
 
     test('nothing is said while attend does not know the session', async ($, on) => {
@@ -6145,7 +6239,7 @@ describe('the sensor host (ADR-416 item 2)', () => {
     await $.session.start(INTERACTIVE)
     await clock.advance(1_000)
     const r = (await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)) as { result?: unknown }
-    expect(String(r.result)).toContain('the mod asks again at each poll')
+    expect(String(r.result)).toContain('the mod asks again at each poll, unless listening is turned off meanwhile or attend is 2.1.2 or earlier')
     expect(String(r.result)).toContain('its shell names a codex session')
     await clock.advance(20_000)
     expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])

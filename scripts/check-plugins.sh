@@ -6,7 +6,9 @@
 # Gates for the Claude Code mods under plugins/ (ADR-406):
 #
 #   1. the attend plugin carries attend's version (the plugin is released
-#      with attend, since it depends on attend's verbs), and the mod's
+#      with attend, since it depends on attend's verbs, though a session can
+#      run it against the last released attend: docs/attend-and-monitor/
+#      mod.md), and the mod's
 #      MOD_VERSION constant in hooks/lib.ts equals the plugin's version;
 #      the ways-judge, ways-theme and images plugins carry ways' version,
 #      for the same reason (they call `ways judge host|take|answer`, ADR-708,

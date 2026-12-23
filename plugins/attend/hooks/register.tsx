@@ -79,7 +79,10 @@ import {
   rowAfterResume,
   stoppedArgv,
   wrapSendArgv,
+  endedArgs,
+  isResetTaken,
   isUnknownFlag,
+  isWriteFailed,
   skillsFrom,
   wrapFocus,
   firstCheckMs,
@@ -376,10 +379,10 @@ async function settleLedger($: $, mod: Mod) {
     if (at !== undefined) {
       const r = await run($, resetArgv(at / 1000))
       if (generation !== ka.generation) return
-      if (r.exitCode !== 0) {
+      if (!isResetTaken(r)) {
         // Said once: an operator away finds no other sign that keepwarm stands
         // still. attend that does not know the session yet needs no word.
-        if (ka.applies && !ka.isHoldSaid && !canListenLater(r)) {
+        if (ka.applies && !ka.isHoldSaid && (isWriteFailed(r) || !canListenLater(r))) {
           ka.isHoldSaid = true
           $.ui.log(`attend: could not record your last prompt (${oneLine(r.stderr) || `exit ${r.exitCode}`}); keepwarm sends nothing until it can`)
         }
@@ -1144,7 +1147,7 @@ async function readGate($: $, ka: Keepalive, fresh = false): Promise<Gate> {
     ka.heldPromptMs = undefined
     const r = await run($, resetArgv(at / 1000))
     // A prompt meanwhile may owe a later one.
-    if (r.exitCode !== 0 && generation === ka.generation) ka.owedResetMs ??= at
+    if (!isResetTaken(r) && generation === ka.generation) ka.owedResetMs ??= at
   }
   return ka.gate
 }
@@ -1420,6 +1423,25 @@ function hasPromptedSince(ka: Keepalive, endedAtMs: number): boolean {
   return at !== undefined && Math.floor(at / 1000) >= Math.floor(endedAtMs / 1000)
 }
 
+/** Reports a wrap's turn to attend, dated by the turn's end: a send can take
+ *  long enough for a prompt's reset to reach attend first. An attend from
+ *  before `--at` refuses the call and records nothing, so the same report
+ *  goes again without it, and so do all later ones. That attend cannot tell
+ *  an overtaken report, so the mod keeps it back. A report with the reply on
+ *  stdin (`reply`) still goes, since attend writes the wrap file: the stale
+ *  outcome it leaves does less harm than a lost handoff. */
+async function reportWrapped($: $, ka: Keepalive, argv: string[], endedAtMs: number, reply?: string) {
+  await serialize(ka, async () => {
+    if (!ka.isWrappedPlain) {
+      const r = await run($, [...argv, ...endedArgs(endedAtMs)], undefined, reply)
+      if (!isUnknownFlag(r)) return
+      ka.isWrappedPlain = true
+    }
+    if (reply === undefined && hasPromptedSince(ka, endedAtMs)) return
+    await run($, argv, undefined, reply)
+  })
+}
+
 /** A main-loop turn that was not a wrap the mod sent ended: a reply ending
  *  in a relay marker is a `/wrap` whose skill read relay on, reported in
  *  either mode, since attend reads the setting when it judges the marker;
@@ -1440,7 +1462,7 @@ async function relayTurnEnded($: $, mod: Mod, answer: string, endedAtMs: number)
       ka.relayReply = answer
       ka.isRelayPending = true
     }
-    await serialize(ka, () => run($, wrappedArgv('transcript', '', undefined, marker, endedAtMs / 1000)))
+    await reportWrapped($, ka, wrappedArgv('transcript', '', undefined, marker), endedAtMs)
     return
   }
   const stop = relayStopOf(answer)
@@ -1464,10 +1486,7 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
   // when a Stop-hook continuation then ends aborted or in error; the
   // turn's final answer only where no step was seen.
   const reply = w.reply ?? answer
-  // Each report carries it: a send can take long enough for a prompt's reset
-  // to reach attend first.
-  const endedAtS = endedAtMs / 1000
-  const plan = wrapPlan(w.route, w.reply !== undefined ? 'answer' : reason, reply, endedAtS)
+  const plan = wrapPlan(w.route, w.reply !== undefined ? 'answer' : reason, reply)
   // A relay wrap's reply stays in the transcript: attend judges its marker
   // and the handoff, and the next check compacts and resumes, or stops and
   // hands the reply over.
@@ -1477,8 +1496,8 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
   if (w.route.after === 'relay') {
     ka.relayReply = reply
     ka.isRelayPending = plan.kind !== 'unfinished'
-    const argv = plan.kind === 'unfinished' ? wrappedArgv('unfinished', plan.detail, undefined, undefined, endedAtS) : wrappedArgv('transcript', '', undefined, relayMarkerOf(reply), endedAtS)
-    await serialize(ka, () => run($, argv))
+    const argv = plan.kind === 'unfinished' ? wrappedArgv('unfinished', plan.detail) : wrappedArgv('transcript', '', undefined, relayMarkerOf(reply))
+    await reportWrapped($, ka, argv, endedAtMs)
     return true
   }
   // The wrap's route decides what follows its turn. A boundary compaction
@@ -1496,14 +1515,14 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
   // An unfinished wrap wrote no handoff, so it records no focus and
   // nothing compacts after it.
   if (plan.kind === 'unfinished') {
-    await serialize(ka, () => run($, wrappedArgv('unfinished', plan.detail, undefined, undefined, endedAtS)))
+    await reportWrapped($, ka, wrappedArgv('unfinished', plan.detail), endedAtMs)
     return true
   }
   const focus = wrapFocus(w.route, reply)
-  const report = (o: WrapOutcome, detail = '') => serialize(ka, () => run($, wrappedArgv(o, detail, focus, undefined, endedAtS)))
+  const report = (o: WrapOutcome, detail = '') => reportWrapped($, ka, wrappedArgv(o, detail, focus), endedAtMs)
   if (plan.kind === 'transcript') await report('transcript')
   // attend writes the file and records the outcome, or why it could not.
-  if (plan.kind === 'file') await serialize(ka, () => run($, plan.argv, undefined, reply))
+  if (plan.kind === 'file') await reportWrapped($, ka, plan.argv, endedAtMs, reply)
   if (plan.kind === 'send') {
     const r = await run($, plan.argv)
     if (r.exitCode === 0) {
@@ -1513,7 +1532,7 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
       // to) or timed out: the reply goes to the file instead.
       const detail = refusalDetail(w.route.to, r)
       if (w.route.file === '') await report('refused', `${detail}; no safe wrap file to keep it in`)
-      else await serialize(ka, () => run($, saveArgv('refused', detail, w.route.file, focus, endedAtS), undefined, reply))
+      else await reportWrapped($, ka, saveArgv('refused', detail, w.route.file, focus), endedAtMs, reply)
       if (!hasPromptedSince(ka, endedAtMs)) await setKeepaliveRow($, rowRefused)
     }
   }
@@ -2124,6 +2143,7 @@ export const register: Register = on => {
       gateAtMs: -Infinity,
       skills: null,
       isLegacyAttend: false,
+      isWrappedPlain: false,
       timer: undefined,
       chain: Promise.resolve(),
       epoch: 0,
