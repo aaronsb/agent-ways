@@ -44,16 +44,18 @@ mv -f "$PENDING" "$CLAIM" 2>/dev/null || exit 0
 
 # Consume unconditionally: a denied fire leaves entries behind, and reporting
 # counts from twenty minutes ago is worse than reporting none.
+COUNTS='^[0-9]+ [0-9]+ [0-9]+ [0-9]+$'
 FRESH=()
 while IFS=$'\t' read -r stamp path words sig sig_rate dash_rate; do
   [[ -n "${path:-}" ]] || continue
   [[ "$stamp" =~ ^[0-9]+$ ]] || continue
   # A path that holds a control character or a backtick could add text of its
-  # own to the agent's context.
+  # own to the agent's context, and so could a count that is not a number.
   [[ "$path" != *[[:cntrl:]\`]* ]] || continue
+  [[ "$words $sig $sig_rate $dash_rate" =~ $COUNTS ]] || continue
   (( NOW - stamp <= TTL )) || continue
   FRESH+=("$(printf '`%s` — %s words, %s significance clauses (%s per 1k), %s em-dashes per 1k' \
-    "$path" "${words:-?}" "${sig:-?}" "${sig_rate:-?}" "${dash_rate:-?}")")
+    "$path" "$words" "$sig" "$sig_rate" "$dash_rate")")
 done <"$CLAIM"
 
 rm -f "$CLAIM"

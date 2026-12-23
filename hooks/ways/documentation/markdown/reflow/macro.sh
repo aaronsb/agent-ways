@@ -40,13 +40,15 @@ mv -f "$PENDING" "$CLAIM" 2>/dev/null || exit 0
 
 # Consume unconditionally: a denied fire leaves entries behind, and naming a
 # file from twenty minutes ago is worse than naming none.
+RANGES='^[0-9]+-[0-9]+(, [0-9]+-[0-9]+)*$'
 FRESH=()
 while IFS=$'\t' read -r stamp path ranges; do
   [[ -n "${path:-}" ]] || continue
   [[ "$stamp" =~ ^[0-9]+$ ]] || continue
   # A path that holds a control character or a backtick could add text of its
-  # own to the agent's context.
+  # own to the agent's context, and so could a range that is not two numbers.
   [[ "$path" != *[[:cntrl:]\`]* ]] || continue
+  [[ -z "${ranges:-}" || "$ranges" =~ $RANGES ]] || continue
   if (( NOW - stamp <= TTL )); then
     if [[ -n "${ranges:-}" ]]; then
       FRESH+=("\`$path\` (lines $ranges)")
