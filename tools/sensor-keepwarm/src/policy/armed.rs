@@ -133,6 +133,9 @@ pub struct Exit {
     /// When the tick let the cache lapse and the session finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<u64>,
+    /// A `doubt` judged with relay on, which stops the relay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stops_relay: bool,
 }
 
 impl Exit {
@@ -225,8 +228,8 @@ pub fn compact_refusal(p: &Policy, operator_turn: bool) -> Option<String> {
 /// runs says why no resume follows it ([`resume_refusal`]). Then the
 /// judgment is recorded ([`judged`]). A `doubt` with relay on stops the
 /// relay as `relay: stop doubt` does, so a later boundary in the same
-/// absence cannot compact. The mod sends the doubt's handoff itself, so the
-/// stop is marked handed. A relay already stopped keeps its stop.
+/// absence cannot compact. A relay already stopped keeps its stop, until a
+/// reset for a prompt from before the doubt clears it ([`super::reset`]).
 ///
 /// References:
 /// - ADR-418 item 11: in relay mode, `doubt` becomes `relay: stop doubt`,
@@ -241,9 +244,14 @@ pub fn record(p: &mut Policy, mut j: Judgement, handoff: Option<&Handoff>, cfg: 
     let no_resume = (j.moved == Verdict::Compact).then(|| resume_refusal(p, cfg, operator_turn, keepwarm_off)).flatten();
     let (moved, reason) = (j.moved, j.reason.clone());
     judged(p, j, handoff, now)?;
-    if moved == Verdict::Doubt && cfg.relay && p.relay_stop.is_none() {
-        super::stop_relay(p, "doubt", super::doubt_stop(reason.as_deref()));
-        p.handed = true;
+    if moved == Verdict::Doubt && cfg.relay {
+        // For a reset that lands late and clears an older relay stop.
+        if let Some(e) = &mut p.exit {
+            e.stops_relay = true;
+        }
+        if p.relay_stop.is_none() {
+            super::stop_on_doubt(p, super::doubt_stop(reason.as_deref()));
+        }
     }
     // A doubt, and a stop whose handoff lists a one-way decision, wait on
     // the operator. The last boundary's record replaces an earlier
@@ -294,6 +302,7 @@ pub fn judged(p: &mut Policy, j: Judgement, handoff: Option<&Handoff>, now: u64)
         path: h.path.clone(),
         pings: 0,
         finished_at: None,
+        stops_relay: false,
     });
     Ok(())
 }

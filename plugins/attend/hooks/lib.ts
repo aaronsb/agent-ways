@@ -509,6 +509,9 @@ export type Keepalive = {
    *  `askAtMs`, and the next such wait is twice `askWaitMs`. */
   askAtMs: number
   askWaitMs: number
+  /** The transcript says that attend cannot take a reset, so no policy check
+   *  runs: said once, until attend takes one. */
+  isHoldSaid: boolean
   /** Moves as a /clear or a /resume ends the session: what attend answers to
    *  a call from before is for the session that ended. */
   generation: number

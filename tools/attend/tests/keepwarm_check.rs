@@ -1064,6 +1064,35 @@ fn a_late_reset_keeps_a_later_exit_and_its_finished_mark() {
     assert!(exit().is_null() && !finished());
 }
 
+/// The mod owes a prompt's reset until `reset` exits 0. A finished mark that
+/// cannot be cleared is a warning, since the ledger took the reset; a ledger
+/// that cannot be written is a failure with an exit code of its own.
+#[test]
+fn reset_fails_only_where_the_ledger_is_not_written() {
+    let w = Warm::new("kw-reset-exit");
+    let id = "20261127T0900Z-3f9a1c2e";
+    handoff_for(&w, Some(id));
+    assert!(w.run(&["listen", "on"]).status.success());
+    assert!(judged(&w, id, "stop").status.success());
+    w.reading(&[(50 * MIN, 200_000, 500)]);
+    assert_eq!(policy(&w, "off")["action"], "finish");
+    // A folder where the enrollment records' lock file goes.
+    let records = w.f.marker(&w.f.sid).parent().unwrap().to_path_buf();
+    let lock = std::fs::read_dir(&records).unwrap().flatten().map(|e| e.path()).find(|p| p.to_string_lossy().contains(".edit")).unwrap_or_else(|| records.join(".edit.lock"));
+    std::fs::remove_file(&lock).ok();
+    std::fs::create_dir(&lock).unwrap();
+    let out = w.run(&["keepwarm", "reset"]);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(err.contains("the finished mark could not be cleared"), "{err}");
+    let status: serde_json::Value = serde_json::from_slice(&w.run(&["keepwarm", "status", "--json"]).stdout).unwrap();
+    assert!(status["exit"].is_null(), "the ledger took the reset: {status}");
+    // A folder where the ledger goes.
+    std::fs::remove_file(w.ledger()).unwrap();
+    std::fs::create_dir_all(w.ledger().join("x")).unwrap();
+    assert_eq!(w.run(&["keepwarm", "reset"]).status.code(), Some(5));
+}
+
 /// A session that is not listening finishes with no finished mark, and the
 /// operator's prompt leaves it not listening: only `attend listen on`
 /// starts listening.

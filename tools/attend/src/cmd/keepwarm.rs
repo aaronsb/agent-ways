@@ -92,8 +92,10 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
                 policy::reset(p, at);
                 finished_since = p.exit.as_ref().is_some_and(|e| e.finished_at.is_some());
             };
+            // The mod owes a reset until this exits 0, and holds its checks
+            // meanwhile: it fails only where the ledger was not written.
             if !update_policy(&dir, sid, reset) {
-                std::process::exit(1);
+                std::process::exit(agent_settings::exit::WRITE_FAILED);
             }
             println!("keepalive count reset");
             // The operator is back: an armed exit is disarmed with the
@@ -106,10 +108,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             if !finished_since && attend_presence::enrollment::is_finished(sid) && crate::verbs::listen::status().listening {
                 match crate::verbs::listen::on(None, false) {
                     Ok(_) => println!("the session is no longer finished"),
-                    Err(e) => {
-                        eprintln!("keepwarm: could not clear the finished mark: {e}");
-                        std::process::exit(1);
-                    }
+                    Err(e) => eprintln!("keepwarm: warning: the count is reset, but the finished mark could not be cleared: {e}"),
                 }
             }
         }

@@ -134,7 +134,7 @@ Two facts from the source shape the design. The keepwarm sensor wakes at a fixed
 4. **The bound.** attend keeps one count per session: the keepalives sent since the operator's last prompt.
    - **What resets it.** An operator prompt is one whose origin the mod already treats as the operator's own (`OPERATOR_ORIGINS`: composer, bridge, sdk, slack-ping). The mod reports each one to attend with `attend keepwarm reset`, which sets the count to zero, clears a sent wrap and clears a stop. A `/clear` moves the session to a new id with a fresh ledger, which has the same effect.
 
-     > Amended 2026-12-23 (issue #1576): the reset carries the prompt's time and clears a wrap and a stop recorded up to it. One recorded after the prompt, before a late reset lands, stays (ADR-418 item 13).
+     > Amended 2026-12-23 (issue #1576): the reset carries the prompt's time and clears a wrap and a stop recorded up to it. A stop judged or a `/wrap` reported after the prompt, before a late reset lands, stays (ADR-418 item 13).
 
    - **What does not reset it.** An attend delivery restarts the clock and leaves the count, a sent wrap and a stop as they were. Only a prompt from the operator's own terminal shows that a person is present. attend cannot tell a message the operator typed in attend-chat from a peer's (ADR-406 item 4), and a busy channel would otherwise hold its sessions warm without end. A delivery that arrives while the cache is warm still wakes the session under ADR-406 item 2, even after a wrap.
    - **At each due point**, in order:

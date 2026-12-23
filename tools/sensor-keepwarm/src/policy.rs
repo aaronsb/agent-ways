@@ -302,11 +302,14 @@ impl Policy {
 /// goal, and a prompt leaves the context as full as it was.
 ///
 /// The mod may send a prompt's reset late, after the prompt's own turn
-/// recorded a boundary, so what the ledger dates after `at` stays: the
-/// boundary's judgment, a wait on the operator, and a wrap. The relay's stop
-/// has no time of its own, so it stays with the doubt or the wait that
-/// recorded it. The counts have none either and start again: no check runs
-/// between a prompt and its reset, so they count what came before it.
+/// recorded a boundary. The ledger then ends as if the reset had come first:
+/// a boundary judged after `at` stays, with its wait on the operator and the
+/// relay stop of its doubt, and so does a `/wrap` reported after it with its
+/// marker. A wrap a check sent after `at` goes. The check was running when
+/// the operator prompted, and the mod submits no turn that a prompt overtook.
+/// So does a relay stop that a check read from a marker, or that the agent
+/// ended a turn with: both belong to a relay from before the prompt. The
+/// counts start again.
 ///
 /// Times are in whole seconds, and what falls in the prompt's own second is
 /// cleared. A boundary takes a turn and a judge call, so a stop in that
@@ -320,23 +323,11 @@ impl Policy {
 pub fn reset(p: &mut Policy, at: u64) {
     let was = std::mem::take(p);
     let exit = was.exit.filter(|e| e.judged_at > at);
-    let wait = was.wait.filter(|w| w.at > at);
-    let keeps_stop = was.relay_stop.is_some() && (exit.as_ref().is_some_and(|e| e.carried() == armed::Verdict::Doubt) || wait.as_ref().is_some_and(|w| w.cause.is_relay()));
-    let wrap = if was.wrapped_at.is_some_and(|t| t > at) {
-        Policy {
-            wrapped_at: was.wrapped_at,
-            wrap_outcome: was.wrap_outcome,
-            compact_focus: was.compact_focus,
-            compacted_at: was.compacted_at,
-            compact_due: was.compact_due,
-            compact_failed: was.compact_failed,
-            floor_wrap: was.floor_wrap,
-            relay: was.relay,
-            trigger: was.trigger,
-            wrap_id: was.wrap_id,
-            marker: was.marker,
-            ..Policy::default()
-        }
+    // A boundary's record replaces the wait, so one that waits for a boundary
+    // is the kept exit's.
+    let wait = was.wait.filter(|w| exit.is_some() && !w.cause.is_relay());
+    let wrap = if was.trigger.as_deref() == Some("wrap") && was.wrapped_at.is_some_and(|t| t > at) {
+        Policy { wrapped_at: was.wrapped_at, wrap_outcome: was.wrap_outcome, relay: was.relay, trigger: was.trigger, marker: was.marker, ..Policy::default() }
     } else {
         Policy::default()
     };
@@ -347,13 +338,13 @@ pub fn reset(p: &mut Policy, at: u64) {
         judged_wrap_id: was.judged_wrap_id,
         goal: was.goal,
         drained_at: was.drained_at,
-        stopped: was.stopped.filter(|_| keeps_stop),
-        relay_stop: was.relay_stop.filter(|_| keeps_stop),
-        handed: was.handed && keeps_stop,
         exit,
         wait,
         ..wrap
     };
+    if let Some(why) = p.exit.as_ref().filter(|e| e.stops_relay).map(|e| doubt_stop(e.reason.as_deref())) {
+        stop_on_doubt(p, why);
+    }
 }
 
 /// A relay's resume went in (`attend keepwarm resumed`): the relay count
@@ -390,6 +381,13 @@ pub fn resumed(p: &mut Policy, now: u64) {
 pub fn stop_relay(p: &mut Policy, short: &str, why: impl Into<String>) {
     p.stopped = Some(why.into());
     p.relay_stop = Some(short.into());
+}
+
+/// The relay stops on a boundary's doubt, whose handoff the mod sends
+/// itself, so the stop is marked handed.
+pub(crate) fn stop_on_doubt(p: &mut Policy, why: String) {
+    stop_relay(p, "doubt", why);
+    p.handed = true;
 }
 
 /// `attend keepwarm wrapped`: where the wrap's reply went (`line`, the

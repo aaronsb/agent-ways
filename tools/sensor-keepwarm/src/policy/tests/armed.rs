@@ -14,6 +14,7 @@
 use super::*;
 use crate::background::Background;
 use crate::policy::armed::{self as exit, bound, judged, Given, Judgement, Pending, Sufficiency, Verdict};
+use crate::policy::hold;
 
 pub(super) const OPUS: &str = "claude-opus-5-5";
 pub(super) const WRAP: &str = "20261127T0900Z-3f9a1c2e";
@@ -219,71 +220,162 @@ fn a_late_reset_keeps_an_exit_judged_after_the_prompt() {
     }
 }
 
-/// With relay on, a doubt stops the relay and waits on the operator: both
-/// stay with it, and go with it. A relay stop from before the prompt goes,
-/// though a stop judged after the prompt stays.
+/// A session whose policy `before` left as it stood at the prompt, at
+/// `MONDAY + 10 * MIN`, and which then recorded `after`: once with the
+/// prompt's reset on time, once with the reset landing last.
+fn on_time_and_late(ctx: u64, before: impl Fn(&mut Policy), after: impl Fn(&mut Policy)) -> [Session; 2] {
+    [true, false].map(|on_time| {
+        let mut s = Session::on(OPUS, MONDAY, ctx);
+        let p = &mut s.state.policy;
+        before(p);
+        if on_time {
+            reset(p, MONDAY + 10 * MIN);
+        }
+        after(p);
+        if !on_time {
+            reset(p, MONDAY + 10 * MIN);
+        }
+        s
+    })
+}
+
+fn relay_on() -> Config {
+    Config { relay: true, ..cfg() }
+}
+
+/// `attend keepwarm judged` for a boundary `minute` minutes in.
+fn boundary(p: &mut Policy, moved: Verdict, c: &Config, minute: u64) -> exit::Recorded {
+    exit::record(p, judgement(moved, Sufficiency::Sufficient), Some(&handoff(WRAP)), c, false, false, MONDAY + minute * MIN).unwrap()
+}
+
+/// A doubt judged after the prompt stops the relay by itself. An older
+/// relay stop, or a stop by hand, goes with the late reset as with one on
+/// time, so the ledger, the next check and the next `compact` come out the
+/// same.
 #[test]
-fn a_late_reset_keeps_the_relay_stop_and_the_wait_of_a_doubt_after_the_prompt() {
-    let c = Config { relay: true, ..cfg() };
-    let site = carrying(Some(WRAP));
-    let judge = |p: &mut Policy, moved, at| {
-        let j = Judgement { wrap_id: WRAP.into(), verdict: moved, handoff: Sufficiency::Sufficient, own: Verdict::Stop, moved, reason: None };
-        exit::record(p, j, site.handoff.as_ref(), &c, false, false, at).unwrap();
-    };
+fn a_late_reset_leaves_a_later_doubt_its_own_relay_stop() {
+    type Record = fn(&mut Policy);
+    let older: [(&str, Record); 4] = [
+        ("none", |_| {}),
+        ("a relay stop", |p| stop_relay(p, "compaction failed", "the compaction failed: skipped")),
+        ("attend keepwarm off", stop_by_operator),
+        ("a doubt", |p| {
+            boundary(p, Verdict::Doubt, &relay_on(), 5);
+        }),
+    ];
+    for (name, before) in older {
+        for (c, relay_stop) in [(relay_on(), Some("doubt")), (cfg(), None)] {
+            let [on_time, late] = on_time_and_late(350_000, before, |p| {
+                boundary(p, Verdict::Doubt, &c, 12);
+            });
+            assert_eq!(late.state.policy, on_time.state.policy, "{name}");
+            assert_eq!((late.state.policy.relay_stop.as_deref(), late.state.policy.handed), (relay_stop, relay_stop.is_some()), "{name}");
+            let next = |mut s: Session| {
+                let d = s.check_at(&c, Gate::Off, &carrying(Some(WRAP)), MONDAY + 13 * MIN);
+                let moved = boundary(&mut s.state.policy, Verdict::Compact, &c, 14).moved;
+                (d.state, d.action, d.send_handoff, d.reason, moved)
+            };
+            let (on_time, late) = (next(on_time), next(late));
+            assert_eq!(late, on_time, "{name}");
+            assert_eq!((late.0, late.1, late.2), ("armed", Action::None, false), "{name}");
+            assert_eq!(late.4, if c.relay { Verdict::Stop } else { Verdict::Compact }, "{name}");
+        }
+    }
+}
+
+/// A stop judged after the prompt keeps no relay stop from before it, and
+/// its own wait on a one-way decision stays with it. The relay's own waits,
+/// which a check read from a marker, go.
+#[test]
+fn a_late_reset_keeps_a_later_stop_with_its_own_wait_alone() {
+    let one_way = Handoff { text: format!("{}\n\nDECISIONS\n1. Drop the table? — blocks: #3 — lean: yes — reversible: no\n", handoff(WRAP).text), ..handoff(WRAP) };
+    for (h, cause) in [(one_way, Some(hold::Cause::Decisions)), (handoff(WRAP), None)] {
+        let relay_wait = |p: &mut Policy| p.wait = Some(hold::begin(hold::Cause::RelayDoubt, &relay_on(), MONDAY + 11 * MIN));
+        let [on_time, late] = on_time_and_late(
+            350_000,
+            |p| {
+                boundary(p, Verdict::Doubt, &relay_on(), 5);
+                relay_wait(p);
+            },
+            |p| {
+                exit::record(p, judgement(Verdict::Stop, Sufficiency::Sufficient), Some(&h), &relay_on(), false, false, MONDAY + 12 * MIN).unwrap();
+            },
+        );
+        assert_eq!(late.state.policy, on_time.state.policy);
+        assert!(late.state.policy.exit.is_some());
+        assert_eq!(late.state.policy.wait.map(|w| w.cause), cause);
+    }
+    // Without a later boundary the wait of an older one goes.
     let mut p = Policy::default();
-    judge(&mut p, Verdict::Doubt, MONDAY + MIN);
-    let was = p.clone();
-    reset(&mut p, MONDAY);
-    assert_eq!((&p.exit, &p.wait, &p.stopped, &p.relay_stop, p.handed), (&was.exit, &was.wait, &was.stopped, &was.relay_stop, true));
-    assert!(p.relay_stop.is_some() && p.wait.is_some(), "{p:?}");
-    reset(&mut p, MONDAY + MIN);
-    assert_eq!(p, Policy { operator_at: Some(MONDAY + MIN), last_wrap_id: Some(WRAP.into()), ..Policy::default() });
-    // The relay stopped on doubt before the prompt; a stop came after it.
-    judge(&mut p, Verdict::Doubt, MONDAY + 2 * MIN);
-    judge(&mut p, Verdict::Stop, MONDAY + 4 * MIN);
-    reset(&mut p, MONDAY + 3 * MIN);
-    assert!(p.exit.is_some());
-    assert_eq!((p.stopped, p.relay_stop, p.handed), (None, None, false));
+    boundary(&mut p, Verdict::Doubt, &relay_on(), 5);
+    reset(&mut p, MONDAY + 10 * MIN);
+    assert_eq!((p.exit, p.wait, p.relay_stop), (None, None, None));
 }
 
-/// `attend keepwarm off` is no relay stop: a prompt clears it, though a
-/// doubt judged after the prompt stays.
-#[test]
-fn a_late_reset_clears_a_stop_by_hand_beside_a_kept_doubt() {
-    let mut s = judged_session(350_000, Verdict::Doubt, Sufficiency::Sufficient);
-    let judged_at = s.state.policy.exit.as_ref().unwrap().judged_at;
-    stop_by_operator(&mut s.state.policy);
-    reset(&mut s.state.policy, judged_at - 1);
-    assert!(s.state.policy.exit.is_some());
-    assert_eq!(s.state.policy.stopped, None);
-}
-
-/// A resumed turn's `relay: stop decision` waits on the operator from its
-/// own time, and stays with that wait.
-#[test]
-fn a_late_reset_keeps_an_agents_relay_stop_after_the_prompt() {
-    let mut p = Policy { relays: 1, ..Policy::default() };
-    assert!(stopped_by_agent(&mut p, "decision", "which database", &cfg(), MONDAY + MIN));
-    let was = p.clone();
-    reset(&mut p, MONDAY);
-    assert_eq!((&p.wait, &p.stopped, &p.relay_stop), (&was.wait, &was.stopped, &was.relay_stop));
-    reset(&mut p, MONDAY + MIN);
-    assert_eq!((p.wait, p.stopped, p.relay_stop), (None, None, None));
-}
-
-/// A `/wrap` in the prompt's own turn is recorded with its marker before a
-/// late reset lands: the relay still judges it.
+/// A `/wrap` in the prompt's own turn is reported with its marker before a
+/// late reset lands: the next check judges it as it does after a reset on
+/// time, whatever an earlier wrap left behind.
 #[test]
 fn a_late_reset_keeps_a_wrap_reported_after_the_prompt() {
     let marker = format!("relay: continue tasks=2 goal=none wrap={WRAP} head=e6bbfbdd");
-    let mut p = Policy { count: 4, ..Policy::default() };
-    wrapped(&mut p, WrapOutcome::Transcript, "in the transcript".into(), Some("keep the plan".into()), Some(marker), MONDAY + MIN);
-    let was = p.clone();
-    reset(&mut p, MONDAY);
-    assert_eq!(p, Policy { count: 0, operator_at: Some(MONDAY), ..was });
-    assert!(p.wants_handoff());
-    reset(&mut p, MONDAY + MIN);
-    assert_eq!(p, Policy { operator_at: Some(MONDAY + MIN), ..Policy::default() });
+    let old_wrap = |p: &mut Policy| {
+        *p = Policy { count: 4, relays: 2, wrapped_at: Some(MONDAY + 5 * MIN), floor_wrap: true, compact_focus: Some("the old plan".into()), wrap_outcome: Some("sent".into()), stopped: Some("the keepalive hours have ended".into()), ..Policy::default() }
+    };
+    let report = |p: &mut Policy| wrapped(p, WrapOutcome::Transcript, "in the transcript".into(), None, Some(marker.clone()), MONDAY + 12 * MIN);
+    for before in [&old_wrap as &dyn Fn(&mut Policy), &|_: &mut Policy| {}] {
+        let [on_time, late] = on_time_and_late(350_000, before, report);
+        assert_eq!(late.state.policy, on_time.state.policy);
+        let next = |mut s: Session| {
+            let d = s.check_at(&relay_on(), Gate::Off, &carrying(Some(WRAP)), MONDAY + 13 * MIN);
+            (d.action, d.state, d.reason, d.resume)
+        };
+        let (on_time, late) = (next(on_time), next(late));
+        assert_eq!(late, on_time);
+        assert_eq!((late.0, late.1), (Action::Compact, "compacted"), "{}", late.2);
+    }
+    // Reported in the prompt's own second, it goes.
+    let mut p = Policy::default();
+    report(&mut p);
+    reset(&mut p, MONDAY + 12 * MIN);
+    assert_eq!(p, Policy { operator_at: Some(MONDAY + 12 * MIN), ..Policy::default() });
+}
+
+/// A check that was running when the operator prompted may send a wrap in a
+/// later second than the prompt's. The mod submits no turn a prompt
+/// overtook and reports the wrap unfinished, so it goes with the prompt's
+/// reset: the keepalives go on, and a boundary may compact.
+#[test]
+fn a_reset_clears_a_wrap_a_running_check_sent_after_the_prompt() {
+    for (c, name) in [(Config { max: 0, ..cfg() }, "handoff mode"), (Config { max: 0, ..relay_on() }, "relay, idle"), (Config { fill: Some(Fill { tokens: 860_000, window: 1_000_000, native_at: None }), ..relay_on() }, "relay, fill")] {
+        let mut s = Session::on(OPUS, MONDAY, 350_000);
+        let sent = MONDAY + 50 * MIN;
+        let d = s.check_at(&c, Gate::Off, &site(), sent);
+        assert_eq!(d.action, Action::Wrap, "{name}: {d:?}");
+        wrapped(&mut s.state.policy, WrapOutcome::Unfinished, "a turn started before the wrap went in".into(), None, None, sent + 1);
+        reset(&mut s.state.policy, sent - 1);
+        s.turn(sent + MIN);
+        let c = Config { max: 8, fill: None, ..c };
+        let d = s.check_at(&c, Gate::Off, &site(), sent + 51 * MIN);
+        assert_eq!((d.action, d.state, d.count, d.send_handoff), (Action::Keepalive, "running", 1, false), "{name}: {d:?}");
+        let r = exit::record(&mut s.state.policy, judgement(Verdict::Compact, Sufficiency::Sufficient), Some(&handoff(WRAP)), &c, false, false, sent + 52 * MIN).unwrap();
+        assert_eq!((r.moved, r.compact_refused), (Verdict::Compact, None), "{name}");
+    }
+}
+
+/// A relay stop that a check read from a marker after the prompt goes with
+/// the prompt's reset, and so does its wait on the operator.
+#[test]
+fn a_reset_clears_a_relay_stop_a_running_check_recorded_after_the_prompt() {
+    let marker = format!("relay: stop decision tasks=2 goal=none wrap={WRAP} head=e6bbfbdd");
+    let mut s = Session::on(OPUS, MONDAY, 350_000);
+    wrapped(&mut s.state.policy, WrapOutcome::Transcript, "in the transcript".into(), None, Some(marker), MONDAY + MIN);
+    let d = s.check_at(&relay_on(), Gate::Off, &carrying(Some(WRAP)), MONDAY + 3 * MIN);
+    assert!(s.state.policy.wait.is_some() && s.state.policy.relay_stop.is_some(), "{d:?}");
+    reset(&mut s.state.policy, MONDAY + 2 * MIN);
+    assert_eq!((&s.state.policy.wait, &s.state.policy.stopped, &s.state.policy.relay_stop), (&None, &None, &None));
+    s.turn(MONDAY + 4 * MIN);
+    let d = s.check_at(&relay_on(), Gate::Off, &carrying(Some(WRAP)), MONDAY + 54 * MIN);
+    assert_eq!((d.action, d.state, d.count), (Action::Keepalive, "running", 1), "{d:?}");
 }
 
 /// Outside the keepalive hours an armed exit sends no ping, so it finishes

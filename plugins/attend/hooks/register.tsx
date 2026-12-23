@@ -293,7 +293,7 @@ async function registerActiveTools($: $) {
 async function listenOn($: $, mod: Mod): Promise<ProcessRunResult> {
   const r = await run($, LISTEN_ON_ARGV)
   mod.isListenOwed = canListenLater(r)
-  if (r.exitCode === 0) mod.ka.askAtMs = 0
+  if (r.exitCode === 0) endWaits(mod.ka)
   await updateStatus($, s => ({ ...s, listening: r.exitCode === 0 }))
   return r
 }
@@ -309,7 +309,7 @@ async function listenAgain($: $, mod: Mod) {
   if (!mod.isListenOwed || canListenLater(r) || r.exitCode === WRITE_FAILED) return
   mod.isListenOwed = false
   // attend knows the session now, so its ledger can answer.
-  if (r.exitCode === 0) mod.ka.askAtMs = 0
+  if (r.exitCode === 0) endWaits(mod.ka)
   if (r.exitCode !== 0 || isNotListening(r.stdout)) return
   mod.isListeningOff = false
   await updateStatus($, s => ({ ...s, listening: true }))
@@ -376,7 +376,16 @@ async function settleLedger($: $, mod: Mod) {
     if (at !== undefined) {
       const r = await run($, resetArgv(at / 1000))
       if (generation !== ka.generation) return
-      if (r.exitCode !== 0) return wait()
+      if (r.exitCode !== 0) {
+        // Said once: an operator away finds no other sign that keepwarm stands
+        // still. attend that does not know the session yet needs no word.
+        if (ka.applies && !ka.isHoldSaid && !canListenLater(r)) {
+          ka.isHoldSaid = true
+          $.ui.log(`attend: could not record your last prompt (${oneLine(r.stderr) || `exit ${r.exitCode}`}); keepwarm sends nothing until it can`)
+        }
+        return wait()
+      }
+      ka.isHoldSaid = false
       // A later prompt owes a reset of its own.
       if (ka.owedResetMs === at) ka.owedResetMs = undefined
     }
@@ -1178,6 +1187,14 @@ function endLedger(mod: Mod, isNew: boolean) {
   ka.owedResetMs = undefined
   ka.heldPromptMs = undefined
   ka.isExitRead = isNew
+  endWaits(ka)
+}
+
+/** The next call to the ledger may go out at once, and one that fails is
+ *  followed by the first wait again. */
+function endWaits(ka: Keepalive) {
+  ka.askAtMs = 0
+  ka.askWaitMs = 0
 }
 
 /** The agent loops in flight, for `--pending`; undefined where the list
@@ -2112,6 +2129,7 @@ export const register: Register = on => {
       owedResetMs: undefined,
       askAtMs: 0,
       askWaitMs: 0,
+      isHoldSaid: false,
       generation: 0,
       boundary: undefined,
       isAfterWrapDue: false,

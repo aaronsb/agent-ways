@@ -3784,7 +3784,7 @@ describe('the armed exit', () => {
       })
     }
 
-    for (const exitCode of [1, 3, 127]) {
+    for (const exitCode of [1, 3, 5, 127]) {
       test(`a prompt's reset that exits ${exitCode} is sent again, with the prompt's time`, async ($, on) => {
         const clock = mock.clock(on, { now: T0 })
         const h = host(on, { config: DEFAULT, autocompact: true, exitStatus: FINISHED, policy: [stillFinished] })
@@ -3850,6 +3850,93 @@ describe('the armed exit', () => {
       await typed($)
       await clock.advance(11_000)
       expect(resets(h)).toEqual([300, 300])
+    })
+
+    test('a /resume starts the waits again', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DORMANT, autocompact: true, exitRuns: Array.from({ length: 999 }, () => failed(127)) })
+      await $.session.start(INTERACTIVE)
+      const turns = async (n: number) => {
+        for (let i = 0; i < n; i++) {
+          await $.turn.start({ text: 'hello', turnId: `t${i}` } as never)
+          await clock.advance(5_000)
+          await $.turn.complete(done(`t${i}`))
+        }
+        await clock.advance(10)
+      }
+      await turns(180)
+      await clear($, h, 's2', 'resume')
+      await clock.advance(5_000)
+      const reads = exitReads(h)
+      await turns(3)
+      expect(exitReads(h) - reads).toBe(2)
+    })
+
+    for (const how of ['the poll', 'attend_listen'] as const) {
+      test(`attend accepting the session, by ${how}, starts the waits again`, async ($, on) => {
+        const clock = mock.clock(on, { now: T0 })
+        const h = host(on, { config: how === 'the poll' ? DEFAULT : DORMANT, autocompact: true, unknownFor: 9_999, exitStatus: FINISHED, policy: [stillFinished] })
+        await $.session.start(INTERACTIVE)
+        for (let i = 0; i < 180; i++) {
+          await $.turn.start({ text: 'hello', turnId: `t${i}` } as never)
+          await clock.advance(5_000)
+          await $.turn.complete(done(`t${i}`))
+        }
+        h.world.unknownFor = 0
+        h.world.exitRuns = [failed(127)]
+        if (how === 'attend_listen') await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)
+        await clock.advance(30_000)
+        expect((await row($))?.text).toMatch(/⟳ finished/)
+      })
+    }
+
+    test('an attend that cannot write its ledger holds the checks, which is said once until it can', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, policy: [decision({ relay: true })] })
+      const full = { ...failed(5), stderr: 'keepwarm: could not write the ledger: No space left on device' }
+      const said = () => h.logs.filter(l => l.includes('could not record your last prompt'))
+      const turn = async (id: string) => {
+        await typed($)
+        await $.turn.start({ text: 'hello', turnId: id } as never)
+        await $.turn.complete(done(id))
+      }
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      const checks = policyChecks(h).length
+      h.world.resetRuns = Array.from({ length: 99 }, () => full)
+      await turn('t1')
+      // The check due 50 minutes after the turn is held.
+      await clock.advance(70 * 60_000)
+      expect(resets(h).length).toBeGreaterThan(3)
+      expect(policyChecks(h).length).toBe(checks)
+      expect(said()).toEqual(['attend: could not record your last prompt (keepwarm: could not write the ledger: No space left on device); keepwarm sends nothing until it can'])
+      h.world.resetRuns = []
+      await clock.advance(20 * 60_000)
+      expect(policyChecks(h).length).toBe(checks + 1)
+      h.world.resetRuns = [full]
+      await turn('t2')
+      await clock.advance(60_000)
+      expect(said().length).toBe(2)
+    })
+
+    test('nothing is said while attend does not know the session', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, resetRuns: [failed(3), failed(1)], policy: [decision({ relay: true })] })
+      await $.session.start(INTERACTIVE)
+      await typed($)
+      await clock.advance(60_000)
+      expect(resets(h).length).toBe(3)
+      expect(h.logs.filter(l => l.includes('could not record your last prompt'))).toEqual([])
+    })
+
+    test('nor in a session whose settings run no policy', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, exitRuns: [failed(127), failed(127)], resetRuns: [failed(127)] })
+      await $.session.start(INTERACTIVE)
+      await typed($)
+      await clock.advance(60_000)
+      expect(resets(h).length).toBe(2)
+      expect(h.logs.filter(l => l.includes('could not record your last prompt'))).toEqual([])
     })
 
     test('a -p run asks for nothing', async ($, on) => {
