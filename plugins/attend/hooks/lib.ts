@@ -499,14 +499,19 @@ export type Keepalive = {
    *  - ADR-418 item 14, item 2(c): after a `stop` the idle path runs the
    *    armed exit. */
   exit: Exit | undefined
-  /** attend has answered for the stop exit an earlier process recorded for
-   *  this session. Until it has, as while it does not know the session, the
-   *  mod asks again. */
+  /** attend has answered for the stop exit its ledger holds for this
+   *  session, which an earlier process may have recorded. */
   isExitRead: boolean
-  /** `operatorEpoch` as this session began or was resumed: once the epoch has
-   *  moved on, the operator has prompted since, which clears an exit recorded
-   *  before. */
-  resumeEpoch: number
+  /** The operator's last prompt whose reset attend has not taken, in epoch
+   *  ms. The ledger is older than the operator until it is sent. */
+  owedResetMs: number | undefined
+  /** After a call that brought no answer: no reset or read goes out before
+   *  `askAtMs`, and the next such wait is twice `askWaitMs`. */
+  askAtMs: number
+  askWaitMs: number
+  /** Moves as a /clear or a /resume ends the session: what attend answers to
+   *  a call from before is for the session that ended. */
+  generation: number
   /** The compaction the boundary tool's compact or doubt asked for, which
    *  runs once the tool's turn has ended. A turn that starts first defers
    *  it to that turn's end, and an operator prompt cancels it.
@@ -627,12 +632,12 @@ export const DORMANT_REFUSAL = {
 /** attend's exit code for a record it could not write. */
 export const WRITE_FAILED = 5
 
-/** Whether attend refused a verb because it cannot tell which session this
- *  is, as while Claude Code has not written the session's record: the same
- *  call may succeed later. It exits 1 then, or 3 where the session was started from another agent's
+/** Whether a failed `listen on` may succeed later: attend cannot tell which
+ *  session this is while Claude Code has not written the session's record.
+ *  It exits 1 then, or 3 where the session was started from another agent's
  *  shell, whose variable names the other's session. A record attend could
  *  not write is {@link WRITE_FAILED}, and no request is owed for it. */
-export function isSessionUnknown(r: { exitCode: number }): boolean {
+export function canListenLater(r: { exitCode: number }): boolean {
   return r.exitCode === 1 || r.exitCode === 3
 }
 
@@ -658,7 +663,7 @@ export function listenResult(r: { exitCode: number; stderr: string }, was: Liste
   const tools = ' attend_send, attend_reply, attend_join and attend_peers are available.'
   if (r.exitCode !== 0) {
     const until =
-      canPoll && isSessionUnknown(r)
+      canPoll && canListenLater(r)
         ? 'so no message is delivered to it yet; the mod asks again at each poll, unless listening is turned off meanwhile, and until attend accepts, the row says "attend not listening" and a send may be refused too.'
         : 'so no message will be delivered to it; the tools can still send.'
     return {
@@ -1097,14 +1102,16 @@ export function stopExitOf(d: Decision): Exit | undefined {
 
 /** The stop exit attend's ledger records for the session, from
  *  `attend keepwarm status --json`: `armed`, `finished`, or undefined with
- *  none or where the output is not the document (an attend without the
- *  flag). */
-export function stopExitOfStatus(stdout: string): Exit | undefined {
+ *  none. Null is no answer: a call that failed or timed out, or output that
+ *  is not the document. */
+export function stopExitOfStatus(r: { exitCode: number; stdout: string }): Exit | undefined | null {
+  if (r.exitCode !== 0) return null
   try {
-    const state = (JSON.parse(stdout) as { exit?: { state?: unknown } | null } | null)?.exit?.state
-    return state === 'armed' || state === 'finished' ? state : undefined
+    const exit = (JSON.parse(r.stdout) as { exit?: { state?: unknown } | null } | null)?.exit
+    if (exit === undefined) return null
+    return exit?.state === 'armed' || exit?.state === 'finished' ? exit.state : undefined
   } catch {
-    return undefined
+    return null
   }
 }
 
