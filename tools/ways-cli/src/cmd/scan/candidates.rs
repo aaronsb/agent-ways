@@ -414,6 +414,11 @@ pub(crate) fn when_holds(content: &str, project_dir: &str) -> bool {
 /// whose name holds a glob character is still found. A leading `/` is the
 /// project's root, and a dangling link does not exist.
 pub(crate) fn exists_in_project(pattern: &str, project_dir: &str) -> bool {
+    // A drive (`C:`) inside the joined path would start it over from there. A
+    // Windows file name holds no colon, so such a pattern names nothing here.
+    if cfg!(windows) && pattern.contains(':') {
+        return false;
+    }
     if Path::new(&format!("{project_dir}/{pattern}")).exists() {
         return true;
     }
