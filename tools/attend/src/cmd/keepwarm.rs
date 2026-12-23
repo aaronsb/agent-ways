@@ -222,8 +222,14 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             };
             let focus = focus.map(|f| f.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|f| !f.is_empty());
             let marker = marker.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
-            let at = at.filter(|t| *t <= now).unwrap_or(now);
-            let recorded = update_policy(&dir, sid, |p| policy::wrapped(p, o, line, focus, marker, at));
+            let at = at.filter(|t| *t <= now);
+            let recorded = update_policy(&dir, sid, |p| {
+                // The prompt's reset can arrive first. A report without a
+                // time, or with a future one, is always recorded, as of now.
+                if !at.is_some_and(|ended| policy::prompted_since(p, ended, now)) {
+                    policy::wrapped(p, o, line, focus, marker, at.unwrap_or(now));
+                }
+            });
             if !recorded {
                 std::process::exit(1);
             }

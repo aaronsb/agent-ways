@@ -912,10 +912,12 @@ pub enum KeepwarmCmd {
         /// waiting, it records a `/wrap` run in relay mode
         #[arg(long)]
         marker: Option<String>,
-        /// When the wrap's turn ended, in epoch seconds (default now), which
-        /// dates the marker. A `reset` that runs after this command clears it
-        /// where the prompt came after the turn, even if the prompt came
-        /// before this command ran
+        /// When the wrap's turn ended, in epoch seconds, which dates the
+        /// report. An operator prompt in that second or later overrides the
+        /// wrap: a `reset` that runs after this command clears what it
+        /// recorded, and after a `reset` that ran first this command records
+        /// nothing in the ledger. Without --at, or with a time in the
+        /// future, the report is always recorded, dated now
         #[arg(long)]
         at: Option<u64>,
     },

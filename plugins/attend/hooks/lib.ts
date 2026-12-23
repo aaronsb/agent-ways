@@ -25,7 +25,14 @@ export const WAYS = 'ways'
 // ── argv ─────────────────────────────────────────────────────────────────
 // Every call is an argv array with no shell. A body is one element after
 // `--`, so no quoting rule applies to it and a body that starts with a dash
-// stays a body. attend sends a long body as one message.
+// stays a body. attend sends a long body as one message. Other free text
+// goes through textArg.
+
+/** `flag` with free text in one argument: as an argument of its own, text that
+ *  starts with a dash is refused as an unknown flag, and the call is lost. */
+export function textArg(flag: `--${string}`, text: string): string {
+  return `${flag}=${oneLine(text)}`
+}
 
 /** `attend message send [--channel C] [--to T] -- <message>`: `to` is a session's
  *  name, a person's member id or a project path, and makes it a direct
@@ -214,21 +221,37 @@ export function isUnknownFlag(r: { exitCode: number; stderr: string }): boolean 
   return r.exitCode === 2 && /unexpected argument/.test(r.stderr)
 }
 
+/** Whether attend refused `keepwarm wrapped` because it does not know `--at`,
+ *  as attend 2.1.2 and earlier do. */
+export function isEndRefused(r: { exitCode: number; stderr: string }): boolean {
+  return r.exitCode === 2 && r.stderr.includes("unexpected argument '--at'")
+}
+
+/** Lists the flags of `keepwarm wrapped`. An attend with `--at` there compares
+ *  the times in its ledger, and its reset keeps a stop recorded after the
+ *  prompt; an earlier one clears it. */
+export const WRAPPED_HELP_ARGV = [ATTEND, 'keepwarm', 'wrapped', '--help'] as const
+
 /** Where the wrap's reply went, for the status card; with `focus`, the
  *  wrap's closing `/compact` focus, which a compaction later uses; with
- *  `marker`, the relay marker its reply ended with, and `endedAtS`, when
- *  its turn ended (epoch seconds), which dates the marker against the
- *  operator's prompts.
+ *  `marker`, the relay marker its reply ended with. The report of a wrap's
+ *  turn is dated by [`endedArgs`].
  *
  *  References:
  *  - ADR-417 item 8: the relay marker a wrap in relay mode ends with. */
-export function wrappedArgv(outcome: WrapOutcome, detail: string, focus?: string, marker?: string, endedAtS?: number): string[] {
-  const at = marker === undefined || endedAtS === undefined ? [] : ['--at', String(Math.floor(endedAtS))]
-  return [ATTEND, 'keepwarm', 'wrapped', outcome, '--detail', oneLine(detail), ...focusArgs(focus), ...(marker === undefined ? [] : ['--marker', marker]), ...at]
+export function wrappedArgv(outcome: WrapOutcome, detail: string, focus?: string, marker?: string): string[] {
+  return [ATTEND, 'keepwarm', 'wrapped', outcome, textArg('--detail', detail), ...focusArgs(focus), ...(marker === undefined ? [] : ['--marker', marker])]
+}
+
+/** When the turn a `keepwarm wrapped` report is about ended, which dates the
+ *  report against the operator's prompts: attend leaves out one that a
+ *  prompt's reset overtook. attend 2.1.2 and earlier refuse the flag. */
+export function endedArgs(endedAtMs: number): string[] {
+  return ['--at', String(Math.floor(endedAtMs / 1000))]
 }
 
 function focusArgs(focus: string | undefined): string[] {
-  return focus === undefined ? [] : ['--focus', oneLine(focus)]
+  return focus === undefined ? [] : [textArg('--focus', focus)]
 }
 
 /** What started a relay's compaction: attend's check after a relay wrap
@@ -248,7 +271,7 @@ function triggerArgs(trigger: RelayTrigger): string[] {
  *  References:
  *  - ADR-417 item 4: a resume that fails to go in stops the relay. */
 export function resumedArgv(failed?: string, trigger?: RelayTrigger): string[] {
-  return [ATTEND, 'keepwarm', 'resumed', ...(failed === undefined ? [] : ['--failed', oneLine(failed)]), ...triggerArgs(trigger)]
+  return [ATTEND, 'keepwarm', 'resumed', ...(failed === undefined ? [] : [textArg('--failed', failed)]), ...triggerArgs(trigger)]
 }
 
 /** A `/goal` the operator typed: set (active) or cleared (none). */
@@ -259,12 +282,12 @@ export function goalArgv(active: boolean): string[] {
 
 /** A resumed turn ended with a `relay: stop <reason> ...` line. */
 export function stoppedArgv(stop: RelayStop): string[] {
-  return [ATTEND, 'keepwarm', 'stopped', stop.reason, '--detail', oneLine(stop.detail)]
+  return [ATTEND, 'keepwarm', 'stopped', stop.reason, textArg('--detail', stop.detail)]
 }
 
 /** The compaction after the wrap ran, or why it failed. */
 export function compactedArgv(failed?: string, trigger?: RelayTrigger): string[] {
-  return [ATTEND, 'keepwarm', 'compacted', ...(failed === undefined ? [] : ['--failed', oneLine(failed)]), ...triggerArgs(trigger)]
+  return [ATTEND, 'keepwarm', 'compacted', ...(failed === undefined ? [] : [textArg('--failed', failed)]), ...triggerArgs(trigger)]
 }
 
 /** A session boundary, a compaction or a /clear: the session's pending
@@ -426,6 +449,11 @@ export type Keepalive = {
   skills: Skills | null
   /** attend refused the skills flags as unknown: ask in the legacy form. */
   isLegacyAttend: boolean
+  /** Whether attend compares the times in its ledger, which it does where
+   *  `keepwarm wrapped` takes `--at`: undefined until a report or, for a late
+   *  reset, the verb's help has shown it. Reports go without the flag where
+   *  it is false. */
+  isDated: boolean | undefined
   /** The one timer: the next check. */
   timer: Timer | undefined
   /** The reset, the check and the wrap's report run one at a time, so a
@@ -459,7 +487,8 @@ export type Keepalive = {
   isDraining: boolean
   /** A relay wrap's reply was reported and waits for attend's word: the
    *  next check judges it, and a turn that comes first defers it to that
-   *  turn's end. */
+   *  turn's end. Not set where the operator has prompted since the wrap's
+   *  turn ended: attend drops that report, and no word on it comes. */
   isRelayPending: boolean
   /** A relay wrap's compaction or its resume is running. A boundary
    *  compaction stands down while this or `isRelayPending` holds, so one
@@ -647,6 +676,19 @@ export function canListenLater(r: { exitCode: number }): boolean {
   return r.exitCode === 1 || r.exitCode === 3
 }
 
+/** Whether attend's ledger took a prompt's reset. attend 2.1.2 and earlier exit
+ *  1 where only the finished mark could not be cleared, after they said that
+ *  the count is reset. */
+export function isResetTaken(r: { exitCode: number; stdout: string }): boolean {
+  return r.exitCode === 0 || r.stdout.includes('keepalive count reset')
+}
+
+/** Whether attend could not write its ledger: {@link WRITE_FAILED}, or exit 1
+ *  with the reason from attend 2.1.2 and earlier. */
+export function isWriteFailed(r: { exitCode: number; stderr: string }): boolean {
+  return r.exitCode === WRITE_FAILED || r.stderr.includes('could not write the ledger')
+}
+
 /** Whether attend's answer to a `listen` verb says the session does not
  *  listen, as `listen on --unless-off` does where an off came since. */
 export function isNotListening(stdout: string): boolean {
@@ -670,7 +712,7 @@ export function listenResult(r: { exitCode: number; stderr: string }, was: Liste
   if (r.exitCode !== 0) {
     const until =
       canPoll && canListenLater(r)
-        ? 'so no message is delivered to it yet; the mod asks again at each poll, unless listening is turned off meanwhile, and until attend accepts, the row says "attend not listening" and a send may be refused too.'
+        ? 'so no message is delivered to it yet; the mod asks again at each poll, unless listening is turned off meanwhile or attend is 2.1.2 or earlier, which the mod cannot ask again, and until attend accepts, the row says "attend not listening" and a send may be refused too.'
         : 'so no message will be delivered to it; the tools can still send.'
     return {
       result: `attend could not set this session listening, ${until}${tools}\nattend listen on failed (${r.exitCode}): ${r.stderr.trim()}`,
@@ -1308,7 +1350,7 @@ export function wrapPlan(route: WrapRoute, reason: string, reply: string): WrapP
  *  so a link planted during the wrap turn is never followed (ADR-414 item
  *  6). The mod never writes the file itself. */
 export function saveArgv(outcome: 'file' | 'refused', detail: string, path: string, focus?: string): string[] {
-  return [ATTEND, 'keepwarm', 'wrapped', outcome, '--detail', oneLine(detail), '--path', path, '--save', ...focusArgs(focus)]
+  return [ATTEND, 'keepwarm', 'wrapped', outcome, textArg('--detail', detail), '--path', path, '--save', ...focusArgs(focus)]
 }
 
 /** The focus attend keeps for a compaction it asks for after the wrap's

@@ -438,14 +438,36 @@ pub fn context_json(session_id: &str, working_dir: &str, timeout: Duration) -> O
 /// `attend keepwarm brief` runs its probes side by side, and its git, gh
 /// and `ways context` probes start through here, so each of their pipes is
 /// close-on-exec before the next of those spawns begins. The
-/// lock is held across the spawn only, never across the wait.
+/// lock is held across each spawn only, never across the child's run or the
+/// pause between tries.
+///
+/// A program that is busy is tried again a few times, for up to 80 ms: a file
+/// written a moment ago refuses to exec with ETXTBSY while a forked child
+/// elsewhere still holds its write handle.
 ///
 /// References:
 /// - #1410: a brief's probe lost to a pipe end leaked into a sibling.
 pub fn spawn_probe(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    spawn_pausing(cmd, || std::thread::sleep(Duration::from_millis(20)))
+}
+
+/// [`spawn_probe`], with `pause` run between two tries.
+fn spawn_pausing(cmd: &mut Command, mut pause: impl FnMut()) -> std::io::Result<std::process::Child> {
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    cmd.spawn()
+    let mut tries = 1;
+    loop {
+        let spawned = {
+            let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            cmd.spawn()
+        };
+        match spawned {
+            Err(e) if tries < 5 && e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                tries += 1;
+                pause();
+            }
+            other => return other,
+        }
+    }
 }
 
 // ── State and the decision ─────────────────────────────────────
@@ -1352,6 +1374,49 @@ mod tests {
         assert!(out.observations.is_empty());
         assert_eq!(out.arm_write, Some(0));
         assert!(s.stopped.as_ref().unwrap().starts_with("the cache lapsed 46m ago"), "{:?}", s.stopped);
+    }
+
+    /// A program still open for writing refuses to start (ETXTBSY). The probe
+    /// tries again until it is closed, a bounded number of times, and leaves
+    /// the lock free between tries, so a sibling probe starts meanwhile.
+    ///
+    /// Linux 6.11.0 to 6.11.10 and 6.12.0 to 6.12.1 run a file that is open
+    /// for writing, so this test cannot pass there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_program_is_tried_again_without_holding_back_a_sibling() {
+        use std::os::unix::fs::PermissionsExt;
+        const KERNEL: &str = "the program is open for writing, so it is busy (Linux 6.11.0 to 6.11.10 and 6.12.0 to 6.12.1 run it all the same)";
+        let dir = std::env::temp_dir().join(format!("kw-busy-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("probe");
+        std::fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let writer = std::fs::OpenOptions::new().append(true).open(&program).unwrap();
+
+        // Never closed: it gives up, after four pauses that really sleep.
+        let started = std::time::Instant::now();
+        let err = spawn_probe(&mut Command::new(&program)).expect_err(KERNEL);
+        assert_eq!(err.kind(), std::io::ErrorKind::ExecutableFileBusy, "{KERNEL}");
+        assert!(started.elapsed() >= Duration::from_millis(80), "gave up after {:?}", started.elapsed());
+
+        // Closed in the first pause, once a sibling has started. Another
+        // test's fork can hold the handle a moment longer, so later pauses
+        // sleep.
+        let mut writer = Some(writer);
+        let mut child = spawn_pausing(&mut Command::new(&program), || {
+            if writer.is_some() {
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || tx.send(spawn_probe(&mut Command::new("true")).and_then(|mut c| c.wait()).is_ok()));
+                assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(true), "a sibling probe starts during the pause");
+                writer = None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        })
+        .expect("started once the writer closed");
+        assert!(child.wait().unwrap().success());
+        assert!(writer.is_none(), "{KERNEL}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

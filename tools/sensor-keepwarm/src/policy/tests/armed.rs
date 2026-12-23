@@ -340,6 +340,19 @@ fn a_late_reset_keeps_a_wrap_reported_after_the_prompt() {
     assert_eq!(p, Policy { operator_at: Some(MONDAY + 12 * MIN), ..Policy::default() });
 }
 
+/// A prompt in the second a wrap's turn ended or later is after it. One
+/// dated in the future, from before the clock was set back, is not, or no
+/// wrap would be recorded until the clock caught up.
+#[test]
+fn a_prompt_is_since_a_turn_only_up_to_now() {
+    let p = Policy { operator_at: Some(MONDAY + 12 * MIN), ..Policy::default() };
+    let now = MONDAY + 20 * MIN;
+    assert!(prompted_since(&p, MONDAY + 11 * MIN, now) && prompted_since(&p, MONDAY + 12 * MIN, now));
+    assert!(!prompted_since(&p, MONDAY + 12 * MIN + 1, now));
+    assert!(!prompted_since(&p, MONDAY + 10 * MIN, MONDAY + 11 * MIN));
+    assert!(!prompted_since(&Policy::default(), MONDAY, now));
+}
+
 /// A `/wrap`'s marker may join a relay wrap that was sent before the prompt
 /// and never answered. The late reset keeps it as the `/wrap` it is, so the
 /// next check compacts as after a reset on time. A marker reported before
