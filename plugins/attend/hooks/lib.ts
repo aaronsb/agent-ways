@@ -216,15 +216,18 @@ export function isUnknownFlag(r: { exitCode: number; stderr: string }): boolean 
 
 /** Where the wrap's reply went, for the status card; with `focus`, the
  *  wrap's closing `/compact` focus, which a compaction later uses; with
- *  `marker`, the relay marker its reply ended with, and `endedAtS`, when
- *  its turn ended (epoch seconds), which dates the marker against the
- *  operator's prompts.
+ *  `marker`, the relay marker its reply ended with; and with `endedAtS`,
+ *  when its turn ended (epoch seconds), which dates the report against the
+ *  operator's prompts: attend drops one a prompt's reset overtook.
  *
  *  References:
  *  - ADR-417 item 8: the relay marker a wrap in relay mode ends with. */
 export function wrappedArgv(outcome: WrapOutcome, detail: string, focus?: string, marker?: string, endedAtS?: number): string[] {
-  const at = marker === undefined || endedAtS === undefined ? [] : ['--at', String(Math.floor(endedAtS))]
-  return [ATTEND, 'keepwarm', 'wrapped', outcome, '--detail', oneLine(detail), ...focusArgs(focus), ...(marker === undefined ? [] : ['--marker', marker]), ...at]
+  return [ATTEND, 'keepwarm', 'wrapped', outcome, '--detail', oneLine(detail), ...focusArgs(focus), ...(marker === undefined ? [] : ['--marker', marker]), ...endedArgs(endedAtS)]
+}
+
+function endedArgs(endedAtS: number | undefined): string[] {
+  return endedAtS === undefined ? [] : ['--at', String(Math.floor(endedAtS))]
 }
 
 function focusArgs(focus: string | undefined): string[] {
@@ -459,7 +462,8 @@ export type Keepalive = {
   isDraining: boolean
   /** A relay wrap's reply was reported and waits for attend's word: the
    *  next check judges it, and a turn that comes first defers it to that
-   *  turn's end. */
+   *  turn's end. Not set where the operator has prompted since the wrap's
+   *  turn ended: attend drops that report, and no word on it comes. */
   isRelayPending: boolean
   /** A relay wrap's compaction or its resume is running. A boundary
    *  compaction stands down while this or `isRelayPending` holds, so one
@@ -1293,11 +1297,11 @@ export type WrapPlan =
   | { kind: 'file'; argv: string[] }
   | { kind: 'send'; argv: string[] }
 
-export function wrapPlan(route: WrapRoute, reason: string, reply: string): WrapPlan {
+export function wrapPlan(route: WrapRoute, reason: string, reply: string, endedAtS?: number): WrapPlan {
   if (reason !== 'answer') return { kind: 'unfinished', detail: `the turn ended: ${reason}` }
   if (reply.trim() === '') return { kind: 'unfinished', detail: 'the reply was empty' }
   if (route.dest === 'file' && route.file === '') return { kind: 'unfinished', detail: 'no safe wrap file: see attend keepwarm status' }
-  if (route.dest === 'file') return { kind: 'file', argv: saveArgv('file', '', route.file, wrapFocus(route, reply)) }
+  if (route.dest === 'file') return { kind: 'file', argv: saveArgv('file', '', route.file, wrapFocus(route, reply), endedAtS) }
   if (route.dest === 'send' && !isOpenChannel(route.to)) return { kind: 'send', argv: wrapSendArgv(route, reply) }
   if (route.dest === 'send') return { kind: 'unfinished', detail: `${route.to} is refused: it reaches every listening session` }
   return { kind: 'transcript' }
@@ -1306,9 +1310,10 @@ export function wrapPlan(route: WrapRoute, reason: string, reply: string): WrapP
 /** attend writes the wrap's reply, given on stdin, to `path` and records
  *  the outcome: it checks the path again and renames a temp file over it,
  *  so a link planted during the wrap turn is never followed (ADR-414 item
- *  6). The mod never writes the file itself. */
-export function saveArgv(outcome: 'file' | 'refused', detail: string, path: string, focus?: string): string[] {
-  return [ATTEND, 'keepwarm', 'wrapped', outcome, '--detail', oneLine(detail), '--path', path, '--save', ...focusArgs(focus)]
+ *  6). The mod never writes the file itself. `endedAtS` as in
+ *  [`wrappedArgv`]; attend writes the file whatever it says. */
+export function saveArgv(outcome: 'file' | 'refused', detail: string, path: string, focus?: string, endedAtS?: number): string[] {
+  return [ATTEND, 'keepwarm', 'wrapped', outcome, '--detail', oneLine(detail), '--path', path, '--save', ...focusArgs(focus), ...endedArgs(endedAtS)]
 }
 
 /** The focus attend keeps for a compaction it asks for after the wrap's

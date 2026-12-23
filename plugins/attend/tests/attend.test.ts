@@ -191,6 +191,10 @@ type World = {
   /** The answers of the model's steps, in order: a text ends its step
    *  (`end_turn`), or an answer with its stop reason. */
   steps?: (string | { answer: string; stop: string })[]
+  /** Holds a main-loop turn's end, beneath the mod, until it settles. */
+  holdTurnEnd?: Promise<void>
+  /** Holds each `message send` until it settles. */
+  holdSend?: Promise<void>
   /** Holds each `keepwarm wrapped` report until it settles. */
   holdWrapped?: Promise<void>
   /** A sensor host that runs until the mod or the test ends it. Without
@@ -464,7 +468,8 @@ function host(on: On, world: World) {
     if (e.agentId === undefined) turns.add(e.turnId)
     return { turnId: e.turnId }
   })
-  on('turn.complete', ($, e) => {
+  on('turn.complete', async ($, e) => {
+    if (world.holdTurnEnd) await world.holdTurnEnd
     turns.delete(e.turnId)
     return { text: '' }
   })
@@ -476,6 +481,7 @@ function host(on: On, world: World) {
     // A policy check can be held in flight, as attend judging for seconds.
     if (e.argv.slice(1, 4).join(' ') === 'keepwarm check --policy' && world.hold) await world.hold
     if (e.argv.slice(1, 3).join(' ') === 'keepwarm wrapped' && world.holdWrapped) await world.holdWrapped
+    if (e.argv.slice(1, 3).join(' ') === 'message send' && world.holdSend) await world.holdSend
     // attend writes the wrap file from stdin: the file it would write.
     if (e.argv.includes('--save')) {
       const ev = e as unknown as { stdin?: string; init?: { stdin?: string } }
@@ -2836,7 +2842,7 @@ describe('keepalive policy', () => {
     await clock.advance(5_000)
     expect(h.submitted).toEqual([WRAP])
     await wrapTurn($, 'Continuation prompt: carry on.')
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', ''])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--at', String(clock.now() / 1000)])
     expect(h.writes).toEqual([])
     expect(h.ran('message send')).toBe(false)
     const ui = await $.ui.mount(BAND as never)
@@ -2851,7 +2857,7 @@ describe('keepalive policy', () => {
     await clock.advance(5_000)
     await wrapTurn($, 'Continuation prompt: carry on.')
     expect(h.writes).toEqual([{ path: '/state/wrap/s1.md', text: 'Continuation prompt: carry on.' }])
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'file', '--detail', '', '--path', '/state/wrap/s1.md', '--save'])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'file', '--detail', '', '--path', '/state/wrap/s1.md', '--save', '--at', String(clock.now() / 1000)])
     expect(h.fsWrites).toEqual([])
   })
 
@@ -2867,7 +2873,7 @@ describe('keepalive policy', () => {
       ['attend', 'message', 'send', '--to', 'aaron', '--', `handoff: continuation prompt from Chaucer-alpha (agent-ways), wrapped at 07:30 while its operator was away.\n${reply}`],
     ])
     expect(h.writes).toEqual([])
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'sent', '--detail', 'aaron'])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'sent', '--detail', 'aaron', '--at', String(clock.now() / 1000)])
   })
 
   test('wrap send to a channel posts there', async ($, on) => {
@@ -2891,12 +2897,37 @@ describe('keepalive policy', () => {
     await wrapTurn($, 'carry on')
     expect(h.writes).toEqual([{ path: '/state/wrap/s1.md', text: 'carry on' }])
     expect(h.argvs).toContainEqual([
-      'attend', 'keepwarm', 'wrapped', 'refused', '--detail', 'Chaucer-beta: no live session answers to Chaucer-beta', '--path', '/state/wrap/s1.md', '--save',
+      'attend', 'keepwarm', 'wrapped', 'refused', '--detail', 'Chaucer-beta: no live session answers to Chaucer-beta', '--path', '/state/wrap/s1.md', '--save', '--at', String(clock.now() / 1000),
     ])
     const ui = await $.ui.mount(BAND as never)
     expect(await ui.find({ text: /⟳ wrapped 07:30 · handoff refused/ } as never)).toBeDefined()
     await ui.unmount()
   })
+
+  // A send can take seconds. A prompt meanwhile resets the ledger first, and
+  // the turn's end on the report tells attend to drop it (#1580).
+  for (const sendRefused of [undefined, 'no live session answers to aaron']) {
+    test(`a prompt while the wrap's reply is sent: the report after its reset carries the turn's end (${sendRefused ? 'refused' : 'sent'})`, async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      let release = () => {}
+      const holdSend = new Promise<void>(r => (release = r))
+      const h = host(on, { autocompact: false, holdSend, sendRefused, policy: [wrap(route('send')), decision()] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      const endedAt = clock.now()
+      const ended = wrapTurn($, 'carry on')
+      await clock.advance(3_000)
+      await typed($, 'back now')
+      release()
+      await ended
+      const calls = h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm reset' || a.slice(1, 3).join(' ') === 'keepwarm wrapped')
+      expect(calls.map(a => [a[2], ...a.slice(-2)])).toEqual([
+        ['reset', '--at', String((endedAt + 3_000) / 1000)],
+        ['wrapped', '--at', String(endedAt / 1000)],
+      ])
+      expect(h.status()?.keepalive).toMatchObject({ state: 'running', isRefused: false })
+    })
+  }
 
   test('a wrap turn that ends other than with an answer is written nowhere', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
@@ -2905,7 +2936,7 @@ describe('keepalive policy', () => {
     await clock.advance(5_000)
     await wrapTurn($, 'half a', 'aborted')
     expect(h.writes).toEqual([])
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'unfinished', '--detail', 'the turn ended: aborted'])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'unfinished', '--detail', 'the turn ended: aborted', '--at', String(clock.now() / 1000)])
   })
 
   test('after_wrap compact compacts once the wrap has answered, with its /compact focus', async ($, on) => {
@@ -2940,10 +2971,11 @@ describe('keepalive policy', () => {
       expect(r.result.split('\n')[2]).toBe('End the wrap as its prompt says; the mod carries out what follows it.')
       expect(h.models).toEqual([])
       expect(h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm judged')).toEqual([])
+      const endedAt = clock.now()
       await $.turn.complete({ turnId: 'tw', reason: 'answer', answer: 'Continuation prompt.\n\n`/compact keep the ADR-414 plan`', durationMs: 1, isAborted: false } as never)
       await clock.advance(5_000)
       expect(h.compacts).toEqual(keepalives === 0 ? ['keep the ADR-414 plan'] : [])
-      if (keepalives > 0) expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--focus', 'keep the ADR-414 plan'])
+      if (keepalives > 0) expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--focus', 'keep the ADR-414 plan', '--at', String(endedAt / 1000)])
     })
   }
 
@@ -2991,7 +3023,7 @@ describe('keepalive policy', () => {
     await wrapTurn($, 'Continuation prompt.\n\n`/compact keep the ADR-414 plan`')
     await clock.advance(2_000)
     expect(h.compacts).toEqual([])
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--focus', 'keep the ADR-414 plan'])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--focus', 'keep the ADR-414 plan', '--at', String(clock.now() / 1000 - 2)])
   })
 
   test('a wrap that ends in error reports no focus, so nothing compacts after its keepalives', async ($, on) => {
@@ -3001,7 +3033,7 @@ describe('keepalive policy', () => {
     await clock.advance(5_000)
     await wrapTurn($, '', 'error')
     const reports = h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm wrapped')
-    expect(reports).toEqual([['attend', 'keepwarm', 'wrapped', 'unfinished', '--detail', 'the turn ended: error']])
+    expect(reports).toEqual([['attend', 'keepwarm', 'wrapped', 'unfinished', '--detail', 'the turn ended: error', '--at', String(clock.now() / 1000)]])
   })
 
   test('an operator prompt right after the wrap answers cancels the compaction it scheduled', async ($, on) => {
@@ -3390,6 +3422,7 @@ describe('relay mode', () => {
     const h = host(on, { config: RELAY, autocompact: false, policy: [decision({ relay: true }), compact] })
     await started($, clock)
     await typed($, '/wrap')
+    await clock.advance(2_000)
     await turn($, 't1', '/wrap', `Handoff written.\n\`${MARKER}\``)
     expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER, '--at', String(clock.now() / 1000)])
     await clock.advance(2_000)
@@ -5447,6 +5480,66 @@ describe('the boundary tool', () => {
     expect(h.submitted).toEqual(['the relay resume'])
     expect(relayReports(h)).toEqual([['attend', 'keepwarm', 'compacted'], ['attend', 'keepwarm', 'resumed']])
     expect(h.logs).toContain("attend: a relay wrap is pending, so the boundary's compaction stands down; the relay compacts and resumes")
+  })
+
+  // attend leaves out a wrap's report when the operator has prompted since
+  // its turn ended, and then answers no check with a word on it. The mod must
+  // not wait for one, or every later boundary compaction stands down (#1580).
+  for (const [name, isSent, isLate] of [['a /wrap', false, true], ["a /wrap, in its turn's last second", false, false], ['a wrap the policy sent', true, true]] as const) {
+    test(`a prompt before ${name} is reported leaves no relay wrap pending: a later boundary compact still compacts`, async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const marker = `relay: continue tasks=2 goal=none wrap=${WRAP_ID} head=e6bbfbdd`
+      const text = `wrap: context at 86% (172k of 200k), past the hard line of 85%.\nThe operator is away. This wrap is in relay mode with wrap id ${WRAP_ID}.`
+      const wrap = decision({ relay: true, max_relays: 5, action: 'wrap', text, state: 'wrapped', wrap_id: WRAP_ID, wrap: { dest: 'transcript', file: '/state/wrap/s1.md', to: 'aaron', after: 'relay', after_keepalives: 0, handoff: 'handoff: x' } })
+      const h = host(on, { config: RELAY, autocompact: true, handoff: HANDOFF, tasks: TWO_TASKS, model: COMPACT, policy: isSent ? [wrap, running] : [running] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await $.turn.start({ text: isSent ? framedPluginPrompt('attend', text) : '/wrap', turnId: 'tw' } as never)
+      await clock.advance(MIN)
+      let release = () => {}
+      if (isLate) h.world.holdTurnEnd = new Promise<void>(r => (release = r))
+      else await typed($, 'back now')
+      const endedAt = clock.now()
+      const ended = $.turn.complete({ turnId: 'tw', reason: 'answer', answer: `wrapped\n${marker}`, durationMs: 1, isAborted: false } as never)
+      if (isLate) {
+        await clock.advance(2_000)
+        await typed($, 'back now')
+        release()
+        h.world.holdTurnEnd = undefined
+      }
+      await ended
+      // The reset reached attend first, and the report still went out.
+      const calls = h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm reset' || a.includes('--marker'))
+      expect(calls.map(a => a[2])).toEqual(['reset', 'wrapped'])
+      expect(calls[1]!.slice(-2)).toEqual(['--at', String(endedAt / 1000)])
+      await clock.advance(5_000)
+      await boundary($, 'compact')
+      await clock.advance(2_000)
+      expect(h.logs.filter(l => l.includes('stands down'))).toEqual([])
+      expect(h.compacts).toEqual([INSTRUCTIONS])
+    })
+  }
+
+  test("a prompt while the policy's wrap is sent cancels the compaction after it, so a boundary compact at once still compacts", async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    let release = () => {}
+    const holdSend = new Promise<void>(r => (release = r))
+    const text = "wrap: 7h30m since the operator's last prompt and 8 keepalives, the most this session allows.\nThe operator is away."
+    const wrap = decision({ action: 'wrap', text, count: 8, state: 'wrapped', wrap: { dest: 'send', file: '/state/wrap/s1.md', to: 'aaron', after: 'compact', after_keepalives: 0, handoff: 'handoff: x' } })
+    const h = host(on, { autocompact: false, holdSend, handoff: HANDOFF, tasks: TWO_TASKS, model: COMPACT, policy: [wrap, decision()] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await $.turn.start({ text: framedPluginPrompt('attend', text), turnId: 'tw' } as never)
+    const ended = $.turn.complete({ turnId: 'tw', reason: 'answer', answer: 'Continuation prompt.\n\n`/compact keep the plan`', durationMs: 1, isAborted: false } as never)
+    await clock.advance(3_000)
+    await typed($, 'back now')
+    await boundary($, 'compact', { end: false })
+    release()
+    await ended
+    await endTurn($, 'tb')
+    await clock.advance(2_000)
+    expect(h.logs.filter(l => l.includes('stands down'))).toEqual([])
+    expect(h.compacts).toEqual([INSTRUCTIONS])
   })
 
   // F2: relay runs for the boundary only where keepwarm does.
