@@ -39,10 +39,10 @@ When the user asks to resume, start with the file they name. Otherwise use the s
 The note can be this session's own, written before a compaction or a resume. Its first line ends in `wrap=<time>-<session part>`. Compare that part with this session's:
 
 ```bash
-printf '%s' "${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}}" | tr -cd '0-9A-Za-z' | cut -c1-8
+basename "$(ways handoff path)" .md | tr -cd '0-9A-Za-z' | cut -c1-8
 ```
 
-When they match, this session wrote the note, so say that you continue your own work, not another agent's. When they differ, another session wrote it, or this one did before a `/clear`, which starts a new session id.
+When they match, this session wrote the note, so say that you continue your own work, not another agent's. When they differ, another session wrote it, or this one did before a `/clear`, which starts a new session id. When the command prints no part, this session is unknown, so do not call the note its own.
 
 Ways also keeps one recovery file per session outside the checkout. The listing gives the project root and those files, newest first, across harnesses:
 

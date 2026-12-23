@@ -1162,6 +1162,12 @@ pub enum ListenCmd {
         /// format and naming those tools
         #[arg(long, value_enum)]
         host: Option<ListenHost>,
+        /// Leave the session not listening, and print so, when it was told
+        /// to stop (`listen off`, the private scene) in this Claude Code
+        /// process and has not listened since. The attend mod passes it when
+        /// it asks again after attend did not know the session
+        #[arg(long)]
+        unless_off: bool,
     },
     /// Stop listening: the drain delivers nothing and marks nothing read.
     /// Channel memberships are kept; a later join or `listen on` listens

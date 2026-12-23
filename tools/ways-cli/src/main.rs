@@ -294,8 +294,9 @@ enum HandoffCommand {
     /// Print this session's handoff path:
     /// $XDG_STATE_HOME/agent-ways/handoffs/<project key>/<member id>.md
     ///
-    /// The session is --member or --session, else the one the tool shell names,
-    /// the innermost harness first (CODEX_THREAD_ID, then CLAUDE_CODE_SESSION_ID).
+    /// The session is --member or --session, else the calling one: the nearest
+    /// agent process above this command owns it, and its own variable names the
+    /// session (CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID).
     /// The member id is a Claude Code session's id, and for another harness the
     /// id attend derives from the harness and the session id. The project key
     /// is attend's key of the project root of the directory the session started

@@ -6,16 +6,19 @@
 //! `verbs::unread`; this renders them.
 
 use crate::cli::{ListenCmd, ListenHost};
+use agent_settings::exit::WRITE_FAILED;
 use attend_presence::enrollment::Host;
-use crate::verbs::listen::{self, Listening};
+use crate::verbs::listen::{self, ListenError, Listening};
 use crate::verbs::unread;
 
 /// `attend listen on|off|status|beat|finish`. Prints the state that results,
 /// `listening` or `not listening`, with `, finished` while the session is
-/// marked finished; `--json` prints [`Listening`].
+/// marked finished; `--json` prints [`Listening`]. Exits 1 when attend knows
+/// no session here, and [`WRITE_FAILED`] when it could not write the record:
+/// the attend mod asks again after 1, since a session can become known.
 pub(crate) fn cmd_listen(sub: ListenCmd, json: bool) {
     let result = match sub {
-        ListenCmd::On { host } => listen::on(host.map(|ListenHost::Mod| Host::Mod)),
+        ListenCmd::On { host, unless_off } => listen::on(host.map(|ListenHost::Mod| Host::Mod), unless_off),
         ListenCmd::Off => listen::off(),
         ListenCmd::Status => Ok(listen::status()),
         ListenCmd::Beat { ref mod_version } => listen::beat(mod_version.as_deref()),
@@ -28,7 +31,7 @@ pub(crate) fn cmd_listen(sub: ListenCmd, json: bool) {
                 crate::cmd::print_json_error(&e, &e.to_string());
             }
             eprintln!("attend listen: {e}");
-            std::process::exit(1);
+            std::process::exit(if matches!(e, ListenError::Unwritable { .. }) { WRITE_FAILED } else { 1 });
         }
     };
     if !state.resolved {

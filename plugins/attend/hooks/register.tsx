@@ -44,6 +44,10 @@ import {
   configNotice,
   DORMANT_REFUSAL,
   OPERATOR_ORIGINS,
+  WRITE_FAILED,
+  canListenLater,
+  isNotListening,
+  LISTEN_AGAIN_ARGV,
   listenResult,
   toolResult,
   LISTEN_TOOL,
@@ -279,11 +283,29 @@ async function registerActiveTools($: $) {
 /** Tells attend this session is listening, with the mod as its host; the
  *  next drain applies the cold-start rule: what was addressed to the project
  *  since this Claude Code process started arrives, and what `#open` and the
- *  channels carry from now on. */
-async function listenOn($: $): Promise<ProcessRunResult> {
+ *  channels carry from now on. An answer that can change is owed: the poll
+ *  asks again ({@link canListenLater}). */
+async function listenOn($: $, mod: Mod): Promise<ProcessRunResult> {
   const r = await run($, LISTEN_ON_ARGV)
+  mod.isListenOwed = canListenLater(r)
   await updateStatus($, s => ({ ...s, listening: r.exitCode === 0 }))
   return r
+}
+
+/** Asks again for the listening attend could not give. attend checks and
+ *  enrolls in one step: where listening was turned off since, it stays off,
+ *  and the request is dropped for good. So it is with an attend that cannot
+ *  check, which refuses the flag. A failed write settles nothing: the
+ *  session is known by then, and the next poll asks once more. */
+async function listenAgain($: $, mod: Mod) {
+  const r = await run($, LISTEN_AGAIN_ARGV)
+  // An attend_listen call settled it while attend answered.
+  if (!mod.isListenOwed || canListenLater(r) || r.exitCode === WRITE_FAILED) return
+  mod.isListenOwed = false
+  if (r.exitCode !== 0 || isNotListening(r.stdout)) return
+  mod.isListeningOff = false
+  await updateStatus($, s => ({ ...s, listening: true }))
+  syncHost(mod)
 }
 
 /** The sessions that listened, newest last, as $.store holds them. */
@@ -344,7 +366,7 @@ async function activate($: $, mod: Mod, id: string, isAsked = false): Promise<Pr
     if (!mod.ka.applies) mod.ka.timer?.cancel()
     mod.lastActivityMs = await $.clock.now()
     await updateStatus($, s => ({ ...s, mode: 'active' as const }))
-    r = await listenOn($)
+    r = await listenOn($, mod)
   } finally {
     mod.isRelistening = false
   }
@@ -483,7 +505,7 @@ async function holdMove($: $, mod: Mod, m: MoveRecord) {
   }))
   if (m.wasOn && !mod.isMoveListened) {
     mod.isMoveListened = true
-    await listenOn($)
+    await listenOn($, mod)
   }
 }
 
@@ -513,7 +535,7 @@ async function settleMove($: $, mod: Mod, id: string, m: MoveRecord) {
     if (mod.active) {
       // A stopped host is not started; the spec waits in $.state.
       $.clock.after(RELISTEN_MS, () =>
-        void listenOn($).finally(() => {
+        void listenOn($, mod).finally(() => {
           mod.isRelistening = false
           syncHost(mod)
         }),
@@ -823,6 +845,12 @@ async function poll($: $, mod: Mod) {
   mod.isPolling = true
   try {
     if (mod.pending.length === 0) {
+      // attend did not know this session yet. Until it does, nothing is
+      // listening and there is nothing to drain.
+      if (mod.isListenOwed) {
+        await listenAgain($, mod)
+        if (mod.isListenOwed) return
+      }
       // Only what is addressed to the session, or posted in one of its
       // named channels, starts a turn; other #open posts wait for its next
       // one (ADR-406 item 2).
@@ -835,7 +863,7 @@ async function poll($: $, mod: Mod) {
       // from a shell, enrolls the session without a host, and listening off
       // dropped the one the mod recorded. Recording the mod again keeps the
       // Stop hook delivering at the end of each turn.
-      if (listening && mod.isListeningOff) await listenOn($)
+      if (listening && mod.isListeningOff) await listenOn($, mod)
       // The host runs while attend has the session listening.
       if (listening || first.status === 'not_listening') {
         mod.isListeningOff = !listening
@@ -1952,6 +1980,7 @@ export const register: Register = on => {
     lastHost: undefined,
     hostFor: undefined,
     isListeningOff: false,
+    isListenOwed: false,
     hostRespawns: [],
     isHostStopped: false,
     isHostWaiting: false,

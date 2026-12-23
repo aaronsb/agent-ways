@@ -8,9 +8,11 @@
 //! project, a Claude Code shell whose working directory moved still keys by
 //! where its transcript says the session started, the listing names both
 //! sessions' handoffs newest first, and a shell that names no session gets
-//! exit 1.
+//! exit 1. One agent started from the other's shell gets the nearest one's
+//! path, or none.
 //!
 //! References:
+//! - ADR-420 item 2, Discover: the nearest harness process owns the caller.
 //! - ADR-519 item 1 (amended 2026-12-15): one handoff per session in the
 //!   state folder, keyed by attend's project key and the member id.
 
@@ -19,6 +21,16 @@ use std::process::{Command, Output};
 
 const SID: &str = "3f9a1c2e-0000-0000-0000-000000000000";
 const THREAD: &str = "019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f";
+
+/// Runs its arguments after `--` under a shell for each name before it, the
+/// last one nearest. Each shell is named like an agent's program and stands
+/// in for its process. With `REC` set, the nearest one writes it as its own
+/// Claude Code session record, `PID` in it made its pid.
+#[cfg(unix)]
+const NEST: &str = r#"a=$1; shift
+if [ "$a" != -- ]; then (exec -a "$a" bash -c "$NEST" bash "$@"); exit $?; fi
+[ -z "$REC" ] || { mkdir -p "$HOME/.claude/sessions"; printf %s "$REC" | sed "s/PID/$$/" > "$HOME/.claude/sessions/$$.json"; }
+"$@"; exit $?"#;
 
 struct Dir(PathBuf);
 
@@ -45,9 +57,28 @@ fn repo(tag: &str) -> (Dir, PathBuf) {
 /// Runs the handoff verb with `args` in `cwd`, with only `env` naming a
 /// session, and the home and the state folder under the scratch dir `d`.
 /// The home is named by `USERPROFILE` as well as `HOME`, since Windows
-/// reads `USERPROFILE` first.
+/// reads `USERPROFILE` first. A Codex shell's process is Codex's, as the
+/// tests may themselves run under Claude Code.
 fn ways(d: &Path, cwd: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
+    #[cfg(unix)]
+    if env.iter().any(|(k, _)| *k == "CODEX_THREAD_ID") {
+        return ways_under(&["codex"], None, d, cwd, env, args);
+    }
+    run(Command::new(env!("CARGO_BIN_EXE_ways")), d, cwd, env, args)
+}
+
+/// [`ways`] under the agents `chain`, the last one nearest ([`NEST`]), which
+/// has a Claude Code record naming `record` when one is given.
+#[cfg(unix)]
+fn ways_under(chain: &[&str], record: Option<&str>, d: &Path, cwd: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
+    let mut cmd = Command::new("bash");
+    cmd.args(["-c", NEST, "bash"]).args(chain).args(["--", env!("CARGO_BIN_EXE_ways")]).env("NEST", NEST);
+    let record = record.map(|sid| format!(r#"{{"pid":PID,"sessionId":"{sid}","cwd":"{}"}}"#, cwd.display()));
+    cmd.env("REC", record.unwrap_or_default());
+    run(cmd, d, cwd, env, args)
+}
+
+fn run(mut cmd: Command, d: &Path, cwd: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
     cmd.current_dir(cwd).arg("handoff").args(args);
     for v in ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR"] {
         cmd.env_remove(v);
@@ -146,6 +177,43 @@ fn the_listing_names_every_session_of_the_project() {
     );
     let text = stdout(&ways(&d.0, &root, &[], &["list"]));
     assert!(text.lines().nth(1).unwrap().contains("codex  wrap=20261215T1200Z-019b1f7e"), "{text}");
+}
+
+/// One agent started from the other's shell inherits its variable. The path is
+/// the nearest agent's, by its own variable, else by the record that names its
+/// process. With neither, the command names no file, least of all the other
+/// agent's, and says how to name a session.
+#[cfg(unix)]
+#[test]
+fn a_nested_agent_gets_its_own_path_or_none() {
+    let (d, root) = repo("nested");
+    let (claude, thread) = (("CLAUDE_CODE_SESSION_ID", SID), ("CODEX_THREAD_ID", THREAD));
+    let path = |chain: &[&str], record, env: &[(&str, &str)]| ways_under(chain, record, &d.0, &root, env, &["path"]);
+    let own = folder(&d.0, &root).join(format!("{SID}.md")).display().to_string();
+    let codex = stdout(&path(&["codex"], None, &[thread]));
+    assert_ne!(codex, own);
+    let mut wrong = Vec::new();
+    let mut check = |what: &str, got: Output, want: &str, why: &[&str]| {
+        let (out, err) = (String::from_utf8_lossy(&got.stdout).trim_end().to_string(), String::from_utf8_lossy(&got.stderr));
+        if out != want || !why.iter().all(|w| err.contains(w)) {
+            wrong.push(format!("{what}: {out:?} {err:?}, not {want:?} {why:?}"));
+        }
+    };
+    check("Claude Code alone", path(&["claude"], Some(SID), &[claude]), &own, &[]);
+    check("Claude Code alone, no record yet", path(&["claude"], None, &[claude]), &own, &[]);
+    check("Claude Code in Codex", path(&["codex", "claude"], Some(SID), &[claude, thread]), &own, &[]);
+    check("Claude Code in Codex, no record yet", path(&["codex", "claude"], None, &[claude, thread]), &own, &[]);
+    check("Claude Code in Codex, named by its record alone", path(&["codex", "claude"], Some(SID), &[thread]), &own, &[]);
+    check("Codex in Claude Code", path(&["claude", "codex"], None, &[claude, thread]), &codex, &[]);
+    for (what, chain, inherited, harness) in
+        [("Claude Code in Codex", ["codex", "claude"], thread, "claude-code"), ("Codex in Claude Code", ["claude", "codex"], claude, "codex")]
+    {
+        let why = format!("--harness {harness}");
+        check(&format!("{what}, nothing naming it"), path(&chain, None, &[inherited]), "", &["no session", "--session", &why]);
+        let by_hand = ways_under(&chain, None, &d.0, &root, &[inherited], &["path", "--session", SID, "--harness", "claude-code"]);
+        check(&format!("{what}, the session given by hand"), by_hand, &own, &[]);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

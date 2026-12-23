@@ -129,6 +129,7 @@ Listen: the drain delivers to this session. Messages addressed to its project wh
   - `mod`:
     The attend mod (ADR-406)
 
+* `--unless-off` — Leave the session not listening, and print so, when it was told to stop (`listen off`, the private scene) in this Claude Code process and has not listened since. The attend mod passes it when it asks again after attend did not know the session
 
 
 
@@ -621,6 +622,8 @@ Print this session's canonical bus identity (issue #378)
 
 ###### **Options:**
 
+* `--harness <HARNESS>` — Look up a registered session for a status line without assuming its identity
+* `--session <SESSION>` — Native session ID supplied by the status line host
 * `--machine` — Emit the stable key as `key=value` lines for scripts/hooks (session_id, origin_path, resolved) instead of the human-readable table. Downstream state must key on these fields — the display name is presentation, never a key
 * `--display` — Print only the display name, for status lines and prompts. Presentation only: it can change between sessions, so never key state on it. An unresolved identity prints the name of the process cwd, with no notice
 

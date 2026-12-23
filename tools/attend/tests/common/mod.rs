@@ -18,6 +18,16 @@ const QUIET_CONFIG: &str = "cleanup:\n  enabled: false\n";
 /// The shipped sensors a test fixture switches off, leaving peers.
 const QUIET_SENSORS: &[&str] = &["context", "git", "processes", "ways-update"];
 
+/// Runs its arguments after `--` under a shell for each name before it, the
+/// last one nearest. Each shell is named like an agent's program and stands
+/// in for its process. With `REC` set, the nearest one writes it as its own
+/// Claude Code session record, `PID` in it made its pid.
+#[cfg(unix)]
+pub const NEST: &str = r#"a=$1; shift
+if [ "$a" != -- ]; then (exec -a "$a" bash -c "$NEST" bash "$@"); exit $?; fi
+[ -z "$REC" ] || { mkdir -p "$HOME/.claude/sessions"; printf %s "$REC" | sed "s/PID/$$/" > "$HOME/.claude/sessions/$$.json"; }
+"$@"; exit $?"#;
+
 pub struct Fixture {
     pub home: PathBuf,
     pub origin: String,
@@ -191,10 +201,15 @@ impl Fixture {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
+    /// The session record that names this test process.
+    fn session_record(&self) -> PathBuf {
+        self.home.join(".claude").join("sessions").join(format!("{}.json", std::process::id()))
+    }
+
     /// Remove the session record: attend then runs as an outside party (a
     /// human or a peer), not as this session.
     pub fn without_session<T>(&self, f: impl FnOnce() -> T) -> T {
-        let rec = self.home.join(".claude").join("sessions").join(format!("{}.json", std::process::id()));
+        let rec = self.session_record();
         let saved = std::fs::read(&rec).unwrap();
         std::fs::remove_file(&rec).unwrap();
         let out = f();
@@ -277,9 +292,29 @@ impl Fixture {
         self.command().args(args).output().expect("run attend")
     }
 
-    /// [`Fixture::attend`] with extra environment.
+    /// [`Fixture::attend`] with extra environment. A Codex thread's variable
+    /// with no session record is a Codex shell, so its process is Codex's: the
+    /// tests may themselves run under Claude Code.
     pub fn attend_with(&self, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
-        let mut cmd = self.command();
+        #[cfg(unix)]
+        if env.iter().any(|(k, _)| *k == "CODEX_THREAD_ID") && !self.session_record().exists() {
+            return self.output_of(self.under(&["codex"], None, Path::new(env!("CARGO_BIN_EXE_attend"))), args, env);
+        }
+        self.output_of(self.command(), args, env)
+    }
+
+    /// A command that runs `bin` under the agents `chain`, the last one
+    /// nearest ([`NEST`]), which has a session record naming `record` when
+    /// one is given.
+    #[cfg(unix)]
+    pub fn under(&self, chain: &[&str], record: Option<&str>, bin: &Path) -> Command {
+        let mut cmd = self.command_from(Path::new("bash"));
+        cmd.args(["-c", NEST, "bash"]).args(chain).arg("--").arg(bin).env("NEST", NEST);
+        cmd.env("REC", record.map(|sid| self.record("PID", sid, None)).unwrap_or_default());
+        cmd
+    }
+
+    fn output_of(&self, mut cmd: Command, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
         for (k, v) in env {
             cmd.env(k, v);
         }

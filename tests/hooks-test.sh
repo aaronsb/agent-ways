@@ -821,6 +821,40 @@ check "no attend on PATH ends the turn normally" "0:" \
     "$(rc=0; out=$(PATH="$WORK/empty-bin" /bin/bash "$HOOKS/attend-drain-stop.sh" </dev/null) || rc=$?; echo "$rc:$out")"
 
 echo ""
+echo "=== the wrap and start skills name the nearest agent's session ==="
+# The shell lines the two skills give, run as an agent runs them. A bash named
+# like each agent stands in for its process, and both session variables are
+# set, as for one agent started from the other's shell.
+skill_lines() {  # skill text ; the fenced block that holds the text
+    awk -v want="$2" '/^```/ { if (on && index(b, want)) printf "%s", b; on = !on; b = ""; next } on { b = b $0 "\n" }' "$ROOT/skills/$1/SKILL.md"
+}
+skill_lines wrap 'WRAP_ID="$(date' > "$WORK/wrap-lines.sh"
+skill_lines start 'tr -cd' > "$WORK/start-lines.sh"
+git -C "$WORK" init -q wrapped
+git -C "$WORK/wrapped" -c user.name=a -c user.email=a@example.com -c commit.gpgsign=false commit -q --allow-empty -m a
+CLAUDE_ID=3f9a1c2e-0000-0000-0000-000000000000 THREAD_ID=019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f
+in_agents() {  # outer inner script [session variables...]
+    local outer=$1 inner=$2 script=$3
+    shift 3
+    ( cd "$WORK/wrapped" && exec -a "$outer" env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID "$@" \
+        PATH="$XDG_DATA_HOME/agent-ways/bin:$PATH" bash -c '(exec -a "$1" bash -c "(exec -a \"\$1\" bash \"\$2\"); true" _ "$2" "$3"); true' _ "$outer" "$inner" "$script" 2>/dev/null )
+}
+label() { sed -n 's/.*wrap=[0-9TZ]*-\([0-9A-Za-z]*\)$/\1/p'; }
+BOTH=(CLAUDE_CODE_SESSION_ID="$CLAUDE_ID" CODEX_THREAD_ID="$THREAD_ID")
+# The id attend derives for the Codex thread names its file.
+MEMBER=$("$XDG_DATA_HOME/agent-ways/bin/ways" handoff path --session "$THREAD_ID" --harness codex --project "$WORK/wrapped" | sed 's/.*\///')
+for pair in "codex claude ${CLAUDE_ID%%-*}" "claude codex ${MEMBER%%-*}" "bash claude ${CLAUDE_ID%%-*}"; do
+    read -r outer inner want <<< "$pair"
+    out=$(in_agents "$outer" "$inner" "$WORK/wrap-lines.sh" "${BOTH[@]}")
+    check "a wrap in $inner started from $outer is labelled as $inner's" "$want" "$(label <<< "$out")"
+    check "and its handoff file is $inner's" "$want" "$(sed -n 's/.*\/\([0-9a-f]*\)-[^/]*\.md$/\1/p' <<< "$out")"
+    check "start reads the same label there" "$want" "$(in_agents "$outer" "$inner" "$WORK/start-lines.sh" "${BOTH[@]}")"
+done
+out=$(in_agents codex claude "$WORK/wrap-lines.sh" CODEX_THREAD_ID="$THREAD_ID" | label)
+check "a wrap in a session nothing names takes a label of its own" "yes" "$([[ $out =~ ^p[0-9]+r[0-9]+$ ]] && echo yes || echo "$out")"
+check "start prints no label there" "" "$(in_agents codex claude "$WORK/start-lines.sh" CODEX_THREAD_ID="$THREAD_ID")"
+
+echo ""
 echo "=== check-setup.sh checks the app, not ~/.claude ==="
 # The SessionStart check reads the app folder alone. An app with its ways and
 # no binary gets the setup notice, though ~/.claude holds no hooks/ways; with

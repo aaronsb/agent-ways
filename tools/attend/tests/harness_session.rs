@@ -66,6 +66,9 @@ fn a_registered_codex_thread_takes_the_next_name_and_sends_as_itself() {
     // From a Codex tool shell no Claude Code session owns, elsewhere on disk.
     let env: [(&str, &OsStr); 1] = [(THREAD_VAR, OsStr::new("thread-1"))];
     let (whoami, sent) = f.without_session(|| {
+        #[cfg(unix)]
+        let mut cmd = f.under(&["codex"], None, std::path::Path::new(env!("CARGO_BIN_EXE_attend")));
+        #[cfg(not(unix))]
         let mut cmd = f.command();
         cmd.current_dir(&f.home).env(THREAD_VAR, "thread-1");
         let whoami = cmd.args(["peer", "whoami", "--machine"]).output().unwrap();
@@ -258,6 +261,52 @@ fn an_unbound_shells_json_send_refusal_names_the_harness() {
     assert_eq!(v["error"]["harness"].as_str(), Some("codex"), "{v}");
 }
 
+/// One agent started from the other's shell inherits its variable. A send is
+/// the nearest agent's, or refused with the reason; it is never the other
+/// agent's nor, for an agent in the other's shell, the person's. A Claude Code
+/// session whose record is still to come, with no Codex above it, sends as it
+/// did before the rule.
+///
+/// References:
+/// - ADR-420 item 2, Discover: the nearest harness process owns the caller.
+#[cfg(unix)]
+#[test]
+fn a_nested_agent_sends_as_itself_or_not_at_all() {
+    let f = Fixture::new("harness-nested");
+    let (member, _) = register(&f, "thread-n");
+    let sid = "0b6f3a52-91c4-4d0e-8f7a-2c5d1e9b7a60";
+    let attend = std::path::Path::new(env!("CARGO_BIN_EXE_attend"));
+    let thread = (THREAD_VAR, OsStr::new("thread-n"));
+    let claude = ("CLAUDE_CODE_SESSION_ID", OsStr::new(sid));
+    // Who the post is from, or attend's refusal.
+    let sender = |chain: &[&str], record: Option<&str>, env: &[(&str, &OsStr)]| {
+        let text = format!("from {chain:?} {record:?} {}", env.len());
+        let out = f.without_session(|| f.under(chain, record, attend).args(["message", "send", &text]).envs(env.iter().copied()).output().unwrap());
+        match open_lines(&f).into_iter().find(|l| l.contains(&text)) {
+            Some(line) => line.split('|').next().unwrap().to_string(),
+            None => format!("exit {:?}: {}", out.status.code(), String::from_utf8_lossy(&out.stderr)),
+        }
+    };
+    let (as_claude, as_codex) = (format!("claude:{sid}"), format!("codex:{member}"));
+    let mut wrong = Vec::new();
+    let mut check = |what: &str, got: String, want: &[&str]| {
+        if !want.iter().all(|w| got.contains(w)) {
+            wrong.push(format!("{what}: {got:?}, not {want:?}"));
+        }
+    };
+    check("Claude Code alone", sender(&["claude"], Some(sid), &[claude]), &[&as_claude]);
+    check("Claude Code alone, no record yet", sender(&["claude"], None, &[claude]), &["external:"]);
+    check("Claude Code in Codex", sender(&["codex", "claude"], Some(sid), &[claude, thread]), &[&as_claude]);
+    check("Claude Code in Codex, no record yet", sender(&["codex", "claude"], None, &[claude, thread]), &["exit Some(3)", "runs under claude-code", "names a codex session"]);
+    check("Codex alone", sender(&["codex"], None, &[thread]), &[&as_codex]);
+    check("Codex in Claude Code", sender(&["claude", "codex"], None, &[claude, thread]), &[&as_codex]);
+    check("Codex in Claude Code, no thread named", sender(&["claude", "codex"], None, &[claude]), &["exit Some(3)", "runs under codex", "CODEX_THREAD_ID is unset"]);
+    // It reads none of the thread's mail either.
+    let read = f.without_session(|| f.under(&["codex", "claude"], None, attend).args(["message", "inbox"]).envs([claude, thread]).output().unwrap());
+    check("Claude Code in Codex, no record yet, reading", format!("exit {:?}", read.status.code()), &["exit Some(3)"]);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 // Naming a session to add reads the process scan, which the peers sensor
 // carries; the marker test needs a live sensor host.
 #[cfg(all(unix, feature = "sensor-peers"))]
@@ -305,7 +354,7 @@ mod with_peers {
 }
 
 /// The attend way's macro finds a registered Codex thread from the id `ways`
-/// gives it, where no process names the session, as in a Codex hook. A thread
+/// gives it, where its own environment names none, as in a Codex hook. A thread
 /// that never registered gets nothing.
 #[cfg(unix)]
 #[test]
@@ -317,7 +366,7 @@ fn the_attend_ways_macro_finds_a_registered_codex_thread() {
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../hooks/ways/softwaredev/environment/attend/macro.sh");
     let macro_for = |thread: &str| {
-        let mut cmd = f.command_from(std::path::Path::new("bash"));
+        let mut cmd = f.under(&["codex"], None, std::path::Path::new("bash"));
         cmd.arg(script).env("PATH", &path).env("WAYS_HARNESS", "codex").env("CLAUDE_SESSION_ID", thread).env("WAYS_SCOPE", "agent");
         let out = cmd.env_remove("CLAUDE_AGENT_ID").env_remove(THREAD_VAR).output().unwrap();
         String::from_utf8(out.stdout).unwrap()

@@ -89,13 +89,65 @@ fn listen_off_keeps_the_process_and_enrolls_nothing() {
     f.drain("plain");
     f.ok(&["listen", "off"]);
     let record = std::fs::read_to_string(f.marker(&f.sid)).expect("the record stays");
-    assert!(record.lines().all(|l| l.starts_with("claude ")) && record.contains("claude "), "only the process: {record}");
+    assert!(record.lines().all(|l| l.starts_with("claude ") || l == "off") && record.contains("claude "), "only the process and the off: {record}");
     let state = doc(&f, &["listen", "--json"]);
     assert_eq!((state["listening"].clone(), state["via"].clone()), (json!(false), json!([])));
     f.put("_broadcast", "other-1-open", "open after listen off", Duration::ZERO);
     f.put(&f.project_tray(), "other-1-to", "addressed after listen off", Duration::ZERO);
     assert_eq!(f.drain("plain"), "");
     assert_eq!(f.ok(&["listen", "beat"]), "not listening\n");
+}
+
+/// The mod asks again for a session attend did not know. An off from this
+/// process stands, in a session that never listened too, until the session
+/// listens again; a plain `listen on` always listens.
+#[test]
+fn listen_on_asked_again_gives_way_to_an_off() {
+    let f = Fixture::new("listen-unless-off");
+    let again = || f.ok(&["listen", "on", "--host", "mod", "--unless-off"]);
+    assert_eq!(f.ok(&["listen", "off"]), "not listening\n");
+    assert_eq!(again(), "not listening\n");
+    assert_eq!(f.ok(&["listen", "status"]), "not listening\n");
+    assert!(!f.heartbeat(&f.sid).exists(), "and it does not look alive");
+    assert_eq!(f.ok(&["listen", "on"]), "listening\n");
+    assert_eq!(again(), "listening\n", "the off is spent");
+}
+
+/// A record that cannot be written has an exit code of its own: the attend
+/// mod asks again only where attend did not know the session.
+#[test]
+fn a_record_that_cannot_be_written_is_not_an_unknown_session() {
+    let f = Fixture::new("listen-unwritable");
+    let records = f.marker(&f.sid).parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(records.parent().unwrap()).unwrap();
+    std::fs::write(&records, "a file where the folder goes").unwrap();
+    let out = f.attend(&["listen", "on"]);
+    assert_eq!(out.status.code(), Some(5), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("could not record"));
+    f.without_session(|| assert_eq!(f.attend(&["listen", "on"]).status.code(), Some(1)));
+}
+
+/// A resumed session's record names the process it ran in before, which has
+/// exited. An off there holds nothing back in this one, and an off here is
+/// recorded under this one, so a sweep from any shell leaves it.
+#[cfg(unix)]
+#[test]
+fn an_off_belongs_to_the_process_it_was_said_in() {
+    let f = Fixture::new("listen-off-resumed");
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    child.wait().unwrap();
+    let before = format!("claude {}-1@{}\n", child.id(), attend_presence::process::host_name());
+    let again = || f.ok(&["listen", "on", "--host", "mod", "--unless-off"]);
+    std::fs::create_dir_all(f.marker(&f.sid).parent().unwrap()).unwrap();
+    std::fs::write(f.marker(&f.sid), format!("{before}off\n")).unwrap();
+    assert_eq!(again(), "listening\n", "an off from the earlier process");
+
+    std::fs::write(f.marker(&f.sid), format!("listen\n{before}")).unwrap();
+    assert_eq!(f.ok(&["listen", "off"]), "not listening\n");
+    std::fs::write(f.marker("sess-exited"), &before).unwrap();
+    f.without_session(|| f.ok(&["channel", "list"]));
+    assert!(!f.marker("sess-exited").exists(), "the control: the sweep ran");
+    assert_eq!(again(), "not listening\n");
 }
 
 #[test]

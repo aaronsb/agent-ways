@@ -405,6 +405,20 @@ pub(crate) fn caller_harness(session: Option<&str>) -> Option<harness_api::Harne
     session.is_none_or(same).then_some(harness)
 }
 
+/// What attend's records and the process tree say of this process's session.
+fn resolution() -> harness_api::Resolution {
+    harness_claude::ClaudeCode::user().resolve_caller(std::process::id(), &attend_presence::registry::Registered::user())
+}
+
+/// The harness that owns this process and the native id of the session a
+/// record or attend's registry binds it to, without a look at any session
+/// variable [`caller`] would fall back to; `None` where nothing shows a
+/// harness.
+pub(crate) fn owner() -> Option<(harness_api::HarnessKind, Option<String>)> {
+    let found = resolution();
+    Some((found.harness()?, found.session().map(|s| s.native_id.to_string())))
+}
+
 /// Bind CLI commands to the same session as Attend.
 /// A nested harness can inherit another harness's environment variable.
 /// Prefer the process binding, then the identified harness's own variable
@@ -413,8 +427,7 @@ pub(crate) fn caller_harness(session: Option<&str>) -> Option<harness_api::Harne
 /// References:
 /// - ADR-420: Attend's registry records which session a process runs in.
 pub(crate) fn caller() -> Option<(harness_api::HarnessKind, Option<String>)> {
-    let registered = attend_presence::registry::Registered::user();
-    let resolution = harness_claude::ClaudeCode::user().resolve_caller(std::process::id(), &registered);
+    let resolution = resolution();
     if let Some(s) = resolution.session() {
         return Some((s.harness, Some(s.native_id.to_string())));
     }

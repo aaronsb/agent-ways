@@ -36,10 +36,14 @@
 //!   session finished, and attend refuses new messages to it. The mark
 //!   leaves listening and keepwarm as they were. Listening again
 //!   (`enroll` by `listen`) clears the mark, and a
-//!   `/clear` leaves it behind with the earlier id ([`carry`]).
+//!   `/clear` leaves it behind with the earlier id ([`carry`]);
+//! - `off`, once the session was told to stop listening in the process the
+//!   `claude` line names ([`opt_out`]), until it listens again. A request to
+//!   listen that attend could not meet before can so give way to it
+//!   ([`enroll_unless_off`]).
 //!
 //! The session is enrolled while the record holds a way. A record whose
-//! last way goes keeps only its `claude` and `finished` lines, so whether
+//! last way goes keeps only its `claude`, `finished` and `off` lines, so whether
 //! the session has exited or finished can still be judged
 //! ([`process_has_exited`], [`is_finished`]); a record with neither is
 //! removed. Once that process has exited and no
@@ -121,6 +125,8 @@ struct Record {
     since: Option<u64>,
     /// When the session was marked finished, in seconds since the epoch.
     finished: Option<u64>,
+    /// The session was told to stop listening in the process `claude` names.
+    off: bool,
     /// The ids this session had before each `/clear`, oldest first.
     previous: Vec<String>,
 }
@@ -143,6 +149,7 @@ impl Record {
                 "join" => r.sources.push(Source::Join),
                 "listen" => r.sources.push(Source::Listen),
                 "add" => r.sources.push(Source::Add),
+                "off" => r.off = true,
                 // Lines `attend run` left (#1316), skipped.
                 "run" | "optout" => {}
                 _ => {
@@ -184,6 +191,9 @@ impl Record {
         if let Some(secs) = self.finished {
             out.push_str(&format!("finished {secs}\n"));
         }
+        if self.off {
+            out.push_str("off\n");
+        }
         for sid in &self.previous {
             out.push_str(&format!("previous {sid}\n"));
         }
@@ -209,15 +219,15 @@ fn read_in(dir: &Path, session_id: &str) -> Option<Record> {
 }
 
 /// Write `record` for `session_id` under `dir`. A record that holds no way
-/// is written as its process and its finished mark alone, or removed when
-/// it holds neither. While
+/// is written as its process, its finished mark and its off alone, or
+/// removed when it holds none of them. While
 /// the record holds a way, the process's index entry names `session_id`
 /// afterwards, unless it names an earlier id of the same process that is
 /// still enrolled and was not carried here ([`indexes_another`]).
 fn write_in(dir: &Path, session_id: &str, record: &Record) -> io::Result<()> {
     let p = dir.join(session_id);
     if record.sources.is_empty() {
-        let kept = Record { claude: record.claude.clone(), finished: record.finished, ..Record::default() };
+        let kept = Record { claude: record.claude.clone(), finished: record.finished, off: record.off, ..Record::default() };
         return if kept == Record::default() {
             match fs::remove_file(&p) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -439,25 +449,47 @@ pub fn withdraw_in(dir: &Path, session_id: &str, source: Source) -> io::Result<(
     edit_in(dir, session_id, |r| r.sources.retain(|s| *s != source))
 }
 
+/// [`enroll`] by [`Source::Listen`], unless the session was told to stop
+/// listening in this Claude Code process. For a request to listen that attend
+/// refused while it did not know the session: it accepted no off before then
+/// either, so an off from this process came after the request, and it
+/// stands. The check and the write are one edit under the lock. Returns
+/// whether it enrolled.
+pub fn enroll_unless_off(session_id: &str, host: Option<Host>) -> io::Result<bool> {
+    let mut enrolled = false;
+    let claude = own_claude_key();
+    edit(session_id, |r| {
+        let is_here = r.claude.as_deref().zip(claude.as_deref()).is_some_and(|(recorded, own)| same_process(recorded, own));
+        enrolled = !(r.off && is_here);
+        if enrolled {
+            add_way(r, Source::Listen, host, claude);
+        }
+    })?;
+    Ok(enrolled)
+}
+
 fn enroll_in(dir: &Path, session_id: &str, source: Source, host: Option<Host>, claude: Option<String>) -> io::Result<()> {
-    let now = now_secs();
-    edit_in(dir, session_id, |r| {
-        if r.sources.is_empty() {
-            r.since = Some(now);
-        }
-        if source == Source::Listen {
-            r.finished = None;
-        }
-        if !r.sources.contains(&source) {
-            r.sources.push(source);
-        }
-        if let Some(host) = host {
-            r.host = Some(HostRecord { host, claude: claude.clone() });
-        }
-        if claude.is_some() {
-            r.claude = claude;
-        }
-    })
+    edit_in(dir, session_id, |r| add_way(r, source, host, claude))
+}
+
+/// Give `r` the way `source`, from the Claude Code process `claude`.
+fn add_way(r: &mut Record, source: Source, host: Option<Host>, claude: Option<String>) {
+    if r.sources.is_empty() {
+        r.since = Some(now_secs());
+    }
+    r.off = false;
+    if source == Source::Listen {
+        r.finished = None;
+    }
+    if !r.sources.contains(&source) {
+        r.sources.push(source);
+    }
+    if let Some(host) = host {
+        r.host = Some(HostRecord { host, claude: claude.clone() });
+    }
+    if claude.is_some() {
+        r.claude = claude;
+    }
 }
 
 /// Now, in seconds since the epoch.
@@ -523,9 +555,22 @@ pub fn withdraw(session_id: &str, source: Source) -> io::Result<()> {
 
 /// `attend channel scene private` and `attend listen off`: the explicit
 /// opt-out. Withdraws every way. The record keeps the session's process
-/// ([`process_has_exited`]).
+/// ([`process_has_exited`]) and that it was told to stop there
+/// ([`enroll_unless_off`]), for a session that never listened too. The
+/// process is this one: a resumed session's record names an earlier one, by
+/// which a sweep would remove it ([`prune_exited`]).
 pub fn opt_out(session_id: &str) -> io::Result<()> {
-    edit(session_id, |r| r.sources.clear())
+    opt_out_in_process(session_id, own_claude_key())
+}
+
+fn opt_out_in_process(session_id: &str, own: Option<String>) -> io::Result<()> {
+    edit(session_id, |r| {
+        r.sources.clear();
+        r.off = own.is_some();
+        if own.is_some() {
+            r.claude = own;
+        }
+    })
 }
 
 /// Move `old`'s enrollment to `new`, for a session whose id changed under
@@ -723,8 +768,8 @@ mod tests {
                 r.since = Some(1);
             })
             .unwrap();
-            opt_out("off").unwrap();
-            assert_eq!(read("off"), Some(Record { claude: Some(own_key()), ..Record::default() }));
+            opt_out_in_process("off", Some(own_key())).unwrap();
+            assert_eq!(read("off"), Some(Record { claude: Some(own_key()), off: true, ..Record::default() }), "and that it was told to stop");
             assert!(!is_enrolled("off") && !is_enrolled_in(&records_dir(), "off"));
             assert!(sources("off").is_empty() && listening_since("off").is_none() && host("off").is_none());
             assert!(!crate::alive("off", &none) && !crate::has_exited("off"), "its process runs, and it does not listen");
@@ -734,7 +779,7 @@ mod tests {
 
             let gone = format!("{}-1@{}", gone_pid(), crate::process::host_name());
             enroll_in("exited", &gone);
-            opt_out("exited").unwrap();
+            opt_out_in_process("exited", None).unwrap();
             assert!(crate::has_exited("exited"), "its process has exited");
         });
     }

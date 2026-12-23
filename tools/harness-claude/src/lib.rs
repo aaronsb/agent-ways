@@ -77,24 +77,21 @@ impl ClaudeCode {
     }
 
     /// The session of `pid`, or the harness that owns it: this resolver's
-    /// session, else what `registered` says of the shell's variable. The
-    /// nearest harness process decides, so a variable inherited from an
-    /// outer harness never answers for it, whether or not a record or a
-    /// registration names the session.
+    /// session, else what `registered` says of the shell's variable, held to
+    /// the nearest harness process ([`harness_api::hold_to_nearest`]), so a
+    /// variable inherited from an outer harness never answers for it, whether
+    /// or not a record or a registration names the session.
     ///
     /// References:
     /// - ADR-420 item 2, Discover: the nearest harness process owns the
     ///   caller.
     pub fn resolve_caller(&self, pid: u32, registered: &dyn Discover) -> Resolution {
-        let harness = match self.find(pid) {
+        let nearest = match self.find(pid) {
             Walk::Session(identity) => return Self::answer(&identity),
-            Walk::Harness(harness) => harness,
-            Walk::Root => return registered.resolve(pid),
+            Walk::Harness(harness) => Some(harness),
+            Walk::Root => None,
         };
-        Some(registered.resolve(pid)).filter(|r| r.harness() == Some(harness)).unwrap_or_else(|| Resolution::Unbound {
-            harness,
-            reason: format!("this process runs under {harness}, and nothing binds it to one of its sessions"),
-        })
+        harness_api::hold_to_nearest(nearest, registered.resolve(pid))
     }
 
     /// The Discover answer for a session this resolver found.

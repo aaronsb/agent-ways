@@ -58,6 +58,10 @@ function bareChannel(channel: string): string {
 /** `listen on` names the mod as the host, so attend's Stop-hook drain speaks
  *  the mod's format and tools in this session. */
 export const LISTEN_ON_ARGV = [ATTEND, 'listen', 'on', '--host', 'mod'] as const
+/** `listen on` asked again for a session attend did not know: attend leaves it
+ *  off where it was told to stop listening in this process. It took no off
+ *  while it did not know the session, so such an off came after the request. */
+export const LISTEN_AGAIN_ARGV = [ATTEND, 'listen', 'on', '--host', 'mod', '--unless-off'] as const
 export const LISTEN_OFF_ARGV = [ATTEND, 'listen', 'off'] as const
 export const DRAIN_ARGV = [ATTEND, 'message', 'inbox', '--drain', '--json'] as const
 /** The idle poll's drain: it takes nothing unless something pending is
@@ -365,6 +369,10 @@ export type Mod = {
   /** attend's drain said the session is not listening (`attend listen off`
    *  elsewhere): the host is ended until a drain says it listens again. */
   isListeningOff: boolean
+  /** attend refused `listen on` because it does not know the session yet: each
+   *  poll asks again, until attend accepts, or says that listening was turned
+   *  off since. */
+  isListenOwed: boolean
   /** When each respawn after an exit of the host's own ran, within
    *  HOST_WINDOW_MS. */
   hostRespawns: number[]
@@ -608,6 +616,24 @@ export const DORMANT_REFUSAL = {
   isError: true as const,
 }
 
+/** attend's exit code for a record it could not write. */
+export const WRITE_FAILED = 5
+
+/** Whether a failed `listen on` may succeed later: attend cannot tell which
+ *  session this is while Claude Code has not written the session's record.
+ *  It exits 1 then, or 3 where the session was started from another agent's
+ *  shell, whose variable names the other's session. A record attend could
+ *  not write is {@link WRITE_FAILED}, and no request is owed for it. */
+export function canListenLater(r: { exitCode: number }): boolean {
+  return r.exitCode === 1 || r.exitCode === 3
+}
+
+/** Whether attend's answer to a `listen` verb says the session does not
+ *  listen, as `listen on --unless-off` does where an off came since. */
+export function isNotListening(stdout: string): boolean {
+  return stdout.trim().startsWith('not listening')
+}
+
 /** How the session stood before an attend_listen call: dormant, listening,
  *  or active with attend's last answer saying it was not listening (`attend
  *  listen off` from a shell, a private scene). */
@@ -623,8 +649,12 @@ const LISTEN_LEAD: Record<ListenBefore, string> = {
 export function listenResult(r: { exitCode: number; stderr: string }, was: ListenBefore, canPoll: boolean) {
   const tools = ' attend_send, attend_reply, attend_join and attend_peers are available.'
   if (r.exitCode !== 0) {
+    const until =
+      canPoll && canListenLater(r)
+        ? 'so no message is delivered to it yet; the mod asks again at each poll, unless listening is turned off meanwhile, and until attend accepts, the row says "attend not listening" and a send may be refused too.'
+        : 'so no message will be delivered to it; the tools can still send.'
     return {
-      result: `attend could not set this session listening, so no message will be delivered to it; the tools can still send.${tools}\nattend listen on failed (${r.exitCode}): ${r.stderr.trim()}`,
+      result: `attend could not set this session listening, ${until}${tools}\nattend listen on failed (${r.exitCode}): ${r.stderr.trim()}`,
       isError: true as const,
     }
   }

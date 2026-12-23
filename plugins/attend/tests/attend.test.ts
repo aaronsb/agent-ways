@@ -19,6 +19,7 @@ import {
   relayStopOf,
   rowAfterResume,
   keepaliveSegment,
+  canListenLater,
   isUnknownFlag,
   policyArgv,
   skillsFrom,
@@ -117,6 +118,17 @@ type World = {
   keepwarm?: string
   /** An attend without the `listen` verb. */
   noListen?: boolean
+  /** How many times attend refuses the session before it knows it, as while
+   *  its record is not written: `listen on` counts, and a drain meanwhile is
+   *  refused as well. */
+  unknownFor?: number
+  /** How many `listen on --unless-off` calls attend cannot write the record for. */
+  writeFailsFor?: number
+  /** Listening was turned off by hand in this process, which `listen on
+   *  --unless-off` gives way to. */
+  isOff?: boolean
+  /** An attend whose `listen on` has no `--unless-off`. */
+  noUnlessOff?: boolean
   /** An attend whose `listen on` has no `--host`. */
   noHostFlag?: boolean
   /** An attend that predates `listen beat --mod`. */
@@ -611,8 +623,23 @@ function host(on: On, world: World) {
     if (argv[0] === 'ways' && world.waysFails) return { ...ok(), exitCode: 1, stderr: 'ways: settings unreadable' }
     if (argv[0] === 'ways') return ok(configJson({ 'continuity.keepalive': true, ...world.config }))
     if (cmd.startsWith('listen') && world.noListen) return { ...ok(), exitCode: 2, stderr: "error: unrecognized subcommand 'listen'" }
+    if (cmd.includes('--unless-off') && world.noUnlessOff) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--unless-off' found" }
+    if ((world.unknownFor ?? 0) > 0 && /^(listen|message inbox|keepwarm status)/.test(cmd)) {
+      if (cmd.startsWith('listen on')) world.unknownFor = world.unknownFor! - 1
+      const why = 'this process runs under claude-code, and nothing binds it to one of its sessions: its shell names a codex session'
+      return { ...ok(cmd.includes('--json') ? JSON.stringify({ error: { kind: 'unbound_session', harness: 'claude-code' }, message: why }) : ''), exitCode: 3, stderr: `attend: ${why}` }
+    }
+    if (cmd.includes('--unless-off') && (world.writeFailsFor ?? 0) > 0) {
+      world.writeFailsFor = world.writeFailsFor! - 1
+      return { ...ok(), exitCode: 5, stderr: 'attend listen: could not record the listening state: No space left on device' }
+    }
     if (cmd.startsWith('listen beat --mod') && world.noModFlag) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--mod' found" }
     if (cmd.includes('--host') && world.noHostFlag) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--host' found" }
+    if (cmd.startsWith('listen on')) {
+      if (cmd.includes('--unless-off') && world.isOff) return ok('not listening\n')
+      world.isOff = false
+    }
+    if (cmd.startsWith('message inbox --drain') && world.isOff) return ok(DRAIN_NOT_LISTENING)
     if (cmd.startsWith('listen')) return ok(cmd === 'listen off' ? 'not listening\n' : 'listening\n')
     if (cmd === 'peer list') return ok('...\n  3 agent(s), 0 channel(s)\n')
     if (cmd === 'message unread --json') return ok(world.unread ?? '{"unread":0,"held_back":0,"listening":true,"rooms":[]}')
@@ -3525,6 +3552,19 @@ describe('the armed exit', () => {
     expect(policyChecks(h).length).toBe(1)
   })
 
+  // The operator's prompt came before attend knew the session, so no reset
+  // reached the ledger, which still holds the earlier process's stop.
+  test('a stop exit from an earlier process does not come back after the operator has prompted', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 3, exitStatus: '{"exit":{"state":"finished"}}', policy: [finish] })
+    await $.session.start(INTERACTIVE)
+    await typed($)
+    await clock.advance(60_000)
+    expect(h.ran('listen on --host mod --unless-off')).toBe(true)
+    expect(policyChecks(h)).toEqual([])
+    expect(await row($)).toBeUndefined()
+  })
+
   test('the operator\'s next prompt resets the exit, whatever autocompact says, and the session pings as before', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
     const h = host(on, { config: DEFAULT, autocompact: true, policy: [finish] })
@@ -5064,6 +5104,8 @@ describe('keepalive policy: the pure pieces', () => {
     expect(policyArgv('off', { names: ['a'], isPartial: false }, true)).toEqual(base)
     expect(isUnknownFlag({ exitCode: 2, stderr: "error: unexpected argument '--skills' found" })).toBe(true)
     expect(isUnknownFlag({ exitCode: 1, stderr: 'unexpected argument' })).toBe(false)
+    // attend asks again for an unknown session, not for a failed write.
+    expect([0, 1, 2, 3, 5].filter(exitCode => canListenLater({ exitCode }))).toEqual([1, 3])
   })
 
   test('the compaction after the wrap: its plan, its focus and its report', () => {
@@ -5148,6 +5190,78 @@ describe('the sensor host (ADR-416 item 2)', () => {
     const h = host(on, { config: { listening: 'active' }, host: true })
     await $.session.start(INTERACTIVE)
     await clock.advance(1_000)
+    expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
+  })
+
+  // Claude Code started from another agent's shell, before its session record
+  // exists: attend refuses it, since the shell names the other's session.
+  test('a session attend does not know yet listens, drains and gets its host once attend knows it', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { listening: 'active', keepwarm: 'off' }, host: true, unknownFor: 2 })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(1_000)
+    expect(await shows($, /attend not listening/)).toBe(true)
+    expect(h.spawns).toEqual([])
+    await clock.advance(20_000)
+    expect(await shows($, /attend not listening/)).toBe(false)
+    expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
+    // Two refusals and the answer; then it is asked no more.
+    expect(h.count('listen on')).toBe(3)
+    expect(h.ran('message inbox --drain')).toBe(true)
+    expect(h.hostLogs).toEqual([])
+    await clock.advance(30_000)
+    expect(h.count('listen on')).toBe(3)
+  })
+
+  // Polls stop while a turn runs, so the record can appear and the operator
+  // turn listening off before the mod asks again.
+  for (const noUnlessOff of [false, true]) {
+    test(`the operator's off stands against a request to listen still owed${noUnlessOff ? ', with an attend that cannot check for it' : ''}`, async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active', keepwarm: 'off' }, host: true, unknownFor: 1, noUnlessOff })
+      await $.session.start(INTERACTIVE)
+      await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+      await clock.advance(10_000)
+      expect(h.count('listen on')).toBe(1)
+      // attend knows the session now, and accepts the operator's off.
+      h.world.unknownFor = 0
+      h.world.isOff = true
+      await clock.advance(5_000)
+      await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'hi', durationMs: 1, isAborted: false } as never)
+      await clock.advance(60_000)
+      expect(h.world.isOff).toBe(true)
+      expect(h.spawns).toEqual([])
+      expect(await shows($, /attend not listening/)).toBe(true)
+      // Asked once more, conditionally, and then never again.
+      expect(h.argvs.filter(a => a[1] === 'listen' && a[2] === 'on').slice(1)).toEqual([
+        ['attend', 'listen', 'on', '--host', 'mod', '--unless-off'],
+      ])
+      // attend_listen is a new request, and listens.
+      await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)
+      await clock.advance(5_000)
+      expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
+    })
+  }
+
+  test('a retry attend could not write is asked again at the next poll', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { listening: 'active', keepwarm: 'off' }, host: true, unknownFor: 1, writeFailsFor: 1 })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(30_000)
+    // The first ask, the retry that could not write, and the one that listens.
+    expect(h.argvs.filter(a => a[1] === 'listen' && a[2] === 'on').map(a => a.includes('--unless-off'))).toEqual([false, true, true])
+    expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
+  })
+
+  test('attend_listen in a session attend does not know yet says the mod asks again, and it does', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { host: true, unknownFor: 2 })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(1_000)
+    const r = (await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)) as { result?: unknown }
+    expect(String(r.result)).toContain('the mod asks again at each poll')
+    expect(String(r.result)).toContain('its shell names a codex session')
+    await clock.advance(20_000)
     expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
   })
 
