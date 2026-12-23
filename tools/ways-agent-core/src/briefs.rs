@@ -20,8 +20,8 @@
 //! as a record of its own and never guessed onto one.
 //!
 //! The folder and the files are the user's alone (0700 and 0600), since a
-//! handoff can hold sensitive text. A record is written to a dot-file beside
-//! its name and renamed into place, so a reader sees a whole record or none.
+//! handoff can hold sensitive text. A record is written to a dot-file in the
+//! folder and renamed into place, so a reader sees a whole record or none.
 //! Each write also prunes the folder to its [`Retention`]. Nothing here
 //! takes a lock or waits.
 //!
@@ -205,7 +205,8 @@ impl Store {
     /// Keeps `brief` as a new record, prunes, and returns its path.
     pub fn keep(&self, brief: &Brief) -> io::Result<PathBuf> {
         let name = record_name(&brief.session, brief.outcome == Outcome::Pending)?;
-        self.place(&name, brief)?;
+        let staged = self.stage(brief)?;
+        self.place(&staged, &name)?;
         self.prune(now_nanos());
         Ok(self.dir.join(name))
     }
@@ -213,19 +214,23 @@ impl Store {
     /// Keeps the answer to a job: its outcome and usage go into the
     /// session's pending record, when exactly one still waits for an answer.
     /// Otherwise the answer is a record of its own. Returns the path of the
-    /// record that holds it.
+    /// record that holds the answer. An answer that cannot be
+    /// written leaves the pending record as it was.
     pub fn answer(&self, answer: Brief) -> io::Result<PathBuf> {
         let mut waiting = self.waiting(&answer.session, now_nanos())?;
         let (Some((pending, brief)), true) = (waiting.pop(), waiting.is_empty()) else {
             return self.keep(&answer);
         };
         let name = pending.replacen(PENDING, "", 1);
+        // Written before the claim, so no claimed record waits on a write.
+        let staged = self.stage(&Brief { outcome: answer.outcome.clone(), usage: answer.usage.clone(), ..brief })?;
         // The rename is the claim: of two answers to one job, one moves the
         // file, and the other is kept on its own.
         if std::fs::rename(self.dir.join(&pending), self.dir.join(&name)).is_err() {
+            let _ = std::fs::remove_file(&staged);
             return self.keep(&answer);
         }
-        self.place(&name, &Brief { outcome: answer.outcome, usage: answer.usage, ..brief })?;
+        self.place(&staged, &name)?;
         Ok(self.dir.join(name))
     }
 
@@ -287,21 +292,28 @@ impl Store {
         Ok(names)
     }
 
-    /// Writes `brief` as `name`, whole: to a dot-file beside it that is 0600
-    /// from its creation, then renamed.
-    fn place(&self, name: &str, brief: &Brief) -> io::Result<()> {
+    /// Writes `brief` whole to a dot-file of its own in the folder, 0600 from
+    /// its creation, for [`Store::place`] to name. Returns its path.
+    fn stage(&self, brief: &Brief) -> io::Result<PathBuf> {
         ways_core::handoff::create_private(&self.dir)?;
         let body = serde_json::to_vec_pretty(brief)?;
-        let tmp = self.dir.join(format!(".{name}.tmp"));
+        let staged = self.dir.join(format!(".{}.tmp", stamp()));
         let mut open = std::fs::OpenOptions::new();
         open.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-        let written = open.open(&tmp).and_then(|mut f| f.write_all(&body)).and_then(|()| std::fs::rename(&tmp, self.dir.join(name)));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
+        if let Err(e) = open.open(&staged).and_then(|mut f| f.write_all(&body)) {
+            let _ = std::fs::remove_file(&staged);
+            return Err(e);
         }
-        written
+        Ok(staged)
+    }
+
+    /// Renames the dot-file `staged` to the record `name`.
+    fn place(&self, staged: &Path, name: &str) -> io::Result<()> {
+        std::fs::rename(staged, self.dir.join(name)).inspect_err(|_| {
+            let _ = std::fs::remove_file(staged);
+        })
     }
 }
 
@@ -314,16 +326,21 @@ fn now_nanos() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos())
 }
 
+/// `<nanoseconds>-<pid>-<seq>`: sorts by time, unique across processes.
+fn stamp() -> String {
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{:020}-{}-{seq}", now_nanos(), std::process::id())
+}
+
 /// A new record's name. A session id that is not plain could name a path
 /// outside the folder, so it is refused.
 fn record_name(session: &str, pending: bool) -> io::Result<String> {
     if !crate::engine::is_plain_session_id(session) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("not a session id: {session:?}")));
     }
-    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let pending = if pending { PENDING } else { "" };
-    Ok(format!("{:020}-{}-{seq}{pending}_{session}.json", now_nanos(), std::process::id()))
+    Ok(format!("{}{pending}_{session}.json", stamp()))
 }
 
 /// When the record `name` was first written, in nanoseconds since the epoch.

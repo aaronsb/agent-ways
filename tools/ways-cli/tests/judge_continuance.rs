@@ -327,6 +327,48 @@ fn a_record_that_cannot_be_written_changes_neither_the_answer_nor_the_exit() {
 }
 
 #[test]
+fn an_answer_that_cannot_be_written_leaves_the_record_pending_and_waiting() {
+    let fx = Fx::new("full", "engine: claude-code\n");
+    line(&fx.ways(&job_args(&fx.session), CONDITIONS));
+    let names = || -> Vec<String> { std::fs::read_dir(fx.briefs_dir()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect() };
+    let pending = names();
+    // A file size limit of 0 fails each write as a full disk does: the file
+    // is made, no byte goes in, and a rename still works.
+    let script = "trap '' XFSZ; ulimit -f 0; exec \"$0\" \"$@\"";
+    let mut c = Command::new("/bin/sh");
+    c.args(["-c", script, env!("CARGO_BIN_EXE_ways"), "judge", "continuance", "--session", &fx.session, "--parse", "--host"]);
+    let out = fx.run(c, &answer().to_string());
+    assert_eq!(line(&out), serde_json::from_str::<serde_json::Value>(VERDICT).unwrap());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not kept"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(names(), pending, "the record keeps its pending name, and no dot-file stays");
+    // It still takes an answer once there is room.
+    line(&fx.parse(&fx.session, &answer()));
+    let b = fx.brief();
+    assert_eq!((b["handoff"].as_str(), b["outcome"]["status"].as_str()), (Some(HANDOFF), Some("verdict")));
+}
+
+#[test]
+fn of_processes_answering_one_job_at_once_one_joins_and_none_is_lost() {
+    let fx = Fx::new("race", "engine: claude-code\n");
+    line(&fx.ways(&job_args(&fx.session), CONDITIONS));
+    let ready = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                ready.wait();
+                let out = fx.parse(&fx.session, &answer());
+                line(&out);
+                assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            });
+        }
+    });
+    let kept = fx.briefs();
+    assert_eq!(kept.len(), 8, "{kept:#?}");
+    assert!(kept.iter().all(|b| b["outcome"]["status"] == "verdict"), "{kept:#?}");
+    assert_eq!(kept.iter().filter(|b| b["handoff"] == HANDOFF).count(), 1, "{kept:#?}");
+}
+
+#[test]
 fn sessions_judging_at_once_keep_their_own_records() {
     let fx = Fx::new("many", "engine: claude-code\n");
     let sessions: Vec<String> = (0..8).map(|i| format!("{}-{i}", fx.session)).collect();
