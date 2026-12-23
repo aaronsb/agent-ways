@@ -823,7 +823,7 @@ Record where the keepalive policy's wrap reply went, for the status card. The at
 * `--save` — Write the reply read on stdin to --path (outcome file or refused), through a temp file renamed over it
 * `--focus <FOCUS>` — The focus of the wrap's closing `/compact` line, kept for the compaction `after_wrap: compact` asks for after the wrap's keepalives
 * `--marker <MARKER>` — The relay marker the reply ended with. With no relay wrap waiting, it records a `/wrap` run in relay mode
-* `--at <AT>` — When the wrap's turn ended, in epoch seconds (default now), which dates the marker. A `reset` that runs after this command clears it where the prompt came after the turn, even if the prompt came before this command ran
+* `--at <AT>` — When the wrap's turn ended, in epoch seconds (default now), which dates the marker. An operator prompt in that second or later overrides the wrap: a `reset` that runs after this command clears the marker, and after a `reset` that ran first this command records nothing in the ledger
 
 
 

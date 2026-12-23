@@ -913,9 +913,10 @@ pub enum KeepwarmCmd {
         #[arg(long)]
         marker: Option<String>,
         /// When the wrap's turn ended, in epoch seconds (default now), which
-        /// dates the marker. A `reset` that runs after this command clears it
-        /// where the prompt came after the turn, even if the prompt came
-        /// before this command ran
+        /// dates the marker. An operator prompt in that second or later
+        /// overrides the wrap: a `reset` that runs after this command clears
+        /// the marker, and after a `reset` that ran first this command
+        /// records nothing in the ledger
         #[arg(long)]
         at: Option<u64>,
     },

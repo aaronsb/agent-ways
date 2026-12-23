@@ -900,6 +900,72 @@ fn a_prompt_after_the_wraps_turn_ended_clears_its_marker() {
     }
 }
 
+/// The wrap's report and the reset of a prompt typed after its turn ended
+/// reach attend in either order. The ledger and the next check are the same,
+/// and nothing compacts, for a wrap the policy sent and for a `/wrap`, also
+/// where the prompt falls in the second the turn ended.
+#[test]
+fn a_wrap_reported_after_a_later_prompts_reset_is_not_recorded() {
+    let w = Warm::new("ka-late-report");
+    let (id, _) = relay_wrap_sent(&w);
+    let marker = format!("relay: continue tasks=1 goal=none wrap={id} head=e6bbfbdd");
+    let sent = std::fs::read_to_string(w.ledger()).unwrap();
+    let t = now();
+    let run = |args: &[&str]| {
+        let out = w.run(args);
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let reset = |at: u64| run(&["keepwarm", "reset", "--at", &at.to_string()]);
+    let report = |at: u64| run(&["keepwarm", "wrapped", "transcript", "--focus", "keep it", "--marker", &marker, "--at", &at.to_string()]);
+    let ledger = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(w.ledger()).unwrap()).unwrap()["policy"].clone();
+    // The ledger after both calls, what the next check does, and the ledger
+    // it leaves.
+    let end = || {
+        let before = ledger();
+        let d = policy(&w, "off");
+        (before, d, ledger())
+    };
+    for (name, typed, prompted) in [("sent", false, t - 3), ("sent, same second", false, t - 6), ("typed", true, t - 3), ("typed, same second", true, t - 6)] {
+        let from = || {
+            std::fs::write(w.ledger(), &sent).unwrap();
+            if typed {
+                reset(t - 60);
+            }
+        };
+        from();
+        report(t - 6);
+        assert_eq!(ledger()["marker"], marker.as_str(), "{name}: the report alone is recorded");
+        reset(prompted);
+        let report_first = end();
+        from();
+        reset(prompted);
+        report(t - 6);
+        let reset_first = end();
+        assert_eq!(reset_first, report_first, "{name}");
+        assert_eq!(reset_first.1["action"], "none", "{name}: {}", reset_first.1);
+    }
+}
+
+/// A `/wrap`'s own prompt comes before its turn ends, so its marker is
+/// recorded after that prompt's reset. A report with no `--at`, from a mod
+/// before the flag, or with a time in the future, is taken as of now and is
+/// recorded, also in the reset's own second.
+#[test]
+fn a_wrap_whose_turn_ended_after_the_last_prompt_keeps_its_marker() {
+    let t = now();
+    let (ended, future) = ((t - 3).to_string(), (t + 3600).to_string());
+    for (name, prompted, at) in [("typed", Some(t - 6), Some(&ended)), ("no-flag", None, None), ("future", None, Some(&future))] {
+        let w = Warm::new(&format!("ka-own-prompt-{name}"));
+        let (id, _) = relay_wrap_sent(&w);
+        let marker = format!("relay: continue tasks=1 goal=none wrap={id} head=e6bbfbdd");
+        assert!(w.run(&["keepwarm", "reset", "--at", &prompted.unwrap_or_else(now).to_string()]).status.success());
+        let mut args = vec!["keepwarm", "wrapped", "transcript", "--marker", &marker];
+        args.extend(at.iter().flat_map(|at| ["--at", at.as_str()]));
+        assert!(w.run(&args).status.success());
+        assert_eq!(policy(&w, "off")["action"], "compact", "{name}");
+    }
+}
+
 /// A relay wrap's compaction, then the operator's `/wrap handoff`, whose
 /// skill records its own id: `wrap-id` gives the PreCompact hook the
 /// handoff wrap's id, not the relay wrap's.

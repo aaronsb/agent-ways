@@ -405,6 +405,19 @@ pub(crate) fn stop_on_doubt(p: &mut Policy, why: String) {
     p.handed = true;
 }
 
+/// Whether the operator has prompted since a turn that ended at `ended`. A
+/// wrap's report from such a turn comes too late (`attend keepwarm wrapped
+/// --at`), and nothing of it is recorded: the prompt's [`reset`] has cleared
+/// the wrap it belongs to, and would clear its outcome, focus and marker had
+/// they come first. The ids stay as the reset left them.
+///
+/// A prompt in the turn's own second counts as after it, as in [`reset`]. One
+/// dated after `now` comes from before the clock was set back, and does not
+/// count.
+pub fn prompted_since(p: &Policy, ended: u64, now: u64) -> bool {
+    p.operator_at.is_some_and(|at| (ended..=now).contains(&at))
+}
+
 /// `attend keepwarm wrapped`: where the wrap's reply went (`line`, the
 /// card's words for `outcome`), the focus of its closing `/compact` line,
 /// and its relay marker. A marker with no relay wrap waiting is a `/wrap`
