@@ -117,16 +117,17 @@ Write one self-contained continuation prompt. Save it at the path from `ways han
 - **Each checkout has its own note.** A worktree is a checkout, and the startup lookup stops there, so a session started in another checkout is not offered this note. Write it in the checkout where the next agent starts. Removing a worktree deletes an ignored note in it.
 - **Keep the note out of commits.** `ways init` lists it in the `.agents/.gitignore` it creates. In a project whose ignore files do not cover it, never stage it.
 
-**Session identity.** The path command uses `CODEX_THREAD_ID` in Codex and `CLAUDE_CODE_SESSION_ID` in Claude Code. For Claude Code it can recover the starting directory from the transcript's first recorded `cwd`. If the shell has moved, pass `--project <original directory>` when needed. A managed worktree keys by its main checkout. A boundary refusal names the path it checked.
+**Session identity.** The path command uses `CODEX_THREAD_ID` in Codex and `CLAUDE_CODE_SESSION_ID` in Claude Code. Where one agent was started from the other's shell, both are set, and the command takes the nearest agent's. For Claude Code it can recover the starting directory from the transcript's first recorded `cwd`. If the shell has moved, pass `--project <original directory>` when needed. A managed worktree keys by its main checkout. A boundary refusal names the path it checked.
 
-The file's first line is `<YYYY-MM-DD> <short HEAD> wrap=<wrap id>` in both modes, such as `2026-11-26 e6bbfbdd wrap=20261126T214012Z-3f9a1c2e`, and the prompt starts on the next line. The wrap id names this one wrap. The attend mod and the PreCompact hook treat the file as fresh when its first line carries the id of the wrap they judge, so a handoff left over from an earlier wrap is not taken for this one. Where attend recorded no id, the PreCompact hook takes the file as fresh when its first line names today's date and the current HEAD. When a wrap turn from the attend mod names a wrap id, set `WRAP_ID` to that id and skip the two lines that make one. Otherwise make one from the UTC time and the first 8 letters and digits of the session id, or, where no session id is set, the shell's process id and a random number. In either case record the id with attend, in both modes, so the PreCompact hook knows this wrap:
+The file's first line is `<YYYY-MM-DD> <short HEAD> wrap=<wrap id>` in both modes, such as `2026-11-26 e6bbfbdd wrap=20261126T214012Z-3f9a1c2e`, and the prompt starts on the next line. The wrap id names this one wrap. The attend mod and the PreCompact hook treat the file as fresh when its first line carries the id of the wrap they judge, so a handoff left over from an earlier wrap is not taken for this one. Where attend recorded no id, the PreCompact hook takes the file as fresh when its first line names today's date and the current HEAD. When a wrap turn from the attend mod names a wrap id, set `WRAP_ID` to that id and skip the two lines that make one. Otherwise make one from the UTC time and the first 8 letters and digits of the name `ways handoff path` gives this session's file, which in Claude Code is the session id, or, where it names none, the shell's process id and a random number. In either case record the id with attend, in both modes, so the PreCompact hook knows this wrap:
 
 ```bash
-SID="$(printf '%s' "${CODEX_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}}" | tr -cd '0-9A-Za-z' | cut -c1-8)"
+HANDOFF="$(ways handoff path --ensure)"                                # this session's handoff file
+SID="$(basename "$HANDOFF" .md | tr -cd '0-9A-Za-z' | cut -c1-8)"
 WRAP_ID="$(date -u +%Y%m%dT%H%M%SZ)-${SID:-p$$r${RANDOM:-0}}"
 attend keepwarm wrap-id --record "$WRAP_ID" >/dev/null 2>&1 || true   # no attend, nothing recorded
 echo "$(date +%F) $(git rev-parse --short HEAD) wrap=$WRAP_ID"        # the handoff's first line
-ways handoff path --ensure                                             # this session's handoff file
+echo "$HANDOFF"
 ```
 
 Keep the printed wrap id and path across shell calls. Step 4 uses the same id. If the shell names no session, use `--session` and `--harness` with the verified native id and harness. Never use a gauge or id from another session.
