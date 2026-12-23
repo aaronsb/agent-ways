@@ -227,9 +227,9 @@ pub struct Policy {
     /// The relay marker the wrap's reply ended with, as the mod reported it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marker: Option<String>,
-    /// When the mod reported that marker, which can be long after the wrap
-    /// it joined was sent. A ledger from before this field has none, and a
-    /// `/wrap` in it reads as reported at [`Policy::wrapped_at`].
+    /// When the turn that marker closed ended, which can be long after the
+    /// wrap it joined was sent. A ledger from before this field has none,
+    /// and a `/wrap`'s marker in it reads as of [`Policy::wrapped_at`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marker_at: Option<u64>,
     /// Resumes submitted since the operator's last prompt.
@@ -309,9 +309,9 @@ impl Policy {
 /// The mod may send a prompt's reset late, after the prompt's own turn
 /// recorded a boundary. The ledger then ends as if the reset had come first:
 /// a boundary judged after `at` stays, with its wait on the operator and the
-/// relay stop of its doubt, and so does a relay marker reported after it, as
-/// the `/wrap` it is after a reset on time, even where it joined an older
-/// wrap. A wrap a check sent after `at` goes. The check was running when
+/// relay stop of its doubt, and so does a relay marker whose turn ended after
+/// it, as the `/wrap` it is after a reset on time, even where it joined an
+/// older wrap. A wrap a check sent after `at` goes. The check was running when
 /// the operator prompted, and the mod submits no turn that a prompt overtook.
 /// The counts start again.
 ///
@@ -408,18 +408,18 @@ pub(crate) fn stop_on_doubt(p: &mut Policy, why: String) {
 /// `attend keepwarm wrapped`: where the wrap's reply went (`line`, the
 /// card's words for `outcome`), the focus of its closing `/compact` line,
 /// and its relay marker. A marker with no relay wrap waiting is a `/wrap`
-/// run in relay mode, recorded as a wrap now. An unfinished relay wrap
-/// stops the relay.
+/// run in relay mode, recorded as a wrap at `at`, when the wrap's turn
+/// ended. An unfinished relay wrap stops the relay.
 ///
 /// References:
 /// - ADR-417 item 2b: a `/wrap` in relay mode ends with the marker and is
 ///   handled as a wrap the policy sent.
-pub fn wrapped(p: &mut Policy, outcome: WrapOutcome, line: String, focus: Option<String>, marker: Option<String>, now: u64) {
+pub fn wrapped(p: &mut Policy, outcome: WrapOutcome, line: String, focus: Option<String>, marker: Option<String>, at: u64) {
     // An unfinished wrap wrote no handoff: nothing compacts after it.
     let focus = focus.filter(|_| outcome != WrapOutcome::Unfinished);
     if let Some(m) = marker.filter(|_| outcome != WrapOutcome::Unfinished) {
         if !(p.relay && p.wrapped_at.is_some() && p.marker.is_none() && p.stopped.is_none()) {
-            p.wrapped_at = Some(now);
+            p.wrapped_at = Some(at);
             p.relay = true;
             p.trigger = Some("wrap".into());
             p.wrap_id = None;
@@ -429,7 +429,7 @@ pub fn wrapped(p: &mut Policy, outcome: WrapOutcome, line: String, focus: Option
             p.handed = false;
         }
         p.marker = Some(m);
-        p.marker_at = Some(now);
+        p.marker_at = Some(at);
     } else if outcome == WrapOutcome::Unfinished && p.relay && p.wrapped_at.is_some() && p.stopped.is_none() {
         stop_relay(p, "wrap unfinished", line.clone());
     }

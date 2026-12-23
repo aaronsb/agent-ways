@@ -912,6 +912,11 @@ pub enum KeepwarmCmd {
         /// waiting, it records a `/wrap` run in relay mode
         #[arg(long)]
         marker: Option<String>,
+        /// When the wrap's turn ended, in epoch seconds (default now), which
+        /// dates the marker. A `reset` for a later prompt clears it, even
+        /// where the prompt came before this command ran
+        #[arg(long)]
+        at: Option<u64>,
     },
     /// Record the compaction after the wrap, for the status card and so
     /// nothing more follows. The attend mod runs it once the compaction

@@ -1396,11 +1396,11 @@ async function keepaliveOperator($: $, mod: Mod) {
 /** A main-loop turn ended, which restarts the clock: the timer is set for
  *  the first point a check could be due, and attend names the due point
  *  there. The wrap's turn routes its reply first. */
-async function keepaliveTurnEnded($: $, mod: Mod, e: { turnId: string; reason: string; answer?: string }) {
+async function keepaliveTurnEnded($: $, mod: Mod, e: { turnId: string; reason: string; answer?: string }, endedAtMs: number) {
   const ka = mod.ka
   if (!ka.applies) return
-  const isWrap = await routeWrap($, ka, e.turnId, e.reason, e.answer ?? '')
-  if (!isWrap && e.reason === 'answer') await relayTurnEnded($, mod, e.answer ?? '')
+  const isWrap = await routeWrap($, ka, e.turnId, e.reason, e.answer ?? '', endedAtMs)
+  if (!isWrap && e.reason === 'answer') await relayTurnEnded($, mod, e.answer ?? '', endedAtMs)
   if (mod.running.size > 0) return
   ka.retries = 0
   // A relay wrap's answer, a stop line, or a fill past the threshold is
@@ -1421,13 +1421,13 @@ async function keepaliveTurnEnded($: $, mod: Mod, e: { turnId: string; reason: s
  *  - ADR-417 item 2b: a `/wrap` in relay mode ends with the marker.
  *  - ADR-417 item 3: the PreCompact hook asks attend for the last wrap's id.
  *  - ADR-417 item 5: a resumed turn may stop the relay with a stop line. */
-async function relayTurnEnded($: $, mod: Mod, answer: string) {
+async function relayTurnEnded($: $, mod: Mod, answer: string, endedAtMs: number) {
   const ka = mod.ka
   const marker = relayMarkerOf(answer)
   if (marker !== undefined) {
     ka.relayReply = answer
     ka.isRelayPending = true
-    await serialize(ka, () => run($, wrappedArgv('transcript', '', undefined, marker)))
+    await serialize(ka, () => run($, wrappedArgv('transcript', '', undefined, marker, endedAtMs / 1000)))
     return
   }
   const stop = relayStopOf(answer)
@@ -1440,7 +1440,7 @@ async function relayTurnEnded($: $, mod: Mod, answer: string) {
  *  records where it went (ADR-414 item 6). Only the turn the wrap's own
  *  text started is routed; a turn that ended other than with an answer is
  *  written nowhere. */
-async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, answer: string): Promise<boolean> {
+async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, answer: string, endedAtMs: number): Promise<boolean> {
   const w = ka.wrap
   if (!w || w.turnId === undefined || w.turnId !== turnId) return false
   ka.wrap = undefined
@@ -1461,7 +1461,7 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
   if (w.route.after === 'relay') {
     ka.relayReply = reply
     ka.isRelayPending = plan.kind !== 'unfinished'
-    const argv = plan.kind === 'unfinished' ? wrappedArgv('unfinished', plan.detail) : wrappedArgv('transcript', '', undefined, relayMarkerOf(reply))
+    const argv = plan.kind === 'unfinished' ? wrappedArgv('unfinished', plan.detail) : wrappedArgv('transcript', '', undefined, relayMarkerOf(reply), endedAtMs / 1000)
     await serialize(ka, () => run($, argv))
     return true
   }
@@ -2430,12 +2430,14 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    // Read first: a prompt can come while the rest of the chain runs.
+    const endedAtMs = await $.clock.now()
     const done = await next(e)
     if (e.agentId !== undefined) return done
     mod.running.delete(e.turnId)
     mod.lastActivityMs = await $.clock.now()
     void settleLedger($, mod)
-    await keepaliveTurnEnded($, mod, e)
+    await keepaliveTurnEnded($, mod, e, endedAtMs)
     scheduleBoundary($, mod)
     // Whatever the Stop hook left (or all of it, where no Stop hook runs).
     if (mod.canPoll) $.clock.after(250, () => void tick($, mod, true))

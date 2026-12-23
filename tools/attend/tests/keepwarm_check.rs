@@ -854,6 +854,15 @@ fn a_relay_wraps_on_fill_compacts_with_the_handoff_and_resumes() {
 /// A relay wrap through the CLI up to the point its marker is judged.
 /// Returns the wrap's id and the handoff file.
 fn relay_wrap_judged(w: &Warm, marker_head: &str) -> (String, PathBuf) {
+    let (id, handoff) = relay_wrap_sent(w);
+    let marker = format!("relay: {marker_head} tasks=1 goal=none wrap={id} head=e6bbfbdd");
+    assert!(w.run(&["keepwarm", "wrapped", "transcript", "--marker", &marker]).status.success());
+    (id, handoff)
+}
+
+/// A relay wrap through the CLI up to its handoff, its marker not reported.
+/// Returns the wrap's id and the handoff file.
+fn relay_wrap_sent(w: &Warm) -> (String, PathBuf) {
     w.settings(r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.relay":{"value":"on"}}"#);
     let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&w.f.origin).status().unwrap();
     assert!(init.success());
@@ -865,9 +874,30 @@ fn relay_wrap_judged(w: &Warm, marker_head: &str) -> (String, PathBuf) {
     let handoff = own_handoff(w);
     std::fs::create_dir_all(handoff.parent().unwrap()).unwrap();
     std::fs::write(&handoff, format!("2026-11-26 e6bbfbdd wrap={id}\nContinue work.\n\nTASKS — one.\n\nDO NEXT — start.\n")).unwrap();
-    let marker = format!("relay: {marker_head} tasks=1 goal=none wrap={id} head=e6bbfbdd");
-    assert!(w.run(&["keepwarm", "wrapped", "transcript", "--marker", &marker]).status.success());
     (id, handoff)
+}
+
+/// The operator prompts after a wrap's turn ended and before attend reads
+/// its clock for the marker's report. `--at` dates the marker by the turn's
+/// end, so the prompt's reset clears it and nothing compacts. Without the
+/// flag, or with a time in the future, the marker is dated now, after the
+/// prompt, and stays.
+#[test]
+fn a_prompt_after_the_wraps_turn_ended_clears_its_marker() {
+    let t = now();
+    let (ended, prompted) = ((t - 6).to_string(), (t - 3).to_string());
+    let future = (t + 3600).to_string();
+    for (name, at, action) in [("ended", Some(&ended), "none"), ("no-flag", None, "compact"), ("future", Some(&future), "compact")] {
+        let w = Warm::new(&format!("ka-marker-at-{name}"));
+        let (id, _) = relay_wrap_sent(&w);
+        let marker = format!("relay: continue tasks=1 goal=none wrap={id} head=e6bbfbdd");
+        let mut args = vec!["keepwarm", "wrapped", "transcript", "--marker", &marker];
+        args.extend(at.iter().flat_map(|at| ["--at", at.as_str()]));
+        let out = w.run(&args);
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(w.run(&["keepwarm", "reset", "--at", &prompted]).status.success());
+        assert_eq!(policy(&w, "off")["action"], action, "{name}");
+    }
 }
 
 /// A relay wrap's compaction, then the operator's `/wrap handoff`, whose

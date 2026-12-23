@@ -207,7 +207,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
                 println!("judged wrap {id}: {}, carried out {}, the handoff {}; no exit is armed", verdict.as_str(), moved.as_str(), handoff.as_str());
             }
         }
-        KeepwarmCmd::Wrapped { outcome, detail, path, save, focus, marker } => {
+        KeepwarmCmd::Wrapped { outcome, detail, path, save, focus, marker, at } => {
             let Some(o) = WrapOutcome::parse(&outcome) else {
                 eprintln!("keepwarm wrapped takes transcript, file, sent, refused or unfinished");
                 std::process::exit(2);
@@ -222,7 +222,8 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             };
             let focus = focus.map(|f| f.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|f| !f.is_empty());
             let marker = marker.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
-            let recorded = update_policy(&dir, sid, |p| policy::wrapped(p, o, line, focus, marker, now));
+            let at = at.filter(|t| *t <= now).unwrap_or(now);
+            let recorded = update_policy(&dir, sid, |p| policy::wrapped(p, o, line, focus, marker, at));
             if !recorded {
                 std::process::exit(1);
             }

@@ -3215,7 +3215,7 @@ describe('relay mode', () => {
     await started($, clock)
     expect(h.submitted).toEqual([WRAP])
     await turn($, 'tw', framedPluginPrompt('attend', WRAP), `Continuation prompt written.\n\n${MARKER}`)
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER, '--at', String(clock.now() / 1000)])
     expect(h.compacts).toEqual([])
     await clock.advance(2_000)
     expect(h.compacts).toEqual([INSTRUCTIONS])
@@ -3391,9 +3391,28 @@ describe('relay mode', () => {
     await started($, clock)
     await typed($, '/wrap')
     await turn($, 't1', '/wrap', `Handoff written.\n\`${MARKER}\``)
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER, '--at', String(clock.now() / 1000)])
     await clock.advance(2_000)
     expect(h.compacts).toEqual([INSTRUCTIONS])
+  })
+
+  test('the marker carries the time its turn ended, not the time attend hears of it', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    let release = () => {}
+    // A check still on the chain when the turn ends holds the report back.
+    const hold = new Promise<void>(r => (release = r))
+    const h = host(on, { config: RELAY, autocompact: false, hold, policy: [decision({ relay: true }), compact] })
+    await started($, clock)
+    await $.turn.start({ text: '/wrap', turnId: 't1' } as never)
+    const endedAt = clock.now()
+    const ended = $.turn.complete({ turnId: 't1', reason: 'answer', answer: MARKER, durationMs: 1, isAborted: false } as never)
+    await clock.advance(3_000)
+    const reports = () => h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm wrapped')
+    const early = reports()
+    release()
+    await ended
+    expect(early).toEqual([])
+    expect(reports()).toEqual([['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER, '--at', String(endedAt / 1000)]])
   })
 
   test('with relay off a marker is still reported, for its id, and nothing compacts', async ($, on) => {
@@ -3403,7 +3422,7 @@ describe('relay mode', () => {
     await turn($, 't1', '/wrap', MARKER)
     // A skill that read relay on: attend records the wrap's id, and with
     // relay off by the time it judges, nothing compacts.
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER, '--at', String(clock.now() / 1000)])
     await clock.advance(2_000)
     expect(h.compacts).toEqual([])
     expect(h.submitted).toEqual([])

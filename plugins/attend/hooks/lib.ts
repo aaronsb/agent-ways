@@ -216,12 +216,15 @@ export function isUnknownFlag(r: { exitCode: number; stderr: string }): boolean 
 
 /** Where the wrap's reply went, for the status card; with `focus`, the
  *  wrap's closing `/compact` focus, which a compaction later uses; with
- *  `marker`, the relay marker its reply ended with.
+ *  `marker`, the relay marker its reply ended with, and `endedAtS`, when
+ *  its turn ended (epoch seconds), which dates the marker against the
+ *  operator's prompts.
  *
  *  References:
  *  - ADR-417 item 8: the relay marker a wrap in relay mode ends with. */
-export function wrappedArgv(outcome: WrapOutcome, detail: string, focus?: string, marker?: string): string[] {
-  return [ATTEND, 'keepwarm', 'wrapped', outcome, '--detail', oneLine(detail), ...focusArgs(focus), ...(marker === undefined ? [] : ['--marker', marker])]
+export function wrappedArgv(outcome: WrapOutcome, detail: string, focus?: string, marker?: string, endedAtS?: number): string[] {
+  const at = marker === undefined || endedAtS === undefined ? [] : ['--at', String(Math.floor(endedAtS))]
+  return [ATTEND, 'keepwarm', 'wrapped', outcome, '--detail', oneLine(detail), ...focusArgs(focus), ...(marker === undefined ? [] : ['--marker', marker]), ...at]
 }
 
 function focusArgs(focus: string | undefined): string[] {
