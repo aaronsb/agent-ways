@@ -61,7 +61,8 @@ const ANSWER_GRACE_SECS: u64 = 60;
 
 /// How far ahead of the clock a record may be dated and still count as new:
 /// the small step a time service takes. One dated further ahead is from
-/// before the clock was set back, so its age is unknown.
+/// before the clock was set back, and its age is unknown until the clock
+/// catches up: it takes no answer, and goes first when a cap is exceeded.
 const AHEAD_SECS: u64 = 60;
 
 /// How old a dot-file is before it counts as left by a write that died.
@@ -259,12 +260,13 @@ impl Store {
     }
 
     /// Removes the records past the retention at `now`, in nanoseconds since
-    /// the epoch: those too old or dated ahead ([`AHEAD_SECS`]), then the
-    /// oldest past the count or the bytes. `written`, the record just
-    /// written, stays whatever its size or its date. Dot-files a dead write
-    /// left go too. A file that cannot be removed is left for the next write.
+    /// the epoch: those too old, then past the count or the bytes the ones
+    /// dated ahead ([`AHEAD_SECS`]) and after them the oldest. `written`, the
+    /// record just written, stays whatever its size or its date. Dot-files a
+    /// dead write left go too. A file that cannot be removed is left for the
+    /// next write.
     fn prune(&self, now: u128, written: &str) {
-        let expired = |name: &str, secs: u64| written_at(name).is_some_and(|t| is_ahead(t, now) || now.saturating_sub(t) > u128::from(secs) * NANOS_PER_SEC);
+        let expired = |name: &str, secs: u64| written_at(name).is_some_and(|t| now.saturating_sub(t) > u128::from(secs) * NANOS_PER_SEC);
         for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let name = entry.file_name();
             if name.to_str().and_then(|n| n.strip_prefix('.')).is_some_and(|n| expired(n, LEFTOVER_SECS)) {
@@ -273,7 +275,10 @@ impl Store {
         }
         let size = |name: &str| std::fs::metadata(self.dir.join(name)).map_or(0, |m| m.len());
         let (mut count, mut bytes) = (1, size(written));
-        for name in self.names().unwrap_or_default().iter().rev().filter(|n| *n != written) {
+        let mut names = self.names().unwrap_or_default();
+        // First to go first: those dated ahead, then by age.
+        names.sort_by_key(|n| !written_at(n).is_some_and(|t| is_ahead(t, now)));
+        for name in names.iter().rev().filter(|n| *n != written) {
             let mut gone = expired(name, self.retention.max_age_secs);
             if !gone {
                 count += 1;
@@ -581,15 +586,24 @@ mod tests {
     }
 
     #[test]
-    fn records_dated_ahead_go_and_the_one_just_written_stays() {
+    fn a_clock_set_back_drops_nothing_while_the_store_is_under_its_caps() {
+        let fx = Fx::new("ahead-under");
+        let ahead: Vec<PathBuf> = (1..=3).map(|days| fx.ahead(&answer("s1"), days * DAY)).collect();
+        let new = fx.store().keep(&answer("s1")).unwrap();
+        assert_eq!(fx.store().records().unwrap(), [vec![new], ahead].concat());
+    }
+
+    #[test]
+    fn past_the_cap_records_dated_ahead_go_first_and_the_one_just_written_stays() {
         let fx = Fx::new("ahead");
         let three = fx.store().with_retention(Retention { max_records: 3, ..Retention::default() });
-        for _ in 0..3 {
-            fx.ahead(&answer("s1"), DAY);
-        }
+        let old = fx.aged(&answer("s1"), 200);
+        fx.ahead(&answer("s1"), DAY);
+        let ahead = fx.ahead(&answer("s1"), 2 * DAY);
         let first = three.keep(&answer("s1")).unwrap();
+        assert_eq!(three.records().unwrap(), [old.clone(), first.clone(), ahead]);
         let second = three.keep(&answer("s1")).unwrap();
-        assert_eq!(three.records().unwrap(), [first, second]);
+        assert_eq!(three.records().unwrap(), [old, first, second]);
         // A small step back leaves the records of the last seconds. They
         // sort past the new one, which stays when the count is full.
         let near = fx.ahead(&answer("s1"), 5);
