@@ -28,7 +28,7 @@ if [[ -n "$ADR_SCRIPT" ]]; then
   echo "| \`$ADR_SCRIPT domains\` | \`$ADR_SCRIPT view <N>\`$READ_WITH |"
 else
   # No tool — check for ADR files directly
-  ADR_COUNT=$(find "$PROJECT_DIR" -name "ADR-*.md" 2>/dev/null | wc -l)
+  ADR_COUNT=$(find "$PROJECT_DIR" -name "ADR-*.md" 2>/dev/null | wc -l | tr -d ' ')
   if [[ "$ADR_COUNT" -gt 0 ]]; then
     echo "**$ADR_COUNT ADR files found** (no ADR tool — read files directly from \`docs/architecture/\`)"
   fi
