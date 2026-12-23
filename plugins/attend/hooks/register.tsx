@@ -356,13 +356,13 @@ async function rememberListening($: $, mod: Mod, id: string) {
  *  stands was recorded after it. attend 2.1.2 and earlier would clear that
  *  too, so there the reset is dropped: nothing is owed, the policy checks go
  *  on, and a stop finishes the session. Whether attend compares the times is
- *  asked at most once, and an attend that does not answer counts as one that
- *  does not. */
+ *  asked until attend answers once; a call with no answer drops this reset, as
+ *  that loses no stop, and the next one asks again. */
 async function sendReset($: $, ka: Keepalive, atMs: number): Promise<ProcessRunResult | 'dropped'> {
   if (ka.exit !== undefined || ka.isRelayPending) {
     if (ka.isDated === undefined) {
       const help = await run($, WRAPPED_HELP_ARGV)
-      ka.isDated = help.exitCode === 0 && /--at\b/.test(help.stdout)
+      if (help.exitCode === 0) ka.isDated = /--at\b/.test(help.stdout)
     }
     if (!ka.isDated) return 'dropped'
   }
@@ -1322,12 +1322,15 @@ async function checkKeepalive($: $, mod: Mod) {
         if (plan.submit.kind === 'wrap') await run($, wrappedArgv('unfinished', 'a turn started before the wrap went in'))
         // A turn that starts before a relay's compaction defers it: attend
         // records none until the mod reports one ran, so that turn's end
-        // judges again.
+        // judges again. An operator prompt cleared the relay instead: it
+        // must not read as pending again, or `sendReset` takes it for newer
+        // than that prompt.
         //
         // References:
         // - ADR-417 item 4: the mod compacts and resumes only between turns.
-        if (plan.submit.kind === 'compact' && d.relay) deferRelay($, ka, 'a turn started before it')
-        else if (plan.submit.kind === 'compact') await run($, compactedArgv('a turn started before the compaction'))
+        if (plan.submit.kind === 'compact' && d.relay) {
+          if (ka.operatorEpoch === operatorThen) deferRelay($, ka, 'a turn started before it')
+        } else if (plan.submit.kind === 'compact') await run($, compactedArgv('a turn started before the compaction'))
         return
       }
       if (plan.submit.kind === 'compact' && d.relay) {

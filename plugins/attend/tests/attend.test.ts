@@ -3427,22 +3427,27 @@ describe('relay mode', () => {
     expect(h.submitted).toEqual([])
   })
 
-  test('an operator prompt while attend judges the wrap compacts nothing', async ($, on) => {
-    const clock = mock.clock(on, { now: T0 })
-    let release = () => {}
-    const world: World = { config: RELAY, autocompact: false, policy: [wrap, compact] }
-    const h = host(on, world)
-    await started($, clock)
-    await turn($, 'tw', framedPluginPrompt('attend', WRAP), MARKER)
-    world.hold = new Promise<void>(r => (release = r))
-    await clock.advance(1_500)
-    await typed($, 'back now')
-    release()
-    await clock.advance(2_000)
-    expect(h.compacts).toEqual([])
-    expect(h.submitted).toEqual([WRAP])
-    expect(h.ran('keepwarm reset')).toBe(true)
-  })
+  // attend 2.1.2 clears a pending relay wrap by any reset, so the mod drops a
+  // late one while it holds a wrap for newer than the prompt.
+  for (const noWrappedAt of [false, true]) {
+    test(`an operator prompt while attend judges the wrap compacts nothing${noWrappedAt ? ' with attend 2.1.2' : ''}`, async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      let release = () => {}
+      const world: World = { config: RELAY, autocompact: false, noWrappedAt, policy: [wrap, compact] }
+      const h = host(on, world)
+      await started($, clock)
+      await turn($, 'tw', framedPluginPrompt('attend', WRAP), MARKER)
+      world.hold = new Promise<void>(r => (release = r))
+      await clock.advance(1_500)
+      await typed($, 'back now')
+      release()
+      await clock.advance(2_000)
+      expect(h.compacts).toEqual([])
+      expect(h.submitted).toEqual([WRAP])
+      expect(h.ran('keepwarm reset')).toBe(true)
+      expect(h.logs.some(l => l.includes("the relay's compaction waits"))).toBe(false)
+    })
+  }
 
   test('a stop compacts with the handoff, submits no resume, and sends the reply to the operator with the handoff line', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
@@ -3945,18 +3950,26 @@ describe('the armed exit', () => {
       })
     }
 
-    test('an attend that does not say which it is loses no stop', async ($, on) => {
+    test('an attend that does not say which it is loses no stop, and is asked again', async ($, on) => {
       const clock = mock.clock(on, { now: T0 })
-      const h = host(on, { config: RELAY, autocompact: true, noWrappedAt: true, wrappedHelpFails: true, policy: [decision({ relay: true }), finishRelay], now: clock.now })
+      const h = host(on, { config: RELAY, autocompact: true, wrappedHelpFails: true, policy: [decision({ relay: true }), finishRelay], now: clock.now })
       await $.session.start(INTERACTIVE)
       await clock.advance(5_000)
-      h.world.resetRuns = [failed(127)]
-      await typed($)
-      await clock.advance(2_000)
-      await stopTurn($, 't1')
-      await clock.advance(60_000)
-      expect(h.world.exitStatus).toContain('armed')
-      expect(h.count('keepwarm wrapped --help')).toBe(1)
+      const sent: number[] = []
+      for (const id of ['t1', 't2']) {
+        const before = resets(h).length
+        h.world.resetRuns = [failed(127)]
+        await typed($)
+        await clock.advance(2_000)
+        await stopTurn($, id)
+        await clock.advance(60_000)
+        expect(h.world.exitStatus).toContain('armed')
+        sent.push(resets(h).length - before)
+        h.world.wrappedHelpFails = false
+      }
+      // The first is dropped, the second sent again once the help answered.
+      expect(sent).toEqual([1, 2])
+      expect(h.count('keepwarm wrapped --help')).toBe(2)
     })
   })
 
