@@ -3,7 +3,7 @@ description: optimizing way vocabulary, reviewing matching quality, analyzing ga
 vocabulary: optimize vocabulary suggest gaps coverage unused tune scoring health audit sparsity discrimination overlap
 macro: prepend
 scope: agent
-requires: ["Read", "Bash(awk:*)", "Bash(find:*)", "Bash(grep:*)", "Bash(sed:*)", "Bash(sort:*)", "Bash(ways:*)"]
+requires: ["Read", "Bash(awk:*)", "Bash(find:*)", "Bash(grep:*)", "Bash(head:*)", "Bash(sort:*)", "Bash(ways:*)"]
 refire: 0.15
 ---
 <!-- epistemic: heuristic -->
@@ -15,7 +15,7 @@ refire: 0.15
 suggest → interpret → apply → test → verify
 ```
 
-1. **Survey**: the Current Way Health table prepended above covers every semantic way. For one way's detail, run `ways author suggest <way-file>`.
+1. **Survey**: the Current Way Health table prepended above lists the ways with the highest gap ratio, and the command under it prints every way. For one way's detail, run `ways author suggest <way-file>`.
 2. **Interpret**: Gaps vs intentional unused (see below)
 3. **Apply**: edit the `vocabulary:` line by hand, since `ways author suggest` only reports. Then run `ways corpus` and review the edit in the diff.
 4. **Test**: `/ways-tests score-all "<sample prompt>"` to verify discrimination
@@ -67,22 +67,9 @@ Recall and precision are shaped by the **content** of a way's vocabulary and pat
 
 When a way mis-fires, the fix is **measure → edit vocabulary/pattern → re-measure**, never "move a threshold." Measure through `tools/scripts/probe-measure.py`, which scores candidate probes against the calibrated `g(s)`. For a keyword that is a common word and would otherwise trip the pattern-hygiene lint, list it in `pattern_keep` (ADR-155 §5): the keep is a *measured* exemption — the keyword is load-bearing and its off-sense noise stays floor-gated by `τ_k`.
 
-### Locale alias audit with `ways tune locale`
+### Locale alias audit
 
-The tuner does NOT write thresholds (ADR-125). It measures per-locale embedding health so authors know which stubs to re-author:
-
-- **Fidelity** — min cosine against peer aliases on the same way. Low fidelity means one language's stub diverges from the others.
-- **Discrimination** — `min_peer − top_confuser.score`. Negative means some other way's alias outranks this locale's own peers.
-
-```bash
-ways tune locale                                    # full audit
-ways tune locale --way delivery/commits             # single way
-ways tune locale --fidelity-threshold 0.55          # looser fidelity gate
-ways tune locale --discrimination-threshold 0.05    # require +0.05 margin
-ways tune locale --json                             # machine-readable
-```
-
-The audit names the **top confuser** — which other way's alias is winning against this one in embedding space. Low discrimination means revising the stub vocabulary (or sometimes the confuser's vocabulary if it's hoovering up too much neighborhood). See `knowledge/optimization/tuning(meta)` for failure-mode categories and fix strategies.
+`ways tune locale` measures how well each translated alias matches and names the way that outranks it. It writes no thresholds; a weak stub is fixed by rewriting it. The options, the two measurements and the fixes are in knowledge/optimization/tuning(meta).
 
 ## Health Indicators
 
@@ -91,3 +78,8 @@ The audit names the **top confuser** — which other way's alias is winning agai
 - **0 FP**: The test harness must maintain zero false positives. Accuracy can vary but FP cannot.
 
 Stop when vocabulary changes stop changing test outcomes.
+
+## See Also
+
+- knowledge/optimization/tuning(meta) — child: the locale alias audit and its failure modes
+- knowledge/authoring(meta) — way format and matching strategy
