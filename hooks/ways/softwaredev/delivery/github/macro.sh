@@ -20,6 +20,10 @@
 # unbounded, and only ways' 3 s macro deadline bounds the macro as a whole.
 command -v timeout >/dev/null 2>&1 || timeout() { shift; "$@"; }
 
+# The agent this runs for. `ways` leaves it unset when it does not know, and
+# the engine's default is Claude Code.
+HARNESS="${WAYS_HARNESS:-claude-code}"
+
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -138,7 +142,11 @@ if [[ -n "$CONTRIBUTORS" ]]; then
     if [[ -n "$REVIEWERS" ]]; then
       echo "- Potential reviewers: $REVIEWERS"
     fi
-    echo "- Consider [Claude Code Review](https://claude.com/blog/code-review) for automated multi-agent PR analysis (\$15-25/review, Team/Enterprise plans)"
+    if [[ "$HARNESS" == claude-code ]]; then
+      echo "- Consider [Claude Code Review](https://claude.com/blog/code-review) for automated multi-agent PR analysis (\$15-25/review, Team/Enterprise plans)"
+    else
+      echo "- Consider automated PR review"
+    fi
   fi
 fi
 
@@ -274,6 +282,10 @@ fi
 # ============================================================
 # SECTION 3: Attribution / session-link control surface
 # ============================================================
+# These settings govern Claude Code alone. Read for another agent, an unset key
+# would report a published link that nothing there adds.
+[[ "$HARNESS" == claude-code ]] || exit 0
+
 # `attribution` governs what Claude Code appends to commits and PR bodies.
 # It is TWO INDEPENDENT CONTROLS, and conflating them is exactly the error
 # ADR-167 corrects:

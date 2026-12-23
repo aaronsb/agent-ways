@@ -5,6 +5,11 @@
 
 # Check MEMORY.md state and inject context budget for the current project
 
+# MEMORY.md is Claude Code's, so there is nothing to report for another
+# agent. `ways` leaves WAYS_HARNESS unset when it does not know the agent, and
+# the engine's default is Claude Code.
+[[ "${WAYS_HARNESS:-claude-code}" == claude-code ]] || exit 0
+
 PROJECT_DIR="$CLAUDE_PROJECT_DIR"
 
 # Context budget: `ways` exports WAYS_CONTEXT_* to a macro that names them.

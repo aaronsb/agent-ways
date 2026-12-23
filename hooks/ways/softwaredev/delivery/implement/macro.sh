@@ -12,6 +12,21 @@
 
 PROJECT_DIR="$CLAUDE_PROJECT_DIR"
 
+# Plan mode and the Agent tool are Claude Code's; another agent gets the same
+# advice without their names. `ways` leaves WAYS_HARNESS unset when it does not
+# know the agent, and the engine's default is Claude Code.
+if [[ "${WAYS_HARNESS:-claude-code}" == claude-code ]]; then
+  think="Enter plan mode and think"
+  hint="enter plan mode first and think"
+  worktree='`Agent(isolation: "worktree")`'
+  subagent='`Agent(subagent_type: ...)`'
+else
+  think="Think"
+  hint="think first"
+  worktree='`git worktree add`, one worktree per task'
+  subagent='A read-only subagent where you have one, else in the main context'
+fi
+
 # --- Complexity signals ---
 has_adrs=false
 file_count=0
@@ -30,17 +45,17 @@ fi
 # --- Decide disclosure level ---
 # Show full parallelization guidance if any complexity signal fires
 if $has_adrs || [[ "$file_count" -gt 20 ]]; then
-  cat <<'EOF'
+  cat <<EOF
 
 ## Safe Parallelization
 
-Enter plan mode and think through work collision **before** creating tasks. Defend each parallelization decision — if you can't articulate why two tasks won't collide, they're sequential.
+$think through work collision **before** creating tasks. Defend each parallelization decision — if you can't articulate why two tasks won't collide, they're sequential.
 
 ### Collision Analysis
 
 | Risk | Example | Verdict |
 |------|---------|---------|
-| Same file | Two tasks editing `config.yaml` | Sequential — never parallelize |
+| Same file | Two tasks editing \`config.yaml\` | Sequential — never parallelize |
 | Import chain | Task A edits module, Task B edits its caller | Sequential — interface changes cascade |
 | Independent modules | New utility + new test fixtures | Safe to parallelize |
 | Read-only research | Investigating patterns across codebase | Safe as subagent (no edits) |
@@ -50,8 +65,8 @@ Enter plan mode and think through work collision **before** creating tasks. Defe
 
 | Strategy | When to Use | How |
 |----------|-------------|-----|
-| **Worktree** | Tasks editing different file sets with no shared imports | `Agent(isolation: "worktree")` |
-| **Subagent** | Research, review, analysis — read-only work | `Agent(subagent_type: ...)` |
+| **Worktree** | Tasks editing different file sets with no shared imports | $worktree |
+| **Subagent** | Research, review, analysis — read-only work | $subagent |
 | **Sequential** | Tasks with file overlap or dependency chains | One after another in main context |
 
 ### Rules
@@ -71,5 +86,5 @@ EOF
 else
   # Lightweight hint — don't dump tables for small/simple projects
   echo ""
-  echo "For multi-file work, enter plan mode first and think about whether tasks can safely run in parallel (worktrees for independent file sets, subagents for read-only research, sequential for anything that shares files)."
+  echo "For multi-file work, $hint about whether tasks can safely run in parallel (worktrees for independent file sets, subagents for read-only research, sequential for anything that shares files)."
 fi

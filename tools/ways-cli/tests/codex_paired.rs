@@ -480,6 +480,85 @@ fn a_macro_is_told_which_agent_it_runs_for() {
     assert!(by_hand.contains("for=[unset] id=[]"), "{by_hand}");
 }
 
+/// Each shipped macro whose text once named Claude Code to every agent:
+/// Claude Code still gets that text, and Codex gets what holds for it, or
+/// nothing. `tests/hooks-test.sh` covers the macros that call gh and attend.
+#[cfg(unix)]
+#[test]
+fn a_shipped_macro_prints_what_holds_for_its_agent() {
+    use std::os::unix::fs::PermissionsExt;
+    /// A macro, what Claude Code reads, what Codex reads (none: nothing),
+    /// and what Codex must not read.
+    struct Case {
+        way: &'static str,
+        claude: &'static [&'static str],
+        codex: &'static [&'static str],
+        never_codex: &'static [&'static str],
+    }
+    let cases = [
+        Case { way: "meta/memory", claude: &["**MEMORY.md has 2 lines.**"], codex: &[], never_codex: &["MEMORY.md"] },
+        Case { way: "research", claude: &["`claude plugin install research-synthesis@knowledge-work-plugins`"], codex: &[], never_codex: &["claude plugin", "WebSearch"] },
+        Case { way: "writing", claude: &["`claude plugin install pptx@anthropic-agent-skills`"], codex: &[], never_codex: &["claude plugin"] },
+        Case {
+            way: "softwaredev/delivery/implement",
+            claude: &["Enter plan mode and think through work collision", "| `Agent(isolation: \"worktree\")` |", "| `Agent(subagent_type: ...)` |", "editing `config.yaml`"],
+            codex: &["\nThink through work collision", "`git worktree add`", "A read-only subagent where you have one", "editing `config.yaml`", "### Execution Order"],
+            never_codex: &["plan mode", "Agent("],
+        },
+        Case {
+            way: "documentation/adr-context",
+            claude: &["`docs/scripts/adr view <N>` with Read tool |"],
+            codex: &["| `docs/scripts/adr domains` | `docs/scripts/adr view <N>` |"],
+            never_codex: &["Read tool"],
+        },
+        Case {
+            way: "meta/start",
+            claude: &["## Context gauge at start", "tokens used"],
+            codex: &["**Context gauge**: unavailable for this session"],
+            never_codex: &["Context gauge at start", "tokens used"],
+        },
+    ];
+
+    let f = Fixture::new();
+    let home = f.base.join("home");
+    // A project with a record and the ADR tool, a MEMORY.md, and a transcript
+    // for the Claude Code session alone.
+    std::fs::create_dir_all(f.project.join("docs/architecture")).unwrap();
+    std::fs::write(f.project.join("docs/architecture/ADR-N.md"), "").unwrap();
+    std::fs::create_dir_all(f.project.join("docs/scripts")).unwrap();
+    std::fs::write(f.project.join("docs/scripts/adr"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(f.project.join("docs/scripts/adr"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let claude_project = home.join(".claude/projects").join(claude_sessions::project_slug(f.project.to_str().unwrap()));
+    std::fs::create_dir_all(claude_project.join("memory")).unwrap();
+    std::fs::write(claude_project.join("memory/MEMORY.md"), "a\nb\n").unwrap();
+    // The macros call `ways` by name: this build, ahead of any installed one.
+    let bin = f.base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ways"), bin.join("ways")).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    std::env::set_var("PATH", format!("{}:{path}", bin.display()));
+
+    let mut wrong = Vec::new();
+    for case in cases {
+        let tag = case.way.replace('/', "-");
+        let shipped = format!("{}/../../hooks/ways/{}/macro.sh", env!("CARGO_MANIFEST_DIR"), case.way);
+        std::fs::copy(&shipped, home.join(".local/share/agent-ways/hooks/ways/macro.sh")).unwrap();
+        let (c, x) = (session(&format!("{tag}-claude")), session(&format!("{tag}-codex")));
+        let turn = r#"{"type":"assistant","message":{"model":"claude-opus-4-8","usage":{"cache_read_input_tokens":500000,"cache_creation_input_tokens":0,"input_tokens":0}}}"#;
+        std::fs::write(claude_project.join(format!("{c}.jsonl")), format!("{turn}\n")).unwrap();
+        let (claude, codex) = both_starts(&f, &c, &x);
+        wrong.extend(case.claude.iter().filter(|t| !claude.contains(**t)).map(|t| format!("{}: Claude Code is not told {t:?}: {claude}", case.way)));
+        wrong.extend(case.codex.iter().filter(|t| !codex.contains(**t)).map(|t| format!("{}: Codex is not told {t:?}: {codex}", case.way)));
+        wrong.extend(case.never_codex.iter().filter(|t| codex.contains(**t)).map(|t| format!("{}: Codex is told {t:?}", case.way)));
+        // The macro's output leads the core posture.
+        if case.codex.is_empty() && !codex.starts_with(CORE) {
+            wrong.push(format!("{}: Codex is told something: {codex}", case.way));
+        }
+    }
+    std::env::set_var("PATH", path);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The session-start text of Claude Code session `c` and Codex session `x`.
 #[cfg(unix)]
 fn both_starts(f: &Fixture, c: &str, x: &str) -> (String, String) {
