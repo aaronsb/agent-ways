@@ -350,6 +350,8 @@ pub(crate) fn way_id_from_path(path: &Path, base: &Path) -> String {
     crate::util::path_to_id(parent.strip_prefix(base).unwrap_or(parent))
 }
 
+/// The value of `name` in the `when:` block, without a trailing YAML comment
+/// (a `#` after a space).
 pub(crate) fn get_when_field(fm: &str, name: &str) -> Option<String> {
     let mut in_when = false;
     let prefix = format!("  {name}:");
@@ -360,6 +362,7 @@ pub(crate) fn get_when_field(fm: &str, name: &str) -> Option<String> {
         }
         if in_when {
             if let Some(val) = line.strip_prefix(&prefix) {
+                let val = val.find(" #").map_or(val, |at| &val[..at]);
                 return Some(val.trim().to_string());
             }
             if !line.starts_with("  ") && !line.is_empty() {
@@ -380,9 +383,10 @@ pub(crate) fn check_when(
     }
 
     if let Some(ref wp) = when_project {
-        let expanded = wp.replace("~", &crate::util::home_dir().display().to_string());
-        let resolved = std::fs::canonicalize(&expanded)
-            .unwrap_or_else(|_| PathBuf::from(&expanded));
+        // Only a leading `~` names the home directory: Windows short names
+        // (`RUNNER~1`) carry one inside the path.
+        let expanded = ways_core::config::expand_tilde(wp);
+        let resolved = std::fs::canonicalize(&expanded).unwrap_or(expanded);
         let current = std::fs::canonicalize(project_dir)
             .unwrap_or_else(|_| PathBuf::from(project_dir));
         if resolved != current {
@@ -391,9 +395,7 @@ pub(crate) fn check_when(
     }
 
     if let Some(ref wfe) = when_file_exists {
-        let resolved_dir = std::fs::canonicalize(project_dir)
-            .unwrap_or_else(|_| PathBuf::from(project_dir));
-        if !resolved_dir.join(wfe).exists() {
+        if !exists_in_project(wfe, project_dir) {
             return false;
         }
     }
@@ -401,9 +403,64 @@ pub(crate) fn check_when(
     true
 }
 
+/// Whether the `when:` block in a way file's `content` holds in `project_dir`.
+pub(crate) fn when_holds(content: &str, project_dir: &str) -> bool {
+    let Some((fm, _)) = crate::frontmatter::split(content) else { return true };
+    check_when(&get_when_field(&fm, "project"), &get_when_field(&fm, "file_exists"), project_dir)
+}
+
+/// Whether `pattern`, a path or a glob relative to the project, names
+/// something that exists there. The path is tried as written first, so a file
+/// whose name holds a glob character is still found. A leading `/` is the
+/// project's root, and a dangling link does not exist.
+pub(crate) fn exists_in_project(pattern: &str, project_dir: &str) -> bool {
+    // A drive (`C:`) inside the joined path would start it over from there. A
+    // Windows file name holds no colon, so such a pattern names nothing here.
+    if cfg!(windows) && pattern.contains(':') {
+        return false;
+    }
+    if Path::new(&format!("{project_dir}/{pattern}")).exists() {
+        return true;
+    }
+    let full = format!("{}/{pattern}", glob::Pattern::escape(project_dir));
+    glob::glob(&full).is_ok_and(|mut paths| paths.any(|p| p.is_ok_and(|p| p.exists())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_when_value_ends_at_a_trailing_comment() {
+        let fm = "when:\n  project: ~/.claude    # only here\n  file_exists: a#b.md\n";
+        assert_eq!(get_when_field(fm, "project").as_deref(), Some("~/.claude"));
+        assert_eq!(get_when_field(fm, "file_exists").as_deref(), Some("a#b.md"));
+    }
+
+    /// A `~` inside the path is part of a name, as in the Windows short name
+    /// `RUNNER~1`, and a glob character in the project's own path is literal.
+    #[test]
+    fn a_when_block_reads_the_project_path_as_written() {
+        let base = std::env::temp_dir().join(format!("ways-when-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let project = base.join("run~1").join("a[b]");
+        std::fs::create_dir_all(project.join("docs")).unwrap();
+        std::fs::write(project.join("docs/a.md"), "").unwrap();
+        let dir = project.to_string_lossy().into_owned();
+        let file = |p: &str| check_when(&None, &Some(p.to_string()), &dir);
+        assert!(check_when(&Some(dir.clone()), &None, &dir));
+        assert!(!check_when(&Some("~".to_string()), &None, &dir));
+        assert!(file("docs/a.md") && file("docs/*.md") && !file("docs/*.txt"));
+        // An absolute path is read from the project, not from the disk's root.
+        std::fs::write(base.join("outside.txt"), "").unwrap();
+        assert!(!file(&base.join("outside.txt").to_string_lossy()));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("gone", project.join("docs/dangling.lnk")).unwrap();
+            assert!(!file("docs/dangling.lnk") && !file("docs/*.lnk"));
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     const LF: &str = "---\ndescription: hello\npattern: foo\n---\n# Body\n";
     const CRLF: &str = "---\r\ndescription: hello\r\npattern: foo\r\n---\r\n# Body\r\n";

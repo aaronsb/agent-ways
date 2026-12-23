@@ -1270,6 +1270,10 @@ pub fn attend(signal: &str, session_id: &str) -> Result<String> {
     // Show first matching way through the standard disclosure pipeline
     let mut output = String::new();
     for id in &matched_ids {
+        // A signal names a way by id, past the scan lanes that check `when:`.
+        if !when_holds(id, &project_dir) {
+            continue;
+        }
         let trigger = format!("attend:{signal}");
         let result = way(id, session_id, &trigger)?;
         if !result.is_empty() {
@@ -1279,6 +1283,14 @@ pub fn attend(signal: &str, session_id: &str) -> Result<String> {
     }
 
     Ok(output)
+}
+
+/// Whether way `id`'s `when:` block holds in `project_dir`. The scan lanes
+/// check it as they match; a caller that reaches a way by id asks here.
+pub(crate) fn when_holds(id: &str, project_dir: &str) -> bool {
+    session::resolve_way_file(id, project_dir)
+        .and_then(|(file, _)| std::fs::read_to_string(file).ok())
+        .is_none_or(|content| crate::cmd::scan::candidates::when_holds(&content, project_dir))
 }
 
 /// The ids of the ways that handle attend `signal`, in root order. A way

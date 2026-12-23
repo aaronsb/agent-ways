@@ -158,8 +158,11 @@ impl std::fmt::Display for TargetsUnreadable {
 
 impl std::error::Error for TargetsUnreadable {}
 
-fn expand_tilde(p: &str) -> PathBuf {
-    if let Some(rest) = p.strip_prefix("~/") {
+/// `p` with a leading `~` or `~/` replaced by the home directory, and `~\`
+/// too on Windows.
+pub fn expand_tilde(p: &str) -> PathBuf {
+    let rest = p.strip_prefix("~/").or_else(|| if cfg!(windows) { p.strip_prefix("~\\") } else { None });
+    if let Some(rest) = rest {
         home_dir().join(rest)
     } else if p == "~" {
         home_dir()
@@ -927,6 +930,15 @@ fn targets_value(list: &[Target]) -> serde_yaml::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_leading_tilde_is_the_home_directory() {
+        assert_eq!(expand_tilde("~"), home_dir());
+        assert_eq!(expand_tilde("~/a"), home_dir().join("a"));
+        assert_eq!(expand_tilde("/x/RUN~1/a"), PathBuf::from("/x/RUN~1/a"));
+        let backslash = if cfg!(windows) { home_dir().join("a") } else { PathBuf::from("~\\a") };
+        assert_eq!(expand_tilde("~\\a"), backslash);
+    }
 
     impl Config {
         fn apply_project_ways_overlay(&mut self, content: &str) {

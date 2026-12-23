@@ -13,7 +13,7 @@ use anyhow::Result;
 
 use crate::session;
 
-use super::candidates::collect_with_off;
+use super::candidates::{check_when, collect_with_off, exists_in_project};
 use super::decision::Surface;
 use super::{discard, emit_hook_context, gate, judged};
 use super::scoring::capture_show_way;
@@ -144,17 +144,21 @@ struct StateSurface<'a> {
 }
 
 impl StateSurface<'_> {
-    /// Whether `way` is state-triggered, in scope, and its condition holds.
+    /// Whether `way` is state-triggered, in scope, allowed here by its `when:`
+    /// block, and its condition holds.
     fn triggers(&self, way: &super::WayCandidate) -> bool {
         let Some(trigger_type) = way.trigger.as_deref() else { return false };
         if !session::scope_matches(&way.scope, self.scope) {
+            return false;
+        }
+        if !check_when(&way.when_project, &way.when_file_exists, self.project_dir) {
             return false;
         }
         match trigger_type {
             "context-threshold" => {
                 !self.envelope_turn && evaluate_context_threshold(way.threshold as u64, self.transcript)
             }
-            "file-exists" => way.trigger_path.as_deref().is_some_and(|p| evaluate_file_exists(p, self.project_dir)),
+            "file-exists" => way.trigger_path.as_deref().is_some_and(|p| exists_in_project(p, self.project_dir)),
             // Once per session: the state hook also runs on every prompt for
             // the two conditional triggers above, and a session-start way
             // must not ride that cadence on its refire curve. The marker is
@@ -196,14 +200,6 @@ fn evaluate_context_threshold(threshold_pct: u64, transcript: Option<&str>) -> b
         crate::cmd::context::pct_used_from_transcript(transcript),
         Some(pct) if pct >= threshold_pct
     )
-}
-
-fn evaluate_file_exists(pattern: &str, project_dir: &str) -> bool {
-    // Use glob matching for patterns like "*.md" or "docs/architecture/*.md"
-    let full_pattern = format!("{project_dir}/{pattern}");
-    glob::glob(&full_pattern)
-        .map(|paths| paths.filter_map(|p| p.ok()).next().is_some())
-        .unwrap_or(false)
 }
 
 fn capture_show_core(session_id: &str) -> String {

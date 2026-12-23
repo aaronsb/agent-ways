@@ -203,7 +203,8 @@ fn kill(child: &mut Child) {
 /// nothing fired. A way that fails on the fire path (a malformed file) is
 /// skipped; the other requests still fire.
 pub fn scan(payload: &str, session_id: &str, project_dir: &str) -> String {
-    let checks = find(&roots(project_dir));
+    let mut checks = find(&roots(project_dir));
+    checks.retain(|c| show::when_holds(&c.way_id, project_dir));
     let mut context = String::new();
     let mut budget = ContextBudget::hook();
     let ids = requests(&checks, payload, session_id);
