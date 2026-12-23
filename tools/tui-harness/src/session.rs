@@ -56,6 +56,9 @@ const EXEC_ERR: &str = "exec.err";
 /// launch in progress. A launch gives up after 5 s.
 const STALE_AFTER: Duration = Duration::from_secs(10);
 
+/// What a tmux client prints when the server goes away before answering it.
+const SERVER_LOST: &str = "server exited unexpectedly";
+
 /// Server-wide options, applied in the same command list that creates a
 /// session, so they hold before the first pane exists (`history-limit` only
 /// affects panes created after it is set).
@@ -678,15 +681,26 @@ impl Harness {
                 l => anyhow::anyhow!("{msg}: {l}"),
             }
         };
-        let status = match spawn("setsid", &["-f", "tmux"]) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => spawn("tmux", &[]),
-            other => other,
+        // Whether the server went away without running this launch's command
+        // list. A tmux server exits when its last session ends, and a client
+        // that has connected and is not yet accepted is dropped with it. The
+        // environment file still being there says the command never started.
+        let refused = || {
+            env_file.exists()
+                && std::fs::read_to_string(&log_path).is_ok_and(|l| l.contains(SERVER_LOST))
         };
-        match status {
-            Ok(s) if s.success() => {}
-            Ok(s) => return Err(fail(format!("tmux new-session exited with {s}"))),
-            Err(e) => return Err(fail(format!("running tmux new-session: {e}"))),
-        }
+        let start = || -> std::result::Result<(), String> {
+            let status = match spawn("setsid", &["-f", "tmux"]) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => spawn("tmux", &[]),
+                other => other,
+            };
+            match status {
+                Ok(s) if s.success() || refused() => Ok(()),
+                Ok(s) => Err(format!("tmux new-session exited with {s}")),
+                Err(e) => Err(format!("running tmux new-session: {e}")),
+            }
+        };
+        start().map_err(&fail)?;
 
         // setsid -f returns before tmux has made the session. Wait until the
         // session is up and tagged (the same command list tags it) or has
@@ -711,6 +725,11 @@ impl Harness {
                 return Err(fail(format!(
                     "the state of '{name}' was removed while it launched"
                 )));
+            }
+            // Another session was the server's last and ended as this launch
+            // reached it. That server is gone, so the next client starts one.
+            if refused() && Instant::now() <= deadline {
+                start().map_err(&fail)?;
             }
             let tagged = session_owner(&tmux_name).flatten().as_deref() == Some(root_tag.as_str());
             let taken = !env_file.exists();

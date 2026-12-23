@@ -163,6 +163,7 @@ fails rather than skips.
   removes its own stale state and leaves the session running. A launch that
   times out or whose command cannot start kills what it started and removes
   its state. A root path holding a newline or tab is refused.
+- A tmux server exits when its last session ends, and drops a client that is connecting at that moment with `server exited unexpectedly`. `launch` starts its session again when that happens, so one run's last `down` does not fail another run's launch.
 - The pane's process is `tui-harness __exec-env FILE -- CMD...`. The file, in
   the session's state directory and created `0600` with `O_EXCL`, holds the
   working directory and the environment as NUL-separated records. The helper
