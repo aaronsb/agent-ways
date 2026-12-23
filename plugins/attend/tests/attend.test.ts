@@ -117,6 +117,10 @@ type World = {
   keepwarm?: string
   /** An attend without the `listen` verb. */
   noListen?: boolean
+  /** How many times attend refuses the session before it knows it, as while
+   *  its record is not written: `listen on` counts, and a drain meanwhile is
+   *  refused as well. */
+  unknownFor?: number
   /** An attend whose `listen on` has no `--host`. */
   noHostFlag?: boolean
   /** An attend that predates `listen beat --mod`. */
@@ -611,6 +615,11 @@ function host(on: On, world: World) {
     if (argv[0] === 'ways' && world.waysFails) return { ...ok(), exitCode: 1, stderr: 'ways: settings unreadable' }
     if (argv[0] === 'ways') return ok(configJson({ 'continuity.keepalive': true, ...world.config }))
     if (cmd.startsWith('listen') && world.noListen) return { ...ok(), exitCode: 2, stderr: "error: unrecognized subcommand 'listen'" }
+    if ((world.unknownFor ?? 0) > 0 && (cmd.startsWith('listen') || cmd.startsWith('message inbox'))) {
+      if (cmd.startsWith('listen on')) world.unknownFor = world.unknownFor! - 1
+      const why = 'this process runs under claude-code, and nothing binds it to one of its sessions: its shell names a codex session'
+      return { ...ok(cmd.includes('--json') ? JSON.stringify({ error: { kind: 'unbound_session', harness: 'claude-code' }, message: why }) : ''), exitCode: 3, stderr: `attend: ${why}` }
+    }
     if (cmd.startsWith('listen beat --mod') && world.noModFlag) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--mod' found" }
     if (cmd.includes('--host') && world.noHostFlag) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--host' found" }
     if (cmd.startsWith('listen')) return ok(cmd === 'listen off' ? 'not listening\n' : 'listening\n')
@@ -5148,6 +5157,38 @@ describe('the sensor host (ADR-416 item 2)', () => {
     const h = host(on, { config: { listening: 'active' }, host: true })
     await $.session.start(INTERACTIVE)
     await clock.advance(1_000)
+    expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
+  })
+
+  // Claude Code started from another agent's shell, before its session record
+  // exists: attend refuses it, since the shell names the other's session.
+  test('a session attend does not know yet listens, drains and gets its host once attend knows it', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { listening: 'active', keepwarm: 'off' }, host: true, unknownFor: 2 })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(1_000)
+    expect(await shows($, /attend not listening/)).toBe(true)
+    expect(h.spawns).toEqual([])
+    await clock.advance(20_000)
+    expect(await shows($, /attend not listening/)).toBe(false)
+    expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
+    // Two refusals and the answer; then it is asked no more.
+    expect(h.count('listen on')).toBe(3)
+    expect(h.ran('message inbox --drain')).toBe(true)
+    expect(h.hostLogs).toEqual([])
+    await clock.advance(30_000)
+    expect(h.count('listen on')).toBe(3)
+  })
+
+  test('attend_listen in a session attend does not know yet says the mod asks again, and it does', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { host: true, unknownFor: 2 })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(1_000)
+    const r = (await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)) as { result?: unknown }
+    expect(String(r.result)).toContain('the mod asks again at each poll')
+    expect(String(r.result)).toContain('its shell names a codex session')
+    await clock.advance(20_000)
     expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
   })
 

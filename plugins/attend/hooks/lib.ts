@@ -365,6 +365,9 @@ export type Mod = {
   /** attend's drain said the session is not listening (`attend listen off`
    *  elsewhere): the host is ended until a drain says it listens again. */
   isListeningOff: boolean
+  /** attend's last answer to `listen on` was one that can change: each poll
+   *  asks again until it answers yes. */
+  isListenOwed: boolean
   /** When each respawn after an exit of the host's own ran, within
    *  HOST_WINDOW_MS. */
   hostRespawns: number[]
@@ -608,6 +611,15 @@ export const DORMANT_REFUSAL = {
   isError: true as const,
 }
 
+/** Whether a failed `listen on` may succeed later. attend refuses it while
+ *  it cannot tell which session this is: Claude Code has not written the
+ *  session's record yet, which a session started from another agent's shell
+ *  needs before attend tells the two apart. A usage error, exit 2, is an
+ *  attend without the verb, which answers the same every time. */
+export function canListenLater(r: { exitCode: number }): boolean {
+  return r.exitCode !== 0 && r.exitCode !== 2
+}
+
 /** How the session stood before an attend_listen call: dormant, listening,
  *  or active with attend's last answer saying it was not listening (`attend
  *  listen off` from a shell, a private scene). */
@@ -623,8 +635,12 @@ const LISTEN_LEAD: Record<ListenBefore, string> = {
 export function listenResult(r: { exitCode: number; stderr: string }, was: ListenBefore, canPoll: boolean) {
   const tools = ' attend_send, attend_reply, attend_join and attend_peers are available.'
   if (r.exitCode !== 0) {
+    const until =
+      canPoll && canListenLater(r)
+        ? 'so no message is delivered to it yet; the mod asks again at each poll, and until attend accepts, the row says "attend not listening" and a send may be refused too.'
+        : 'so no message will be delivered to it; the tools can still send.'
     return {
-      result: `attend could not set this session listening, so no message will be delivered to it; the tools can still send.${tools}\nattend listen on failed (${r.exitCode}): ${r.stderr.trim()}`,
+      result: `attend could not set this session listening, ${until}${tools}\nattend listen on failed (${r.exitCode}): ${r.stderr.trim()}`,
       isError: true as const,
     }
   }
