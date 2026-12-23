@@ -71,7 +71,7 @@ fi
 
 All three checks count: `mv -n` can exit 0 when it moved nothing, and between two filesystems an agent that lost the race can still hold a copy. When this session already has a handoff file, the note goes beside it under a name that adds the note's wrap id. Otherwise it is this session's handoff file until the session's next wrap replaces it. On `not claimed`, do not start the work. When the note is gone, another agent has it: tell the user, and delete a copy this command left at `$to`. When the note is still there, tell the user why it did not move.
 
-On a repo too large to read in a few calls, hand the state read to an `Explore` agent with the investigation-brief rules from subagents(meta), on a cheap model. Invoking `/start` is that request. The interview in Step 3 stays inline.
+On a repo too large to read in a few calls, hand the state read to an `Explore` agent with the investigation-brief rules from subagents/task-briefs(meta), on a cheap model. Invoking `/start` is that request. The interview in Step 3 stays inline.
 
 ## Step 2 — Branch on what you found
 

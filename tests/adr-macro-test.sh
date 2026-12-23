@@ -47,6 +47,12 @@ run_macro() {
   [[ -x "$1/docs/scripts/adr" ]] && tool="docs/scripts/adr"
   CLAUDE_PROJECT_DIR="$1" WAYS_ADR_TOOL="$tool" ADR_UNIVERSAL_TOOL="$TOOL" bash "$MACRO" 2>&1
 }
+# The record way's macro, which prints the adr/v1 record format.
+run_record_macro() {
+  local tool=""
+  [[ -x "$1/docs/scripts/adr" ]] && tool="docs/scripts/adr"
+  CLAUDE_PROJECT_DIR="$1" WAYS_ADR_TOOL="$tool" bash "$REPO_ROOT/hooks/ways/documentation/adr/record/macro.sh" 2>&1
+}
 CURRENT=$(sed -nE 's/^TOOL_VERSION = "([^"]+)"$/\1/p' "$TOOL" | head -1)
 
 echo "Not a git repo, declined, not installed"
@@ -101,14 +107,22 @@ check "no drift note at equal versions" lacks "out of date" "$out"
 echo "v1-capable tool, adr/v1 contract"
 out=$(run_macro "$(project v2-v1 "$CURRENT" adr/v1)")
 check "v1 guide" contains "ADR Tooling (adr/v1)" "$out"
-check "v1 guide names observable" contains "\`observable\`" "$out"
+check "v1 guide names the way with the record format" contains "\`documentation/adr/record\`" "$out"
 check "lifecycle commands" contains "accept <n>" "$out"
-check "Summary guidance" contains "probes that check the operator's intent" "$out"
 check "no v0 format" lacks "Record format (adr/v0)" "$out"
+out=$(run_record_macro "$WORK/v2-v1")
+check "record format: names observable" contains "\`observable\`" "$out"
+check "record format: Summary guidance" contains "probes that check the operator's intent" "$out"
+
+echo "Record format outside a v1 tool and contract"
+for name in bare legacy-v0 v2-v0; do
+  check "record format: silent for $name" contains "[]" "[$(run_record_macro "$WORK/$name")]"
+done
 
 echo "Legacy tool, adr/v1 contract"
 out=$(run_macro "$(project legacy-v1 1.2.0 adr/v1)")
 check "warns the tool cannot enforce it" contains "cannot enforce it" "$out"
+check "record format: silent for a tool that cannot write it" contains "[]" "[$(run_record_macro "$WORK/legacy-v1")]"
 check "gives the v0 commands" contains "| Command | Purpose |" "$out"
 check "no v0 record format under a v1 contract" lacks "Record format (adr/v0)" "$out"
 check "no v1 guide" lacks "ADR Tooling (adr/v1)" "$out"
@@ -222,8 +236,11 @@ check "installed tool prints other lines: none passed on" lacks "Traceback" "$ou
 
 echo "v1 guide content"
 out=$(run_macro "$(project content "$CURRENT" adr/v1)")
-check "enactment" contains "enacted:" "$out"
 check "no bold-label bullets" lacks "- **" "$out"
+out=$(run_record_macro "$WORK/content")
+check "record format: enactment" contains "\`docs/scripts/adr enact <n> <commit>\` sets \`enacted:" "$out"
+check "record format: no bold-label bullets" lacks "- **" "$out"
+check "record format: no record numbers" lacks "(ADR-" "$out"
 
 echo ""
 echo "=== ADR Macro Tests: $PASS passed, $FAIL failed ==="

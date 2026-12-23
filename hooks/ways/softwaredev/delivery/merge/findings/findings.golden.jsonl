@@ -1,0 +1,2 @@
+{"kind":"direct","prompt":"which of these review findings are we allowed to leave for later and which ones have to be fixed in this pr"}
+{"kind":"situational","prompt":"the reviewer found something real but the fix would be three times bigger than the change itself, what do we do with it"}

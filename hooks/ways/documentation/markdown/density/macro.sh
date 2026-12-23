@@ -35,6 +35,10 @@ PENDING="${WAYS_SESSION_DIR:-${WAYS_SESSIONS_ROOT:?}/${SESSION}}/markdown-densit
 
 NOW=$(date +%s)
 TTL=900   # 15 minutes
+# The way has to fit in one hook output, so the list stops at LIST_MAX bytes.
+# A file past the first FULL_MAX bytes is named without its details.
+FULL_MAX=2500
+LIST_MAX=5000
 
 # Claim by renaming before reading. Reading and then deleting would silently
 # drop any entry a postcheck appended in between; rename is atomic, so a
@@ -46,6 +50,7 @@ mv -f "$PENDING" "$CLAIM" 2>/dev/null || exit 0
 # counts from twenty minutes ago is worse than reporting none.
 COUNTS='^[0-9]+ [0-9]+ [0-9]+ [0-9]+$'
 FRESH=()
+PATHS=()
 while IFS=$'\t' read -r stamp path words sig sig_rate dash_rate; do
   [[ -n "${path:-}" ]] || continue
   [[ "$stamp" =~ ^[0-9]+$ ]] || continue
@@ -56,6 +61,7 @@ while IFS=$'\t' read -r stamp path words sig sig_rate dash_rate; do
   (( NOW - stamp <= TTL )) || continue
   FRESH+=("$(printf '`%s` — %s words, %s significance clauses (%s per 1k), %s em-dashes per 1k' \
     "$path" "$words" "$sig" "$sig_rate" "$dash_rate")")
+  PATHS+=("$path")
 done <"$CLAIM"
 
 rm -f "$CLAIM"
@@ -66,5 +72,17 @@ if (( ${#FRESH[@]} == 1 )); then
   printf '**Decoration density in markdown just written:** %s\n' "${FRESH[0]}"
 else
   printf '**Decoration density in markdown just written:**\n'
-  printf -- '- %s\n' "${FRESH[@]}"
+  # In this locale ${#...} counts bytes, as the limits do, not characters.
+  LC_ALL=C
+  used=0 listed=0
+  for entry in "${FRESH[@]}"; do
+    (( used + ${#entry} > FULL_MAX )) && entry="\`${PATHS[listed]}\`"
+    (( used + ${#entry} > LIST_MAX )) && break
+    printf -- '- %s\n' "$entry"
+    used=$(( used + ${#entry} + 3 ))
+    listed=$(( listed + 1 ))
+  done
+  if (( listed < ${#FRESH[@]} )); then
+    printf -- '- and %s more written in the last 15 minutes. `git status --short -uall -- "*.md"` lists the uncommitted ones; read those not named here again.\n' "$(( ${#FRESH[@]} - listed ))"
+  fi
 fi

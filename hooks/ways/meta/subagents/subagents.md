@@ -65,29 +65,14 @@ Carry each constraint at its stated strength. "Avoid X where you can" is a prefe
 
 Leaf agents carry no `Agent` tool. Delegation goes one level down from the session unless the task states otherwise. A leaf that meets work outside its domain stops and names the specialist in its return. A subagent that needs to spawn is a sign the brief was too large; re-slice it at the session and spawn again.
 
-## Worktree Isolation
+## Briefs That Need More
 
-A worktree agent starts from the default branch. When the work belongs on another branch, the brief has it run `git checkout -b <branch> <base>` and check `git merge-base --is-ancestor <base> HEAD`.
+subagents/task-briefs has the full rules for each of these.
 
-A worktree that builds into the main checkout's target directory leaves binaries the main checkout reuses, with the worktree's paths compiled in. If that happened, run `cargo clean -p <crate>` there.
-
-## Investigation Briefs
-
-For read-only fan-out (`Explore`, or `general-purpose` told to read only), state these rules in the brief:
-
-- Say "not found" rather than guess
-- Every claim carries a file path and an exact value (version, port, name)
-- Sample rather than bulk-read: name the manifests, entry points, and config files to start from
-- End with what was deliberately omitted, so the caller can ask for it
-
-## Planting and Re-review Briefs
-
-A brief that has the worker plant a defect to prove a test catches it names the restore steps. The rule itself is in code/testing/gates.
-
-- Back the file up, plant, run the test, move the backup into place: `cp f f.bak`, edit `f`, test, `mv f.bak f`. `git checkout`, `git restore` and `git stash` discard the worker's uncommitted edits along with the plant.
-- Run `touch f` after the `mv`. The moved file keeps the backup's older mtime, so mtime-based build tools (cargo, make) skip the rebuild and run the binary built with the plant. A test that stays red after the plant is removed is the tell.
-
-A re-review after a fix is sized to the fix. A one-function fix gets that function's tests and the crate's suite. A worker runs the focal gates its change reaches. The full gate set runs once per tree at integration, on the wave candidate or in the PR's CI, and not once per worker or per branch (code/testing/gates/attention).
+- **Worktree:** the agent starts from the default branch. When the work belongs on another, the brief has it branch from that base and check it did.
+- **Planted defect:** the worker backs the file up, restores it from the backup and runs `touch` on it. `git checkout`, `git restore` and `git stash` would discard its own edits.
+- **Investigation:** "not found" rather than a guess, and a file path with every claim.
+- **Re-review:** sized to the fix, with the focal gates only.
 
 ## When NOT to Use
 
@@ -137,9 +122,9 @@ The distinction: did the subagent do what its contract says it does, or did it a
 ## See Also
 
 - environment/recovery(softwaredev) — classify a failed or wrong handback before retrying or re-briefing
-- research(research) — the fan-out step that uses these investigation rules
+- research(research) — a question that fans out across sources
 - subagents/authorization(meta) — who may ask for a spawn, the suggested CLAUDE.md line and the independence spawn
 - subagents/briefs(meta) — what a brief carries for a worker that inherits nothing
+- subagents/task-briefs(meta) — what to add for an investigation, a planted defect, a re-review or a worktree
 - subagents/agent-teams(meta) — several agents or sessions on one repository, and shared-checkout rules
 - subagents/lead(meta) — the lead's ambient attention, and what it leaves to workers
-- code/testing/gates/attention(softwaredev) — focal gates per change, and the full pass once per tree

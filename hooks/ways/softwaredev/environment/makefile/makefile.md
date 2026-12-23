@@ -6,7 +6,7 @@ commands: \bmake\b
 refire: 0.1
 scope: agent, subagent
 macro: append
-requires: ["Bash(awk:*)", "Bash(make:*)", "Bash(sort:*)", "Bash(tr:*)"]
+requires: ["Bash(awk:*)", "Bash(grep:*)", "Bash(make:*)", "Bash(sort:*)", "Bash(tr:*)", "Bash(wc:*)"]
 ---
 <!-- epistemic: convention -->
 # Makefile Way
