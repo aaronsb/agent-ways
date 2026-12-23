@@ -58,11 +58,10 @@ function bareChannel(channel: string): string {
 /** `listen on` names the mod as the host, so attend's Stop-hook drain speaks
  *  the mod's format and tools in this session. */
 export const LISTEN_ON_ARGV = [ATTEND, 'listen', 'on', '--host', 'mod'] as const
-/** `listen on` asked again for a request made at `askedMs`: attend refuses it
- *  where the session was told to stop listening since. */
-export function listenAgainArgv(askedMs: number): string[] {
-  return [ATTEND, 'listen', 'on', '--host', 'mod', '--unless-off-since', String(Math.floor(askedMs))]
-}
+/** `listen on` asked again for a session attend did not know: attend leaves it
+ *  off where it was told to stop listening in this process. It took no off
+ *  while it did not know the session, so such an off came after the request. */
+export const LISTEN_AGAIN_ARGV = [ATTEND, 'listen', 'on', '--host', 'mod', '--unless-off'] as const
 export const LISTEN_OFF_ARGV = [ATTEND, 'listen', 'off'] as const
 export const DRAIN_ARGV = [ATTEND, 'message', 'inbox', '--drain', '--json'] as const
 /** The idle poll's drain: it takes nothing unless something pending is
@@ -370,10 +369,10 @@ export type Mod = {
   /** attend's drain said the session is not listening (`attend listen off`
    *  elsewhere): the host is ended until a drain says it listens again. */
   isListeningOff: boolean
-  /** When `listen on` was asked and got an answer that can change: each poll
-   *  asks again, naming this time, until attend accepts, or says that
-   *  listening was turned off since. */
-  listenOwedMs: number | undefined
+  /** attend refused `listen on` because it does not know the session yet: each
+   *  poll asks again, until attend accepts, or says that listening was turned
+   *  off since. */
+  isListenOwed: boolean
   /** When each respawn after an exit of the host's own ran, within
    *  HOST_WINDOW_MS. */
   hostRespawns: number[]
@@ -617,17 +616,16 @@ export const DORMANT_REFUSAL = {
   isError: true as const,
 }
 
-/** Whether a failed `listen on` may succeed later. attend refuses it while
- *  it cannot tell which session this is: Claude Code has not written the
- *  session's record yet, which a session started from another agent's shell
- *  needs before attend tells the two apart. A usage error, exit 2, is an
- *  attend without the verb, which answers the same every time. */
+/** Whether a failed `listen on` may succeed later: attend cannot tell which
+ *  session this is while Claude Code has not written the session's record.
+ *  It exits 1 then, or 3 where the session was started from another agent's
+ *  shell, whose variable names the other's session. */
 export function canListenLater(r: { exitCode: number }): boolean {
-  return r.exitCode !== 0 && r.exitCode !== 2
+  return r.exitCode === 1 || r.exitCode === 3
 }
 
 /** Whether attend's answer to a `listen` verb says the session does not
- *  listen, as `listen on` asked again does where an off came since. */
+ *  listen, as `listen on --unless-off` does where an off came since. */
 export function isNotListening(stdout: string): boolean {
   return stdout.trim().startsWith('not listening')
 }
