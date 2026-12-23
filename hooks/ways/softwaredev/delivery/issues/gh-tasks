@@ -54,6 +54,9 @@
 # $CLAUDE_CODE_SESSION_ID. Hooks pass stdin session_id via --session; skills
 # and subagent shells fall through to the environment.
 #
+# The store is Claude Code's, so in a Codex session every verb writes nothing,
+# says that the mirror needs Claude Code, and exits 1.
+#
 # Env: GH_TASKS_LABEL (default tasklist), GH_TASKS_TTL seconds (default 300),
 #      GH_TASKS_LIMIT issues per pull (default 100), CLAUDE_CONFIG_DIR.
 
@@ -99,7 +102,20 @@ run_gh() { if [[ -n "$TIMEOUT_BIN" ]]; then "$TIMEOUT_BIN" "$GH_TIMEOUT" gh "$@"
 # ── identity ─────────────────────────────────────────────────────
 # ADR-172 Decision 4: never write under an unresolved identity.
 
+# Whether this runs for a Codex session: its tool shells carry
+# CODEX_THREAD_ID. A Claude Code session started from a Codex shell inherits
+# that, and a Codex session started from a Claude Code shell inherits
+# CLAUDE_CODE_SESSION_ID, so with both set the nearest process decides. An id
+# given for another session is taken as it stands.
+in_codex() {
+  [[ -n "${CODEX_THREAD_ID:-}" ]] || return 1
+  [[ -n "$SESSION" && "$SESSION" != "$CODEX_THREAD_ID" ]] || return 0
+  [[ "$SESSION" == "${CLAUDE_CODE_SESSION_ID:-}" && -n "$(ancestor_pid codex claude)" ]] || return 1
+  return 0
+}
+
 require_session() {
+  ! in_codex || die "the issue mirror needs Claude Code: it keeps Claude Code's task list, and this is a Codex session. Read the issues with \`gh issue list --label $LABEL\`."
   [[ -n "$SESSION" ]] || die "no session id: pass --session or set CLAUDE_CODE_SESSION_ID"
   [[ "$SESSION" =~ ^[A-Za-z0-9_-]+$ ]] || die "session id has unexpected shape"
 }
@@ -487,18 +503,22 @@ proc_comm_ppid() {
   printf '%s\t%s\n' "${comm##*/}" "$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')"   # macOS prints the full path
 }
 
-# Pid of the nearest ancestor named claude, or nothing.
-claude_pid() {
+# Pid of the nearest ancestor whose name starts with $1, or nothing. Nothing
+# too when an ancestor whose name starts with $2 is nearer.
+ancestor_pid() {
   local pid=$$ comm ppid i
   for ((i = 0; i < 12; i++)); do
     IFS=$'\t' read -r comm ppid < <(proc_comm_ppid "$pid") || return 0
     [[ -n "$comm" ]] || return 0
-    [[ "$comm" == claude* ]] && { printf '%s' "$pid"; return 0; }
+    [[ "$comm" == "$1"* ]] && { printf '%s' "$pid"; return 0; }
+    [[ -n "${2:-}" && "$comm" == "$2"* ]] && return 0
     pid="$ppid"
     [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || return 0
   done
   return 0
 }
+
+claude_pid() { ancestor_pid claude; }
 
 # Start time in ms of the claude process, or nothing.
 # GH_TASKS_PROCESS_START_MS overrides it for tests.

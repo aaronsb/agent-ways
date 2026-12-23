@@ -38,7 +38,7 @@ export GH_TASKS_PROCESS="4242 Thu Oct  1 13:54:00 2026"
 # The process start time as the hooks would see it under a claude process,
 # so the suite gives the same result with or without a claude ancestor.
 export GH_TASKS_PROCESS_START_MS=$(( ($(date +%s) - 3600) * 1000 ))
-unset CLAUDE_CODE_TASK_LIST_ID
+unset CLAUDE_CODE_TASK_LIST_ID CODEX_THREAD_ID
 mkdir -p "$CLAUDE_CONFIG_DIR" "$XDG_RUNTIME_DIR"
 
 STORE="$CLAUDE_CONFIG_DIR/tasks/session-abcdef12"
@@ -415,6 +415,29 @@ fi
 # ── 10. identity ───────────────────────────────────────────────
 rc=0; ( unset CLAUDE_CODE_SESSION_ID; "$GH_TASKS" pull 2>/dev/null ) || rc=$?
 assert_eq "refuses without a session id" "$rc" "1"
+
+# ── 15. a Codex session ────────────────────────────────────────
+# The store is Claude Code's. In a Codex tool shell every verb says so and
+# writes nothing, with or without the thread id as --session.
+THREAD="019b1f7e-3c2a-7d41-9e8b-5a6f0c1d2e3f"
+MIRROR='needs Claude Code.*this is a Codex session'
+codex_run() { ( unset CLAUDE_CODE_SESSION_ID; CODEX_THREAD_ID="$THREAD" "$GH_TASKS" "$@" 2>&1 ) || echo "rc=$?"; }
+for args in "--force pull" "whisper --full" "status" "--session $THREAD list"; do
+  # shellcheck disable=SC2086  # each entry is a verb with its arguments
+  out="$(codex_run $args)"
+  assert_has "in Codex, '$args' says the mirror needs Claude Code" "$out" "$MIRROR"
+  assert_has "in Codex, '$args' exits 1" "$out" '^rc=1$'
+  assert_eq "in Codex, '$args' does not ask for a session id" "$(grep -c 'no session id' <<<"$out" || true)" "0"
+done
+assert_eq "in Codex nothing is written to the task store" "$([[ -e "$CLAUDE_CONFIG_DIR/tasks/$THREAD" ]] && echo present || echo absent)" "absent"
+# With both ids set, the nearest process decides whose shell it is. A bash
+# named like each agent stands in for it.
+mkdir -p "$TMP/agents"
+for a in codex claude; do ln -s "$(command -v bash)" "$TMP/agents/$a"; done
+nested() { CODEX_THREAD_ID="$THREAD" "$TMP/agents/$1" -c '"$1" -c "\"\$1\" dir 2>&1; true" _ "$2"; true' _ "$TMP/agents/$2" "$GH_TASKS"; }
+assert_has "a Codex session started from a Claude Code shell is Codex's" "$(nested claude codex)" "$MIRROR"
+assert_eq "a Claude Code session started from a Codex shell keeps its list" "$(nested codex claude)" "$STORE"
+assert_eq "an id given for a Claude Code session is taken as it stands" "$(CODEX_THREAD_ID="$THREAD" "$GH_TASKS" --session "88888888-aaaa-bbbb-cccc-dddddddddddd" dir)" "$CLAUDE_CONFIG_DIR/tasks/88888888-aaaa-bbbb-cccc-dddddddddddd"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
