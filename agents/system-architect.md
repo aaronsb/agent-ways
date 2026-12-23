@@ -30,7 +30,7 @@ Discuss architectural options with the operator:
 ```bash
 docs/scripts/adr new <domain> "<title>" --kind decision --verb add --capability <capability> --agent <name> --model <model>
 ```
-Then follow the ADR way's "Commands, Format and Lifecycle" section for this project — it prints the contract-specific record format for the tool this project vendored. Run `docs/scripts/adr lint` and fix what it reports rather than guessing at structure.
+Then follow the ADR way's "Commands, Format and Lifecycle" section for this project. It gives the record format for the tool and contract this project vendored, or names the `documentation/adr/record` way that does. Run `docs/scripts/adr lint` and fix what it reports rather than guessing at structure.
 
 If `docs/architecture/adr.yaml` declares no `contract:` key, the project is adr/v0: use the legacy Context / Decision / Consequences / Alternatives sections and Draft|Proposed|Accepted|Superseded|Deprecated statuses instead.
 

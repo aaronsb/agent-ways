@@ -15,22 +15,19 @@
 #   tool version      the vendored copy's TOOL_VERSION; 2.x and later is v1-capable
 #   contract version  `contract:` in docs/architecture/adr.yaml; absent means adr/v0
 # The way body stays contract-neutral. Everything that depends on the
-# contract (commands, record format, lifecycle) is printed here.
+# contract (commands, record format, lifecycle) is printed here, apart from
+# the adr/v1 record format, which is long: record/macro.sh prints it, and the
+# v1 guide here names that way. The macro, the body and the way's check fit
+# one hook output of every harness (tools/ways-cli/tests/way_sizes.rs).
 #
 # ADR_UNIVERSAL_TOOL overrides the installed template's path (tests).
 
 PROJECT_DIR="$CLAUDE_PROJECT_DIR"
 # The decline sentinel sits in the project root's .agents/.
 source "${BASH_SOURCE[0]%/*}/../../project-root.sh"
+source "${BASH_SOURCE[0]%/*}/contract.sh"
 ROOT=$(project_root "$PROJECT_DIR")
 UNIVERSAL="${ADR_UNIVERSAL_TOOL:-${BASH_SOURCE[0]%/*}/adr-tool}"
-
-# Capture is shape-restricted: a stamp that isn't a plain version string is
-# treated as unversioned rather than echoed into disclosed context (ADR-177).
-# sed -E rather than grep -P, which BSD grep (macOS) lacks.
-tool_version() {
-  sed -nE 's/^TOOL_VERSION = "([0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?)"$/\1/p' "$1" 2>/dev/null | head -1
-}
 
 # The contract the vendored tool writes. From 2.2.0 the tool names it on a
 # CURRENT_CONTRACT line and has `adr contract`; the line is read the same way
@@ -121,7 +118,7 @@ print_v1_guide() {
   local s="$1"
   echo "## ADR Tooling (adr/v1)"
   echo ""
-  echo "This project's records follow the adr/v1 contract (ADR-304): ADR means Agent Decision Record. Kinds and capabilities are declared in \`docs/architecture/adr.yaml\`."
+  echo "This project's records follow the adr/v1 contract. ADR means Agent Decision Record. Kinds and capabilities are declared in \`docs/architecture/adr.yaml\`."
   echo ""
   echo "| Command | Purpose |"
   echo "|---------|---------|"
@@ -136,46 +133,13 @@ print_v1_guide() {
   echo "| \`$s enact <n> <commit>\` | Mark an accepted cut or retire done |"
   echo "| \`$s list --kind K --capability C --field KEY=VALUE --group-by KEY\` | Query the corpus (\`--json\` for scripts) |"
   echo "| \`$s cite [--check] [--since REF]\` | Check ADR-N citations against the records, and where each one sits; \`--since\` holds only lines changed since REF to the placement rule |"
-  echo "| \`$s import scan <paths>\`, \`import apply [--dry-run]\` | Convert v0 or foreign records through editable sheets (ADR-306) |"
-  echo "| \`$s domain add\`, \`rename\`, \`move\` | Change the layout; paths are rewritten, numbers never change |"
+  echo "| \`$s import scan <paths>\`, \`import apply [--dry-run]\` | Convert v0 or foreign records through editable sheets |"
+  echo "| \`$s domain add\`, \`rename\`, \`move\` | Change the layout |"
   echo "| \`$s view <n>\`, \`index -y\`, \`archive\`, \`domains\` | As before |"
   echo ""
   echo "Use these commands for record edits; they check what hand edits skip."
   echo ""
-  echo "### Record format"
-  echo ""
-  echo "Every record declares \`contract: adr/v1\`, a \`kind\` (decision, spec or evidence, or what adr.yaml declares), a \`capability\` from the vocabulary, and a \`status\` (proposed, accepted, rejected, abandoned, superseded, archived)."
-  echo ""
-  echo "A decision decides. A spec describes behaviour that is kept current and stays editable. Evidence records a finding, survey, audit, measurement or exploration at a point in time, and a decision cites it in its \`basis\` (ADR-309)."
-  echo ""
-  echo "A record's number is its permanent identity. Its folder under \`docs/architecture/\` is its area, and a domain's band only allocates new numbers (ADR-310)."
-  echo ""
-  echo "A decision also carries a \`verb\` (add, cut, change, retire, constrain), a \`basis\`, and \`agent: {name, model}\`. Each basis entry names one source: operator, evidence, standard, upstream, or precedent. A precedent names the record the decision rests on."
-  echo ""
-  echo "An operator basis records \`level\`, \`said\` and \`via\`. The level says who made the call: \`authored\`, the operator wrote the record; \`directed\`, the operator made the call and the agent wrote it up; \`guided\`, the operator gave direction or a constraint and the agent decided within it. Write one only when the operator actually said it: quote written channels verbatim, trimmed to the words that answer with \`…\` at each cut and context added in \`[brackets]\`, and mark a spoken one \`paraphrase: true\`. The agent makes the technical calls and grounds them in the basis. The Summary's probes are one or two checks of the operator's intent, asked in their terms; record any answer with \`consider\`, and \`accept\` does not wait on one. With no one present, as under \`/goal\` or a grant to carry on, an advisor may answer, recorded with \`consider --operator advisor\`. An optional canary, a deliberately wrong and harmless probe asked with the probes, is recorded with \`--canary caught|missed\` on whichever entry answered it. When you ask the operator, use plain words, not the field names (adr/consider)."
-  echo ""
-  echo "A decision may carry \`observable\`: a list of what should be seen, run or tried when it holds, as plain lines or mappings with whatever keys suit (ADR-307). It is optional, and may be added after acceptance. When drafting an add or change, ask the operator what should be observable; they may name it, decline, or leave the observing to you, in which case run the work and iterate until you can show it, then record what you used."
-  echo ""
-  echo "Records link through \`supersedes\`, \`amends: ADR-N#section\`, \`extends\` and \`decided_by\`. A different direction names what it replaces: it supersedes the decision it replaces, or amends the section it changes in a broader one. A change on the same topic alters the record itself (Conventions below)."
-  echo ""
-  echo "A cut or retire is enacted once the removal lands: \`$s enact <n> <commit>\` sets \`enacted: \"<commit>\"\` on the accepted decision."
-  echo ""
-  echo "### Summary"
-  echo ""
-  echo "Every decision opens with \`## Summary\`, written so someone who did not take part can judge it: what is decided, what it trades away, whether it is one-way (said first when it is), one or two probes that check the operator's intent, labelled confident or not confident, and an inversion naming the two ends the decision sits between."
-  echo ""
-  echo "### Conventions"
-  echo ""
-  echo "The tool checks each record's fields and sections, and that its references resolve. It does not check the conventions below. This way teaches them, and review catches a record that breaks them (ADR-311)."
-  echo ""
-  echo "- Edit an accepted record in place where that keeps it correct and readable, so its text says what is decided now (ADR-313). The accepted decision is the record read top to bottom; a passage it marks as superseded or replaced is history."
-  echo "- Where an edit changes what a record decided, put a dated note at the edited passage: the date, the operator's words or the reason, and what the text said before. For example: \`> Edited 2026-10-24: the operator said \"...\". It read: \"...\"\`. A typo, a stale path or a clearer sentence needs no note."
-  echo "- Append a dated section for what adds to a record: evidence found later, a correction worth reading as its own event, an amendment."
-  echo "- When a decision is reversed, replaced or rejected on substantially the same topic, alter its record: edit the Summary, Decision and Consequences to argue for what is decided now, with dated notes."
-  echo "- Record a different direction or concept, or a change that overlaps the record by less than about half, as a new decision that names what it replaces through \`supersedes\` or \`amends\`. Edit the passages it replaces to say so, with a dated note citing it."
-  echo "- Quote the operator in their own words. Leave quotations, the Summary's probes as asked, and the \`basis\`, \`considered\` and \`concern\` entries as written; a later answer is another entry."
-  echo ""
-  echo "Git keeps every earlier version of a record and who changed it. Read them with \`git log -p\`."
+  echo "Before you write or edit a record, read the way \`documentation/adr/record\` with \`ways_read\`, or run \`ways lookup read documentation/adr/record\`. It has the fields, the Summary, and when an edit to an accepted record needs a dated note or a new record."
 }
 
 # Outside a work tree there is nothing to vendor into; say nothing.
@@ -198,12 +162,9 @@ if [[ -n "$ADR_SCRIPT" ]]; then
   local_ver=$(tool_version "$PROJECT_DIR/$ADR_SCRIPT")
   univ_ver=""
   [[ -f "$UNIVERSAL" ]] && univ_ver=$(tool_version "$UNIVERSAL")
-  # contract: adr/v1, optionally quoted, optionally followed by a comment
-  contract=$(sed -nE "s/^contract:[[:space:]]*[\"']?([A-Za-z0-9/._-]+)[\"']?[[:space:]]*(#.*)?\$/\\1/p" \
-    "$PROJECT_DIR/docs/architecture/adr.yaml" 2>/dev/null | head -1)
+  contract=$(declared_contract "$PROJECT_DIR")
   v1_tool=0
-  major=${local_ver%%[!0-9]*}
-  [[ -n "$major" ]] && (( 10#$major >= 2 )) && v1_tool=1
+  v1_capable "$local_ver" && v1_tool=1
   version_label=${local_ver:+v$local_ver}
   version_label=${version_label:-unversioned}
   current=$(tool_contract "$PROJECT_DIR/$ADR_SCRIPT")

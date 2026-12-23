@@ -1,0 +1,17 @@
+policy:
+  - uri: docs/architecture/documentation/ADR-304-typed-decision-records-the-adr-v1-contract.md
+    type: adr
+  - uri: docs/architecture/documentation/ADR-307-a-decision-names-what-should-be-observable-when-it-holds.md
+    type: adr
+  - uri: docs/architecture/documentation/ADR-309-an-evidence-record-kind-for-findings-surveys-and-explorations.md
+    type: adr
+  - uri: docs/architecture/documentation/ADR-310-record-numbers-are-permanent-identity-and-records-live-by-intent.md
+    type: adr
+  - uri: docs/architecture/documentation/ADR-311-the-adr-tool-checks-shape-and-references-git-keeps-the-history.md
+    type: adr
+  - uri: docs/architecture/documentation/ADR-313-an-accepted-record-is-edited-in-place-where-that-keeps-it-correct-with-a-dated-note-where-an-edit-changes-a-decision.md
+    type: adr
+verified: 2026-12-22
+rationale: >
+  The record format, the three record kinds, observable, permanent numbers and
+  the rules for editing an accepted record, as these records decide them.
