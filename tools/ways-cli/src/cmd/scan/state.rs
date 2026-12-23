@@ -13,7 +13,7 @@ use anyhow::Result;
 
 use crate::session;
 
-use super::candidates::collect_with_off;
+use super::candidates::{check_when, collect_with_off};
 use super::decision::Surface;
 use super::{discard, emit_hook_context, gate, judged};
 use super::scoring::capture_show_way;
@@ -144,10 +144,14 @@ struct StateSurface<'a> {
 }
 
 impl StateSurface<'_> {
-    /// Whether `way` is state-triggered, in scope, and its condition holds.
+    /// Whether `way` is state-triggered, in scope, allowed here by its `when:`
+    /// block, and its condition holds.
     fn triggers(&self, way: &super::WayCandidate) -> bool {
         let Some(trigger_type) = way.trigger.as_deref() else { return false };
         if !session::scope_matches(&way.scope, self.scope) {
+            return false;
+        }
+        if !check_when(&way.when_project, &way.when_file_exists, self.project_dir) {
             return false;
         }
         match trigger_type {

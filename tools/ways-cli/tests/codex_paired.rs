@@ -307,6 +307,42 @@ fn a_session_start_shows_the_same_core_posture() {
     assert_eq!(codex, claude);
 }
 
+/// `when:` is a gate on every lane, the state lane included, and a project's
+/// own ways reach both hosts.
+#[test]
+fn a_state_way_fires_only_where_its_when_block_holds() {
+    let f = Fixture::new();
+    std::fs::write(f.project.join("present.txt"), "").unwrap();
+    let ways = [
+        ("bare", String::new()),
+        ("met", "when:\n  file_exists: present.txt\n".to_string()),
+        ("here", format!("when:\n  project: {}\n", f.project.display())),
+        ("nofile", "when:\n  file_exists: absent.txt\n".to_string()),
+        ("elsewhere", "when:\n  project: /nonexistent\n".to_string()),
+    ];
+    for (name, when) in &ways {
+        let dir = f.project.join(".agents/ways/gated").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{name}.md")),
+            format!("---\ndescription: {name} guidance\ntrigger: session-start\nscope: agent\nrefire: 0.15\n{when}---\n# Heading\n\nGATED-{name}.\n"),
+        )
+        .unwrap();
+    }
+    let (c, x) = (session("when-claude"), session("when-codex"));
+    let start = json!({ "hook_event_name": "SessionStart", "source": "startup" });
+    let claude = claude(&f, &[("session-start", claude_payload(&f, &c, start.clone())), ("state", claude_payload(&f, &c, start))]);
+    let codex = codex_context(&codex_payload(&f, "session-start", &x));
+    for (host, text) in [("claude", &claude), ("codex", &codex)] {
+        for name in ["bare", "met", "here"] {
+            assert_eq!(count(text, &format!("GATED-{name}.")), 1, "{host}, {name}: {text}");
+        }
+        for name in ["nofile", "elsewhere"] {
+            assert_eq!(count(text, &format!("GATED-{name}.")), 0, "{host}, {name}: {text}");
+        }
+    }
+}
+
 #[test]
 fn each_host_reads_only_its_own_target_and_language_settings() {
     let directive = "All file output (commit messages, comments, documentation, PR descriptions) must be in English regardless of interface language setting.";
