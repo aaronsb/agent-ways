@@ -3,8 +3,8 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! What the ways agent and its clients share: engine profiles, the
-//! session's engine, the key store, and the socket protocol with its
-//! client. The judge's question and its reply parser are `judge-core`'s,
+//! session's engine, the key store, the kept continuance briefs, and the
+//! socket protocol with its client. The judge's question and its reply parser are `judge-core`'s,
 //! re-exported here as `judge`, `continuance`, `protocol::JudgeJob`,
 //! `protocol::JudgeAnswer`, `profile::Effort` and `cost::Usage`.
 //! The crate carries no network code, so the `ways` hook can link it without
@@ -14,6 +14,7 @@
 //! - ADR-502: the ways agent and the clients that call it.
 //! - ADR-708: one judge engine per session.
 
+pub mod briefs;
 pub mod client;
 pub mod continuance;
 pub mod cost;

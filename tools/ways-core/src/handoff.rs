@@ -145,15 +145,17 @@ pub fn ensure_dir(file: &Path) -> std::io::Result<PathBuf> {
     Ok(dir.to_path_buf())
 }
 
+/// Create `dir` and any missing folder above it, and make `dir` readable by
+/// the user alone, whatever mode it had.
 #[cfg(unix)]
-fn create_private(dir: &Path) -> std::io::Result<()> {
+pub fn create_private(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
 }
 
 #[cfg(not(unix))]
-fn create_private(dir: &Path) -> std::io::Result<()> {
+pub fn create_private(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
