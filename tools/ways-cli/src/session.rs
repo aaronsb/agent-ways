@@ -413,9 +413,8 @@ pub(crate) fn caller_harness(session: Option<&str>) -> Option<harness_api::Harne
 /// References:
 /// - ADR-420: Attend's registry records which session a process runs in.
 pub(crate) fn caller() -> Option<(harness_api::HarnessKind, Option<String>)> {
-    let claude = harness_claude::ClaudeCode::user();
     let registered = attend_presence::registry::Registered::user();
-    let resolution = harness_api::resolve_first(&[&claude, &registered], std::process::id());
+    let resolution = harness_claude::ClaudeCode::user().resolve_caller(std::process::id(), &registered);
     if let Some(s) = resolution.session() {
         return Some((s.harness, Some(s.native_id.to_string())));
     }
@@ -426,7 +425,9 @@ pub(crate) fn caller() -> Option<(harness_api::HarnessKind, Option<String>)> {
         ways_core::handoff::shell_member(&|name| std::env::var(name).ok()).map(|(kind, _)| kind)
     })?;
     let id = std::env::var(harness.registered().session_var).ok().filter(|s| is_plain_session_id(s));
-    Some((harness, id))
+    // A Claude Code process that nothing names a session for is answered as a
+    // shell no harness runs, so a report falls back to the project's sessions.
+    (harness != harness_api::HarnessKind::ClaudeCode || id.is_some()).then_some((harness, id))
 }
 
 // ── Epochs ──────────────────────────────────────────────────────

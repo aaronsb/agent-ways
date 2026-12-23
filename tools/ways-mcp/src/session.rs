@@ -22,10 +22,7 @@ pub fn resolve(client: Option<Client>, meta: &Value) -> Resolution {
     if let Some((kind, binding)) = client {
         return attend_presence::registry::Registered::user().resolve_mcp(kind, meta[binding.meta_key].as_str());
     }
-    harness_api::resolve_first(
-        &[&harness_claude::ClaudeCode::user(), &attend_presence::registry::Registered::user()],
-        std::process::id(),
-    )
+    harness_claude::ClaudeCode::user().resolve_caller(std::process::id(), &attend_presence::registry::Registered::user())
 }
 
 pub fn identity(session: &Resolution) -> Option<Identity> {
@@ -33,7 +30,7 @@ pub fn identity(session: &Resolution) -> Option<Identity> {
         Resolution::Bound(s) if s.harness != HarnessKind::ClaudeCode => Some(Identity {
             id: s.member_id.to_string(), project: Some(s.origin.clone()),
         }),
-        Resolution::NoHarness => None,
+        Resolution::NoHarness | Resolution::Unbound { .. } => None,
         r if r.harness() == Some(HarnessKind::ClaudeCode) => harness_claude::session::identity(),
         _ => None,
     }
