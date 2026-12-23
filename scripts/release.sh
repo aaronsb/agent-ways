@@ -90,8 +90,8 @@ lock_version() {
 # The attend mod (ADR-406) carries attend's version and is released with
 # attend. Sessions read the mod in place from the app checkout, so a change
 # under plugins/attend/ reaches an install with the next update, whatever its
-# version. The version labels what a release shipped, so a release does not
-# carry a changed mod under the old one.
+# version. The version labels what a release shipped, so a component's
+# release does not carry a changed mod under the version its own last tag had.
 PLUGIN_MANIFEST="plugins/attend/.claude-plugin/plugin.json"
 # The mod cannot read its manifest, so it carries its version as a constant
 # the beat sends to attend; the bump moves both.
