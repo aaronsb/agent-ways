@@ -13,10 +13,12 @@
 //! ways engine is what every harness's hooks call.
 //!
 //! `path` names one session: `--member`, a member id as attend names a
-//! session, or `--session`, a harness's own session id, else the one the
-//! tool shell names, the innermost harness first: each harness descriptor's
-//! variable, such as Codex's `CODEX_THREAD_ID`, then Claude Code's
-//! `CLAUDE_CODE_SESSION_ID`. Its member id is the session id for Claude
+//! session, or `--session`, a harness's own session id, else the calling
+//! session ([`own_member`]): the harness whose process is nearest above this
+//! one owns the call, and its variable names the session, such as Codex's
+//! `CODEX_THREAD_ID` or Claude Code's `CLAUDE_CODE_SESSION_ID`. A variable
+//! inherited from an outer session of another harness names nothing. Its
+//! member id is the session id for Claude
 //! Code and derived from the harness and native id for any other harness,
 //! as attend's registry derives it.
 //!
@@ -58,10 +60,13 @@ pub struct ListArgs {
     pub json: bool,
 }
 
-/// Where a verb reads the world: the environment, the working directory,
-/// the first `cwd` of a Claude Code session's transcript, and the handoffs
-/// root. Tests give their own.
+/// Where a verb reads the world: the harness that owns the calling process,
+/// with the session a record or attend's registry binds it to
+/// ([`crate::session::owner`]), the environment, the working directory, the
+/// first `cwd` of a Claude Code session's transcript, and the handoffs root.
+/// Tests give their own.
 pub struct World<'a> {
+    pub owner: Option<(HarnessKind, Option<String>)>,
     pub var: &'a dyn Fn(&str) -> Option<String>,
     pub cwd: PathBuf,
     pub transcript_cwd: &'a dyn Fn(&str) -> Option<PathBuf>,
@@ -77,7 +82,7 @@ fn transcript_cwd(session: &str) -> Option<PathBuf> {
 
 fn live<T>(f: impl FnOnce(&World<'_>) -> T) -> T {
     let var = |name: &str| std::env::var(name).ok();
-    f(&World { var: &var, cwd: std::env::current_dir().unwrap_or_default(), transcript_cwd: &transcript_cwd, under: handoff::root() })
+    f(&World { owner: crate::session::owner(), var: &var, cwd: std::env::current_dir().unwrap_or_default(), transcript_cwd: &transcript_cwd, under: handoff::root() })
 }
 
 /// Print the path, or say why there is none and exit 1.
@@ -97,6 +102,27 @@ pub fn run_path(args: PathArgs) -> anyhow::Result<()> {
     }
 }
 
+/// The harness and member id of the calling session. The harness that owns
+/// the process decides: its own variable names the session, else the record
+/// that binds the process does, and with neither there is no session, whatever
+/// another harness's variable says. Where no harness is known to own the
+/// process, the shell's variables answer ([`handoff::shell_member`]).
+///
+/// References:
+/// - ADR-420 item 2, Discover: the nearest harness process owns the caller,
+///   and conflicting evidence selects no session.
+fn own_member(world: &World<'_>) -> Result<(HarnessKind, String), String> {
+    let Some((harness, bound)) = &world.owner else {
+        return handoff::shell_member(world.var)
+            .ok_or_else(|| format!("no session: pass --session, or run it in a tool shell that names one ({})", shell_vars().join(", ")));
+    };
+    let d = harness.registered();
+    let named = (world.var)(d.session_var).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    named.or_else(|| bound.clone()).and_then(|id| handoff::member_id(*harness, &id)).map(|m| (*harness, m)).ok_or_else(|| {
+        format!("no session: this shell runs under {}, and {} names no session of it; pass --session <id> --harness {harness}", d.name, d.session_var)
+    })
+}
+
 /// The handoff path for `args` in `world`.
 pub fn resolve(args: &PathArgs, world: &World<'_>) -> Result<PathBuf, String> {
     let given = |v: &Option<String>| v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
@@ -110,8 +136,7 @@ pub fn resolve(args: &PathArgs, world: &World<'_>) -> Result<PathBuf, String> {
         let member = handoff::member_id(harness, &native).ok_or_else(|| format!("{native:?} is no {harness} session id"))?;
         (Some(harness), member)
     } else {
-        let (harness, member) =
-            handoff::shell_member(world.var).ok_or_else(|| format!("no session: pass --session, or run it in a tool shell that names one ({})", shell_vars().join(", ")))?;
+        let (harness, member) = own_member(world)?;
         (Some(harness), member)
     };
     let start = start_of(args.project.as_deref(), harness.map(|h| (h, member.as_str())), world);
@@ -180,7 +205,7 @@ fn harness_of_member(member: &str) -> Option<HarnessKind> {
 /// The project's handoffs for `args` in `world`, naming each session's
 /// harness through `harness`.
 pub fn listing(args: &ListArgs, world: &World<'_>, harness: &dyn Fn(&str) -> Option<HarnessKind>) -> Result<Listing, String> {
-    let mine = handoff::shell_member(world.var);
+    let mine = own_member(world).ok();
     let start = start_of(args.project.as_deref(), mine.as_ref().map(|(h, m)| (*h, m.as_str())), world);
     let project = handoff::project_root(&start).ok_or_else(|| format!("{} names no project", start.display()))?;
     let key = handoff::project_key(&start).ok_or_else(|| format!("{} names no project", start.display()))?;
@@ -262,7 +287,7 @@ mod tests {
     }
 
     fn world<'a>(t: &TestDir, var: &'a dyn Fn(&str) -> Option<String>, cwd: &Path, transcript: &'a dyn Fn(&str) -> Option<PathBuf>) -> World<'a> {
-        World { var, cwd: cwd.to_path_buf(), transcript_cwd: transcript, under: t.join("state/handoffs") }
+        World { owner: None, var, cwd: cwd.to_path_buf(), transcript_cwd: transcript, under: t.join("state/handoffs") }
     }
 
     /// The handoff `member` of the project at `root` under `t`'s state.
@@ -316,6 +341,33 @@ mod tests {
             _ => None,
         };
         assert_eq!(resolve(&args(None, Some(&root)), &world(&t, &both, Path::new("/"), &no_transcript)).unwrap(), expected(&t, &root, &member));
+    }
+
+    /// With both variables set, the harness that owns the process names the
+    /// session, by its own variable, else by the record that binds it. With
+    /// neither, there is no session, and never the other harness's.
+    #[test]
+    fn the_owning_harness_names_the_session_whatever_the_shell_inherited() {
+        let (t, root) = repo("owner");
+        let codex = harness_api::MemberId::derive(HarnessKind::Codex, &harness_api::NativeId::new(THREAD).unwrap()).to_string();
+        let shell = |claude: bool, thread: bool| {
+            move |n: &str| match n {
+                "CLAUDE_CODE_SESSION_ID" if claude => Some(SID.to_string()),
+                "CODEX_THREAD_ID" if thread => Some(THREAD.to_string()),
+                _ => None,
+            }
+        };
+        let named = |owner: HarnessKind, bound: Option<&str>, var: &dyn Fn(&str) -> Option<String>| {
+            let w = World { owner: Some((owner, bound.map(str::to_string))), ..world(&t, var, Path::new("/"), &no_transcript) };
+            resolve(&args(None, Some(&root)), &w)
+        };
+        assert_eq!(named(HarnessKind::ClaudeCode, None, &shell(true, true)), Ok(expected(&t, &root, SID)));
+        assert_eq!(named(HarnessKind::Codex, None, &shell(true, true)), Ok(expected(&t, &root, &codex)));
+        assert_eq!(named(HarnessKind::ClaudeCode, Some(SID), &shell(false, true)), Ok(expected(&t, &root, SID)), "the record names it");
+        for (owner, var) in [(HarnessKind::ClaudeCode, shell(false, true)), (HarnessKind::Codex, shell(true, false))] {
+            let err = named(owner, None, &var).unwrap_err();
+            assert!(err.contains("--session") && err.contains(&format!("--harness {owner}")), "{err}");
+        }
     }
 
     #[test]

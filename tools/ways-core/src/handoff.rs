@@ -215,12 +215,15 @@ pub fn member_id(harness: HarnessKind, native: &str) -> Option<String> {
     is_member_name(&id).then_some(id)
 }
 
-/// The harness and member id of the session whose tool shell this is, read
-/// through `var`. The innermost harness wins: each harness descriptor's
-/// variable, such as Codex's `CODEX_THREAD_ID`, comes before Claude Code's
-/// `CLAUDE_CODE_SESSION_ID`, because a Codex session started from a Claude
-/// Code shell inherits that shell's variable, and Claude Code, which has no
-/// descriptor, sets only its own. `None` where no variable names a session.
+/// The harness and member id a tool shell's variables name, read through
+/// `var`, for a caller that found no harness's process above it. Where one
+/// is found, that process decides and only its own variable counts
+/// (`harness_api::hold_to_nearest`): Claude Code started from a Codex shell
+/// inherits that shell's variable too. Without that knowledge each harness
+/// descriptor's variable, such as Codex's `CODEX_THREAD_ID`, comes before
+/// Claude Code's `CLAUDE_CODE_SESSION_ID`, since a Codex session started
+/// from a Claude Code shell inherits it. `None` where no variable names a
+/// session.
 ///
 /// References:
 /// - ADR-420 item 2, Discover: the descriptors name each harness's
