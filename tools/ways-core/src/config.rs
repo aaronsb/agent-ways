@@ -931,6 +931,15 @@ fn targets_value(list: &[Target]) -> serde_yaml::Value {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_a_leading_tilde_is_the_home_directory() {
+        assert_eq!(expand_tilde("~"), home_dir());
+        assert_eq!(expand_tilde("~/a"), home_dir().join("a"));
+        assert_eq!(expand_tilde("/x/RUN~1/a"), PathBuf::from("/x/RUN~1/a"));
+        let backslash = if cfg!(windows) { home_dir().join("a") } else { PathBuf::from("~\\a") };
+        assert_eq!(expand_tilde("~\\a"), backslash);
+    }
+
     impl Config {
         fn apply_project_ways_overlay(&mut self, content: &str) {
             let doc = serde_yaml::from_str::<serde_yaml::Value>(content).expect("test overlay parses");

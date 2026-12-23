@@ -451,7 +451,7 @@ mod tests {
         assert!(check_when(&Some(dir.clone()), &None, &dir));
         assert!(!check_when(&Some("~".to_string()), &None, &dir));
         assert!(file("docs/a.md") && file("docs/*.md") && !file("docs/*.txt"));
-        // Never outside the project, whatever the path looks like.
+        // An absolute path is read from the project, not from the disk's root.
         std::fs::write(base.join("outside.txt"), "").unwrap();
         assert!(!file(&base.join("outside.txt").to_string_lossy()));
         #[cfg(unix)]
