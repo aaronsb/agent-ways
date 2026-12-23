@@ -89,13 +89,33 @@ fn listen_off_keeps_the_process_and_enrolls_nothing() {
     f.drain("plain");
     f.ok(&["listen", "off"]);
     let record = std::fs::read_to_string(f.marker(&f.sid)).expect("the record stays");
-    assert!(record.lines().all(|l| l.starts_with("claude ")) && record.contains("claude "), "only the process: {record}");
+    assert!(record.lines().all(|l| l.starts_with("claude ") || l.starts_with("off ")) && record.contains("claude "), "only the process and the off: {record}");
     let state = doc(&f, &["listen", "--json"]);
     assert_eq!((state["listening"].clone(), state["via"].clone()), (json!(false), json!([])));
     f.put("_broadcast", "other-1-open", "open after listen off", Duration::ZERO);
     f.put(&f.project_tray(), "other-1-to", "addressed after listen off", Duration::ZERO);
     assert_eq!(f.drain("plain"), "");
     assert_eq!(f.ok(&["listen", "beat"]), "not listening\n");
+}
+
+/// The mod asks again for a session attend did not know, naming when it first
+/// asked. An off since then stands, in a session that never listened too; an
+/// earlier one does not, and a plain `listen on` always listens.
+#[test]
+fn listen_on_asked_again_gives_way_to_a_later_off() {
+    let f = Fixture::new("listen-unless-off");
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis().to_string();
+    let again = |since: &str| f.ok(&["listen", "on", "--host", "mod", "--unless-off-since", since]);
+    let asked = now();
+    assert_eq!(f.ok(&["listen", "off"]), "not listening\n");
+    assert_eq!(again(&asked), "not listening\n");
+    assert_eq!(f.ok(&["listen", "status"]), "not listening\n");
+    assert!(!f.heartbeat(&f.sid).exists(), "and it does not look alive");
+    std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(again(&now()), "listening\n", "asked after the off");
+    f.ok(&["listen", "off"]);
+    assert_eq!(f.ok(&["listen", "on", "--host", "mod"]), "listening\n");
+    assert_eq!(again(&asked), "listening\n", "the off is spent");
 }
 
 #[test]
