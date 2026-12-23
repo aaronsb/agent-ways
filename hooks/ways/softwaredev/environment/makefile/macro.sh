@@ -6,6 +6,11 @@
 
 # Dynamic context for Makefile way
 # Detects Makefile in project, shows available targets, warns about bare-make safety.
+# A large project's targets would take the way over a hook's size limit, so
+# `make help` is shown up to HELP_MAX bytes, and the bare list stops at
+# LIST_MAX and names the command that prints the rest.
+HELP_MAX=1700
+LIST_MAX=1000
 
 PROJECT_DIR="$CLAUDE_PROJECT_DIR"
 
@@ -58,7 +63,7 @@ else
   HELP_OUTPUT=$(cd "$PROJECT_DIR" && make --no-print-directory help 2>/dev/null)
 fi
 
-if [[ -n "$HELP_OUTPUT" && ${#HELP_OUTPUT} -lt 2000 ]]; then
+if [[ -n "$HELP_OUTPUT" && ${#HELP_OUTPUT} -lt $HELP_MAX ]]; then
   echo ""
   echo "**Available targets** (\`make help\`):"
   echo '```'
@@ -75,8 +80,24 @@ else
   ' "$MAKEFILE" 2>/dev/null | tr ' ' '\n' | sort -u | tr '\n' ' ')
 
   if [[ -n "$TARGETS" ]]; then
+    TARGETS=${TARGETS% }
+    REST=""
+    if (( ${#TARGETS} > LIST_MAX )); then
+      SHOWN=${TARGETS:0:LIST_MAX}
+      SHOWN=${SHOWN% *}
+      REST=$(wc -w <<< "${TARGETS:${#SHOWN}}")
+      TARGETS=$SHOWN
+    fi
     echo ""
-    echo "**Available targets**: \`${TARGETS% }\`"
+    echo "**Available targets**: \`$TARGETS\`"
+    if [[ -n "$REST" ]]; then
+      LISTER="grep -oE '^[a-zA-Z_][a-zA-Z0-9_-]*:' ${MAKEFILE##*/}"
+      [[ -n "$HELP_OUTPUT" ]] && LISTER="make help"
+      echo ""
+      echo "$((REST)) more targets are not shown. \`$LISTER\` prints them all."
+    elif [[ -n "$HELP_OUTPUT" ]]; then
+      echo "\`make help\` describes them."
+    fi
   fi
 fi
 

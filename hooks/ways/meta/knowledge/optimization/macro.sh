@@ -50,8 +50,9 @@ match_types() {
 
 # rows ROOT LABEL — one "ratio|way|gaps|covered|unused|match" line per way
 # under ROOT. The ratio, gaps / (gaps + covered) in percent, is -1 for a way
-# that does not match by meaning. A hook gives the macro three seconds, so
-# the loop starts one process a way, `ways author suggest`.
+# that does not match by meaning, and -2 for one `ways author suggest` gave
+# no counts for. A hook gives the macro three seconds, so the loop starts one
+# process a way, `ways author suggest`.
 rows() {
   local root="$1" label="$2" match file way said gaps covered unused
   local counts='suggest: ([0-9]+) gaps.*, ([0-9]+) covered, ([0-9]+) unused'
@@ -60,8 +61,11 @@ rows() {
     way="${way%/*}$label"
     if [[ "$match" == embed ]]; then
       said=$(ways author suggest "$file" 2>&1 >/dev/null)
-      gaps=0 covered=0 unused=0
-      [[ "$said" =~ $counts ]] && gaps=${BASH_REMATCH[1]} covered=${BASH_REMATCH[2]} unused=${BASH_REMATCH[3]}
+      if [[ ! "$said" =~ $counts ]]; then
+        echo "-2|$way|?|?|?|embed"
+        continue
+      fi
+      gaps=${BASH_REMATCH[1]} covered=${BASH_REMATCH[2]} unused=${BASH_REMATCH[3]}
       echo "$(( gaps + covered ? 100 * gaps / (gaps + covered) : 0 ))|$way|$gaps|$covered|$unused|embed"
     else
       echo "-1|$way|-|-|-|$match"
@@ -74,7 +78,7 @@ print_table() {
   local ratio way gaps covered unused match
   printf "%-45s %6s %6s %6s %6s %s\n" "Way" "Gap%" "Gaps" "Cover" "Unused" "Match"
   while IFS='|' read -r ratio way gaps covered unused match; do
-    [[ "$ratio" == -1 ]] && ratio=-
+    case "$ratio" in -1) ratio=- ;; -2) ratio='?' ;; esac
     printf "%-45s %6s %6s %6s %6s %s\n" "$way" "$ratio" "$gaps" "$covered" "$unused" "$match"
   done
 }
@@ -88,10 +92,17 @@ if [[ $ALL -eq 1 ]]; then
   exit 0
 fi
 
-scored=$(grep -v '^-1|' <<< "$table")
+scored=$(grep -v '^-[12]|' <<< "$table")
 total=$(grep -c . <<< "$table")
-matching=$(grep -c . <<< "$scored")
-echo "$matching of $total ways match by meaning. These have the highest gap ratio, the share of their repeated body terms that the vocabulary lacks:"
+unscored=$(grep -c '^-2|' <<< "$table")
+if [[ -z "$scored" ]]; then
+  echo "The scores are unavailable: \`ways author suggest\` gave no counts for any of the $unscored ways that match by meaning. Run it on one way file to see why."
+  exit 0
+fi
+matching=$(( $(grep -c . <<< "$scored") + unscored ))
+left_out=""
+[[ $unscored -gt 0 ]] && left_out=" \`ways author suggest\` gave no counts for $unscored of them, which are left out here."
+echo "$matching of $total ways match by meaning.$left_out These have the highest gap ratio, the share of their repeated body terms that the vocabulary lacks:"
 echo ""
 sort -t'|' -k1,1nr -k3,3nr -k2,2 <<< "$scored" | head -n "$ROWS" | print_table
 echo ""

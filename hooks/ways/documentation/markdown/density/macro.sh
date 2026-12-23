@@ -35,6 +35,7 @@ PENDING="${WAYS_SESSION_DIR:-${WAYS_SESSIONS_ROOT:?}/${SESSION}}/markdown-densit
 
 NOW=$(date +%s)
 TTL=900   # 15 minutes
+SHOWN=20  # files listed
 
 # Claim by renaming before reading. Reading and then deleting would silently
 # drop any entry a postcheck appended in between; rename is atomic, so a
@@ -66,5 +67,8 @@ if (( ${#FRESH[@]} == 1 )); then
   printf '**Decoration density in markdown just written:** %s\n' "${FRESH[0]}"
 else
   printf '**Decoration density in markdown just written:**\n'
-  printf -- '- %s\n' "${FRESH[@]}"
+  # A long run of writes would take the way over a hook's size limit.
+  printf -- '- %s\n' "${FRESH[@]:0:SHOWN}"
+  (( ${#FRESH[@]} > SHOWN )) && printf -- '- and %s more files, not shown\n' "$(( ${#FRESH[@]} - SHOWN ))"
+  exit 0
 fi

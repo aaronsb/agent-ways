@@ -31,6 +31,7 @@ PENDING="${WAYS_SESSION_DIR:-${WAYS_SESSIONS_ROOT:?}/${SESSION}}/markdown-reflow
 
 NOW=$(date +%s)
 TTL=900   # 15 minutes
+SHOWN=20  # files listed
 
 # Claim the file by renaming it before reading. Reading and then deleting would
 # silently drop any entry a postcheck appended in between; rename is atomic, so a
@@ -51,6 +52,10 @@ while IFS=$'\t' read -r stamp path ranges; do
   [[ -z "${ranges:-}" || "$ranges" =~ $RANGES ]] || continue
   if (( NOW - stamp <= TTL )); then
     if [[ -n "${ranges:-}" ]]; then
+      if (( ${#ranges} > 100 )); then
+        ranges=${ranges:0:100}
+        ranges="${ranges%,*}, and more"
+      fi
       FRESH+=("\`$path\` (lines $ranges)")
     else
       FRESH+=("\`$path\`")
@@ -66,5 +71,8 @@ if (( ${#FRESH[@]} == 1 )); then
   printf '**Hard-wrapped markdown just written:** %s\n' "${FRESH[0]}"
 else
   printf '**Hard-wrapped markdown just written:**\n'
-  printf -- '- %s\n' "${FRESH[@]}"
+  # A long run of writes would take the way over a hook's size limit.
+  printf -- '- %s\n' "${FRESH[@]:0:SHOWN}"
+  (( ${#FRESH[@]} > SHOWN )) && printf -- '- and %s more files, not shown\n' "$(( ${#FRESH[@]} - SHOWN ))"
+  exit 0
 fi

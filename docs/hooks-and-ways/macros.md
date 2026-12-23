@@ -42,7 +42,7 @@ Static way content handles the universal guidance ("here's how to write good com
 
 ## Size
 
-A macro's output counts toward the size of its way, and the engine shows a way whole or not at all. Codex gives a hook output 7,500 bytes, so a way that prints more never reaches a Codex session. A macro whose result grows with the project prints a short part of it and names the command that prints the rest. The macro of `meta/knowledge/optimization` prints the twelve ways that need attention most and names `macro.sh --all` for the whole table. `tools/ways-cli/tests/way_sizes.rs` holds every shipped way, and the macros that print the most, under the limit.
+A macro's output counts toward the size of its way, and the engine shows a way whole or not at all. Codex gives a hook output 7,500 bytes, so a way that prints more never reaches a Codex session. A macro whose result grows with the project prints a short part of it and names the command that prints the rest. The macro of `meta/knowledge/optimization` prints the twelve ways that need attention most and names `macro.sh --all` for the whole table. The Makefile macro does the same with a long list of targets. `tools/ways-cli/tests/way_sizes.rs` holds every shipped way under the limit, with what its macro prints on a large project. A new macro has to print something on that test's fixture project.
 
 ## Examples
 

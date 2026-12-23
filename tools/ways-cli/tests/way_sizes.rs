@@ -11,9 +11,9 @@
 //! never reach a harness with a smaller budget.
 //!
 //! The first test measures the text in each file. A macro adds to that text
-//! when the way fires, so the macro tests run the macros that print the most
-//! and measure macro, body and check together, on fixture projects and on
-//! this repository.
+//! when the way fires, so the macro tests run every shipped macro on a large
+//! fixture project, the ones with more to say in other states there too, and
+//! some on this repository, and measure macro, body and check together.
 //!
 //! References:
 //! - ADR-420 item 6: each harness's hook output carries its own size limit,
@@ -128,10 +128,18 @@ mod macros {
     /// What `script` prints for `project`, trimmed as the engine trims it.
     /// `ways` on its PATH is the binary under test.
     fn run(script: &Path, args: &[&str], project: &Path) -> String {
-        let bin = Path::new(env!("CARGO_BIN_EXE_ways")).parent().unwrap().to_path_buf();
-        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+        run_with(script, args, project, &[], &[])
+    }
+
+    /// [`run`] with the folders `shims` ahead of the rest of PATH and the
+    /// variables `vars` set.
+    fn run_with(script: &Path, args: &[&str], project: &Path, shims: &[&Path], vars: &[(&str, String)]) -> String {
+        let bin = Path::new(env!("CARGO_BIN_EXE_ways")).parent().unwrap();
+        let system = std::env::var_os("PATH").unwrap();
+        let path = std::env::join_paths(shims.iter().copied().chain([bin]).map(Path::to_path_buf).chain(std::env::split_paths(&system))).unwrap();
         let mut cmd = Command::new("bash");
         cmd.arg(script).args(args).current_dir(project).env("PATH", path).env("CLAUDE_PROJECT_DIR", project).env_remove("ADR_UNIVERSAL_TOOL");
+        cmd.envs(vars.iter().map(|(k, v)| (*k, v)));
         match project.join("docs/scripts/adr").is_file() {
             true => cmd.env("WAYS_ADR_TOOL", "docs/scripts/adr"),
             false => cmd.env_remove("WAYS_ADR_TOOL"),
@@ -144,10 +152,18 @@ mod macros {
     /// Fails when way `id` with its macro's `output` and its check is over
     /// the limit.
     fn assert_fits(id: &str, state: &str, output: &str) {
+        fits(id, state, output).unwrap();
+    }
+
+    /// The size of way `id` with its macro's `output` and its check, as an
+    /// error when it is over the limit.
+    fn fits(id: &str, state: &str, output: &str) -> Result<(), String> {
         let file = checkout().join("hooks/ways").join(id).join(format!("{}.md", id.rsplit('/').next().unwrap()));
         let (way, check) = (body(&file).unwrap().len(), check_bytes(&file));
         let total = output.len() + way + check;
-        assert!(total <= limit(), "{id}, {state}: {total} bytes, over {} (macro {}, body {way}, check {check})", limit(), output.len());
+        let line = format!("{id}, {state}: {total} bytes of {} (macro {}, body {way}, check {check})", limit(), output.len());
+        println!("{line}");
+        if total <= limit() { Ok(()) } else { Err(line) }
     }
 
     fn macro_of(id: &str) -> PathBuf {
@@ -172,6 +188,166 @@ mod macros {
         }
         assert!(Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap().success());
         dir
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git").args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn write_program(path: &Path, text: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        write(path, text);
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// The ids of the shipped ways that have a macro.
+    fn ways_with_a_macro() -> Vec<String> {
+        let root = checkout().join("hooks/ways");
+        let mut files = Vec::new();
+        way_files(&root, &mut files);
+        let dirs = files.iter().map(|f| f.parent().unwrap()).filter(|d| **d != root && d.join("macro.sh").is_file());
+        dirs.map(|d| d.strip_prefix(&root).unwrap().to_str().unwrap().to_string()).collect()
+    }
+
+    /// A project large in everything a macro lists: 120 make targets with
+    /// long names and no safe default goal, 60 long files at long paths, 50
+    /// records, a README that 30 commits by four authors left behind, and,
+    /// for this session, 60 markdown files that both markdown ways report.
+    /// `gh` and `attend` are stand-ins: a team's repository with nothing set
+    /// up, and a session in 12 channels. Returns the project, the stand-ins'
+    /// folder and the macro's variables.
+    fn large_project(scratch: &Scratch) -> (PathBuf, PathBuf, Vec<(&'static str, String)>) {
+        const SESSION: &str = "0b1e6a52-7c1f-4a55-9d0e-3f2f7f1f9a10";
+        let contract = "contract: adr/v1\nkind: decision\ncapability: ingest\nstatus: proposed\n";
+        let project = adr_project(scratch, "large", "2.0.0", "contract: adr/v1\n", contract).canonicalize().unwrap();
+        let targets: String = (0..120).map(|n| format!("build-the-service-component-number-{n:03}:\n\t@true\n")).collect();
+        write(&project.join("Makefile"), &targets);
+        write(&project.join("README.md"), "# Large\n");
+        let long = "let line = 1;\n".repeat(900);
+        for n in 0..60 {
+            let text = if n % 2 == 0 { &long[..] } else { &long[..14 * 600] };
+            write(&project.join(format!("services/a-service-with-a-long-name/src/components/some-feature-area/module_number_{n:02}.rs")), text);
+        }
+        git(&project, &["add", "-A"]);
+        for n in 0..30 {
+            let author = format!("user.name=Author {}", n % 4);
+            git(&project, &["-c", &author, "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "change"]);
+        }
+
+        let home = scratch.0.join("home");
+        let claude = home.join(".claude/projects").join(claude_sessions::project_slug(&project.to_string_lossy()));
+        write(&claude.join("memory/MEMORY.md"), &"- a line\n".repeat(200));
+        let usage = r#"{"type":"assistant","message":{"model":"claude-opus-4-8","usage":{"cache_read_input_tokens":800000,"cache_creation_input_tokens":0,"input_tokens":0}}}"#;
+        write(&claude.join(format!("{SESSION}.jsonl")), &format!("{usage}\n"));
+
+        let session = scratch.0.join("session");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let ranges: String = (0..40).map(|n| format!("{}-{}", n * 10, n * 10 + 5)).collect::<Vec<_>>().join(", ");
+        let pending = |fields: &str| (0..60).map(|n| format!("{now}\tdocs/explanation/a-section-with-a-long-name/page-number-{n:02}.md\t{fields}\n")).collect::<String>();
+        write(&session.join("markdown-density/pending"), &pending("1500\t30\t20\t25"));
+        write(&session.join("markdown-reflow/pending"), &pending(&ranges));
+
+        let shims = scratch.0.join("shims");
+        write_program(
+            &shims.join("gh"),
+            r#"#!/bin/sh
+case "$*" in
+  *community/profile*) echo '{"files":{}}' ;;
+  *contributors*) echo '[{"login":"first-author"},{"login":"second-author"},{"login":"third-author"},{"login":"fourth-author"}]' ;;
+  *labels*) echo '[]' ;;
+  *graphql*) echo false ;;
+  *protection*) echo 'HTTP 404' >&2; exit 1 ;;
+  "config get"*) echo first-author ;;
+  *) echo '{"description":null,"topics":[],"permissions":{"push":true,"admin":true},"full_name":"an-organization/a-repository"}' ;;
+esac
+"#,
+        );
+        let channels: Vec<String> = (0..12).map(|n| format!(r#"{{"name":"a-channel-for-wave-{n:02}"}}"#)).collect();
+        write_program(
+            &shims.join("attend"),
+            &format!(
+                "#!/bin/sh\ncase \"$*\" in\n  listen*) echo '{{\"resolved\":true,\"listening\":true,\"host\":\"cli\"}}' ;;\n  channel*) echo '[{}]' ;;\n  *) echo '{{\"unread\":12}}' ;;\nesac\n",
+                channels.join(",")
+            ),
+        );
+        let vars = vec![
+            ("HOME", home.to_str().unwrap().to_string()),
+            ("CLAUDE_SESSION_ID", SESSION.to_string()),
+            ("WAYS_SESSION_DIR", session.to_str().unwrap().to_string()),
+            ("WAYS_SCOPE", "agent".to_string()),
+            ("WAYS_CONTEXT_USED", "800000".to_string()),
+            ("WAYS_CONTEXT_REMAINING", "200000".to_string()),
+            ("WAYS_CONTEXT_PCT_REMAINING", "20".to_string()),
+        ];
+        (project, shims, vars)
+    }
+
+    /// The core posture's macro is left out: the engine cuts that text to the
+    /// budget and never withholds it, and tests/session-start-cap-test.sh
+    /// measures it.
+    #[test]
+    fn every_shipped_macro_fits_on_a_large_project() {
+        let scratch = Scratch::new("every");
+        let (project, shims, vars) = large_project(&scratch);
+        let ids = ways_with_a_macro();
+        assert!(ids.len() >= 20, "found only {ids:?}");
+        let mut over = Vec::new();
+        for id in &ids {
+            let output = run_with(&macro_of(id), &[], &project, &[&shims], &vars);
+            assert!(!output.is_empty(), "{id}: the macro printed nothing, so the fixture does not reach it");
+            if let Err(size) = fits(id, "a large project", &output) {
+                over.push(size);
+            }
+        }
+        assert!(over.is_empty(), "{}", over.join("\n"));
+    }
+
+    /// The make targets a list leaves out are counted, and the command it
+    /// names prints them all.
+    #[test]
+    fn a_long_target_list_names_the_rest() {
+        let scratch = Scratch::new("targets");
+        let (project, shims, vars) = large_project(&scratch);
+        let output = run_with(&macro_of("softwaredev/environment/makefile"), &[], &project, &[&shims], &vars);
+        let shown = output.matches("build-the-service-component-number-").count();
+        assert!(shown > 10 && shown < 120, "{shown} shown: {output}");
+        assert!(output.contains(&format!("{} more targets are not shown.", 120 - shown)), "{output}");
+        let command = output.lines().find(|l| l.contains("more targets")).unwrap().split('`').nth(1).unwrap();
+        let all = Command::new("bash").args(["-c", command]).current_dir(&project).output().unwrap();
+        assert_eq!(String::from_utf8(all.stdout).unwrap().matches("build-the-service").count(), 120, "{command}");
+
+        // The longest `make help` shown whole, and one line more, which is not.
+        for (lines, whole) in [(34, true), (35, false)] {
+            let help: String = (0..lines).map(|n| format!("\t@echo 'target-{n:02}  what this target does, in a few words'\n")).collect();
+            write(&project.join("Makefile"), &format!("all:\n\t@true\nhelp:\n{help}"));
+            let output = run_with(&macro_of("softwaredev/environment/makefile"), &[], &project, &[&shims], &vars);
+            assert_eq!(output.contains("what this target does"), whole, "{lines} lines: {output}");
+            assert_eq!(output.contains("`make help` describes them."), !whole, "{lines} lines: {output}");
+            assert_fits("softwaredev/environment/makefile", &format!("make help prints {lines} lines"), &output);
+        }
+    }
+
+    /// With no score to rank by, the health macro says so, and prints no
+    /// table of zeros.
+    #[test]
+    fn the_way_health_macro_says_when_the_scores_are_unavailable() {
+        let scratch = Scratch::new("unscored");
+        let project = scratch.0.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let shims = scratch.0.join("shims");
+        write_program(&shims.join("ways"), "#!/bin/sh\necho 'error: unknown command' >&2\nexit 2\n");
+        let output = run_with(&macro_of("meta/knowledge/optimization"), &[], &project, &[&shims], &[]);
+        assert!(output.contains("The scores are unavailable"), "{output}");
+        assert!(!output.contains("highest gap ratio") && !output.contains(" embed"), "{output}");
+
+        // One way that cannot be scored is counted and left out.
+        write_program(
+            &shims.join("ways"),
+            &format!("#!/bin/sh\ncase \"$*\" in *delivery/merge/merge.md) exit 2 ;; esac\nexec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_ways")),
+        );
+        let output = run_with(&macro_of("meta/knowledge/optimization"), &[], &project, &[&shims], &[]);
+        assert!(output.contains("gave no counts for 1 of them") && output.contains("highest gap ratio"), "{output}");
     }
 
     #[test]
