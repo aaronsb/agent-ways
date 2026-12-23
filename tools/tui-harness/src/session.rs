@@ -59,6 +59,11 @@ const STALE_AFTER: Duration = Duration::from_secs(10);
 /// What a tmux client prints when the server goes away before answering it.
 const SERVER_LOST: &str = "server exited unexpectedly";
 
+/// How many times one launch starts tmux again after [`SERVER_LOST`]. Losing
+/// a server that is on its way out takes one more start; a tmux that loses
+/// its server every time is broken, and the launch says so.
+const MAX_RESTARTS: usize = 10;
+
 /// Server-wide options, applied in the same command list that creates a
 /// session, so they hold before the first pane exists (`history-limit` only
 /// affects panes created after it is set).
@@ -670,8 +675,14 @@ impl Harness {
                 .stderr(log)
                 .status()
         };
+        let restarts = std::cell::Cell::new(0);
         let fail = |msg: String| -> anyhow::Error {
-            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            let mut log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            // Each start empties the log, so a launch that fails right after
+            // a restart gives the reason for the restart.
+            if log.trim().is_empty() && restarts.get() > 0 {
+                log = SERVER_LOST.to_string();
+            }
             // The session may yet appear, or be up and untagged: never
             // leave it running without state.
             kill_session(&tmux_name);
@@ -729,6 +740,13 @@ impl Harness {
             // Another session was the server's last and ended as this launch
             // reached it. That server is gone, so the next client starts one.
             if refused() && Instant::now() <= deadline {
+                if restarts.get() == MAX_RESTARTS {
+                    return Err(fail(format!(
+                        "tmux lost its server on each of {} starts of '{tmux_name}'",
+                        MAX_RESTARTS + 1
+                    )));
+                }
+                restarts.set(restarts.get() + 1);
                 start().map_err(&fail)?;
             }
             let tagged = session_owner(&tmux_name).flatten().as_deref() == Some(root_tag.as_str());
