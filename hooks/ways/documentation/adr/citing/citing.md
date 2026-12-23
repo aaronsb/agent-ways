@@ -1,6 +1,8 @@
 ---
-description: where an ADR number belongs and where it does not; a references block in a code comment or docs page, never an error message or other text customers see, and citing a paper in a record
-vocabulary: cite citation adr number references block code comment error message shipped text customers placement cite.placement cite.shipped paper literature
+description: where a record's number is cited; a references block in a code comment or docs page, never an error message customers see, and a paper cited in a record
+vocabulary: cite citation number references block code comment error message customers paper literature
+pattern: \b(error messages?|comments?|output|docs? pages?)\b.{0,30}\badr-?\d+
+commands: adr\ cite
 scope: agent, subagent
 refire: 0.15
 ---

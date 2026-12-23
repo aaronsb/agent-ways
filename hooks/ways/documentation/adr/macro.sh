@@ -124,7 +124,7 @@ print_v1_guide() {
   echo "|---------|---------|"
   echo "| \`$s new <domain> <title> --kind K --verb V --capability C\` | Create a record with its v1 frontmatter (\`--agent\`, \`--model\` for a decision) |"
   echo "| \`$s lint [--check]\` | Validate records against the contract |"
-  echo "| \`$s consider <n> --said \"...\" --via \"...\"\` | Append an answer to a decision's probes: the operator's, or an advisor's |"
+  echo "| \`$s consider <n> --said \"...\" --via \"...\"\` | Append an answer to a decision's probes: the operator's, or an advisor's with \`--operator advisor\` |"
   echo "| \`$s accept <n>\` | Accept a proposed record; refuses if the record fails its own field checks; \`$s lint\` checks its references |"
   echo "| \`$s reject <n> --reason \"...\"\` | Considered and declined |"
   echo "| \`$s abandon <n> --reason \"...\"\` | Dropped before a decision |"

@@ -1,6 +1,7 @@
 ---
-description: deciding whether a review finding the change owns may be left for later, with the short list of exits, a fix that turns out far larger than the change, asking the operator before any other deferral, and what a cap on review rounds limits
-vocabulary: postpone punt leave out of this pr later ticket separate card much bigger than the change design look exit deferral cost now non-blocking nit reviewer said optional review rounds cap follow-up list
+description: deferring a review finding; which findings the reviewer raised may wait, and a finding with too large a fix
+vocabulary: defer postpone review reviewer finding findings wait bigger nit non-blocking
+pattern: \b(fix|address|resolve|defer|postpone)\b.{0,20}\bfindings?\b
 scope: agent
 refire: 0.15
 ---

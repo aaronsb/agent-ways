@@ -36,7 +36,7 @@ Classify the increment on two axes and pick the path:
 
 When the classification is unclear, **raise it with the operator** instead of picking a corner silently. Inside a `/goal` loop, lean toward the corners without a human gate; outside one, ask which corner applies.
 
-In every corner, a request to merge is a request for the review that corner names. Start the reviewer without asking permission again, and say in a clause what the review buys. The question to raise is *which corner* applies; *whether to review* is already settled. See ADR-175.
+In every corner, a request to merge is a request for the review that corner names. Start the reviewer without asking permission again, and say in a clause what the review buys. The question to raise is *which corner* applies; *whether to review* is already settled.
 
 ## Breadth review runs on the integrated candidate
 
@@ -44,7 +44,7 @@ Review on each branch is focal: it is sized to the change, and a re-review after
 
 ## Merge on green CI
 
-Before `gh pr merge`, run the command in delivery/merge/green-ci on its own and read its result. The text table and a pipeline's exit status do not answer it. A failed or running check holds the merge; that way says when a check still queued for a slow runner does not. It also covers the release bump PR that merges on green CI without a review.
+Before `gh pr merge`, run `gh pr checks <n> --json bucket -q 'all(.[]; .bucket=="pass" or .bucket=="skipping")'` on its own and read `true`. The text table and a pipeline's exit status do not answer it. A failed or running check holds the merge. delivery/merge/green-ci says when a check queued for a slow runner does not, and when a version bump needs no review.
 
 ## Remediate before you merge
 
@@ -54,11 +54,11 @@ A review is worth running only if its findings get fixed, and one short of block
 - **Fix every owned finding in the branch before the merge**, wording included, under the project's conventions. Where no convention covers the fix and the call commits the project to nothing new (choices), settle it as an ADR, a project way or an instruction-file line, and say so in the PR.
 - **Filing an issue does not fix an owned finding.** Decline one only with evidence in the PR that it is wrong.
 
-An owned finding leaves the change only by an exit in the table in delivery/merge/findings. Any other deferral is the operator's call, per finding; without that answer, fix it. A finding the change does not own is a residual (`delivery/issues`) and does not hold the merge.
+An owned finding leaves the change only when its fix is far larger than the change, needs a call that commits the project, lands in another in-flight change's files, or needs verification this change cannot run. delivery/merge/findings says who then takes it. Any other deferral is the operator's call, per finding; without that answer, fix it. A finding the change does not own is a residual (`delivery/issues`) and does not hold the merge.
 
 ## Then land it
 
-Merge with a regular merge commit, which keeps the branch's commits in the history (see `delivery/github`), then run the full cleanup: back to `main`, pull, prune, and delete the merged branch. Merging an increment does **not** cut a release. Versions, changelogs and artifacts belong to `delivery/release` and the `/release` skill, a separate and larger step.
+Merge with a regular merge commit, which keeps the branch's commits in the history (see `delivery/github`), then run the full cleanup: back to `main`, pull, prune, and delete the merged branch. Merging an increment does **not** cut a release. Versions, changelogs and artifacts belong to `delivery/release` and the `/release` skill.
 
 ## Reconcile the decision ledger
 
@@ -68,8 +68,8 @@ No check fails while records drift, so make the edit at the merge.
 
 ## See Also
 
-- delivery/merge/green-ci(softwaredev) — child: the green-CI command, checks that wait for a runner, and version bumps.
-- delivery/merge/findings(softwaredev) — child: the only ways an owned finding leaves the change.
+- delivery/merge/green-ci(softwaredev) — child: checks that wait for a runner, and version bumps.
+- delivery/merge/findings(softwaredev) — child: who takes a finding that leaves the change.
 - delivery/github(softwaredev) — PR creation, merge strategy, and post-merge cleanup discipline.
 - delivery/commits(softwaredev) — the commit quality the PR is built from.
 - delivery/release(softwaredev) — the heavier sibling: publishing a versioned release.

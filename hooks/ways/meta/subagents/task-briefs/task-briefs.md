@@ -1,6 +1,6 @@
 ---
-description: wording a subagent's brief for a read-only survey, a defect planted to prove a test and then restored, a re-review after a fix, or a git worktree that must start from the right base branch
-vocabulary: subagent brief worktree base branch merge-base ancestor planted defect plant break on purpose restore backup mtime read-only survey investigation re-review
+description: subagent briefs; planted defects, worktrees, read-only surveys and re-reviews
+vocabulary: subagent brief planted defect worktree survey re-review
 scope: agent
 refire: 0.15
 ---

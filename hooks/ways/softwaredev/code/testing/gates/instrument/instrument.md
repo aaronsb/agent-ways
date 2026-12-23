@@ -1,6 +1,6 @@
 ---
-description: a check, scanner or script that disagrees with the code it checks; suspecting the tool first, retiring one that gave a false positive, and never editing what it reads to make it pass
-vocabulary: false positive false alarm checker script scanner wrong instrument measurement disagrees gaming the check changed the value it reads effective state client path
+description: a checker's false positive, and an expected value edited to make a check pass
+vocabulary: checker lint script false positive flagged expected value edited check passes
 scope: agent, subagent
 refire: 0.15
 ---

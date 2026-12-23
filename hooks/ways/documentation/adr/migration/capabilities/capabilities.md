@@ -1,6 +1,7 @@
 ---
-description: choosing the capability vocabulary for a project's decision records, splitting the list seeded from the old domains, and acting on the notice that most records sit under one or two domains or capabilities
-vocabulary: capability capabilities seeds seeded split refine regroup coarse thin fat notice 50% 60% process group records operator decides one-line description
+description: the capabilities list seeded from old domains is too coarse, and most records sit in one domain
+vocabulary: capabilities capability seeded split coarse domains
+commands: adr\ contract
 scope: agent, subagent
 refire: 0.15
 ---

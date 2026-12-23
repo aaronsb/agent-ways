@@ -1,6 +1,7 @@
 ---
-description: whether every check on a pull request is green, the gh pr checks command that answers it, a check stuck in the queue for a macOS or other slow runner, and a version bump pull request that needs no review
-vocabulary: gh pr checks all green red pending bucket skipping queued in_progress macos mac build runner queue version bump lockfile
+description: are the checks green, or still pending on a queued macOS runner
+vocabulary: checks green pending queued macos mac runner
+pattern: \b(merge|land|ship)\b.{0,30}\b(ci|checks?)\b.{0,12}\b(green|pass(es|ed)?)\b|\b(are|is) (the )?(ci|checks) (all )?(green|passing)\b
 commands: gh pr (merge|checks)
 scope: agent
 refire: 0.15

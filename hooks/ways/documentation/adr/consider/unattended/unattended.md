@@ -1,6 +1,8 @@
 ---
-description: settling a design decision while nobody is there to answer, overnight, in a goal loop or under a grant to carry on alone; whose words to cite as approval, and recording an advisor's answer on the decision record
-vocabulary: overnight unattended nobody around asleep away absent goal condition grant carry on alone advisor second model skeptic whose approval design decision record
+description: an advisor answers the probes of a decision record while the operator is asleep or away
+vocabulary: decision record probes advisor second model operator asleep away nobody around
+pattern: \b(no ?one|nobody)( is|'s| will be)? (around|here|there|present|available)\b
+commands: adr\ consider
 when:
   file_exists: docs/architecture/adr.yaml
 scope: agent

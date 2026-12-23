@@ -67,7 +67,12 @@ Leaf agents carry no `Agent` tool. Delegation goes one level down from the sessi
 
 ## Briefs That Need More
 
-A brief for a read-only investigation, for a worker that plants a defect, for a re-review after a fix, or for a worker in its own worktree carries rules of its own. They are in subagents/task-briefs.
+subagents/task-briefs has the full rules for each of these.
+
+- **Worktree:** the agent starts from the default branch. When the work belongs on another, the brief has it branch from that base and check it did.
+- **Planted defect:** the worker backs the file up, restores it from the backup and runs `touch` on it. `git checkout`, `git restore` and `git stash` would discard its own edits.
+- **Investigation:** "not found" rather than a guess, and a file path with every claim.
+- **Re-review:** sized to the fix, with the focal gates only.
 
 ## When NOT to Use
 

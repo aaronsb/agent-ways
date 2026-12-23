@@ -1,6 +1,8 @@
 ---
-description: writing or editing the text of a decision record; its frontmatter fields, the basis and who made the call, the summary that opens it, dated notes on an accepted record, and stating the reusable principle without the story of how it was found
-vocabulary: record text fields frontmatter basis level authored directed guided said via observable summary probes inversion dated note edited accepted record in place supersede amend principle generalize trip report session specifics
+description: adr/v1 record format; basis, level, observable, Summary, dated notes, and the principle instead of a trip report
+vocabulary: adr decision record format basis level observable summary dated note trip report diary
+pattern: \b(write|draft|create|edit|amend|update)\b.{0,20}\b(adrs?|decision records?)\b
+commands: adr\ (new|set)
 files: docs/architecture/.*\.md$
 macro: prepend
 requires: ["Read", "Bash(head:*)", "Bash(sed:*)"]

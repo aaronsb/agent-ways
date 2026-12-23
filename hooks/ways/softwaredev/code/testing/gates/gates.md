@@ -51,7 +51,7 @@ The table sets focal depth, for the change's own branch. The full suite runs onc
 
 ## The instrument is the first suspect
 
-When a check and its subject disagree, read the raw source before recording the finding. Never satisfy a check by changing what it measures. code/testing/gates/instrument covers both, and measuring through the path a real client takes.
+When a check and its subject disagree, read the raw source before recording the finding. Never satisfy a check by changing what it measures: the value it observes, the declaration it reads, or the change that tripped it. When an assertion fails because the product deliberately changed, update the assertion; when it found a defect, fix the defect. code/testing/gates/instrument has the rest, and measuring through the path a real client takes.
 
 ## Report format
 

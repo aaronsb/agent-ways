@@ -79,7 +79,7 @@ docs/scripts/adr import apply
 ```bash
 docs/scripts/adr contract --upgrade
 ```
-It adds the contract line, and the `kinds` and `capabilities` blocks when they are missing, and leaves the other lines and comments as they are. The `capabilities` block it writes holds one capability per domain, then `process` and `adr`; with no domains it holds the placeholder `core` instead of seeds. Refine the list as adr/migration/capabilities describes.
+It adds the contract line, and the `kinds` and `capabilities` blocks when they are missing, and leaves the other lines and comments as they are. The `capabilities` block it writes holds one capability per domain, then `process` and `adr`; with no domains it holds the placeholder `core` instead of seeds. The seeds are a starting point: keep, split, rename or delete each one, and show the operator the list before you apply it (adr/migration/capabilities).
 
 A corpus not worth converting can instead be parked as read-only history under `docs/architecture/legacy/`, with `legacy.range` in `adr.yaml` covering its numbers. The tool lists only files named `ADR-NNN-*.md` with frontmatter, so rename and add frontmatter as in step 2 for parked records to appear in `adr list` and resolve in `adr cite`.
 
