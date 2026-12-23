@@ -236,8 +236,10 @@ fn live_opens_the_calling_session_then_the_projects_then_any() {
     }
     fx.log(&event("03", THREAD, "codex", MEMBER, &home.join("my_proj")));
     fx.log(&event("04", "far", "claude-code", "far", &home.join("elsewhere")));
+    // Wide enough for the header to show a project under macOS's long
+    // temporary folder.
     let opened = |dir: &str, args: &[&str], own: Option<&str>| {
-        let (out, err, code) = fx.run_in(dir, &[&["session", "live", "--depth", "none", "--snap", "120x20"], args].concat(), own);
+        let (out, err, code) = fx.run_in(dir, &[&["session", "live", "--depth", "none", "--snap", "200x20"], args].concat(), own);
         assert_eq!(code, 0, "{err}");
         out.split("\nstyles\n").next().unwrap_or(&out).to_string()
     };
