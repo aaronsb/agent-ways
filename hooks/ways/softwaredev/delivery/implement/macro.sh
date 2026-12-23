@@ -12,8 +12,8 @@
 
 PROJECT_DIR="$CLAUDE_PROJECT_DIR"
 
-# Plan mode and the Agent tool are Claude Code's; another agent gets the same
-# advice without their names. `ways` leaves WAYS_HARNESS unset when it does not
+# Claude Code is told which of its own modes and tools to use; another agent
+# gets the same advice without them. `ways` leaves WAYS_HARNESS unset when it does not
 # know the agent, and the engine's default is Claude Code.
 if [[ "${WAYS_HARNESS:-claude-code}" == claude-code ]]; then
   think="Enter plan mode and think"

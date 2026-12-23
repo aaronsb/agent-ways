@@ -35,13 +35,13 @@ The last three rows cost a transcript read, a settings read or a few stats, so t
 
 One corpus serves every agent, so a macro's text has to hold for the agent that reads it. Prefer wording that suits any agent. Branch on `WAYS_HARNESS` where the text names one agent's tools, settings, files or commands, and print nothing where a check does not apply to the agent.
 
-`WAYS_HARNESS` is the harness of the hook that fired the way, else the one a hook recorded for the session. When neither names one, the variable is removed from the macro's environment, so a macro never sees a value the calling shell exported. The engine takes a session it knows nothing about to be Claude Code's, and the shipped macros do the same:
+`WAYS_HARNESS` is the harness of the hook that fired the way, or the client's when an agent reads a way over MCP. Else it is the one a hook recorded for the session. Else it is the one the environment shows: a `CODEX_THREAD_ID` that names the session gives `codex`, and `ways lookup` with no `--session` takes the agent whose shell runs it. When none of these names one, the variable is removed from the macro's environment, so a macro never sees a value the calling shell exported. The engine takes a session it knows nothing about to be Claude Code's, and the shipped macros do the same:
 
 ```bash
 if [[ "${WAYS_HARNESS:-claude-code}" == claude-code ]]; then
-  echo "Enter plan mode and think through the split first."
+  echo 'Run each task in its own worktree with `Agent(isolation: "worktree")`.'
 else
-  echo "Think through the split first."
+  echo 'Run each task in its own worktree with `git worktree add`.'
 fi
 ```
 
