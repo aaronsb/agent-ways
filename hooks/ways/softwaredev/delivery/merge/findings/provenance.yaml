@@ -1,0 +1,9 @@
+policy:
+  - uri: docs/architecture/practice/ADR-613-work-in-progress-is-held-per-stage-by-what-the-stage-consumes-and-a-card-is-done-when-it-is-on-main-with-its-in-card-findings-fixed.md
+    type: adr
+  - uri: docs/architecture/practice/ADR-614-findings-are-fixed-in-the-change-that-surfaced-them.md
+    type: adr
+verified: 2026-12-22
+rationale: >
+  An owned finding is fixed in the change that surfaced it, and the table holds
+  the only exits.

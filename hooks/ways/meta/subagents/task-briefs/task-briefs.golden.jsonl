@@ -1,0 +1,2 @@
+{"kind":"direct","prompt":"write the brief for a subagent that breaks the code on purpose, checks the new test catches it, and puts the file back"}
+{"kind":"situational","prompt":"the agent i gave its own worktree built everything on top of main instead of our feature branch, how do i word it next time"}

@@ -21,8 +21,8 @@ The consider step records the operator's intent, in their own words, as answers 
 - A probe on a call that commits the project carries a brief of the concern, the case for and against, and your lean defended from evidence the operator can check (choices/interview). It stays answerable in a word, because the lean is the first option. Several such calls open in a draft go to the operator as an interview before the decision is written.
 - The inversion names the two ends the decision sits between. Put it to the operator only when it turns on what they want.
 - When the decision carries `observable` entries, show them where you can: run the command, show the output, open the page. Say in `via` what was shown (ADR-307).
-- When the record has a figure, show it before the probes, and say in `via` that it was shown (adr/figure). When answers or findings change the text, check every figure against the final text, redraw what no longer matches, and render each figure again and show it to the operator before `adr accept` (adr/figure).
-- When the operator is present (choices/interview, how to ask), put the probes to them through the question tool: each probe with a line of context, your lean first, an alternative with its tradeoff, and room to answer in their own words. Where the session has no question tool, as in a headless run, ask in your reply, one short line each. When the operator is away and listens on attend, post the probes there. When no one is present, follow "When no one is present" below. `adr accept` reads no answer, so an absent operator never blocks acceptance.
+- When the record has a figure, show it before the probes, and say in `via` that it was shown. When answers or findings change the text, bring each figure back in line with it and show it again before `adr accept`, as adr/figure sets out.
+- When the operator is present (choices/interview, how to ask), put the probes to them through the question tool: each probe with a line of context, your lean first, an alternative with its tradeoff, and room to answer in their own words. Where the session has no question tool, as in a headless run, ask in your reply, one short line each. When the operator is away and listens on attend, post the probes there. When no one is present, as under `/goal`, in any unattended run or under a grant to carry on alone, adr/consider/unattended says whose words to cite and how an advisor may answer. `adr accept` reads no answer, so an absent operator never blocks acceptance.
 
 ## A canary
 
@@ -40,15 +40,6 @@ The consider step records the operator's intent, in their own words, as answers 
 - Take a short yes as given. A minimal answer is still recorded, and you continue without re-asking. No answer records nothing.
 - A later answer is another `considered` entry. A "no" changes the record. On substantially the same topic, alter the record in place with dated notes; for a different direction or concept, supersede it or write a new record (adr).
 - Accept when the work calls for it. A decision with no operator basis may be accepted directly.
-
-## When no one is present
-
-A run under `/goal`, any unattended run, or work under the operator's grant to carry on alone (choices/interview) completes the consider step with no human reply.
-
-- The goal condition, or the operator's grant, is their stated intent. Cite it as the `operator` basis at `level: directed`: `said` quotes the condition or the grant verbatim, `via` names the goal or the grant, and the session.
-- You may put the probes to an advisor: a second model, or the `skeptic` subagent. Give the advisor the goal condition or the operator's words, and ask whether the decision serves that intent.
-- Record the advisor's answer as a `considered` entry attributed to the advisor: `adr consider N --operator advisor --said "..." --via "<which advisor and model, and the run>"`. Pass `--operator advisor` every time, since the default is the git user.
-- That entry is a complete record of an autonomous run. Nothing flags it or asks for a human answer later.
 
 ## Reviewing past decisions with the operator
 
@@ -71,7 +62,9 @@ Field names such as `basis`, `considered` and `level` belong in the record. Ask 
 
 ## See Also
 
-- adr(documentation) — the record format and commands for this project
+- adr(documentation) — parent: the commands for this project
+- adr/record(documentation) — the record format, with the basis and Summary the probes come from
+- adr/consider/unattended(documentation) — child: the consider step in a run with no human reply
 - choices(meta) — which calls commit the project and go to the operator
 - choices/interview(meta) — a series of open calls, each with a brief, the case for and against, and a lean from evidence
 - trust/autonomy(meta) — when to act without asking

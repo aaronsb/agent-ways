@@ -1,0 +1,2 @@
+{"kind":"direct","prompt":"help me split the capabilities list in adr.yaml, the ones it seeded from our domains are too coarse"}
+{"kind":"situational","prompt":"the adr tool keeps telling me 45 of our 50 records sit in one domain, what am i supposed to do about that"}

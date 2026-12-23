@@ -29,25 +29,9 @@ If you still want regex-only, that's your choice, but expect poor recall on natu
 
 **When to add `pattern:` alongside semantic:** As a supplementary trigger for exact terms you never want to miss on the strong-signal path. The keyword lane is floor-gated by the semantic signal rather than an unconditional OR, and it is reserved for specific, term-of-art triggers; suggestive or common words belong in `vocabulary:`. The fire rule, `pattern_strict:`, `pattern_keep:`, and the pattern-hygiene lint are in knowledge/authoring/keyword-lane(meta).
 
-**Other trigger types** (not prompt-based, semantic doesn't apply):
-- `files:` — regex matched against file paths (Edit/Write hooks)
-- `commands:` — regex matched against each operative segment of a bash command: `^` anchors at the start of a segment, a pattern cannot span `&&`, `;` or a pipe, and the arguments of navigation and filter segments and heredoc bodies are not matched
-- `tool_name:` — regex matched against the tool name on the tools the hooks wire, with `tool_event:` listing the hook events, `[PreToolUse]` by default
-- `trigger:` — state-based (context-threshold, file-exists, session-start)
+**Other trigger types** are not prompt-based, so semantic matching does not apply to them: `files:`, `commands:`, `tool_name:` and `trigger:`. Each is described in knowledge/authoring/frontmatter(meta), with the full field reference. `ways author lint` validates every field against `frontmatter-schema.yaml`.
 
 **All values must be single-line.** Do not use YAML folded (`>`) or literal (`|`) scalars — the trigger pipeline parsers only read the first line, silently returning `>` as the value. Use `ways author lint` to catch this.
-
-For state-based triggers:
-```markdown
----
-trigger: context-threshold
-threshold: 90             # percentage (0-100)
----
-```
-
-### Frontmatter Fields
-
-The full field reference (pattern, semantic, state-based, `when:` preconditions, `macro:`, `scope:`) is in knowledge/authoring/frontmatter(meta). `ways author lint` validates every field against `frontmatter-schema.yaml`.
 
 ## Creating a New Way
 
@@ -84,9 +68,9 @@ For state transitions and process flows, prefer Cypher-style notation over ASCII
 (state_a)-[:EVENT {context}]->(state_b)  // what happens
 ```
 
-## Progressive Disclosure Trees
+## Size and Trees
 
-When a way covers multiple distinct concerns (>80 lines, >2 sub-topics, language/tool-specific variants), decompose it into a tree of parent and child ways (ADR-105). A way whose delivered body is over the 10,000-character hook context cap must be split: `ways author lint` reports it as an error. The parent boost, vocabulary isolation, token budgets, and anti-rationalization tables are in knowledge/authoring/trees(meta).
+When a way covers multiple distinct concerns (>80 lines, >2 sub-topics, language/tool-specific variants), decompose it into a tree of parent and child ways. A way must also fit whole in one hook output, because a way that does not fit may never be shown. The size limits, the parent boost, vocabulary isolation, token budgets, and anti-rationalization tables are in knowledge/authoring/trees(meta).
 
 ## Testing Your Way
 

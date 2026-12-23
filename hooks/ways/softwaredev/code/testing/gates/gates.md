@@ -20,7 +20,7 @@ A gate is any check that stands between a change and merge: formatter, linter, t
 | **inert** | Ran, or seemed to, but checked nothing, or less than it should have | What it missed, and how you can tell |
 | **absent** | No such gate exists | The date and the reason |
 
-An exit code of zero counts as executed only when the check did its work. A step that skipped itself, a suite that collected zero tests, a tool configured but doing nothing, a run whose test count came back short: record these as inert, whatever the runner printed. A failing gate is fixed or handed back. Never record a pass that did not happen. A new gate earns trust once a planted defect has turned it red and removing the plant has turned it green again (core.md). A plant counts only after a check shows the file changed: the edit reports exactly one replacement, or `diff f.bak f` against the backup taken before the plant (meta/subagents) shows the planted line. When that check fails, stop before the test run. A green run on a file the plant never reached proves nothing.
+An exit code of zero counts as executed only when the check did its work. A step that skipped itself, a suite that collected zero tests, a tool configured but doing nothing, a run whose test count came back short: record these as inert, whatever the runner printed. A failing gate is fixed or handed back. Never record a pass that did not happen. A new gate earns trust once a planted defect has turned it red and removing the plant has turned it green again (core.md). A plant counts only after a check shows the file changed: the edit reports exactly one replacement, or `diff f.bak f` against the backup taken before the plant (meta/subagents/task-briefs) shows the planted line. When that check fails, stop before the test run. A green run on a file the plant never reached proves nothing.
 
 A runner that stops at the first failure under-reports: its failure count is a lower bound. `cargo test` stops after the first test binary that fails, so the remaining test targets, in that crate and in the crates after it, never run. Run test gates without fail-fast (`cargo test --no-fail-fast`, `pytest` with no `-x` or `--maxfail` on the command line or in `addopts`), or report the count as partial.
 
@@ -51,11 +51,7 @@ The table sets focal depth, for the change's own branch. The full suite runs onc
 
 ## The instrument is the first suspect
 
-When a check and its subject disagree, read the raw source at the cited location before recording the finding. Two contradictory measurements of your own indict the method. A line-oriented scan over a multi-line construct produces a number that looks like evidence. A tool that produced a false positive is fixed or deleted in the same change that retracts its output. A discredited tool left in place will be quoted again.
-
-Never satisfy a check by changing what it measures. Do not remove the value it observes, do not edit the declaration it reads, and do not revert the change that tripped it. When an assertion fails because the product deliberately changed, update the assertion. When it fails because it found a defect, fix the defect or pin the broken behavior under a named marker (see the assertions child way).
-
-A gate measures the effective state, read back through the path a real client takes. A check that reaches the service by a shortcut cannot see faults in the path it skipped. A control's presence in the code says nothing about its wiring. Verify the flag value on every path that can produce the outcome.
+When a check and its subject disagree, read the raw source before recording the finding. Never satisfy a check by changing what it measures. code/testing/gates/instrument covers both, and measuring through the path a real client takes.
 
 ## Report format
 
@@ -80,12 +76,12 @@ Close the report with what was deliberately left unverified, blocked distinguish
 | "Tests pass locally, CI can wait" | Record where it ran. A gate that ran nowhere is a hope. |
 | "No time for the full suite this round" | Run the focal gates for this change. The full suite runs once, at integration. |
 | "The scan came back clean" | Clean against what? Without a control the zero is unread. |
-| "The check was wrong, so I fixed the file it reads" | The declaration now records a bug. Fix the instrument. |
 | "The step exited zero" | An exit code says a process ended. Did its assertions run? |
 
 ## See Also
 
 - code/testing/gates/assertions(softwaredev) — whether an executed assertion can have proved anything
+- code/testing/gates/instrument(softwaredev) — child: a check that disagrees with its subject, and what a gate measures
 - code/testing/gates/delegated-runs(softwaredev) — the files a delegated run changed, piloting a bulk run
 - code/testing/gates/attention(softwaredev) — child: focal gates on the branch, the full suite once per combined tree, an honest suite
 - code/testing(softwaredev) — parent: what to cover and what to assert

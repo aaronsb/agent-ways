@@ -1,0 +1,8 @@
+policy:
+  - uri: docs/architecture/documentation/ADR-308-a-change-decision-may-list-several-capabilities.md
+    type: adr
+  - uri: docs/architecture/documentation/ADR-312-seed-the-capability-vocabulary-from-domains-ship-process-and-adr.md
+    type: adr
+verified: 2026-12-22
+rationale: >
+  The capabilities seeded from the domains, and a record that names several.

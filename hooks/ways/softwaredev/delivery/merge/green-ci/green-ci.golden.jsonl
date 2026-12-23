@@ -1,0 +1,2 @@
+{"kind":"direct","prompt":"what's the one command that tells me every check on this pr is green before you merge it"}
+{"kind":"situational","prompt":"the mac build has been queued for an hour and every other check on the pr passed, can we still land it"}

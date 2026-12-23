@@ -97,7 +97,7 @@ The deep corner is one deep review of the change, adversarially verified. Where 
 
 ### 6. Remediate
 
-A review is only worth running if the findings get fixed. Before the merge gate, fix every finding the change owns, in the branch, wording included (ADR-613, ADR-614). The `delivery/merge` way holds the ownership test and the table of the only ways an owned finding leaves the change:
+A review is only worth running if the findings get fixed. Before the merge gate, fix every finding the change owns, in the branch, wording included. The `delivery/merge` way holds the ownership test, and `delivery/merge/findings` holds the table of the only ways an owned finding leaves the change:
 
 - **Owned** means the change caused it, it sits inside what the diff touches, or it sits in this repository's code the claimed behaviour runs through.
 - **Fix under the project's conventions.** Where none covers the fix and the call commits the project to nothing new (choices), settle it as an ADR, a project way or an instruction-file line, and say so in the PR. When the fix commits the project to something new, ask the operator; the finding stays open until they answer.
