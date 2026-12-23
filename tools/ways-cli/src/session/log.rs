@@ -17,7 +17,7 @@ use ways_core::event_archive::{Stream, DECISIONS, EVENTS};
 mod identity;
 mod turns;
 
-pub use identity::{harness_of_session, hook_harness, record_hook_harness as record_hook_markers, recorded_harness, set_hook_harness};
+pub use identity::{harness_of_session, hook_harness, record_hook_harness as record_hook_markers, recorded_harness, recorded_native, set_hook_harness};
 pub(crate) use identity::resolve_in as resolve_session_in;
 
 /// Append one JSONL record as a single `write` on an `O_APPEND` handle.

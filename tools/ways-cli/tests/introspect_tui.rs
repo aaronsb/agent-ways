@@ -539,6 +539,50 @@ fn an_id_that_matches_no_session_says_so() {
     assert!(!out.contains("\"note\"") && err.is_empty(), "a session on record draws no note: {out}{err}");
 }
 
+/// A member id opens the session it names, as the native id does: the same
+/// answer from every verb, found by the runtime folder and, once that is
+/// cleared, by the log.
+#[test]
+fn a_member_id_opens_the_session_its_native_id_does() {
+    let fx = Fx::new();
+    let member = harness_api::MemberId::derive(harness_api::HarnessKind::Codex, &harness_api::NativeId::new(THREAD).unwrap()).to_string();
+    let row = |way: &str, rest: &str| {
+        let fired = event("03", THREAD, "codex", &member, &fx.home().join("my_proj")).replace("d/resumed", way);
+        fx.log(&fired.replace('}', &format!(",{rest}}}")));
+    };
+    row("d/semantic", r#""trigger":"semantic:embedding:en","fire_score":"0.7","surface":"the text""#);
+    fx.log(&format!(r#"{{"ts":"2026-07-03T10:03:00Z","event":"way_judged","way":"d/held","verdict":"block","p_yes":"0.1","threshold":"0.3","session":"{THREAD}","harness":"codex","member_id":"{member}"}}"#));
+    // What the session's hooks leave in its runtime folder.
+    fx.scan(&member, 1);
+    let dir = fx.home().join("runtime/agent-ways/sessions").join(&member);
+    std::fs::write(dir.join("native"), THREAD).unwrap();
+    std::fs::write(dir.join("harness"), "codex").unwrap();
+    std::fs::create_dir_all(dir.join("way-epochs/d/semantic")).unwrap();
+    std::fs::write(dir.join("way-epochs/d/semantic/.value"), "1").unwrap();
+
+    let both = |args: &[&str]| {
+        let [by_member, by_native] = [member.as_str(), THREAD].map(|id| fx.run(&[&["session"], args, &["--session", id]].concat()));
+        assert_eq!(by_member, by_native, "{args:?}");
+        assert_eq!(by_member.2, 0, "{args:?}: {}", by_member.1);
+        by_member.0
+    };
+    let json = |args: &[&str]| serde_json::from_str::<serde_json::Value>(&both(args)).unwrap();
+    for folder in ["kept", "cleared"] {
+        let replay = json(&["replay", "--json"]);
+        assert_eq!((&replay["session"], &replay["summary"]["total_fires"]), (&THREAD.into(), &1.into()), "{folder}: {replay}");
+        assert_eq!(json(&["fires", "--json"])["total"], 1, "{folder}");
+        assert_eq!(json(&["dump"])["id"], THREAD, "{folder}");
+        let ways = json(&["ways", "--json", "--matched"]);
+        assert_eq!(ways["judge_blocks"][0]["way"], "d/held", "{folder}: {ways}");
+        assert_eq!(ways["ways"].as_array().map(Vec::len), Some(usize::from(folder == "kept")), "{folder}: {ways}");
+        for verb in ["replay", "live"] {
+            let screen = both(&[verb, "--depth", "none", "--snap", "100x20"]);
+            assert!(screen.contains(&format!("Session {THREAD}")), "{folder}: {screen}");
+        }
+        std::fs::remove_dir_all(fx.home().join("runtime")).ok();
+    }
+}
+
 /// A session known by its state or its transcript, with no events on
 /// record, is not an unknown one: each verb keeps its own message.
 #[test]

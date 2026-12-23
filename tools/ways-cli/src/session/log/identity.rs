@@ -260,6 +260,12 @@ pub(crate) fn resolve_in(root: &str, id: &str) -> (HarnessKind, String) {
     found
 }
 
+/// The native id a hook recorded in the runtime folder of the session `id`
+/// names, a native id or a member id; `None` when it recorded none.
+pub fn recorded_native(id: &str) -> Option<String> {
+    read_trimmed(&crate::session::session_dir(id).join(NATIVE)).filter(|n| !n.is_empty())
+}
+
 /// Whether a store under the state root that is keyed by member id holds
 /// an entry named `member`: the refire counts, the judge state or the
 /// subagent switch.
