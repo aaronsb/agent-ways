@@ -258,7 +258,7 @@ They are in `$XDG_STATE_HOME/agent-ways/briefs/continuance/` (usually `~/.local/
 
 On the `claude-code` engine a call takes two steps: `ways` prints a job, and the attend mod sends it to the model and passes the answer to `ways judge continuance --parse`. The first step writes the record as pending, and the second fills in the outcome and the usage. They find each other by session: the answer goes into the session's pending record while that job's deadline is at most a minute past. When no such record exists, or when two processes run the same session and two jobs wait at once, the answer becomes a record of its own, with no handoff. A record that stays pending is a job with no answer on file: none came, or the second step died or could not write it.
 
-Each write removes records older than 90 days, then the oldest ones past 2,000 records or 64 MiB together. A record that cannot be written costs one line on stderr and changes nothing about the verdict. To delete the records, remove the folder; the next call makes it again:
+Each write removes records older than 90 days, and records dated more than a minute ahead of the clock, which a clock set back leaves behind. It then removes the oldest ones past 2,000 records or 64 MiB together, and always keeps the one it just wrote. A record that cannot be written costs one line on stderr and changes nothing about the verdict. To delete the records, remove the folder; the next call makes it again:
 
 ```bash
 rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/agent-ways/briefs"
