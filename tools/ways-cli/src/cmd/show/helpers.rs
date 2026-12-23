@@ -94,8 +94,8 @@ pub(crate) fn macro_env(source: &str, run: &MacroRun, facts: &dyn MacroFacts) ->
     env
 }
 
-/// `WAYS_HARNESS` for a macro run for `session_id`: the harness of the hook
-/// this process serves, else the one recorded for the session, else another
+/// `WAYS_HARNESS` for a macro run for `session_id`: the harness this process
+/// serves, which a hook or `ways lookup` names when it starts, else the one recorded for the session, else another
 /// harness than Claude Code that the session's own evidence names. `None`
 /// when nothing names one, as in a run by hand with no session: the resolver
 /// answers Claude Code there by default, which a macro is not told as a fact.
@@ -105,10 +105,14 @@ fn macro_harness(session_id: &str) -> Option<HarnessKind> {
         .or_else(|| Some(crate::session::harness_of_session(session_id)).filter(|h| *h != HarnessKind::ClaudeCode))
 }
 
-/// The native id of the session `id` names. An MCP pull names its session by
-/// member id, which another harness than Claude Code does not know.
+/// The native id of the session `id` names, as a hook or attend's registry
+/// recorded it. An MCP pull names its session by member id, which another
+/// harness than Claude Code does not know.
 fn native_session(id: &str) -> String {
-    session_dir_var(id).and_then(|_| crate::session::recorded_native(id)).unwrap_or_else(|| id.to_string())
+    session_dir_var(id)
+        .and_then(|_| crate::session::recorded_native(id))
+        .or_else(|| attend_presence::registry::Registry::user().read(id).map(|r| r.native_id.to_string()))
+        .unwrap_or_else(|| id.to_string())
 }
 
 /// `WAYS_SESSION_DIR` for a macro or postcheck run for `session_id`: the

@@ -476,8 +476,54 @@ fn a_macro_is_told_which_agent_it_runs_for() {
     };
     let by_member = pull(&["--session", &member(&x)]);
     assert!(by_member.contains(&format!("for=[codex] id=[{x}]")), "{by_member}");
+    // A thread attend has registered and no ways hook has seen.
+    let registered = session("harness-registered");
+    attend_presence::registry::Registry::user().register(harness_api::HarnessKind::Codex, &registered, f.project.to_str().unwrap()).unwrap();
+    let by_registry = pull(&["--harness", "codex", "--session", &member(&registered)]);
+    assert!(by_registry.contains(&format!("for=[codex] id=[{registered}]")), "{by_registry}");
     let by_hand = pull(&[]);
     assert!(by_hand.contains("for=[unset] id=[]"), "{by_hand}");
+}
+
+/// A lookup for a Codex thread no hook has recorded still reaches the macro
+/// as Codex's: `ways-mcp` names the harness it knows from its client, with or
+/// without a session, and in a Codex tool shell the shell names it. Claude
+/// Code's plugin table is what such a lookup once printed.
+#[cfg(unix)]
+#[test]
+fn a_lookup_for_an_unrecorded_codex_thread_is_codexs() {
+    let f = Fixture::new();
+    let way = f.base.join("home/.local/share/agent-ways/hooks/ways/research");
+    std::fs::create_dir_all(&way).unwrap();
+    let shipped = concat!(env!("CARGO_MANIFEST_DIR"), "/../../hooks/ways/research");
+    for file in ["research.md", "macro.sh"] {
+        std::fs::copy(format!("{shipped}/{file}"), way.join(file)).unwrap();
+    }
+    let x = session("unrecorded");
+    let read = |args: &[&str], thread: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
+        cmd.args(["lookup", "read", "research"]).args(args).current_dir(&f.project).env_remove("CODEX_THREAD_ID");
+        if let Some(thread) = thread {
+            cmd.env("CODEX_THREAD_ID", thread);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let member = member(&x);
+    let cases: [(&[&str], Option<&str>); 5] = [
+        (&["--harness", "codex"], None),
+        (&["--harness", "codex", "--session", &member], None),
+        (&[], Some(&x)),
+        (&["--session", &x], Some(&x)),
+        (&["--session", &member], Some(&x)),
+    ];
+    for (args, thread) in cases {
+        let text = read(args, thread);
+        assert!(text.contains("# Research Way") && !text.contains("claude plugin install"), "{args:?} in thread {thread:?}: {text}");
+    }
+    let claude = read(&["--harness", "claude-code"], Some(&x));
+    assert_eq!(count(&claude, "claude plugin install"), 4, "{claude}");
 }
 
 /// Each shipped macro whose text once named Claude Code to every agent:

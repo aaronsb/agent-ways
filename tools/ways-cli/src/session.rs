@@ -396,6 +396,15 @@ impl AgentState<'_> {
     }
 }
 
+/// The harness this command runs under ([`caller`]), for a command that names
+/// no session or names the caller's own, by native id or by member id. Another
+/// session's harness is not the caller's to say.
+pub(crate) fn caller_harness(session: Option<&str>) -> Option<harness_api::HarnessKind> {
+    let (harness, own) = caller()?;
+    let same = |s: &str| own.as_deref().is_some_and(|own| own == s || log::member_id(harness, own) == s);
+    session.is_none_or(same).then_some(harness)
+}
+
 /// Bind CLI commands to the same session as Attend.
 /// A nested harness can inherit another harness's environment variable.
 /// Prefer the process binding, then the identified harness's own variable

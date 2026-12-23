@@ -14,6 +14,7 @@
 
 use crate::server::{Tool, ToolResult};
 use crate::session::Identity;
+use harness_api::HarnessKind;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -91,19 +92,23 @@ fn deadline(tool: &str) -> Duration {
     Duration::from_secs(if tool == "ways_search" { 30 } else { 10 })
 }
 
-/// What a lookup call needs: the `ways` binary and the session it acts for.
+/// What a lookup call needs: the `ways` binary, and the session and the
+/// harness it acts for.
 pub struct Lookup {
     bin: PathBuf,
     session: Option<Identity>,
+    /// Known from the client even when its session is not, so a way is
+    /// rendered for the agent that reads it.
+    harness: Option<HarnessKind>,
     /// Replaces the per-tool deadline; set from `WAYS_MCP_LOOKUP_TIMEOUT_MS`.
     timeout: Option<Duration>,
 }
 
 impl Lookup {
     /// Derived afresh for each call.
-    pub fn current(session: Option<Identity>) -> Self {
+    pub fn current(session: Option<Identity>, harness: Option<HarnessKind>) -> Self {
         let timeout = std::env::var("WAYS_MCP_LOOKUP_TIMEOUT_MS").ok().and_then(|v| v.parse().ok()).map(Duration::from_millis);
-        Self { bin: ways_bin(), session, timeout }
+        Self { bin: ways_bin(), session, harness, timeout }
     }
 
     /// Runs the lookup tool `tool`; callers check [`handles`] first.
@@ -125,6 +130,9 @@ impl Lookup {
         cmd.arg("lookup");
         if let Some(project) = self.session.as_ref().and_then(|s| s.project.as_deref()) {
             cmd.args(["--project", project]);
+        }
+        if let Some(harness) = self.harness {
+            cmd.args(["--harness", harness.as_str()]);
         }
         cmd.arg(&verb[0]);
         // The session scopes a search, a read's scope note and neighbours' scope marks.
@@ -276,7 +284,7 @@ mod tests {
     const ECHO_ARGV: &str = r#"printf '{"contract":1,"argv":['; sep=""; for a in "$@"; do printf '%s"%s"' "$sep" "$a"; sep=","; done; printf ']}\n'"#;
 
     fn lookup(bin: PathBuf, session: Option<(&str, Option<&str>)>) -> Lookup {
-        Lookup { bin, timeout: None, session: session.map(|(id, project)| Identity { id: id.into(), project: project.map(Into::into) }) }
+        Lookup { bin, timeout: None, harness: None, session: session.map(|(id, project)| Identity { id: id.into(), project: project.map(Into::into) }) }
     }
 
     /// Runs a tool, retrying when the kernel reports the freshly written stub
@@ -329,6 +337,18 @@ mod tests {
         let r = call(&l, "ways_read", &json!({ "id": "d/w" }));
         assert_eq!(argv(&r), ["lookup", "read", "--", "d/w"]);
         assert_eq!(r.content["session"], Value::Null);
+    }
+
+    #[test]
+    fn the_harness_is_passed_with_and_without_a_session() {
+        let mut l = lookup(stub("harness", ECHO_ARGV), None);
+        l.harness = Some(HarnessKind::Codex);
+        assert_eq!(argv(&call(&l, "ways_read", &json!({ "id": "d/w" }))), ["lookup", "--harness", "codex", "read", "--", "d/w"]);
+        l.session = Some(Identity { id: "sess-4".into(), project: Some("/p".into()) });
+        assert_eq!(
+            argv(&call(&l, "ways_read", &json!({ "id": "d/w" }))),
+            ["lookup", "--project", "/p", "--harness", "codex", "read", "--session", "sess-4", "--", "d/w"]
+        );
     }
 
     #[test]
