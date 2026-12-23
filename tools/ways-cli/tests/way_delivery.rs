@@ -221,6 +221,35 @@ fn the_exits_for_a_finding_arrive_with_the_request_to_fix_them() {
     assert_has(&text, "# When an Owned Finding May Leave the Change", "Claude Code, on the prompt");
 }
 
+/// The parents that split a section off still state its key rule, since the
+/// child may arrive on a later match. Two of these ways fire by meaning
+/// alone, which the fixture has no engine for, so this reads the text each
+/// way delivers rather than playing a session.
+#[test]
+fn a_parent_states_the_key_rule_of_the_section_it_split_off() {
+    let f = Fixture::new("parents");
+    let rules: [(&str, &[&str]); 3] = [
+        (
+            "meta/subagents",
+            &[
+                "starts from the default branch",
+                "restores it from the backup and runs `touch`",
+                "\"not found\" rather than a guess",
+                "sized to the fix",
+            ],
+        ),
+        ("softwaredev/code/testing/gates", &["the value it observes, the declaration it reads", "update the assertion", "fix the defect"]),
+        ("documentation/adr/migration", &["keep, split, rename or delete each one"]),
+    ];
+    for (id, wanted) in rules {
+        let file = f.base.join("home/.local/share/agent-ways/hooks/ways").join(id).join(format!("{}.md", id.rsplit('/').next().unwrap()));
+        let body = ways_core::frontmatter::body_text(&std::fs::read_to_string(file).unwrap());
+        for rule in wanted {
+            assert_has(&body, rule, id);
+        }
+    }
+}
+
 /// The fixture reaches the shipped ways: a control for the tests above.
 #[test]
 fn the_fixture_reads_the_shipped_ways_and_no_engine() {

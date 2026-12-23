@@ -211,7 +211,8 @@ mod macros {
     }
 
     /// A project large in everything a macro lists: 120 make targets with
-    /// long names and no safe default goal, 60 long files at long paths, 50
+    /// long names, a `help` that documents three of them and no safe default
+    /// goal, 60 long files at long paths, 50
     /// records, a README that 30 commits by four authors left behind, and,
     /// for this session, 60 markdown files that both markdown ways report.
     /// `gh` and `attend` are stand-ins: a team's repository with nothing set
@@ -222,7 +223,8 @@ mod macros {
         let contract = "contract: adr/v1\nkind: decision\ncapability: ingest\nstatus: proposed\n";
         let project = adr_project(scratch, "large", "2.0.0", "contract: adr/v1\n", contract).canonicalize().unwrap();
         let targets: String = (0..120).map(|n| format!("build-the-service-component-number-{n:03}:\n\t@true\n")).collect();
-        write(&project.join("Makefile"), &targets);
+        let documented: String = (0..3).map(|n| format!("\t@echo 'build-the-service-component-number-{n:03}  {}'\n", "what it does ".repeat(50))).collect();
+        write(&project.join("Makefile"), &format!("{targets}help:\n{documented}"));
         write(&project.join("README.md"), "# Large\n");
         let long = "let line = 1;\n".repeat(900);
         for n in 0..60 {
@@ -303,8 +305,11 @@ esac
         assert!(over.is_empty(), "{}", over.join("\n"));
     }
 
+    /// A locale in which bash counts a multibyte character as one.
+    const UTF8: &str = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
+
     /// The make targets a list leaves out are counted, and the command it
-    /// names prints them all.
+    /// names prints them all, also when `make help` documents only a few.
     #[test]
     fn a_long_target_list_names_the_rest() {
         let scratch = Scratch::new("targets");
@@ -312,7 +317,7 @@ esac
         let output = run_with(&macro_of("softwaredev/environment/makefile"), &[], &project, &[&shims], &vars);
         let shown = output.matches("build-the-service-component-number-").count();
         assert!(shown > 10 && shown < 120, "{shown} shown: {output}");
-        assert!(output.contains(&format!("{} more targets are not shown.", 120 - shown)), "{output}");
+        assert!(output.contains(&format!("{} more targets are not shown.", 121 - shown)), "{output}");
         let command = output.lines().find(|l| l.contains("more targets")).unwrap().split('`').nth(1).unwrap();
         let all = Command::new("bash").args(["-c", command]).current_dir(&project).output().unwrap();
         assert_eq!(String::from_utf8(all.stdout).unwrap().matches("build-the-service").count(), 120, "{command}");
@@ -323,8 +328,47 @@ esac
             write(&project.join("Makefile"), &format!("all:\n\t@true\nhelp:\n{help}"));
             let output = run_with(&macro_of("softwaredev/environment/makefile"), &[], &project, &[&shims], &vars);
             assert_eq!(output.contains("what this target does"), whole, "{lines} lines: {output}");
-            assert_eq!(output.contains("`make help` describes them."), !whole, "{lines} lines: {output}");
+            assert_eq!(output.contains("`make help` describes the documented ones."), !whole, "{lines} lines: {output}");
             assert_fits("softwaredev/environment/makefile", &format!("make help prints {lines} lines"), &output);
+        }
+
+        // 1,250 characters in 3,750 bytes: the limit is on bytes.
+        write(&project.join("Makefile"), &format!("all:\n\t@true\nhelp:\n\t@echo '{}'\n", "构建服务的".repeat(250)));
+        let mut utf8 = vars.clone();
+        utf8.push(("LC_ALL", UTF8.to_string()));
+        let output = run_with(&macro_of("softwaredev/environment/makefile"), &[], &project, &[&shims], &utf8);
+        assert_fits("softwaredev/environment/makefile", "make help in Chinese", &output);
+        assert!(output.contains("**Available targets**: `all help`"), "{output}");
+    }
+
+    /// The markdown ways name every file while there is room, count the rest
+    /// and say how to find them. Names in Chinese take three bytes a
+    /// character, and the way still fits.
+    #[test]
+    fn the_markdown_ways_name_the_files_or_say_how_to_find_them() {
+        let scratch = Scratch::new("markdown");
+        let (project, shims, mut vars) = large_project(&scratch);
+        vars.push(("LC_ALL", UTF8.to_string()));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        for (kind, fields) in [("density", "1500\t30\t20\t25"), ("reflow", "1-4, 6-9")] {
+            let id = format!("documentation/markdown/{kind}");
+            for (files, name) in [(40, "docs/a-page-number"), (150, "docs/说明文档的章节名称")] {
+                let pending: String = (0..files).map(|n| format!("{now}\t{name}-{n:03}.md\t{fields}\n")).collect();
+                write(&scratch.0.join(format!("session/markdown-{kind}/pending")), &pending);
+                let output = run_with(&macro_of(&id), &[], &project, &[&shims], &vars);
+                assert_fits(&id, &format!("{files} files"), &output);
+                let named = output.matches(name).count();
+                if files == 40 {
+                    assert_eq!(named, files, "{id}: {output}");
+                    continue;
+                }
+                assert!(named < files && output.contains(&format!("- and {} more", files - named)), "{id}, {named} named: {output}");
+                // The command it names finds a file in a new folder.
+                write(&project.join(format!("{name}-149.md")), "text\n");
+                let last = output.lines().last().unwrap();
+                let find = Command::new("bash").args(["-c", last.split('`').nth(1).unwrap()]).current_dir(&project).output().unwrap();
+                assert!(String::from_utf8(find.stdout).unwrap().contains("-149.md"), "{last}");
+            }
         }
     }
 

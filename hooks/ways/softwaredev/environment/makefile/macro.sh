@@ -63,6 +63,10 @@ else
   HELP_OUTPUT=$(cd "$PROJECT_DIR" && make --no-print-directory help 2>/dev/null)
 fi
 
+# From here ${#...} counts bytes, as the limits do. In a UTF-8 locale it counts
+# characters, and a line of Chinese holds three times as many bytes.
+LC_ALL=C
+
 if [[ -n "$HELP_OUTPUT" && ${#HELP_OUTPUT} -lt $HELP_MAX ]]; then
   echo ""
   echo "**Available targets** (\`make help\`):"
@@ -91,13 +95,13 @@ else
     echo ""
     echo "**Available targets**: \`$TARGETS\`"
     if [[ -n "$REST" ]]; then
-      LISTER="grep -oE '^[a-zA-Z_][a-zA-Z0-9_-]*:' ${MAKEFILE##*/}"
-      [[ -n "$HELP_OUTPUT" ]] && LISTER="make help"
+      # The rule and .PHONY lines the names above come from. `make help` often
+      # lists only the documented targets.
+      LISTER="grep -E '^(\.PHONY|[a-zA-Z_][a-zA-Z0-9_-]*):' ${MAKEFILE##*/}"
       echo ""
-      echo "$((REST)) more targets are not shown. \`$LISTER\` prints them all."
-    elif [[ -n "$HELP_OUTPUT" ]]; then
-      echo "\`make help\` describes them."
+      echo "$((REST)) more targets are not shown. \`$LISTER\` prints every one."
     fi
+    [[ -n "$HELP_OUTPUT" ]] && echo "\`make help\` describes the documented ones."
   fi
 fi
 
