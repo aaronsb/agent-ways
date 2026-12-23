@@ -800,7 +800,7 @@ The operator prompted: the keepalive and relay counts start again, and a wrap an
 
 ###### **Options:**
 
-* `--at <AT>` — When the operator prompted, in epoch seconds (default now). The mod may send it late, as for a prompt it held while autocompact was on, and a stop recorded after the prompt stays
+* `--at <AT>` — When the operator prompted, in epoch seconds (default now). The mod may send it late, as for a prompt it held while autocompact was on, and a boundary's stop recorded after the prompt stays
 
 
 

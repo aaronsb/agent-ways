@@ -883,7 +883,7 @@ pub enum KeepwarmCmd {
     Reset {
         /// When the operator prompted, in epoch seconds (default now). The
         /// mod may send it late, as for a prompt it held while autocompact was
-        /// on, and a stop recorded after the prompt stays
+        /// on, and a boundary's stop recorded after the prompt stays
         #[arg(long)]
         at: Option<u64>,
     },

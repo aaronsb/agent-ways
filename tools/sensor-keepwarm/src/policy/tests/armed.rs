@@ -211,11 +211,11 @@ fn a_late_reset_keeps_an_exit_judged_after_the_prompt() {
         let exit = s.state.policy.exit.clone();
         let judged_at = exit.as_ref().unwrap().judged_at;
         s.state.policy.relays = 3;
-        reset(&mut s.state.policy, judged_at - 1);
+        late_reset(&mut s.state.policy, judged_at - 1, judged_at);
         assert_eq!(s.state.policy.exit, exit, "{verdict:?}");
         assert_eq!((s.state.policy.operator_at, s.state.policy.relays), (Some(judged_at - 1), 0));
         // In the prompt's own second the stop reads as the older.
-        reset(&mut s.state.policy, judged_at);
+        late_reset(&mut s.state.policy, judged_at, judged_at + 1);
         assert_eq!(s.state.policy.exit, None, "{verdict:?}");
     }
 }
@@ -233,7 +233,7 @@ fn on_time_and_late(ctx: u64, before: impl Fn(&mut Policy), after: impl Fn(&mut 
         }
         after(p);
         if !on_time {
-            reset(p, MONDAY + 10 * MIN);
+            late_reset(p, MONDAY + 10 * MIN, MONDAY + 13 * MIN);
         }
         s
     })
@@ -336,8 +336,69 @@ fn a_late_reset_keeps_a_wrap_reported_after_the_prompt() {
     // Reported in the prompt's own second, it goes.
     let mut p = Policy::default();
     report(&mut p);
-    reset(&mut p, MONDAY + 12 * MIN);
+    late_reset(&mut p, MONDAY + 12 * MIN, MONDAY + 13 * MIN);
     assert_eq!(p, Policy { operator_at: Some(MONDAY + 12 * MIN), ..Policy::default() });
+}
+
+/// A `/wrap`'s marker may join a relay wrap that was sent before the prompt
+/// and never answered. The late reset keeps it as the `/wrap` it is, so the
+/// next check compacts as after a reset on time. A marker reported before
+/// the prompt goes with its wrap.
+#[test]
+fn a_late_reset_keeps_a_marker_that_joined_an_older_wrap() {
+    let marker = format!("relay: continue tasks=2 goal=none wrap={WRAP} head=e6bbfbdd");
+    let pending = |p: &mut Policy| {
+        *p = Policy { relay: true, trigger: Some("idle".into()), wrap_id: Some("20261127T0500Z-3f9a1c2e".into()), wrapped_at: Some(MONDAY + 5 * MIN), ..Policy::default() };
+    };
+    let report = |p: &mut Policy, minute: u64| wrapped(p, WrapOutcome::Transcript, "in the transcript".into(), None, Some(marker.clone()), MONDAY + minute * MIN);
+    let next = |s: &mut Session| {
+        let d = s.check_at(&relay_on(), Gate::Off, &carrying(Some(WRAP)), MONDAY + 13 * MIN);
+        (d.action, d.state, d.reason, d.resume)
+    };
+    let [mut on_time, mut late] = on_time_and_late(350_000, pending, |p| report(p, 12));
+    let (want, got) = (next(&mut on_time), next(&mut late));
+    assert_eq!(got, want);
+    assert_eq!((got.0, got.1), (Action::Compact, "compacted"), "{}", got.2);
+    assert_eq!(late.state.policy, on_time.state.policy);
+
+    let mut p = Policy::default();
+    pending(&mut p);
+    report(&mut p, 8);
+    late_reset(&mut p, MONDAY + 10 * MIN, MONDAY + 13 * MIN);
+    assert_eq!(p, Policy { operator_at: Some(MONDAY + 10 * MIN), ..Policy::default() });
+}
+
+/// A ledger from before `marker_at` still reads. A late reset keeps a
+/// `/wrap` in it, whose `wrapped_at` is when its marker was reported, and
+/// clears a marker on a wrap the policy sent, which has no time of its own.
+#[test]
+fn a_late_reset_reads_a_marker_without_its_time() {
+    for (trigger, kept) in [("wrap", true), ("idle", false)] {
+        let old = format!(r#"{{"wrapped_at":{},"relay":true,"trigger":"{trigger}","marker":"relay: continue tasks=2 goal=none wrap={WRAP} head=e6bbfbdd"}}"#, MONDAY + 12 * MIN);
+        let mut p: Policy = serde_json::from_str(&old).unwrap();
+        late_reset(&mut p, MONDAY + 10 * MIN, MONDAY + 13 * MIN);
+        assert_eq!((p.marker.is_some(), p.wrapped_at.is_some()), (kept, kept), "{trigger}");
+    }
+}
+
+/// The clock is set back an hour after a session finished, or after a
+/// `/wrap` was reported. Both are then dated in the future, and the
+/// operator's next prompt still clears them, so the next due point pings.
+#[test]
+fn a_prompt_after_the_clock_is_set_back_clears_a_stop_and_a_wrap() {
+    let marker = format!("relay: continue tasks=2 goal=none wrap={WRAP} head=e6bbfbdd");
+    let mut finished = judged_session(350_000, Verdict::Stop, Sufficiency::Sufficient);
+    assert_eq!(finished.check_at(&cfg(), Gate::Off, &carrying(Some(WRAP)), MONDAY + 50 * MIN).action, Action::Finish);
+    let mut wrap = Session::on(OPUS, MONDAY, 350_000);
+    wrapped(&mut wrap.state.policy, WrapOutcome::Transcript, "in the transcript".into(), None, Some(marker), MONDAY + 50 * MIN);
+    for (name, s, c) in [("a stop", finished, cfg()), ("a /wrap", wrap, relay_on())] {
+        let prompt = MONDAY - 10 * MIN;
+        let mut back = Session::on(OPUS, prompt, 350_000);
+        back.state.policy = s.state.policy;
+        reset(&mut back.state.policy, prompt);
+        let d = back.check_at(&c, Gate::Off, &carrying(Some(WRAP)), prompt + 50 * MIN);
+        assert_eq!((d.action, d.state, d.count), (Action::Keepalive, "running", 1), "{name}: {d:?}");
+    }
 }
 
 /// A check that was running when the operator prompted may send a wrap in a
@@ -352,7 +413,7 @@ fn a_reset_clears_a_wrap_a_running_check_sent_after_the_prompt() {
         let d = s.check_at(&c, Gate::Off, &site(), sent);
         assert_eq!(d.action, Action::Wrap, "{name}: {d:?}");
         wrapped(&mut s.state.policy, WrapOutcome::Unfinished, "a turn started before the wrap went in".into(), None, None, sent + 1);
-        reset(&mut s.state.policy, sent - 1);
+        late_reset(&mut s.state.policy, sent - 1, sent + 2);
         s.turn(sent + MIN);
         let c = Config { max: 8, fill: None, ..c };
         let d = s.check_at(&c, Gate::Off, &site(), sent + 51 * MIN);
@@ -371,7 +432,7 @@ fn a_reset_clears_a_relay_stop_a_running_check_recorded_after_the_prompt() {
     wrapped(&mut s.state.policy, WrapOutcome::Transcript, "in the transcript".into(), None, Some(marker), MONDAY + MIN);
     let d = s.check_at(&relay_on(), Gate::Off, &carrying(Some(WRAP)), MONDAY + 3 * MIN);
     assert!(s.state.policy.wait.is_some() && s.state.policy.relay_stop.is_some(), "{d:?}");
-    reset(&mut s.state.policy, MONDAY + 2 * MIN);
+    late_reset(&mut s.state.policy, MONDAY + 2 * MIN, MONDAY + 4 * MIN);
     assert_eq!((&s.state.policy.wait, &s.state.policy.stopped, &s.state.policy.relay_stop), (&None, &None, &None));
     s.turn(MONDAY + 4 * MIN);
     let d = s.check_at(&relay_on(), Gate::Off, &carrying(Some(WRAP)), MONDAY + 54 * MIN);

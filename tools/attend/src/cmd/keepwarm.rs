@@ -89,7 +89,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             // one that has finished.
             let mut finished_since = false;
             let reset = |p: &mut Policy| {
-                policy::reset(p, at);
+                policy::reset(p, at, now);
                 finished_since = p.exit.as_ref().is_some_and(|e| e.finished_at.is_some());
             };
             // The mod owes a reset until this exits 0, and holds its checks

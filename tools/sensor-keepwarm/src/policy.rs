@@ -227,6 +227,11 @@ pub struct Policy {
     /// The relay marker the wrap's reply ended with, as the mod reported it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marker: Option<String>,
+    /// When the mod reported that marker, which can be long after the wrap
+    /// it joined was sent. A ledger from before this field has none, and a
+    /// `/wrap` in it reads as reported at [`Policy::wrapped_at`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker_at: Option<u64>,
     /// Resumes submitted since the operator's last prompt.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub relays: u32,
@@ -304,12 +309,20 @@ impl Policy {
 /// The mod may send a prompt's reset late, after the prompt's own turn
 /// recorded a boundary. The ledger then ends as if the reset had come first:
 /// a boundary judged after `at` stays, with its wait on the operator and the
-/// relay stop of its doubt, and so does a `/wrap` reported after it with its
-/// marker. A wrap a check sent after `at` goes. The check was running when
+/// relay stop of its doubt, and so does a relay marker reported after it, as
+/// the `/wrap` it is after a reset on time, even where it joined an older
+/// wrap. A wrap a check sent after `at` goes. The check was running when
 /// the operator prompted, and the mod submits no turn that a prompt overtook.
-/// So does a relay stop that a check read from a marker, or that the agent
-/// ended a turn with: both belong to a relay from before the prompt. The
-/// counts start again.
+/// The counts start again.
+///
+/// Every other relay stop goes, with its wait on the operator, because the
+/// ledger does not record when it stopped. For a stop from a relay that ran
+/// after the prompt (`empty`, `decision` or `doubt`) that differs from a
+/// reset on time: the operator gets no handoff for it and the keepalives go
+/// on.
+///
+/// A record dated after `now` comes from before the clock was set back, and
+/// is cleared as older than the prompt.
 ///
 /// Times are in whole seconds, and what falls in the prompt's own second is
 /// cleared. A boundary takes a turn and a judge call, so a stop in that
@@ -320,14 +333,16 @@ impl Policy {
 /// References:
 /// - ADR-418 item 13 (amended 2026-12-23): a prompt disarms an exit judged
 ///   before it.
-pub fn reset(p: &mut Policy, at: u64) {
+pub fn reset(p: &mut Policy, at: u64, now: u64) {
     let was = std::mem::take(p);
-    let exit = was.exit.filter(|e| e.judged_at > at);
+    let since = |t: u64| t > at && t <= now;
+    let exit = was.exit.filter(|e| since(e.judged_at));
     // A boundary's record replaces the wait, so one that waits for a boundary
     // is the kept exit's.
     let wait = was.wait.filter(|w| exit.is_some() && !w.cause.is_relay());
-    let wrap = if was.trigger.as_deref() == Some("wrap") && was.wrapped_at.is_some_and(|t| t > at) {
-        Policy { wrapped_at: was.wrapped_at, wrap_outcome: was.wrap_outcome, relay: was.relay, trigger: was.trigger, marker: was.marker, ..Policy::default() }
+    let marker_at = was.marker_at.or(was.wrapped_at.filter(|_| was.trigger.as_deref() == Some("wrap")));
+    let wrap = if marker_at.is_some_and(since) {
+        Policy { wrapped_at: marker_at, wrap_outcome: was.wrap_outcome, relay: was.relay, trigger: Some("wrap".into()), marker: was.marker, marker_at, ..Policy::default() }
     } else {
         Policy::default()
     };
@@ -414,6 +429,7 @@ pub fn wrapped(p: &mut Policy, outcome: WrapOutcome, line: String, focus: Option
             p.handed = false;
         }
         p.marker = Some(m);
+        p.marker_at = Some(now);
     } else if outcome == WrapOutcome::Unfinished && p.relay && p.wrapped_at.is_some() && p.stopped.is_none() {
         stop_relay(p, "wrap unfinished", line.clone());
     }
@@ -2001,6 +2017,7 @@ fn judge_relay(state: &mut State, reading: &Reading, cfg: &Config, site: &Site, 
         }
         p.relay = false;
         p.marker = None;
+        p.marker_at = None;
         p.trigger = None;
         return None;
     }
