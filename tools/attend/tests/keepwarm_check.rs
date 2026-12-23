@@ -944,6 +944,12 @@ fn a_wrap_reported_after_a_later_prompts_reset_is_not_recorded() {
         assert_eq!(reset_first, report_first, "{name}");
         assert_eq!(reset_first.1["action"], "none", "{name}: {}", reset_first.1);
     }
+    // A handoff-mode report has no marker, and leaves no outcome or focus.
+    std::fs::write(w.ledger(), &sent).unwrap();
+    reset(t - 3);
+    let on_time = ledger();
+    run(&["keepwarm", "wrapped", "sent", "--detail", "aaron", "--focus", "keep it", "--at", &(t - 6).to_string()]);
+    assert_eq!(ledger(), on_time);
 }
 
 /// A `/wrap`'s own prompt comes before its turn ends, so its marker is
