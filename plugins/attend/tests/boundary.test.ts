@@ -151,13 +151,14 @@ describe('the move', () => {
   test('attend records the judge\'s verdict and the move apart, with the judge\'s own reason, the operator\'s turn and the focus', () => {
     const j = verdictOf({ ...V, verdict: 'compact' })!
     expect(judgedArgv('20261127T0900Z-3f9a1c2e', settle('compact', 'compact', QUIET, false).record, j, 'compact')).toEqual([
-      'attend', 'keepwarm', 'judged', '--json', '--wrap', '20261127T0900Z-3f9a1c2e', '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason', 'nothing remains',
+      'attend', 'keepwarm', 'judged', '--json', '--wrap', '20261127T0900Z-3f9a1c2e', '--verdict', 'compact', '--handoff', 'sufficient', '--own', 'compact', '--move', 'compact', '--reason=nothing remains',
     ])
     const d = verdictOf({ ...V, verdict: 'doubt', reason: 'two\nlines' })!
-    expect(judgedArgv('20261127T0900Z-3f9a1c2e', 'doubt', d, 'stop').slice(-6)).toEqual(['--own', 'stop', '--move', 'doubt', '--reason', 'two lines'])
+    expect(judgedArgv('20261127T0900Z-3f9a1c2e', 'doubt', d, 'stop').slice(-5)).toEqual(['--own', 'stop', '--move', 'doubt', '--reason=two lines'])
     // In the operator's turn attend hears so; a focus goes as one word, so
     // one that opens with a dash is no flag.
-    expect(judgedArgv('20261127T0900Z-3f9a1c2e', 'compact', j, 'compact', true, '-- keep the plan').slice(-4)).toEqual(['--reason', 'nothing remains', '--operator-turn', '--focus=-- keep the plan'])
+    expect(judgedArgv('20261127T0900Z-3f9a1c2e', 'compact', j, 'compact', true, '-- keep the plan').slice(-3)).toEqual(['--reason=nothing remains', '--operator-turn', '--focus=-- keep the plan'])
+    expect(judgedArgv('20261127T0900Z-3f9a1c2e', 'stop', { ...j, reason: '- why' }, 'stop').at(-1)).toBe('--reason=- why')
   })
 
   const RECORD = { recorded: true, armed: false, acted_on: true, move: 'compact', compact_refused: null, no_resume: null, wrap: null, instructions: 'compact as the relay does', resume: 'relay: resume' }

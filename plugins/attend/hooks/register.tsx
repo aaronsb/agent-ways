@@ -81,7 +81,9 @@ import {
   wrapSendArgv,
   endedArgs,
   isResetTaken,
+  isEndRefused,
   isUnknownFlag,
+  WRAPPED_HELP_ARGV,
   isWriteFailed,
   skillsFrom,
   wrapFocus,
@@ -349,6 +351,24 @@ async function rememberListening($: $, mod: Mod, id: string) {
   }
 }
 
+/** Sends attend the reset of the operator's prompt at `atMs`. A prompt clears
+ *  the stop exit and the pending relay wrap the mod knows of, so one that
+ *  stands was recorded after it. attend 2.1.2 and earlier would clear that
+ *  too, so there the reset is dropped: nothing is owed, the policy checks go
+ *  on, and a stop finishes the session. Whether attend compares the times is
+ *  asked at most once, and an attend that does not answer counts as one that
+ *  does not. */
+async function sendReset($: $, ka: Keepalive, atMs: number): Promise<ProcessRunResult | 'dropped'> {
+  if (ka.exit !== undefined || ka.isRelayPending) {
+    if (ka.isDated === undefined) {
+      const help = await run($, WRAPPED_HELP_ARGV)
+      ka.isDated = help.exitCode === 0 && /--at\b/.test(help.stdout)
+    }
+    if (!ka.isDated) return 'dropped'
+  }
+  return run($, resetArgv(atMs / 1000))
+}
+
 /** Brings attend's ledger and the mod into step: first the reset of an
  *  operator prompt attend has not taken, then the stop exit the ledger still
  *  holds, which an earlier process of a resumed session may have recorded.
@@ -377,9 +397,9 @@ async function settleLedger($: $, mod: Mod) {
     }
     const at = ka.owedResetMs
     if (at !== undefined) {
-      const r = await run($, resetArgv(at / 1000))
+      const r = await sendReset($, ka, at)
       if (generation !== ka.generation) return
-      if (!isResetTaken(r)) {
+      if (r !== 'dropped' && !isResetTaken(r)) {
         // Said once: an operator away finds no other sign that keepwarm stands
         // still. attend that does not know the session yet needs no word.
         if (ka.applies && !ka.isHoldSaid && (isWriteFailed(r) || !canListenLater(r))) {
@@ -1145,9 +1165,9 @@ async function readGate($: $, ka: Keepalive, fresh = false): Promise<Gate> {
     const at = ka.heldPromptMs
     const generation = ka.generation
     ka.heldPromptMs = undefined
-    const r = await run($, resetArgv(at / 1000))
+    const r = await sendReset($, ka, at)
     // A prompt meanwhile may owe a later one.
-    if (!isResetTaken(r) && generation === ka.generation) ka.owedResetMs ??= at
+    if (r !== 'dropped' && !isResetTaken(r) && generation === ka.generation) ka.owedResetMs ??= at
   }
   return ka.gate
 }
@@ -1432,10 +1452,11 @@ function hasPromptedSince(ka: Keepalive, endedAtMs: number): boolean {
  *  outcome it leaves does less harm than a lost handoff. */
 async function reportWrapped($: $, ka: Keepalive, argv: string[], endedAtMs: number, reply?: string) {
   await serialize(ka, async () => {
-    if (!ka.isWrappedPlain) {
+    if (ka.isDated !== false) {
       const r = await run($, [...argv, ...endedArgs(endedAtMs)], undefined, reply)
-      if (!isUnknownFlag(r)) return
-      ka.isWrappedPlain = true
+      if (r.exitCode === 0) ka.isDated = true
+      if (!isEndRefused(r)) return
+      ka.isDated = false
     }
     if (reply === undefined && hasPromptedSince(ka, endedAtMs)) return
     await run($, argv, undefined, reply)
@@ -2143,7 +2164,7 @@ export const register: Register = on => {
       gateAtMs: -Infinity,
       skills: null,
       isLegacyAttend: false,
-      isWrappedPlain: false,
+      isDated: undefined,
       timer: undefined,
       chain: Promise.resolve(),
       epoch: 0,

@@ -22,7 +22,7 @@
 //   away, tasks open and room under `max_relays`.
 // - ADR-418 §14 item 2(b): the agent's own wrap calls the boundary tool.
 
-import { ATTEND, WAYS, oneLine, parseRoute } from './lib.ts'
+import { ATTEND, WAYS, oneLine, parseRoute, textArg } from './lib.ts'
 import type { WrapRoute } from './lib.ts'
 
 /** The agent's own call, as the wrap skill's boundary mode passes it. */
@@ -633,7 +633,7 @@ export function settle(own: Call, v: Verdict, f: Facts, relay: boolean, isFallba
  *    the focus, then attend's from the handoff. */
 export function judgedArgv(wrapId: string, move: Move, j: Judged, own: Call, isOperatorTurn = false, focus?: string, handoffFile?: string): string[] {
   const file = handoffFile === undefined ? [] : ['--handoff-file', handoffFile]
-  const argv = [ATTEND, 'keepwarm', 'judged', '--json', '--wrap', wrapId, ...file, '--verdict', j.verdict, '--handoff', j.handoff, '--own', own, '--move', move, '--reason', oneLine(j.reason)]
+  const argv = [ATTEND, 'keepwarm', 'judged', '--json', '--wrap', wrapId, ...file, '--verdict', j.verdict, '--handoff', j.handoff, '--own', own, '--move', move, textArg('--reason', j.reason)]
   if (isOperatorTurn) argv.push('--operator-turn')
   if (focus !== undefined) argv.push(`--focus=${focus}`)
   return argv
