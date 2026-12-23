@@ -14,6 +14,16 @@ use jiff::tz::TimeZone;
 const MONDAY: u64 = 1_791_763_200;
 const MIN: u64 = 60;
 
+/// An operator prompt at `at` whose reset lands at once.
+fn reset(p: &mut Policy, at: u64) {
+    late_reset(p, at, at);
+}
+
+/// An operator prompt at `at` whose reset lands at `now`.
+fn late_reset(p: &mut Policy, at: u64, now: u64) {
+    crate::policy::reset(p, at, now);
+}
+
 fn entry(at: u64, read: u64, write: u64) -> UsageEntry {
     UsageEntry { at_epoch: at, model: "claude-opus-5".into(), input: 20, cache_read: read, cache_creation: write, output: 5, tier: "1h".into() }
 }

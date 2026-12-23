@@ -216,12 +216,15 @@ export function isUnknownFlag(r: { exitCode: number; stderr: string }): boolean 
 
 /** Where the wrap's reply went, for the status card; with `focus`, the
  *  wrap's closing `/compact` focus, which a compaction later uses; with
- *  `marker`, the relay marker its reply ended with.
+ *  `marker`, the relay marker its reply ended with, and `endedAtS`, when
+ *  its turn ended (epoch seconds), which dates the marker against the
+ *  operator's prompts.
  *
  *  References:
  *  - ADR-417 item 8: the relay marker a wrap in relay mode ends with. */
-export function wrappedArgv(outcome: WrapOutcome, detail: string, focus?: string, marker?: string): string[] {
-  return [ATTEND, 'keepwarm', 'wrapped', outcome, '--detail', oneLine(detail), ...focusArgs(focus), ...(marker === undefined ? [] : ['--marker', marker])]
+export function wrappedArgv(outcome: WrapOutcome, detail: string, focus?: string, marker?: string, endedAtS?: number): string[] {
+  const at = marker === undefined || endedAtS === undefined ? [] : ['--at', String(Math.floor(endedAtS))]
+  return [ATTEND, 'keepwarm', 'wrapped', outcome, '--detail', oneLine(detail), ...focusArgs(focus), ...(marker === undefined ? [] : ['--marker', marker]), ...at]
 }
 
 function focusArgs(focus: string | undefined): string[] {
@@ -499,6 +502,22 @@ export type Keepalive = {
    *  - ADR-418 item 14, item 2(c): after a `stop` the idle path runs the
    *    armed exit. */
   exit: Exit | undefined
+  /** attend has answered for the stop exit its ledger holds for this
+   *  session, which an earlier process may have recorded. */
+  isExitRead: boolean
+  /** The operator's last prompt whose reset attend has not taken, in epoch
+   *  ms. The ledger is older than the operator until it is sent. */
+  owedResetMs: number | undefined
+  /** After a call that brought no answer: no reset or read goes out before
+   *  `askAtMs`, and the next such wait is twice `askWaitMs`. */
+  askAtMs: number
+  askWaitMs: number
+  /** The transcript says that attend cannot take a reset, so no policy check
+   *  runs: said once, until attend takes one. */
+  isHoldSaid: boolean
+  /** Moves as a /clear or a /resume ends the session: what attend answers to
+   *  a call from before is for the session that ended. */
+  generation: number
   /** The compaction the boundary tool's compact or doubt asked for, which
    *  runs once the tool's turn has ended. A turn that starts first defers
    *  it to that turn's end, and an operator prompt cancels it.
@@ -1089,14 +1108,16 @@ export function stopExitOf(d: Decision): Exit | undefined {
 
 /** The stop exit attend's ledger records for the session, from
  *  `attend keepwarm status --json`: `armed`, `finished`, or undefined with
- *  none or where the output is not the document (an attend without the
- *  flag). */
-export function stopExitOfStatus(stdout: string): Exit | undefined {
+ *  none. Null is no answer: a call that failed or timed out, or output that
+ *  is not the document. */
+export function stopExitOfStatus(r: { exitCode: number; stdout: string }): Exit | undefined | null {
+  if (r.exitCode !== 0) return null
   try {
-    const state = (JSON.parse(stdout) as { exit?: { state?: unknown } | null } | null)?.exit?.state
-    return state === 'armed' || state === 'finished' ? state : undefined
+    const exit = (JSON.parse(r.stdout) as { exit?: { state?: unknown } | null } | null)?.exit
+    if (exit === undefined) return null
+    return exit?.state === 'armed' || exit?.state === 'finished' ? exit.state : undefined
   } catch {
-    return undefined
+    return null
   }
 }
 

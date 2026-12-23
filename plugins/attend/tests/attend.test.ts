@@ -209,8 +209,22 @@ type World = {
   agents?: string[]
   /** `$.agent.list()` fails. */
   agentsFail?: boolean
-  /** What `attend keepwarm status --json` answers; no exit when not given. */
+  /** What `attend keepwarm status --json` answers; no exit when not given.
+   *  A `keepwarm reset` attend accepts clears one judged by its `--at`, and
+   *  a `keepwarm judged` that arms, by the mod or in a Bash command, puts an
+   *  armed one there. */
   exitStatus?: string
+  /** When the exit in `exitStatus` was judged, in epoch seconds; before any
+   *  prompt when not given. */
+  judgedAt?: number
+  /** Holds each `keepwarm status`, or `keepwarm reset`, in flight until it
+   *  settles; attend read or wrote its ledger as the call started. */
+  holdExit?: Promise<void>
+  holdReset?: Promise<void>
+  /** What the next `keepwarm status` calls, or `keepwarm reset` calls, end
+   *  as in place of attend's answer; the ledger is neither read nor written. */
+  exitRuns?: ProcessRunResult[]
+  resetRuns?: ProcessRunResult[]
   /** The handoff `$.fs.read` finds at the path ways names for
    *  `handoffSession` started in `handoffDir`; absent: no file. */
   handoff?: string
@@ -472,6 +486,8 @@ function host(on: On, world: World) {
     const value = run([...e.argv], stdin)
     // A drain held in flight is recorded as it starts.
     if (e.argv.slice(1, 4).join(' ') === 'message inbox --drain' && world.holdDrain) await world.holdDrain
+    if (e.argv.slice(1, 3).join(' ') === 'keepwarm status' && world.holdExit) await world.holdExit
+    if (e.argv.slice(1, 3).join(' ') === 'keepwarm reset' && world.holdReset) await world.holdReset
     return { value }
   })
   // The model's steps: each answers in turn from `world.steps`, ending it.
@@ -546,6 +562,7 @@ function host(on: On, world: World) {
   })
   // The Bash tool's core: the command is recorded with the rest, and runs nothing.
   on('tool.call', { tool: 'Bash' }, ($, e) => {
+    if (/keepwarm judged .*--(move|verdict) stop/.test(String((e as { command?: unknown }).command))) armInLedger()
     argvs.push(['bash', '-c', (e as { command?: string }).command ?? ''])
     return { result: '' } as never
   })
@@ -589,6 +606,11 @@ function host(on: On, world: World) {
     compacts.push((e as { instructions?: string }).instructions ?? '')
     return { messages: [SUMMARY] } as never
   })
+  /** attend's ledger takes a stop judged now. */
+  function armInLedger() {
+    world.exitStatus = '{"exit":{"state":"armed"}}'
+    world.judgedAt = Math.floor((world.now?.() ?? T0) / 1000)
+  }
   function run(argv: string[], stdin?: string): ProcessRunResult {
     argvs.push(argv)
     const cmd = argv.slice(1).join(' ')
@@ -616,7 +638,9 @@ function host(on: On, world: World) {
     // `judged --json`, as attend decides it (judgedOf).
     if (cmd.startsWith('keepwarm judged')) {
       if (world.judged) return world.judged
-      return ok(`${JSON.stringify(judgedOf(argv, world, brief()))}\n`)
+      const o = judgedOf(argv, world, brief())
+      if (o.armed) armInLedger()
+      return ok(`${JSON.stringify(o)}\n`)
     }
     if (cmd === 'keepwarm compacted --trigger boundary' && world.boundaryCompactedFails) return { ...ok(), exitCode: 1, stderr: world.boundaryCompactedFails }
     // The keepalive policy runs only where ways says enabled: true.
@@ -624,7 +648,7 @@ function host(on: On, world: World) {
     if (argv[0] === 'ways') return ok(configJson({ 'continuity.keepalive': true, ...world.config }))
     if (cmd.startsWith('listen') && world.noListen) return { ...ok(), exitCode: 2, stderr: "error: unrecognized subcommand 'listen'" }
     if (cmd.includes('--unless-off') && world.noUnlessOff) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--unless-off' found" }
-    if ((world.unknownFor ?? 0) > 0 && /^(listen|message inbox|keepwarm status)/.test(cmd)) {
+    if ((world.unknownFor ?? 0) > 0 && /^(listen|message inbox|keepwarm (status|reset))/.test(cmd)) {
       if (cmd.startsWith('listen on')) world.unknownFor = world.unknownFor! - 1
       const why = 'this process runs under claude-code, and nothing binds it to one of its sessions: its shell names a codex session'
       return { ...ok(cmd.includes('--json') ? JSON.stringify({ error: { kind: 'unbound_session', harness: 'claude-code' }, message: why }) : ''), exitCode: 3, stderr: `attend: ${why}` }
@@ -653,7 +677,13 @@ function host(on: On, world: World) {
     if (cmd === 'message lapse --events' && world.lapseFails) return { ...ok(), exitCode: 127, stderr: 'attend: aborted' }
     if (cmd.startsWith('message send') && world.sendRefused) return { ...ok(), exitCode: 1, stderr: world.sendRefused }
     if (cmd === 'keepwarm check') return ok(world.keepwarm ?? '')
-    if (cmd === 'keepwarm status --json') return ok(world.exitStatus ?? '{"exit":null}')
+    if (cmd.startsWith('keepwarm reset')) {
+      const failed = world.resetRuns?.shift()
+      if (failed) return failed
+      if ((world.judgedAt ?? 0) <= Number(argv[argv.indexOf('--at') + 1])) world.exitStatus = undefined
+      return ok('keepalive count reset\n')
+    }
+    if (cmd === 'keepwarm status --json') return world.exitRuns?.shift() ?? ok(world.exitStatus ?? '{"exit":null}')
     if (cmd.startsWith('message inbox --drain')) return ok(world.drains?.shift() ?? DRAIN_EMPTY)
     return ok('[attend] sent\n')
   }
@@ -3185,7 +3215,7 @@ describe('relay mode', () => {
     await started($, clock)
     expect(h.submitted).toEqual([WRAP])
     await turn($, 'tw', framedPluginPrompt('attend', WRAP), `Continuation prompt written.\n\n${MARKER}`)
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER, '--at', String(clock.now() / 1000)])
     expect(h.compacts).toEqual([])
     await clock.advance(2_000)
     expect(h.compacts).toEqual([INSTRUCTIONS])
@@ -3361,9 +3391,28 @@ describe('relay mode', () => {
     await started($, clock)
     await typed($, '/wrap')
     await turn($, 't1', '/wrap', `Handoff written.\n\`${MARKER}\``)
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER, '--at', String(clock.now() / 1000)])
     await clock.advance(2_000)
     expect(h.compacts).toEqual([INSTRUCTIONS])
+  })
+
+  test('the marker carries the time its turn ended, not the time attend hears of it', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    let release = () => {}
+    // A check still on the chain when the turn ends holds the report back.
+    const hold = new Promise<void>(r => (release = r))
+    const h = host(on, { config: RELAY, autocompact: false, hold, policy: [decision({ relay: true }), compact] })
+    await started($, clock)
+    await $.turn.start({ text: '/wrap', turnId: 't1' } as never)
+    const endedAt = clock.now()
+    const ended = $.turn.complete({ turnId: 't1', reason: 'answer', answer: MARKER, durationMs: 1, isAborted: false } as never)
+    await clock.advance(3_000)
+    const reports = () => h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm wrapped')
+    const early = reports()
+    release()
+    await ended
+    expect(early).toEqual([])
+    expect(reports()).toEqual([['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER, '--at', String(endedAt / 1000)]])
   })
 
   test('with relay off a marker is still reported, for its id, and nothing compacts', async ($, on) => {
@@ -3373,7 +3422,7 @@ describe('relay mode', () => {
     await turn($, 't1', '/wrap', MARKER)
     // A skill that read relay on: attend records the wrap's id, and with
     // relay off by the time it judges, nothing compacts.
-    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER])
+    expect(h.argvs).toContainEqual(['attend', 'keepwarm', 'wrapped', 'transcript', '--detail', '', '--marker', MARKER, '--at', String(clock.now() / 1000)])
     await clock.advance(2_000)
     expect(h.compacts).toEqual([])
     expect(h.submitted).toEqual([])
@@ -3552,17 +3601,761 @@ describe('the armed exit', () => {
     expect(policyChecks(h).length).toBe(1)
   })
 
-  // The operator's prompt came before attend knew the session, so no reset
-  // reached the ledger, which still holds the earlier process's stop.
-  test('a stop exit from an earlier process does not come back after the operator has prompted', async ($, on) => {
+  const FINISHED = JSON.stringify({ exit: { state: 'finished', wrap_id: WRAP_ID, finished_at: S - 3600 } })
+  const ARMED = JSON.stringify({ exit: { state: 'armed', wrap_id: WRAP_ID } })
+  const stillFinished = decision({ policy: false, state: 'finished', reason: 'finished at 06:00' })
+  // What the check prints where it cannot read the transcript.
+  const noReading = decision({ policy: false, state: 'off', next_at: S + 300, reason: 'could not read the session transcript' })
+  const RELAY = { listening: 'active', 'continuity.keepalive': false, 'continuity.relay': 'on' }
+  const DORMANT = { 'continuity.keepalive': false }
+  const failed = (exitCode: number): ProcessRunResult => ({ ...ok(), exitCode, stderr: 'attend: no answer' })
+  const exitReads = (h: ReturnType<typeof host>) => h.count('keepwarm status --json')
+  const resets = (h: ReturnType<typeof host>) => h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm reset').map(a => Number(a[4]) - S)
+
+  /** Holds the calls `key` names in flight until the returned call. */
+  function holds(h: ReturnType<typeof host>, key: 'holdExit' | 'holdReset' | 'hold'): () => void {
+    let release = () => {}
+    h.world[key] = new Promise<void>(r => (release = r))
+    return () => {
+      h.world[key] = undefined
+      release()
+    }
+  }
+
+  /** A main-loop turn in which the agent records a stop with `command`. */
+  async function stopTurn($: Engine, id: string, command = JUDGED) {
+    await $.turn.start({ text: 'go on', turnId: id } as never)
+    await $.tool.call({ tool: 'Bash', command } as never)
+    await $.turn.complete(done(id))
+  }
+
+  test('a stop exit attend could not name at the start is learned once attend knows the session, and the next prompt resets it', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
-    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 3, exitStatus: '{"exit":{"state":"finished"}}', policy: [finish] })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 3, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(60_000)
+    expect((await row($))?.text).toMatch(/⟳ finished/)
+    expect(resets(h)).toEqual([])
+    // Once answered, it is asked no more.
+    const reads = exitReads(h)
+    await clock.advance(5 * 60_000)
+    expect(exitReads(h)).toBe(reads)
+    await typed($)
+    await clock.advance(1_000)
+    expect(resets(h)).toEqual([360])
+    expect(await row($)).toBeUndefined()
+  })
+
+  test('once attend accepts the session it is asked at once, however long it had been unknown', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 1_000, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(15 * 60_000)
+    h.world.unknownFor = 0
+    await clock.advance(70_000)
+    expect((await row($))?.text).toMatch(/⟳ finished/)
+  })
+
+  test('attend_listen has attend asked at once too, in a session it had not known', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DORMANT, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    h.world.unknownFor = 0
+    await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)
+    await clock.advance(2_000)
+    expect((await row($))?.text).toMatch(/⟳ finished/)
+  })
+
+  // No reset of that prompt reached the ledger, which still holds the stop.
+  test('a stop exit the operator\'s prompt cleared before attend knew the session does not come back, here or at a later resume', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 3, exitStatus: FINISHED, policy: [stillFinished] })
     await $.session.start(INTERACTIVE)
     await typed($)
     await clock.advance(60_000)
     expect(h.ran('listen on --host mod --unless-off')).toBe(true)
     expect(policyChecks(h)).toEqual([])
     expect(await row($)).toBeUndefined()
+    // The ledger hears of the prompt, with its time, and holds no stop now.
+    expect(resets(h)).toEqual([0])
+    expect(h.world.exitStatus).toBeUndefined()
+  })
+
+  test('a prompt while the later read is in flight makes its answer stale', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    h.world.unknownFor = 0
+    const release = holds(h, 'holdExit')
+    const reads = exitReads(h)
+    await clock.advance(10_000)
+    expect(exitReads(h)).toBe(reads + 1)
+    await typed($)
+    expect(resets(h)).toEqual([])
+    release()
+    await clock.advance(10_000)
+    expect(await row($)).toBeUndefined()
+    expect(policyChecks(h)).toEqual([])
+    expect(resets(h)).toEqual([10])
+    expect(exitReads(h)).toBe(reads + 2)
+  })
+
+  test('a prompt while an earlier prompt\'s reset is in flight is reset too, with its own time', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await typed($)
+    h.world.unknownFor = 0
+    const release = holds(h, 'holdReset')
+    await clock.advance(10_000)
+    expect(resets(h)).toEqual([0])
+    await typed($, 'and another thing')
+    release()
+    await clock.advance(10_000)
+    expect(resets(h)).toEqual([0, 10])
+  })
+
+  test('with listening turned off before attend knew the session, the stop exit is learned all the same', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    h.world.isOff = true
+    await clock.advance(60_000)
+    expect(h.world.isOff).toBe(true)
+    expect((await row($))?.text).toMatch(/⟳ finished/)
+  })
+
+  test('a dormant session\'s turn end sends the reset its prompt could not, and attend_listen brings no stop back', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DORMANT, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await typed($)
+    h.world.unknownFor = 0
+    await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+    await clock.advance(6_000)
+    expect(resets(h)).toEqual([])
+    await $.turn.complete(done('t1'))
+    await clock.advance(1_000)
+    expect(resets(h)).toEqual([0])
+    await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)
+    await clock.advance(5_000)
+    expect(await row($)).toBeUndefined()
+  })
+
+  // The ledger keeps a stop judged after the prompt whose reset it takes.
+  describe('a stop recorded in the prompt\'s own turn outlives that prompt\'s late reset', () => {
+    test('where the check answers off, as with no transcript to read', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 99, exitStatus: FINISHED, policy: [noReading, armed()], now: clock.now })
+      await $.session.start(INTERACTIVE)
+      await typed($)
+      await clock.advance(2_000)
+      // attend learns the session during the turn.
+      h.world.unknownFor = 0
+      await stopTurn($, 't1')
+      await clock.advance(60 * 60_000)
+      expect(resets(h)).toEqual([0])
+      expect(h.world.exitStatus).toContain('armed')
+    })
+
+    test('where the mod does not recognise the command: it learns the stop from the ledger', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 99, exitStatus: FINISHED, policy: [armed()], now: clock.now })
+      await $.session.start(INTERACTIVE)
+      await typed($)
+      await clock.advance(2_000)
+      // attend learns the session during the turn.
+      h.world.unknownFor = 0
+      await stopTurn($, 't1', `bash -c 'attend keepwarm judged --wrap ${WRAP_ID} --verdict stop --move stop'`)
+      await clock.advance(20_000)
+      expect(resets(h)).toEqual([0])
+      expect((await row($))?.text).toMatch(/⟳ exit armed/)
+    })
+
+    // A known session: the prompt's ordinary reset waits on the chain that a
+    // check in flight holds.
+    test('where the reset waited behind a check in flight', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, policy: [decision({ relay: true }), armed({ relay: true })], now: clock.now })
+      await $.session.start(INTERACTIVE)
+      const release = holds(h, 'hold')
+      await clock.advance(1_500)
+      await typed($)
+      await clock.advance(3_000)
+      expect(resets(h)).toEqual([])
+      await stopTurn($, 't1')
+      release()
+      await clock.advance(5_000)
+      expect(policyChecks(h).length).toBe(1)
+      expect(resets(h)).toEqual([1])
+      expect(h.world.exitStatus).toContain('armed')
+    })
+  })
+
+  describe('a call attend does not answer', () => {
+    for (const [name, r] of [['a timeout or a missing attend', failed(127)], ['a usage error', failed(2)], ['output that is not the document', ok('attend: starting')], ['a document without the exit', ok('{"error":{}}')]] as const) {
+      test(`the read is repeated after ${name}`, async ($, on) => {
+        const clock = mock.clock(on, { now: T0 })
+        const h = host(on, { config: DEFAULT, autocompact: true, exitRuns: [r, r], exitStatus: FINISHED, policy: [stillFinished] })
+        await $.session.start(INTERACTIVE)
+        await clock.advance(60_000)
+        expect((await row($))?.text).toMatch(/⟳ finished/)
+      })
+    }
+
+    for (const exitCode of [1, 3, 5, 127]) {
+      test(`a prompt's reset that exits ${exitCode} is sent again, with the prompt's time`, async ($, on) => {
+        const clock = mock.clock(on, { now: T0 })
+        const h = host(on, { config: DEFAULT, autocompact: true, exitStatus: FINISHED, policy: [stillFinished] })
+        await $.session.start(INTERACTIVE)
+        await clock.advance(5_000)
+        h.world.resetRuns = [failed(exitCode), failed(exitCode)]
+        await typed($)
+        await clock.advance(60_000)
+        expect(resets(h)).toEqual([5, 5, 5])
+        expect(h.world.exitStatus).toBeUndefined()
+        expect(await row($)).toBeUndefined()
+      })
+    }
+
+    test('a held prompt\'s reset that fails is sent again, and not over a later prompt\'s', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active' }, autocompact: true, policy: [decision()] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await typed($)
+      await clock.advance(60_000)
+      expect(resets(h)).toEqual([])
+      h.world.autocompact = false
+      h.world.resetRuns = [failed(127)]
+      // The next prompt reads the gate off, and sends the held one first.
+      const release = holds(h, 'holdReset')
+      const second = typed($, 'one more')
+      await clock.advance(1_000)
+      expect(resets(h)).toEqual([5])
+      await clock.advance(9_000)
+      release()
+      await second
+      await clock.advance(20_000)
+      expect(resets(h)).toEqual([5, 65])
+    })
+
+    test('a held prompt\'s reset that fails in a check is sent again before the ledger is judged by', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active' }, autocompact: true, policy: [decision()] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await typed($)
+      h.world.autocompact = false
+      h.world.resetRuns = [failed(127)]
+      await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+      await $.turn.complete(done('t1'))
+      const before = policyChecks(h).length
+      await clock.advance(50 * 60_000)
+      expect(resets(h)).toEqual([5])
+      expect(policyChecks(h).length).toBe(before)
+      await clock.advance(60_000)
+      expect(resets(h)).toEqual([5, 5])
+      expect(policyChecks(h).length).toBeGreaterThan(before)
+    })
+
+    test('an answer ends the waits: the next failure is followed by the first one again', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, exitRuns: Array.from({ length: 5 }, () => failed(127)), exitStatus: FINISHED, policy: [stillFinished] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5 * 60_000)
+      expect((await row($))?.text).toMatch(/⟳ finished/)
+      h.world.resetRuns = [failed(127)]
+      await typed($)
+      await clock.advance(11_000)
+      expect(resets(h)).toEqual([300, 300])
+    })
+
+    test('a /resume starts the waits again', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DORMANT, autocompact: true, exitRuns: Array.from({ length: 999 }, () => failed(127)) })
+      await $.session.start(INTERACTIVE)
+      const turns = async (n: number) => {
+        for (let i = 0; i < n; i++) {
+          await $.turn.start({ text: 'hello', turnId: `t${i}` } as never)
+          await clock.advance(5_000)
+          await $.turn.complete(done(`t${i}`))
+        }
+        await clock.advance(10)
+      }
+      await turns(180)
+      await clear($, h, 's2', 'resume')
+      await clock.advance(5_000)
+      const reads = exitReads(h)
+      await turns(3)
+      expect(exitReads(h) - reads).toBe(2)
+    })
+
+    for (const how of ['the poll', 'attend_listen'] as const) {
+      test(`attend accepting the session, by ${how}, starts the waits again`, async ($, on) => {
+        const clock = mock.clock(on, { now: T0 })
+        const h = host(on, { config: how === 'the poll' ? DEFAULT : DORMANT, autocompact: true, unknownFor: 9_999, exitStatus: FINISHED, policy: [stillFinished] })
+        await $.session.start(INTERACTIVE)
+        for (let i = 0; i < 180; i++) {
+          await $.turn.start({ text: 'hello', turnId: `t${i}` } as never)
+          await clock.advance(5_000)
+          await $.turn.complete(done(`t${i}`))
+        }
+        h.world.unknownFor = 0
+        h.world.exitRuns = [failed(127)]
+        if (how === 'attend_listen') await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)
+        await clock.advance(30_000)
+        expect((await row($))?.text).toMatch(/⟳ finished/)
+      })
+    }
+
+    test('an attend that cannot write its ledger holds the checks, which is said once until it can', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, policy: [decision({ relay: true })] })
+      const full = { ...failed(5), stderr: 'keepwarm: could not write the ledger: No space left on device' }
+      const said = () => h.logs.filter(l => l.includes('could not record your last prompt'))
+      const turn = async (id: string) => {
+        await typed($)
+        await $.turn.start({ text: 'hello', turnId: id } as never)
+        await $.turn.complete(done(id))
+      }
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      const checks = policyChecks(h).length
+      h.world.resetRuns = Array.from({ length: 99 }, () => full)
+      await turn('t1')
+      // The check due 50 minutes after the turn is held.
+      await clock.advance(70 * 60_000)
+      expect(resets(h).length).toBeGreaterThan(3)
+      expect(policyChecks(h).length).toBe(checks)
+      expect(said()).toEqual(['attend: could not record your last prompt (keepwarm: could not write the ledger: No space left on device); keepwarm sends nothing until it can'])
+      h.world.resetRuns = []
+      await clock.advance(20 * 60_000)
+      expect(policyChecks(h).length).toBe(checks + 1)
+      h.world.resetRuns = [full]
+      await turn('t2')
+      await clock.advance(60_000)
+      expect(said().length).toBe(2)
+    })
+
+    test('nothing is said while attend does not know the session', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, resetRuns: [failed(3), failed(1)], policy: [decision({ relay: true })] })
+      await $.session.start(INTERACTIVE)
+      await typed($)
+      await clock.advance(60_000)
+      expect(resets(h).length).toBe(3)
+      expect(h.logs.filter(l => l.includes('could not record your last prompt'))).toEqual([])
+    })
+
+    test('nor in a session whose settings run no policy', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, exitRuns: [failed(127), failed(127)], resetRuns: [failed(127)] })
+      await $.session.start(INTERACTIVE)
+      await typed($)
+      await clock.advance(60_000)
+      expect(resets(h).length).toBe(2)
+      expect(h.logs.filter(l => l.includes('could not record your last prompt'))).toEqual([])
+    })
+
+    test('a -p run asks for nothing', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, exitStatus: FINISHED })
+      await $.session.start(HEADLESS)
+      await typed($, 'go', 'sdk')
+      await $.turn.start({ text: 'go', turnId: 't1' } as never)
+      await $.turn.complete(done('t1'))
+      await clock.advance(60_000)
+      expect(keepwarmArgvs(h)).toEqual([])
+    })
+
+    test('a held prompt\'s reset that fails under a check leaves a prompt typed meanwhile owed', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active' }, autocompact: true, policy: [decision()] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await typed($)
+      h.world.autocompact = false
+      h.world.resetRuns = [failed(127)]
+      const release = holds(h, 'holdReset')
+      await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+      await $.turn.complete(done('t1'))
+      await clock.advance(50 * 60_000)
+      expect(resets(h)).toEqual([5])
+      await typed($, 'back')
+      release()
+      await clock.advance(20_000)
+      expect(resets(h)).toEqual([5, 3005])
+    })
+
+    test('an attend that is gone for good is asked after waits that double to ten minutes, whatever turns run', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DORMANT, autocompact: true, exitRuns: Array.from({ length: 999 }, () => failed(127)), resetRuns: Array.from({ length: 999 }, () => failed(127)) })
+      await $.session.start(INTERACTIVE)
+      const calls = () => exitReads(h) + resets(h).length
+      const turns = async (n: number) => {
+        for (let i = 0; i < n; i++) {
+          await typed($)
+          await $.turn.start({ text: 'hello', turnId: `t${i}` } as never)
+          await clock.advance(5_000)
+          await $.turn.complete(done(`t${i}`))
+        }
+      }
+      // 5 s, 10 s, 20 s and so on: eight calls in the first quarter hour.
+      await turns(180)
+      expect(calls()).toBeLessThanOrEqual(9)
+      expect(calls()).toBeGreaterThanOrEqual(7)
+      const before = calls()
+      await turns(720)
+      expect(calls() - before).toBeLessThanOrEqual(6)
+      expect(calls() - before).toBeGreaterThanOrEqual(5)
+    })
+  })
+
+  describe('the policy check and a reset still owed', () => {
+    test('no check judges by the ledger until the reset has reached it, so the old stop is not taken up', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, unknownFor: 1, resetRuns: [failed(1), failed(1)], exitStatus: FINISHED, policy: [decision({ relay: true, state: 'finished' })] })
+      await $.session.start(INTERACTIVE)
+      await typed($)
+      h.world.unknownFor = 0
+      h.world.policy = [decision({ relay: true })]
+      await clock.advance(60_000)
+      const order = keepwarmArgvs(h).map(a => a[2])
+      expect(resets(h)).toEqual([0, 0, 0])
+      expect(order.lastIndexOf('reset')).toBeLessThan(order.indexOf('check'))
+      expect(h.world.exitStatus).toBeUndefined()
+      expect((await row($))?.text ?? '').not.toContain('finished')
+    })
+
+    test('a dormant session\'s check sends the reset, with no poll or turn to do it', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { ...DORMANT, 'continuity.relay': 'on' }, autocompact: true, resetRuns: [failed(1)], exitStatus: FINISHED, policy: [decision({ relay: true })] })
+      await $.session.start(INTERACTIVE)
+      await typed($)
+      await clock.advance(20_000)
+      expect(resets(h)).toEqual([0, 0])
+      expect(h.world.exitStatus).toBeUndefined()
+    })
+
+    test('under autocompact a prompt before the first answer is owed at once, not held', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active' }, autocompact: true, exitRuns: [failed(127), failed(127)], exitStatus: FINISHED, policy: [stillFinished] })
+      await $.session.start(INTERACTIVE)
+      await typed($)
+      await clock.advance(60_000)
+      expect(resets(h)).toEqual([0])
+      expect(h.world.exitStatus).toBeUndefined()
+    })
+
+    test('an exit learned late gets its check where relay already runs the policy', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, unknownFor: 3, exitStatus: ARMED, policy: [decision({ policy: false, state: 'off', reason: 'no Claude session owns this process' }), armed({ relay: true })] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(60_000)
+      expect(policyChecks(h).length).toBe(2)
+      expect((await row($))?.text).toMatch(/⟳ exit armed/)
+    })
+
+    test('a reset waits for the check in flight, which would write its ledger over it', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, exitRuns: [failed(1), failed(1)], exitStatus: FINISHED, policy: [decision({ relay: true })] })
+      await $.session.start(INTERACTIVE)
+      const release = holds(h, 'hold')
+      await clock.advance(1_500)
+      await typed($)
+      await clock.advance(20_000)
+      expect(resets(h)).toEqual([])
+      release()
+      await clock.advance(20_000)
+      expect(resets(h)).toEqual([1])
+      const order = keepwarmArgvs(h).map(a => a[2])
+      expect(order.indexOf('check')).toBeLessThan(order.indexOf('reset'))
+    })
+
+    test('a prompt after a held one owes the one reset', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active' }, autocompact: true, policy: [decision()] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await typed($)
+      await clock.advance(5_000)
+      await armByHand($)
+      await typed($, 'back')
+      await clock.advance(5_000)
+      expect(resets(h)).toEqual([10])
+      h.world.autocompact = false
+      await clock.advance(60 * 60_000)
+      expect(resets(h)).toEqual([10])
+    })
+
+    test('with a reset owed, a later prompt under autocompact is owed too, not held behind it', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active' }, autocompact: true, policy: [decision()] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await armByHand($)
+      h.world.resetRuns = [failed(127)]
+      await typed($)
+      await clock.advance(1_000)
+      await typed($, 'again')
+      await clock.advance(20_000)
+      expect(resets(h)).toEqual([5, 6])
+    })
+
+    test('attend_listen does not wait for a check in flight', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { autocompact: false, policy: [decision()] })
+      await $.session.start(INTERACTIVE)
+      const release = holds(h, 'hold')
+      await clock.advance(1_500)
+      await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)
+      expect(h.ran('listen on')).toBe(true)
+      expect(policyChecks(h)).toEqual([])
+      release()
+      await clock.advance(1_000)
+      expect(policyChecks(h).length).toBe(1)
+    })
+  })
+
+  describe('a /clear or a /resume', () => {
+    test('the resumed session\'s stop exit is read, whatever the operator typed before it', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, policy: [stillFinished] })
+      await $.session.start(INTERACTIVE)
+      await typed($)
+      await clock.advance(5_000)
+      await clear($, h, 's2', 'resume')
+      h.world.exitStatus = FINISHED
+      await clock.advance(20_000)
+      expect((await row($))?.text).toMatch(/⟳ finished/)
+      expect(resets(h)).toEqual([])
+    })
+
+    test('a prompt after a /resume and before the read clears the resumed session\'s stop', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, policy: [stillFinished] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await clear($, h, 's2', 'resume')
+      h.world.exitStatus = FINISHED
+      await typed($)
+      await clock.advance(20_000)
+      expect(await row($)).toBeUndefined()
+      expect(resets(h)).toEqual([5])
+    })
+
+    test('a /resume from a finished session reads the exit of the one it resumes', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, exitStatus: FINISHED, policy: [stillFinished] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      expect((await row($))?.text).toMatch(/⟳ finished/)
+      await clear($, h, 's2', 'resume')
+      h.world.exitStatus = ARMED
+      h.world.policy = [armed()]
+      await clock.advance(20_000)
+      expect((await row($))?.text).toMatch(/⟳ exit armed/)
+    })
+
+    test('a /clear from a finished session leaves the new conversation to the plain check', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, exitStatus: FINISHED, policy: [stillFinished] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      const [checks, reads] = [policyChecks(h).length, exitReads(h)]
+      await clear($, h, 's2')
+      await clock.advance(2 * 60_000)
+      expect([policyChecks(h).length, exitReads(h)]).toEqual([checks, reads])
+      expect(plainChecks(h).length).toBeGreaterThan(0)
+      expect(await row($)).toBeUndefined()
+    })
+
+    // The move starts and settles while the call is in flight.
+    for (const source of ['clear', 'resume'] as const) {
+      test(`a read that a /${source} overtakes says nothing of the session that goes on`, async ($, on) => {
+        const clock = mock.clock(on, { now: T0 })
+        const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+        await $.session.start(INTERACTIVE)
+        h.world.unknownFor = 0
+        const release = holds(h, 'holdExit')
+        await clock.advance(10_000)
+        const reads = exitReads(h)
+        await clear($, h, 's2', source)
+        h.world.exitStatus = undefined
+        await clock.advance(10_000)
+        release()
+        await clock.advance(60_000)
+        expect(await row($)).toBeUndefined()
+        expect(policyChecks(h)).toEqual([])
+        expect(exitReads(h)).toBe(source === 'clear' ? reads : reads + 1)
+      })
+    }
+
+    for (const outcome of ['answered', 'failed'] as const) {
+      test(`a reset that a /resume overtakes, once ${outcome}, leaves the resumed session\'s exit to be read`, async ($, on) => {
+        const clock = mock.clock(on, { now: T0 })
+        const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [armed()] })
+        await $.session.start(INTERACTIVE)
+        await typed($)
+        h.world.unknownFor = 0
+        if (outcome === 'failed') h.world.resetRuns = [failed(127)]
+        const release = holds(h, 'holdReset')
+        await clock.advance(10_000)
+        expect(resets(h)).toEqual([0])
+        await clear($, h, 's2', 'resume')
+        h.world.exitStatus = ARMED
+        await clock.advance(4_000)
+        release()
+        await clock.advance(1_500)
+        expect(exitReads(h)).toBe(2)
+        await clock.advance(5_000)
+        expect((await row($))?.text).toMatch(/⟳ exit armed/)
+        expect(resets(h)).toEqual([0])
+      })
+    }
+
+    test('a reset still waiting when the session ends does not reach the next one\'s ledger', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, policy: [decision({ relay: true }), armed({ relay: true })] })
+      await $.session.start(INTERACTIVE)
+      const release = holds(h, 'hold')
+      await clock.advance(1_500)
+      await typed($)
+      await clear($, h, 's2', 'resume')
+      h.world.exitStatus = ARMED
+      await clock.advance(5_000)
+      release()
+      await clock.advance(20_000)
+      expect(resets(h)).toEqual([])
+      expect((await row($))?.text).toMatch(/⟳ exit armed/)
+    })
+
+    test('a prompt held under autocompact goes with the session it was typed in', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active' }, autocompact: true, policy: [decision()] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await typed($)
+      await clear($, h, 's2', 'resume')
+      h.world.autocompact = false
+      await clock.advance(5_000)
+      await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+      await $.turn.complete(done('t1'))
+      const before = policyChecks(h).length
+      await clock.advance(60 * 60_000)
+      expect(policyChecks(h).length).toBeGreaterThan(before)
+      expect(resets(h)).toEqual([])
+    })
+
+    test('a turn the check was about to submit does not go into the conversation after a /clear', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active' }, autocompact: true, policy: [decision(), decision({ action: 'keepalive', text: PING })] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await typed($)
+      await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+      await $.turn.complete(done('t1'))
+      const release = holds(h, 'hold')
+      await clock.advance(50 * 60_000)
+      // The gate reads off before the submit, which sends the held prompt.
+      h.world.autocompact = false
+      const releaseReset = holds(h, 'holdReset')
+      release()
+      await clock.advance(1_000)
+      expect(resets(h)).toEqual([5])
+      await clear($, h, 's2')
+      await clock.advance(1_000)
+      releaseReset()
+      await clock.advance(1_000)
+      expect(h.submitted).toEqual([])
+    })
+
+    test('a held prompt\'s reset that fails after the session ended is not owed to the next', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active' }, autocompact: true, policy: [decision()] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(5_000)
+      await typed($)
+      await clock.advance(1_000)
+      h.world.autocompact = false
+      h.world.resetRuns = [failed(127)]
+      const release = holds(h, 'holdReset')
+      await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+      await $.turn.complete(done('t1'))
+      await clock.advance(50 * 60_000)
+      expect(resets(h)).toEqual([5])
+      await clear($, h, 's2', 'resume')
+      await clock.advance(5_000)
+      release()
+      await clock.advance(60_000)
+      expect(resets(h)).toEqual([5])
+    })
+
+    test('a check that a /resume overtakes neither takes up its exit nor submits its turn', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: RELAY, autocompact: true, policy: [armed({ relay: true, action: 'keepalive', text: PING }), decision({ relay: true })] })
+      await $.session.start(INTERACTIVE)
+      const release = holds(h, 'hold')
+      await clock.advance(1_500)
+      await clear($, h, 's2', 'resume')
+      await clock.advance(5_000)
+      release()
+      await clock.advance(5_000)
+      expect(h.submitted).toEqual([])
+      expect(await row($)).toBeUndefined()
+      // The policy goes on for the session resumed.
+      await clock.advance(51 * 60_000)
+      expect(policyChecks(h).length).toBe(2)
+    })
+
+    // Claude Code shows the id that goes on late, and attend's record of it
+    // follows: an answer before then may be for the session that ended.
+    test('attend is not asked before the move has settled and attend can have seen it', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DORMANT, autocompact: true, policy: [stillFinished] })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(1_000)
+      const reads = exitReads(h)
+      await clear($, h, 's2', 'resume', { clock, ms: 12_000 })
+      const turn = async (id: string) => {
+        await $.turn.start({ text: 'hello', turnId: id } as never)
+        await $.turn.complete(done(id))
+        await clock.advance(10)
+      }
+      await clock.advance(6_000)
+      await turn('t1')
+      expect(exitReads(h)).toBe(reads)
+      await clock.advance(6_000)
+      // The turn settles the move, and its end is too early to ask.
+      await turn('t2')
+      expect(exitReads(h)).toBe(reads)
+      await clock.advance(1_000)
+      await turn('t3')
+      expect(exitReads(h)).toBe(reads + 1)
+    })
+
+    test('nor once the watch has given up on the id', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true })
+      await $.session.start(INTERACTIVE)
+      await clock.advance(1_000)
+      const reads = exitReads(h)
+      await clear($, h, 's1', 'resume')
+      await clock.advance(10 * 60_000)
+      expect(h.logs.some(l => l.includes('the session id still reads'))).toBe(true)
+      expect(exitReads(h)).toBe(reads)
+    })
+
+    test('nor by a mod reloaded in the middle of one', async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: DEFAULT, autocompact: true, sessionId: 's1', exitStatus: FINISHED, policy: [stillFinished], status: { mode: 'active', move: { ended: ['s1'], reason: 'resume', wasOn: true, resumed: true } } })
+      await $.session.start(INTERACTIVE)
+      expect(exitReads(h)).toBe(0)
+      h.world.sessionId = 's2'
+      await clock.advance(20_000)
+      expect(exitReads(h)).toBe(1)
+    })
   })
 
   test('the operator\'s next prompt resets the exit, whatever autocompact says, and the session pings as before', async ($, on) => {

@@ -718,7 +718,7 @@ Keep the prompt cache warm across idle stretches (ADR-182; default: status)
 * `off` — Disarm and forget the window
 * `status` — Cache state, context size, cold price, window left, this session's cold writes, and one line for the last boundary. With --json, the ledger's boundary alone, with no transcript read: `exit` is the stop exit's state (armed or finished, or the move's name for a move that arms nothing), wrap id, verdict, move, pings, rent and purchase, and `boundary` is the last boundary's wrap, verdict, handoff, own, move and reason; each is null with none. With --full as well, which reads the transcript and the settings, the object adds `cache`, the card's state (warm, cold or unknown), last_request_at, lapses_at and next_tick_at; `relays`, its count, max, relay and stopped (the stop reason, such as decision or "10 of 10"); `operator_prompt_at`, the operator's last prompt; `hold`, the operator hold's decision (hold, lapse or ended), until, pings and reason; and `timezone`, the zone the hold reads and its source (override or host). Times are epoch seconds, and a value that cannot be read is null
 * `check` — Run the keepwarm judgment once: print the `keepwarm:` wake line when one is due, else nothing (exit 0 either way). The attend mod polls it
-* `reset` — The operator prompted: the keepalive and relay counts start again, and a sent wrap and a stop are cleared. The attend mod runs it for each prompt typed in the session
+* `reset` — The operator prompted: the keepalive and relay counts start again, and a wrap and a stop recorded up to the prompt are cleared. The attend mod runs it for each prompt typed in the session
 * `wrapped` — Record where the keepalive policy's wrap reply went, for the status card. The attend mod runs it once the wrap turn ends
 * `compacted` — Record the compaction after the wrap, for the status card and so nothing more follows. The attend mod runs it once the compaction ends
 * `resumed` — Record that a relay's resume turn went in: the relay count goes up by one and the keepalive count starts again. The attend mod runs it once the compaction after a relay wrap has run
@@ -794,13 +794,13 @@ Run the keepwarm judgment once: print the `keepwarm:` wake line when one is due,
 
 ## `attend keepwarm reset`
 
-The operator prompted: the keepalive and relay counts start again, and a sent wrap and a stop are cleared. The attend mod runs it for each prompt typed in the session
+The operator prompted: the keepalive and relay counts start again, and a wrap and a stop recorded up to the prompt are cleared. The attend mod runs it for each prompt typed in the session
 
 **Usage:** `attend keepwarm reset [OPTIONS]`
 
 ###### **Options:**
 
-* `--at <AT>` — When the operator prompted, in epoch seconds (default now). The mod passes a prompt it held while autocompact was on
+* `--at <AT>` — When the operator prompted, in epoch seconds (default now). The mod may send it late, as for a prompt it held while autocompact was on, and a boundary's stop recorded after the prompt stays
 
 
 
@@ -823,6 +823,7 @@ Record where the keepalive policy's wrap reply went, for the status card. The at
 * `--save` — Write the reply read on stdin to --path (outcome file or refused), through a temp file renamed over it
 * `--focus <FOCUS>` — The focus of the wrap's closing `/compact` line, kept for the compaction `after_wrap: compact` asks for after the wrap's keepalives
 * `--marker <MARKER>` — The relay marker the reply ended with. With no relay wrap waiting, it records a `/wrap` run in relay mode
+* `--at <AT>` — When the wrap's turn ended, in epoch seconds (default now), which dates the marker. A `reset` that runs after this command clears it where the prompt came after the turn, even if the prompt came before this command ran
 
 
 

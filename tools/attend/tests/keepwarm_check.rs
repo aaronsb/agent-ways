@@ -854,6 +854,15 @@ fn a_relay_wraps_on_fill_compacts_with_the_handoff_and_resumes() {
 /// A relay wrap through the CLI up to the point its marker is judged.
 /// Returns the wrap's id and the handoff file.
 fn relay_wrap_judged(w: &Warm, marker_head: &str) -> (String, PathBuf) {
+    let (id, handoff) = relay_wrap_sent(w);
+    let marker = format!("relay: {marker_head} tasks=1 goal=none wrap={id} head=e6bbfbdd");
+    assert!(w.run(&["keepwarm", "wrapped", "transcript", "--marker", &marker]).status.success());
+    (id, handoff)
+}
+
+/// A relay wrap through the CLI up to its handoff, its marker not reported.
+/// Returns the wrap's id and the handoff file.
+fn relay_wrap_sent(w: &Warm) -> (String, PathBuf) {
     w.settings(r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.relay":{"value":"on"}}"#);
     let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&w.f.origin).status().unwrap();
     assert!(init.success());
@@ -865,9 +874,30 @@ fn relay_wrap_judged(w: &Warm, marker_head: &str) -> (String, PathBuf) {
     let handoff = own_handoff(w);
     std::fs::create_dir_all(handoff.parent().unwrap()).unwrap();
     std::fs::write(&handoff, format!("2026-11-26 e6bbfbdd wrap={id}\nContinue work.\n\nTASKS — one.\n\nDO NEXT — start.\n")).unwrap();
-    let marker = format!("relay: {marker_head} tasks=1 goal=none wrap={id} head=e6bbfbdd");
-    assert!(w.run(&["keepwarm", "wrapped", "transcript", "--marker", &marker]).status.success());
     (id, handoff)
+}
+
+/// The operator prompts after a wrap's turn ended and before attend reads
+/// its clock for the marker's report. `--at` dates the marker by the turn's
+/// end, so the prompt's reset clears it and nothing compacts. Without the
+/// flag, or with a time in the future, the marker is dated now, after the
+/// prompt, and stays.
+#[test]
+fn a_prompt_after_the_wraps_turn_ended_clears_its_marker() {
+    let t = now();
+    let (ended, prompted) = ((t - 6).to_string(), (t - 3).to_string());
+    let future = (t + 3600).to_string();
+    for (name, at, action) in [("ended", Some(&ended), "none"), ("no-flag", None, "compact"), ("future", Some(&future), "compact")] {
+        let w = Warm::new(&format!("ka-marker-at-{name}"));
+        let (id, _) = relay_wrap_sent(&w);
+        let marker = format!("relay: continue tasks=1 goal=none wrap={id} head=e6bbfbdd");
+        let mut args = vec!["keepwarm", "wrapped", "transcript", "--marker", &marker];
+        args.extend(at.iter().flat_map(|at| ["--at", at.as_str()]));
+        let out = w.run(&args);
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(w.run(&["keepwarm", "reset", "--at", &prompted]).status.success());
+        assert_eq!(policy(&w, "off")["action"], action, "{name}");
+    }
 }
 
 /// A relay wrap's compaction, then the operator's `/wrap handoff`, whose
@@ -1034,6 +1064,63 @@ fn an_armed_exit_finishes_the_session_and_reset_clears_it() {
     let d = policy(&w, "off");
     assert!(d["exit"].is_null(), "reset clears the exit: {d}");
     assert_eq!(d["action"], "keepalive", "the next due point pings as today: {d}");
+}
+
+/// A reset sent late, with a prompt's time from before the judgment, keeps
+/// the exit and the finished mark; one from after it clears both.
+///
+/// References:
+/// - ADR-418 item 13 (amended 2026-12-23): a prompt disarms an exit judged
+///   before it.
+#[test]
+fn a_late_reset_keeps_a_later_exit_and_its_finished_mark() {
+    let w = Warm::new("kw-late-reset");
+    let id = "20261127T0900Z-3f9a1c2e";
+    handoff_for(&w, Some(id));
+    assert!(w.run(&["listen", "on"]).status.success());
+    assert!(judged(&w, id, "stop").status.success());
+    let exit = || serde_json::from_slice::<serde_json::Value>(&w.run(&["keepwarm", "status", "--json"]).stdout).unwrap()["exit"]["state"].clone();
+    let finished = || serde_json::from_slice::<serde_json::Value>(&w.run(&["listen", "status", "--json"]).stdout).unwrap()["finished"].is_u64();
+    let before = (now() - 5 * MIN).to_string();
+    let late = || w.run(&["keepwarm", "reset", "--at", &before]);
+    assert!(late().status.success());
+    assert_eq!(exit(), "armed");
+    w.reading(&[(50 * MIN, 200_000, 500)]);
+    assert_eq!(policy(&w, "off")["action"], "finish");
+    assert_eq!(String::from_utf8_lossy(&late().stdout), "keepalive count reset\n");
+    assert_eq!(exit(), "finished");
+    assert!(finished(), "the later exit's mark stays");
+    assert!(w.run(&["keepwarm", "reset"]).status.success());
+    assert!(exit().is_null() && !finished());
+}
+
+/// The mod owes a prompt's reset until `reset` exits 0. A finished mark that
+/// cannot be cleared is a warning, since the ledger took the reset; a ledger
+/// that cannot be written is a failure with an exit code of its own.
+#[test]
+fn reset_fails_only_where_the_ledger_is_not_written() {
+    let w = Warm::new("kw-reset-exit");
+    let id = "20261127T0900Z-3f9a1c2e";
+    handoff_for(&w, Some(id));
+    assert!(w.run(&["listen", "on"]).status.success());
+    assert!(judged(&w, id, "stop").status.success());
+    w.reading(&[(50 * MIN, 200_000, 500)]);
+    assert_eq!(policy(&w, "off")["action"], "finish");
+    // A folder where the enrollment records' lock file goes.
+    let records = w.f.marker(&w.f.sid).parent().unwrap().to_path_buf();
+    let lock = std::fs::read_dir(&records).unwrap().flatten().map(|e| e.path()).find(|p| p.to_string_lossy().contains(".edit")).unwrap_or_else(|| records.join(".edit.lock"));
+    std::fs::remove_file(&lock).ok();
+    std::fs::create_dir(&lock).unwrap();
+    let out = w.run(&["keepwarm", "reset"]);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(err.contains("the finished mark could not be cleared"), "{err}");
+    let status: serde_json::Value = serde_json::from_slice(&w.run(&["keepwarm", "status", "--json"]).stdout).unwrap();
+    assert!(status["exit"].is_null(), "the ledger took the reset: {status}");
+    // A folder where the ledger goes.
+    std::fs::remove_file(w.ledger()).unwrap();
+    std::fs::create_dir_all(w.ledger().join("x")).unwrap();
+    assert_eq!(w.run(&["keepwarm", "reset"]).status.code(), Some(5));
 }
 
 /// A session that is not listening finishes with no finished mark, and the

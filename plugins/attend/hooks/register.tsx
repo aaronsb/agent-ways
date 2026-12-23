@@ -210,6 +210,11 @@ const LISTENED = 'listened'
 const LISTENED_KEPT = 50
 // A /clear or a /resume tells attend the id that goes on after this long.
 const RELISTEN_MS = 1_000
+// A reset or a read of the ledger that attend did not answer is repeated
+// after the first wait, and each later wait is twice the last, up to the
+// longest.
+const ASK_FIRST_MS = 5_000
+const ASK_MAX_MS = 10 * 60_000
 // The keepalive policy: a gate read as on or unknown is read again after
 // this long, one read as off before every check, since a turn may follow
 // it; the check reads the transcript and the settings through ways; the
@@ -288,6 +293,7 @@ async function registerActiveTools($: $) {
 async function listenOn($: $, mod: Mod): Promise<ProcessRunResult> {
   const r = await run($, LISTEN_ON_ARGV)
   mod.isListenOwed = canListenLater(r)
+  if (r.exitCode === 0) endWaits(mod.ka)
   await updateStatus($, s => ({ ...s, listening: r.exitCode === 0 }))
   return r
 }
@@ -302,6 +308,8 @@ async function listenAgain($: $, mod: Mod) {
   // An attend_listen call settled it while attend answered.
   if (!mod.isListenOwed || canListenLater(r) || r.exitCode === WRITE_FAILED) return
   mod.isListenOwed = false
+  // attend knows the session now, so its ledger can answer.
+  if (r.exitCode === 0) endWaits(mod.ka)
   if (r.exitCode !== 0 || isNotListening(r.stdout)) return
   mod.isListeningOff = false
   await updateStatus($, s => ({ ...s, listening: true }))
@@ -338,6 +346,66 @@ async function rememberListening($: $, mod: Mod, id: string) {
   }
 }
 
+/** Brings attend's ledger and the mod into step: first the reset of an
+ *  operator prompt attend has not taken, then the stop exit the ledger still
+ *  holds, which an earlier process of a resumed session may have recorded.
+ *  The ledger compares the two times, so after the reset what it holds is
+ *  the truth. A call with no answer is repeated, by whatever asks next once
+ *  the wait is over: a poll, a policy check, a main-loop turn's end or a
+ *  prompt. The waits double from ASK_FIRST_MS to ASK_MAX_MS, so an attend
+ *  that is gone costs one call in ten minutes. Nothing is asked while a
+ *  /clear or a /resume settles.
+ *
+ *  It runs on the keepalive chain, so a caller on the chain must not await
+ *  it.
+ *
+ *  References:
+ *  - ADR-418 item 9: an operator prompt disarms the exit. */
+async function settleLedger($: $, mod: Mod) {
+  const ka = mod.ka
+  if (ka.isExitRead && ka.owedResetMs === undefined) return
+  await serialize(ka, async () => {
+    const now = await $.clock.now()
+    if (!mod.isInteractive || mod.config.keepwarm !== 'on' || mod.move || mod.gaveUp || now < ka.askAtMs) return
+    const generation = ka.generation
+    const wait = () => {
+      ka.askWaitMs = Math.min(Math.max(ka.askWaitMs * 2, ASK_FIRST_MS), ASK_MAX_MS)
+      ka.askAtMs = now + ka.askWaitMs
+    }
+    const at = ka.owedResetMs
+    if (at !== undefined) {
+      const r = await run($, resetArgv(at / 1000))
+      if (generation !== ka.generation) return
+      if (r.exitCode !== 0) {
+        // Said once: an operator away finds no other sign that keepwarm stands
+        // still. attend that does not know the session yet needs no word.
+        if (ka.applies && !ka.isHoldSaid && !canListenLater(r)) {
+          ka.isHoldSaid = true
+          $.ui.log(`attend: could not record your last prompt (${oneLine(r.stderr) || `exit ${r.exitCode}`}); keepwarm sends nothing until it can`)
+        }
+        return wait()
+      }
+      ka.isHoldSaid = false
+      // A later prompt owes a reset of its own.
+      if (ka.owedResetMs === at) ka.owedResetMs = undefined
+    }
+    if (!ka.isExitRead) {
+      const exit = stopExitOfStatus(await run($, KEEPWARM_EXIT_ARGV))
+      // An answer from before a prompt is stale: the prompt asks again.
+      if (generation !== ka.generation || ka.owedResetMs !== undefined) return
+      if (exit === null) return wait()
+      ka.isExitRead = true
+      if (exit !== undefined) {
+        setExit(mod, exit)
+        await armKeepalive($, mod, now + POLICY_START_MS)
+      }
+    }
+    ka.askWaitMs = 0
+  }).catch(() => {
+    // The module unloaded, which refuses its calls.
+  })
+}
+
 /** Makes session `id` active for the rest of the process: listening, the
  *  poll, the sensor host, and the record a resume reads; the caller has
  *  registered the tools. Idempotent. `isAsked` is the agent's attend_listen
@@ -349,17 +417,10 @@ async function activate($: $, mod: Mod, id: string, isAsked = false): Promise<Pr
   try {
     mod.config = await readConfig($, mod.cwd)
     mod.canPoll = mod.canPoll || mod.config.headlessPoll
-    // A process that resumes a session learns of a stop exit an earlier one
-    // recorded, from attend's ledger, so the operator's prompt resets it.
-    //
-    // References:
-    // - ADR-418 item 9: an operator prompt disarms the exit.
-    if (mod.ka.exit === undefined && mod.isInteractive && mod.config.keepwarm === 'on') {
-      mod.ka.exit = stopExitOfStatus((await run($, KEEPWARM_EXIT_ARGV)).stdout)
-    }
     // The config read again may change whether the policy applies: one judge
     // per ledger, the policy's timer or the poll's plain check.
     const didApply = mod.ka.applies
+    await settleLedger($, mod)
     mod.ka.applies = keepaliveApplies(mod.config, mod.isInteractive, mod.ka.exit !== undefined)
     mod.ka.relay = mod.config.relay
     if (mod.ka.applies && !didApply) await armKeepalive($, mod, (await $.clock.now()) + POLICY_START_MS)
@@ -515,6 +576,9 @@ async function holdMove($: $, mod: Mod, m: MoveRecord) {
  *  then. */
 async function settleMove($: $, mod: Mod, id: string, m: MoveRecord) {
   try {
+    // attend may still name the session that ended for RELISTEN_MS more.
+    // Not awaited: the guard below goes up before a poll can run.
+    void $.clock.now().then(now => (mod.ka.askAtMs = now + RELISTEN_MS), () => undefined)
     const goesOn = m.wasOn || mod.active || (m.reason === 'resume' && (await readListened($)).includes(id))
     if (!goesOn) return
     mod.isRelistening = true
@@ -803,7 +867,10 @@ async function tick($: $, mod: Mod, force: boolean, isCue = false) {
     const interval = pollInterval(mod.config, now - mod.lastActivityMs, isTurnRunning)
     if (!force && now - mod.lastPollMs < interval) return
     mod.lastPollMs = now
-    if (!isTurnRunning && !mod.isRelistening) await poll($, mod)
+    if (!isTurnRunning && !mod.isRelistening) {
+      await poll($, mod)
+      void settleLedger($, mod)
+    }
     await refreshUnread($, mod)
     // A cue forces the poll alone: a burst of signals lists no more peers.
     if ((force && !isCue) || now - mod.lastPeersMs >= PEERS_EVERY_MS) await refreshPeers($, mod)
@@ -1073,8 +1140,11 @@ async function readGate($: $, ka: Keepalive, fresh = false): Promise<Gate> {
   ka.gateAtMs = now
   if (ka.gate === 'off' && ka.heldPromptMs !== undefined) {
     const at = ka.heldPromptMs
+    const generation = ka.generation
     ka.heldPromptMs = undefined
-    await run($, resetArgv(at / 1000))
+    const r = await run($, resetArgv(at / 1000))
+    // A prompt meanwhile may owe a later one.
+    if (r.exitCode !== 0 && generation === ka.generation) ka.owedResetMs ??= at
   }
   return ka.gate
 }
@@ -1105,6 +1175,28 @@ function setExit(mod: Mod, exit: Exit | undefined): boolean {
   return ka.applies && !didApply
 }
 
+/** The session ended with a /clear or a /resume: its stop exit and the
+ *  prompts its ledger has not heard of go with it, and a check in flight
+ *  submits nothing. The session that goes on may hold an exit of its own,
+ *  unless it is a new conversation (`isNew`). Makes no call. */
+function endLedger(mod: Mod, isNew: boolean) {
+  const ka = mod.ka
+  ka.generation += 1
+  ka.epoch += 1
+  setExit(mod, undefined)
+  ka.owedResetMs = undefined
+  ka.heldPromptMs = undefined
+  ka.isExitRead = isNew
+  endWaits(ka)
+}
+
+/** The next call to the ledger may go out at once, and one that fails is
+ *  followed by the first wait again. */
+function endWaits(ka: Keepalive) {
+  ka.askAtMs = 0
+  ka.askWaitMs = 0
+}
+
 /** The agent loops in flight, for `--pending`; undefined where the list
  *  cannot be read, so `--pending` names no agents and attend counts the
  *  subagents, teammates and workflows the last Stop hook listed. */
@@ -1128,8 +1220,16 @@ async function checkKeepalive($: $, mod: Mod) {
   // An operator prompt while attend judges disarmed the exit: this
   // decision is older than it.
   const operatorThen = ka.operatorEpoch
+  void settleLedger($, mod)
   await serialize(ka, async () => {
+    const generation = ka.generation
     const gate = await readGate($, ka)
+    // The ledger has not heard of the operator's last prompt: a judgment by
+    // it could carry out a stop that the prompt cleared.
+    if (ka.owedResetMs !== undefined) {
+      await armKeepalive($, mod, Math.max(ka.askAtMs, (await $.clock.now()) + ASK_FIRST_MS))
+      return
+    }
     const isListening = await isOn($, mod)
     // Relay runs whatever autocompact says, as attend last read it.
     //
@@ -1153,6 +1253,12 @@ async function checkKeepalive($: $, mod: Mod) {
     if (!ka.isLegacyAttend && isUnknownFlag(r)) {
       ka.isLegacyAttend = true
       r = await run($, policyArgv(gate, null, true), POLICY_TIMEOUT_MS)
+    }
+    // A /clear or a /resume came first: the decision is for the session that
+    // ended.
+    if (generation !== ka.generation) {
+      await armKeepalive($, mod, (await $.clock.now()) + firstCheckMs(mod.config))
+      return
     }
     const d: Decision | undefined = r.exitCode === 0 ? parseDecision(r.stdout) : undefined
     const plan = d ? planCheck(d, isListening) : undefined
@@ -1248,14 +1354,25 @@ async function checkKeepalive($: $, mod: Mod) {
  *  gate last read off; otherwise the prompt is held, and sent when the gate
  *  first reads off, so a session with autocompact on runs nothing. A stop
  *  exit is reset whatever the gate reads: the prompt disarms it, and the
- *  reset clears a finished mark, so peers see the session live again.
+ *  reset clears a finished mark, so peers see the session live again. So is
+ *  one the mod has not been able to read: until attend answers, the prompt
+ *  owes a reset ({@link settleLedger}).
  *
  *  References:
  *  - ADR-418 item 9: an operator prompt disarms the exit.
  *  - ADR-418 item 12: the operator's return clears the finished mark. */
 async function keepaliveOperator($: $, mod: Mod) {
   const ka = mod.ka
-  if (!ka.applies) return
+  // Never awaited: the prompt must not wait on the chain a check holds.
+  const owe = (atMs: number | undefined) => {
+    ka.heldPromptMs = undefined
+    ka.owedResetMs = atMs
+    void settleLedger($, mod)
+  }
+  if (!ka.applies) {
+    if (!ka.isExitRead) owe(ka.operatorPromptAtMs)
+    return
+  }
   ka.epoch += 1
   // The operator is back: a relay waiting for its compaction submits
   // nothing more (prompt.submit has moved the operator epoch, which stops
@@ -1263,13 +1380,12 @@ async function keepaliveOperator($: $, mod: Mod) {
   ka.isRelayPending = false
   ka.fillDue = undefined
   ka.relayReply = undefined
-  // Never awaited: the prompt must not wait on the chain a check holds.
   if (ka.wrap) void reportUnrouted($, ka, 'the operator prompted before the wrap answered')
   const now = await $.clock.now()
+  const gate = await readGate($, ka, true)
   const hadExit = ka.exit !== undefined
-  if ((await readGate($, ka, true)) === 'off' || ka.relay || hadExit) {
-    ka.heldPromptMs = undefined
-    void serialize(ka, () => run($, resetArgv(now / 1000)))
+  if (gate === 'off' || ka.relay || hadExit || !ka.isExitRead || ka.owedResetMs !== undefined) {
+    owe(now)
   } else {
     ka.heldPromptMs = now
   }
@@ -1280,11 +1396,11 @@ async function keepaliveOperator($: $, mod: Mod) {
 /** A main-loop turn ended, which restarts the clock: the timer is set for
  *  the first point a check could be due, and attend names the due point
  *  there. The wrap's turn routes its reply first. */
-async function keepaliveTurnEnded($: $, mod: Mod, e: { turnId: string; reason: string; answer?: string }) {
+async function keepaliveTurnEnded($: $, mod: Mod, e: { turnId: string; reason: string; answer?: string }, endedAtMs: number) {
   const ka = mod.ka
   if (!ka.applies) return
-  const isWrap = await routeWrap($, ka, e.turnId, e.reason, e.answer ?? '')
-  if (!isWrap && e.reason === 'answer') await relayTurnEnded($, mod, e.answer ?? '')
+  const isWrap = await routeWrap($, ka, e.turnId, e.reason, e.answer ?? '', endedAtMs)
+  if (!isWrap && e.reason === 'answer') await relayTurnEnded($, mod, e.answer ?? '', endedAtMs)
   if (mod.running.size > 0) return
   ka.retries = 0
   // A relay wrap's answer, a stop line, or a fill past the threshold is
@@ -1305,13 +1421,13 @@ async function keepaliveTurnEnded($: $, mod: Mod, e: { turnId: string; reason: s
  *  - ADR-417 item 2b: a `/wrap` in relay mode ends with the marker.
  *  - ADR-417 item 3: the PreCompact hook asks attend for the last wrap's id.
  *  - ADR-417 item 5: a resumed turn may stop the relay with a stop line. */
-async function relayTurnEnded($: $, mod: Mod, answer: string) {
+async function relayTurnEnded($: $, mod: Mod, answer: string, endedAtMs: number) {
   const ka = mod.ka
   const marker = relayMarkerOf(answer)
   if (marker !== undefined) {
     ka.relayReply = answer
     ka.isRelayPending = true
-    await serialize(ka, () => run($, wrappedArgv('transcript', '', undefined, marker)))
+    await serialize(ka, () => run($, wrappedArgv('transcript', '', undefined, marker, endedAtMs / 1000)))
     return
   }
   const stop = relayStopOf(answer)
@@ -1324,7 +1440,7 @@ async function relayTurnEnded($: $, mod: Mod, answer: string) {
  *  records where it went (ADR-414 item 6). Only the turn the wrap's own
  *  text started is routed; a turn that ended other than with an answer is
  *  written nowhere. */
-async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, answer: string): Promise<boolean> {
+async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, answer: string, endedAtMs: number): Promise<boolean> {
   const w = ka.wrap
   if (!w || w.turnId === undefined || w.turnId !== turnId) return false
   ka.wrap = undefined
@@ -1345,7 +1461,7 @@ async function routeWrap($: $, ka: Keepalive, turnId: string, reason: string, an
   if (w.route.after === 'relay') {
     ka.relayReply = reply
     ka.isRelayPending = plan.kind !== 'unfinished'
-    const argv = plan.kind === 'unfinished' ? wrappedArgv('unfinished', plan.detail) : wrappedArgv('transcript', '', undefined, relayMarkerOf(reply))
+    const argv = plan.kind === 'unfinished' ? wrappedArgv('unfinished', plan.detail) : wrappedArgv('transcript', '', undefined, relayMarkerOf(reply), endedAtMs / 1000)
     await serialize(ka, () => run($, argv))
     return true
   }
@@ -2009,6 +2125,12 @@ export const register: Register = on => {
       operatorPromptAtMs: undefined,
       relay: false,
       exit: undefined,
+      isExitRead: false,
+      owedResetMs: undefined,
+      askAtMs: 0,
+      askWaitMs: 0,
+      isHoldSaid: false,
+      generation: 0,
       boundary: undefined,
       isAfterWrapDue: false,
     },
@@ -2025,15 +2147,12 @@ export const register: Register = on => {
     if (!mod.config.install) return next(e)
     mod.canPoll = e.isInteractive || mod.config.headlessPoll
     mod.isInteractive = e.isInteractive
-    // A process that resumes a session learns of a stop exit an earlier one
-    // recorded, from attend's ledger, so the operator's prompt resets it,
-    // dormant or not; activate's read then finds it known.
-    //
-    // References:
-    // - ADR-418 item 9: an operator prompt disarms the exit.
-    if (mod.ka.exit === undefined && e.isInteractive && mod.config.keepwarm === 'on') {
-      mod.ka.exit = stopExitOfStatus((await run($, KEEPWARM_EXIT_ARGV)).stdout)
-    }
+    // A reload in the middle of a /clear or a /resume takes the move up, and
+    // asks attend for nothing until it settles.
+    const { move } = await readStatus($)
+    if (move) adoptMove(mod, move)
+    // Dormant or not.
+    await settleLedger($, mod)
     mod.ka.applies = keepaliveApplies(mod.config, e.isInteractive, mod.ka.exit !== undefined)
     mod.ka.relay = mod.config.relay
     // The first check reads where the transcript stands (a resumed session
@@ -2074,11 +2193,7 @@ export const register: Register = on => {
     if ((keptExit === 'armed' || keptExit === 'finished') && setExit(mod, keptExit)) {
       await armKeepalive($, mod, (await $.clock.now()) + POLICY_START_MS)
     }
-    // A reload in the middle of a /clear or a /resume takes the watch up.
-    if (kept.move) {
-      adoptMove(mod, kept.move)
-      watchMove($, mod)
-    }
+    if (mod.move) watchMove($, mod)
     const wasActive = isActive(kept) || (await readListened($)).includes(id)
     if (wasActive || startsActive(mod)) {
       // Listed by turn one; listening and the first drain follow the hook.
@@ -2114,6 +2229,7 @@ export const register: Register = on => {
     if (mod.isStarted && mod.startWatch && (e.reason === 'clear' || e.reason === 'resume')) {
       mod.isMoveListened = false
       recordMove(mod, e.sessionId, e.reason, mod.active)
+      endLedger(mod, e.reason === 'clear')
       mod.startWatch()
     }
     return next(e)
@@ -2314,11 +2430,14 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    // Read first: a prompt can come while the rest of the chain runs.
+    const endedAtMs = await $.clock.now()
     const done = await next(e)
     if (e.agentId !== undefined) return done
     mod.running.delete(e.turnId)
     mod.lastActivityMs = await $.clock.now()
-    await keepaliveTurnEnded($, mod, e)
+    void settleLedger($, mod)
+    await keepaliveTurnEnded($, mod, e, endedAtMs)
     scheduleBoundary($, mod)
     // Whatever the Stop hook left (or all of it, where no Stop hook runs).
     if (mod.canPoll) $.clock.after(250, () => void tick($, mod, true))

@@ -227,6 +227,11 @@ pub struct Policy {
     /// The relay marker the wrap's reply ended with, as the mod reported it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marker: Option<String>,
+    /// When the turn that marker closed ended, which can be long after the
+    /// wrap it joined was sent. A ledger from before this field has none,
+    /// and a `/wrap`'s marker in it reads as of [`Policy::wrapped_at`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker_at: Option<u64>,
     /// Resumes submitted since the operator's last prompt.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub relays: u32,
@@ -295,21 +300,66 @@ impl Policy {
     }
 }
 
-/// The operator prompted (`attend keepwarm reset`): both counts start
-/// again, and a sent wrap and a stop are cleared. The last wrap's id, the
-/// goal and the drain stay: the PreCompact hook still checks the handoff
-/// against the id, a prompt does not end a goal, and a prompt leaves the
-/// context as full as it was.
-pub fn reset(p: &mut Policy, now: u64) {
-    *p = Policy {
-        operator_at: Some(now),
-        gate: p.gate.take(),
-        last_wrap_id: p.last_wrap_id.take(),
-        judged_wrap_id: p.judged_wrap_id.take(),
-        goal: p.goal.take(),
-        drained_at: p.drained_at.take(),
-        ..Policy::default()
+/// The operator prompted at `at` (`attend keepwarm reset --at`): both
+/// counts start again, and a sent wrap and a stop from before the prompt are
+/// cleared. The last wrap's id, the goal and the drain stay: the PreCompact
+/// hook still checks the handoff against the id, a prompt does not end a
+/// goal, and a prompt leaves the context as full as it was.
+///
+/// The mod may send a prompt's reset late, after the prompt's own turn
+/// recorded a boundary. The ledger then ends as if the reset had come first:
+/// a boundary judged after `at` stays, with its wait on the operator and the
+/// relay stop of its doubt, and so does a relay marker whose turn ended after
+/// it, as the `/wrap` it is after a reset on time, even where it joined an
+/// older wrap. A wrap a check sent after `at` goes. The check was running when
+/// the operator prompted, and the mod submits no turn that a prompt overtook.
+/// The counts start again.
+///
+/// Every other relay stop goes, with its wait on the operator, because the
+/// ledger does not record when it stopped. For a stop from a relay that ran
+/// after the prompt (`empty`, `decision` or `doubt`) that differs from a
+/// reset on time: the operator gets no handoff for it and the keepalives go
+/// on.
+///
+/// A record dated after `now` comes from before the clock was set back, and
+/// is cleared as older than the prompt.
+///
+/// Times are in whole seconds, and what falls in the prompt's own second is
+/// cleared. A boundary takes a turn and a judge call, so a stop in that
+/// second is the older of the two. Kept in error it would let the cache
+/// lapse and finish a session its operator is using; cleared in error, the
+/// next boundary judges again.
+///
+/// References:
+/// - ADR-418 item 13 (amended 2026-12-23): a prompt disarms an exit judged
+///   before it.
+pub fn reset(p: &mut Policy, at: u64, now: u64) {
+    let was = std::mem::take(p);
+    let since = |t: u64| t > at && t <= now;
+    let exit = was.exit.filter(|e| since(e.judged_at));
+    // A boundary's record replaces the wait, so one that waits for a boundary
+    // is the kept exit's.
+    let wait = was.wait.filter(|w| exit.is_some() && !w.cause.is_relay());
+    let marker_at = was.marker_at.or(was.wrapped_at.filter(|_| was.trigger.as_deref() == Some("wrap")));
+    let wrap = if marker_at.is_some_and(since) {
+        Policy { wrapped_at: marker_at, wrap_outcome: was.wrap_outcome, relay: was.relay, trigger: Some("wrap".into()), marker: was.marker, marker_at, ..Policy::default() }
+    } else {
+        Policy::default()
     };
+    *p = Policy {
+        operator_at: Some(at),
+        gate: was.gate,
+        last_wrap_id: was.last_wrap_id,
+        judged_wrap_id: was.judged_wrap_id,
+        goal: was.goal,
+        drained_at: was.drained_at,
+        exit,
+        wait,
+        ..wrap
+    };
+    if let Some(why) = p.exit.as_ref().filter(|e| e.stops_relay).map(|e| doubt_stop(e.reason.as_deref())) {
+        stop_on_doubt(p, why);
+    }
 }
 
 /// A relay's resume went in (`attend keepwarm resumed`): the relay count
@@ -348,21 +398,28 @@ pub fn stop_relay(p: &mut Policy, short: &str, why: impl Into<String>) {
     p.relay_stop = Some(short.into());
 }
 
+/// The relay stops on a boundary's doubt, whose handoff the mod sends
+/// itself, so the stop is marked handed.
+pub(crate) fn stop_on_doubt(p: &mut Policy, why: String) {
+    stop_relay(p, "doubt", why);
+    p.handed = true;
+}
+
 /// `attend keepwarm wrapped`: where the wrap's reply went (`line`, the
 /// card's words for `outcome`), the focus of its closing `/compact` line,
 /// and its relay marker. A marker with no relay wrap waiting is a `/wrap`
-/// run in relay mode, recorded as a wrap now. An unfinished relay wrap
-/// stops the relay.
+/// run in relay mode, recorded as a wrap at `at`, when the wrap's turn
+/// ended. An unfinished relay wrap stops the relay.
 ///
 /// References:
 /// - ADR-417 item 2b: a `/wrap` in relay mode ends with the marker and is
 ///   handled as a wrap the policy sent.
-pub fn wrapped(p: &mut Policy, outcome: WrapOutcome, line: String, focus: Option<String>, marker: Option<String>, now: u64) {
+pub fn wrapped(p: &mut Policy, outcome: WrapOutcome, line: String, focus: Option<String>, marker: Option<String>, at: u64) {
     // An unfinished wrap wrote no handoff: nothing compacts after it.
     let focus = focus.filter(|_| outcome != WrapOutcome::Unfinished);
     if let Some(m) = marker.filter(|_| outcome != WrapOutcome::Unfinished) {
         if !(p.relay && p.wrapped_at.is_some() && p.marker.is_none() && p.stopped.is_none()) {
-            p.wrapped_at = Some(now);
+            p.wrapped_at = Some(at);
             p.relay = true;
             p.trigger = Some("wrap".into());
             p.wrap_id = None;
@@ -372,6 +429,7 @@ pub fn wrapped(p: &mut Policy, outcome: WrapOutcome, line: String, focus: Option
             p.handed = false;
         }
         p.marker = Some(m);
+        p.marker_at = Some(at);
     } else if outcome == WrapOutcome::Unfinished && p.relay && p.wrapped_at.is_some() && p.stopped.is_none() {
         stop_relay(p, "wrap unfinished", line.clone());
     }
@@ -1959,6 +2017,7 @@ fn judge_relay(state: &mut State, reading: &Reading, cfg: &Config, site: &Site, 
         }
         p.relay = false;
         p.marker = None;
+        p.marker_at = None;
         p.trigger = None;
         return None;
     }

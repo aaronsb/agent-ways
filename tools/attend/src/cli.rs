@@ -878,11 +878,12 @@ pub enum KeepwarmCmd {
     /// it.
     Check(KeepwarmCheckArgs),
     /// The operator prompted: the keepalive and relay counts start again,
-    /// and a sent wrap and a stop are cleared. The attend mod runs it for each prompt
-    /// typed in the session
+    /// and a wrap and a stop recorded up to the prompt are cleared. The attend
+    /// mod runs it for each prompt typed in the session
     Reset {
         /// When the operator prompted, in epoch seconds (default now). The
-        /// mod passes a prompt it held while autocompact was on
+        /// mod may send it late, as for a prompt it held while autocompact was
+        /// on, and a boundary's stop recorded after the prompt stays
         #[arg(long)]
         at: Option<u64>,
     },
@@ -911,6 +912,12 @@ pub enum KeepwarmCmd {
         /// waiting, it records a `/wrap` run in relay mode
         #[arg(long)]
         marker: Option<String>,
+        /// When the wrap's turn ended, in epoch seconds (default now), which
+        /// dates the marker. A `reset` that runs after this command clears it
+        /// where the prompt came after the turn, even if the prompt came
+        /// before this command ran
+        #[arg(long)]
+        at: Option<u64>,
     },
     /// Record the compaction after the wrap, for the status card and so
     /// nothing more follows. The attend mod runs it once the compaction
