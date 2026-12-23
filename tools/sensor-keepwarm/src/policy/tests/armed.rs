@@ -201,6 +201,91 @@ fn an_operator_prompt_clears_armed_and_finished() {
     assert_eq!(s.state.policy.exit, None);
 }
 
+/// A prompt's reset may land after the prompt's own turn recorded a stop:
+/// the stop stays, whatever armed it, and the counts start again.
+#[test]
+fn a_late_reset_keeps_an_exit_judged_after_the_prompt() {
+    for verdict in [Verdict::Stop, Verdict::Doubt] {
+        let mut s = judged_session(350_000, verdict, Sufficiency::Sufficient);
+        let exit = s.state.policy.exit.clone();
+        let judged_at = exit.as_ref().unwrap().judged_at;
+        s.state.policy.relays = 3;
+        reset(&mut s.state.policy, judged_at - 1);
+        assert_eq!(s.state.policy.exit, exit, "{verdict:?}");
+        assert_eq!((s.state.policy.operator_at, s.state.policy.relays), (Some(judged_at - 1), 0));
+        // In the prompt's own second the stop reads as the older.
+        reset(&mut s.state.policy, judged_at);
+        assert_eq!(s.state.policy.exit, None, "{verdict:?}");
+    }
+}
+
+/// With relay on, a doubt stops the relay and waits on the operator: both
+/// stay with it, and go with it. A relay stop from before the prompt goes,
+/// though a stop judged after the prompt stays.
+#[test]
+fn a_late_reset_keeps_the_relay_stop_and_the_wait_of_a_doubt_after_the_prompt() {
+    let c = Config { relay: true, ..cfg() };
+    let site = carrying(Some(WRAP));
+    let judge = |p: &mut Policy, moved, at| {
+        let j = Judgement { wrap_id: WRAP.into(), verdict: moved, handoff: Sufficiency::Sufficient, own: Verdict::Stop, moved, reason: None };
+        exit::record(p, j, site.handoff.as_ref(), &c, false, false, at).unwrap();
+    };
+    let mut p = Policy::default();
+    judge(&mut p, Verdict::Doubt, MONDAY + MIN);
+    let was = p.clone();
+    reset(&mut p, MONDAY);
+    assert_eq!((&p.exit, &p.wait, &p.stopped, &p.relay_stop, p.handed), (&was.exit, &was.wait, &was.stopped, &was.relay_stop, true));
+    assert!(p.relay_stop.is_some() && p.wait.is_some(), "{p:?}");
+    reset(&mut p, MONDAY + MIN);
+    assert_eq!(p, Policy { operator_at: Some(MONDAY + MIN), last_wrap_id: Some(WRAP.into()), ..Policy::default() });
+    // The relay stopped on doubt before the prompt; a stop came after it.
+    judge(&mut p, Verdict::Doubt, MONDAY + 2 * MIN);
+    judge(&mut p, Verdict::Stop, MONDAY + 4 * MIN);
+    reset(&mut p, MONDAY + 3 * MIN);
+    assert!(p.exit.is_some());
+    assert_eq!((p.stopped, p.relay_stop, p.handed), (None, None, false));
+}
+
+/// `attend keepwarm off` is no relay stop: a prompt clears it, though a
+/// doubt judged after the prompt stays.
+#[test]
+fn a_late_reset_clears_a_stop_by_hand_beside_a_kept_doubt() {
+    let mut s = judged_session(350_000, Verdict::Doubt, Sufficiency::Sufficient);
+    let judged_at = s.state.policy.exit.as_ref().unwrap().judged_at;
+    stop_by_operator(&mut s.state.policy);
+    reset(&mut s.state.policy, judged_at - 1);
+    assert!(s.state.policy.exit.is_some());
+    assert_eq!(s.state.policy.stopped, None);
+}
+
+/// A resumed turn's `relay: stop decision` waits on the operator from its
+/// own time, and stays with that wait.
+#[test]
+fn a_late_reset_keeps_an_agents_relay_stop_after_the_prompt() {
+    let mut p = Policy { relays: 1, ..Policy::default() };
+    assert!(stopped_by_agent(&mut p, "decision", "which database", &cfg(), MONDAY + MIN));
+    let was = p.clone();
+    reset(&mut p, MONDAY);
+    assert_eq!((&p.wait, &p.stopped, &p.relay_stop), (&was.wait, &was.stopped, &was.relay_stop));
+    reset(&mut p, MONDAY + MIN);
+    assert_eq!((p.wait, p.stopped, p.relay_stop), (None, None, None));
+}
+
+/// A `/wrap` in the prompt's own turn is recorded with its marker before a
+/// late reset lands: the relay still judges it.
+#[test]
+fn a_late_reset_keeps_a_wrap_reported_after_the_prompt() {
+    let marker = format!("relay: continue tasks=2 goal=none wrap={WRAP} head=e6bbfbdd");
+    let mut p = Policy { count: 4, ..Policy::default() };
+    wrapped(&mut p, WrapOutcome::Transcript, "in the transcript".into(), Some("keep the plan".into()), Some(marker), MONDAY + MIN);
+    let was = p.clone();
+    reset(&mut p, MONDAY);
+    assert_eq!(p, Policy { count: 0, operator_at: Some(MONDAY), ..was });
+    assert!(p.wants_handoff());
+    reset(&mut p, MONDAY + MIN);
+    assert_eq!(p, Policy { operator_at: Some(MONDAY + MIN), ..Policy::default() });
+}
+
 /// Outside the keepalive hours an armed exit sends no ping, so it finishes
 /// at the tick.
 #[test]

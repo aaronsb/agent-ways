@@ -1036,6 +1036,34 @@ fn an_armed_exit_finishes_the_session_and_reset_clears_it() {
     assert_eq!(d["action"], "keepalive", "the next due point pings as today: {d}");
 }
 
+/// A reset sent late, with a prompt's time from before the judgment, keeps
+/// the exit and the finished mark; one from after it clears both.
+///
+/// References:
+/// - ADR-418 item 13 (amended 2026-12-23): a prompt disarms an exit judged
+///   before it.
+#[test]
+fn a_late_reset_keeps_a_later_exit_and_its_finished_mark() {
+    let w = Warm::new("kw-late-reset");
+    let id = "20261127T0900Z-3f9a1c2e";
+    handoff_for(&w, Some(id));
+    assert!(w.run(&["listen", "on"]).status.success());
+    assert!(judged(&w, id, "stop").status.success());
+    let exit = || serde_json::from_slice::<serde_json::Value>(&w.run(&["keepwarm", "status", "--json"]).stdout).unwrap()["exit"]["state"].clone();
+    let finished = || serde_json::from_slice::<serde_json::Value>(&w.run(&["listen", "status", "--json"]).stdout).unwrap()["finished"].is_u64();
+    let before = (now() - 5 * MIN).to_string();
+    let late = || w.run(&["keepwarm", "reset", "--at", &before]);
+    assert!(late().status.success());
+    assert_eq!(exit(), "armed");
+    w.reading(&[(50 * MIN, 200_000, 500)]);
+    assert_eq!(policy(&w, "off")["action"], "finish");
+    assert_eq!(String::from_utf8_lossy(&late().stdout), "keepalive count reset\n");
+    assert_eq!(exit(), "finished");
+    assert!(finished(), "the later exit's mark stays");
+    assert!(w.run(&["keepwarm", "reset"]).status.success());
+    assert!(exit().is_null() && !finished());
+}
+
 /// A session that is not listening finishes with no finished mark, and the
 /// operator's prompt leaves it not listening: only `attend listen on`
 /// starts listening.

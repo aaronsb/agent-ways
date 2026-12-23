@@ -295,20 +295,64 @@ impl Policy {
     }
 }
 
-/// The operator prompted (`attend keepwarm reset`): both counts start
-/// again, and a sent wrap and a stop are cleared. The last wrap's id, the
-/// goal and the drain stay: the PreCompact hook still checks the handoff
-/// against the id, a prompt does not end a goal, and a prompt leaves the
-/// context as full as it was.
-pub fn reset(p: &mut Policy, now: u64) {
+/// The operator prompted at `at` (`attend keepwarm reset --at`): both
+/// counts start again, and a sent wrap and a stop from before the prompt are
+/// cleared. The last wrap's id, the goal and the drain stay: the PreCompact
+/// hook still checks the handoff against the id, a prompt does not end a
+/// goal, and a prompt leaves the context as full as it was.
+///
+/// The mod may send a prompt's reset late, after the prompt's own turn
+/// recorded a boundary, so what the ledger dates after `at` stays: the
+/// boundary's judgment, a wait on the operator, and a wrap. The relay's stop
+/// has no time of its own, so it stays with the doubt or the wait that
+/// recorded it. The counts have none either and start again: no check runs
+/// between a prompt and its reset, so they count what came before it.
+///
+/// Times are in whole seconds, and what falls in the prompt's own second is
+/// cleared. A boundary takes a turn and a judge call, so a stop in that
+/// second is the older of the two. Kept in error it would let the cache
+/// lapse and finish a session its operator is using; cleared in error, the
+/// next boundary judges again.
+///
+/// References:
+/// - ADR-418 item 13 (amended 2026-12-23): a prompt disarms an exit judged
+///   before it.
+pub fn reset(p: &mut Policy, at: u64) {
+    let was = std::mem::take(p);
+    let exit = was.exit.filter(|e| e.judged_at > at);
+    let wait = was.wait.filter(|w| w.at > at);
+    let keeps_stop = was.relay_stop.is_some() && (exit.as_ref().is_some_and(|e| e.carried() == armed::Verdict::Doubt) || wait.as_ref().is_some_and(|w| w.cause.is_relay()));
+    let wrap = if was.wrapped_at.is_some_and(|t| t > at) {
+        Policy {
+            wrapped_at: was.wrapped_at,
+            wrap_outcome: was.wrap_outcome,
+            compact_focus: was.compact_focus,
+            compacted_at: was.compacted_at,
+            compact_due: was.compact_due,
+            compact_failed: was.compact_failed,
+            floor_wrap: was.floor_wrap,
+            relay: was.relay,
+            trigger: was.trigger,
+            wrap_id: was.wrap_id,
+            marker: was.marker,
+            ..Policy::default()
+        }
+    } else {
+        Policy::default()
+    };
     *p = Policy {
-        operator_at: Some(now),
-        gate: p.gate.take(),
-        last_wrap_id: p.last_wrap_id.take(),
-        judged_wrap_id: p.judged_wrap_id.take(),
-        goal: p.goal.take(),
-        drained_at: p.drained_at.take(),
-        ..Policy::default()
+        operator_at: Some(at),
+        gate: was.gate,
+        last_wrap_id: was.last_wrap_id,
+        judged_wrap_id: was.judged_wrap_id,
+        goal: was.goal,
+        drained_at: was.drained_at,
+        stopped: was.stopped.filter(|_| keeps_stop),
+        relay_stop: was.relay_stop.filter(|_| keeps_stop),
+        handed: was.handed && keeps_stop,
+        exit,
+        wait,
+        ..wrap
     };
 }
 

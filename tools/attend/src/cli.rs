@@ -878,11 +878,12 @@ pub enum KeepwarmCmd {
     /// it.
     Check(KeepwarmCheckArgs),
     /// The operator prompted: the keepalive and relay counts start again,
-    /// and a sent wrap and a stop are cleared. The attend mod runs it for each prompt
-    /// typed in the session
+    /// and a wrap and a stop recorded up to the prompt are cleared. The attend
+    /// mod runs it for each prompt typed in the session
     Reset {
         /// When the operator prompted, in epoch seconds (default now). The
-        /// mod passes a prompt it held while autocompact was on
+        /// mod may send it late, as for a prompt it held while autocompact was
+        /// on, and a stop recorded after the prompt stays
         #[arg(long)]
         at: Option<u64>,
     },

@@ -85,7 +85,14 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
         KeepwarmCmd::Check(_) | KeepwarmCmd::Brief(_) => unreachable!("handled above"),
         KeepwarmCmd::Reset { at } => {
             let at = at.filter(|t| *t <= now).unwrap_or(now);
-            if !update_policy(&dir, sid, |p| policy::reset(p, at)) {
+            // An exit judged after the prompt stays, and so does the mark of
+            // one that has finished.
+            let mut finished_since = false;
+            let reset = |p: &mut Policy| {
+                policy::reset(p, at);
+                finished_since = p.exit.as_ref().is_some_and(|e| e.finished_at.is_some());
+            };
+            if !update_policy(&dir, sid, reset) {
                 std::process::exit(1);
             }
             println!("keepalive count reset");
@@ -96,7 +103,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             //
             // References:
             // - ADR-418 item 13: an operator prompt disarms the exit.
-            if attend_presence::enrollment::is_finished(sid) && crate::verbs::listen::status().listening {
+            if !finished_since && attend_presence::enrollment::is_finished(sid) && crate::verbs::listen::status().listening {
                 match crate::verbs::listen::on(None, false) {
                     Ok(_) => println!("the session is no longer finished"),
                     Err(e) => {
@@ -313,8 +320,9 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
 /// `attend keepwarm status` for the session `ident` names. With `json`, one
 /// object: the ledger's exit and boundary, for the attend mod, so a process
 /// that resumes a session learns of an exit an earlier one recorded and
-/// resets it at the operator's prompt. The mod awaits it at session start,
-/// so it reads the ledger alone. With `full` as well, the card's cache
+/// resets it at the operator's prompt. The mod asks at session start and, until
+/// attend answers, at its polls, policy checks and turn ends, so it reads the
+/// ledger alone. With `full` as well, the card's cache
 /// verdict, the relay count, the operator's last prompt, the hold and the
 /// zone follow, for a supervisor; they read the transcript and the
 /// settings.
