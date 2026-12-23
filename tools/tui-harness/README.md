@@ -106,14 +106,17 @@ s.down()?;
 `__exec-env` subcommand), so the binary must exist. From another crate's
 tests, run `cargo build -p tui-harness` first; the library finds the binary
 beside the test executable or on `PATH`. `TUI_HARNESS_BIN` or
-`LaunchOptions::helper` names it explicitly.
+`LaunchOptions::helper` names it explicitly, which a test needs when Cargo's
+`build-dir` setting puts the test executable outside the target directory.
 
 `Renderer::without_fonts` gives fixed-size cells and draws no glyphs, so pixel
 checks on background colours hold on any machine. `Renderer` is `Send` and
 `Sync`. `tests/drive.rs` is a worked example; its `common` module has a `Drop`
 guard that kills a test's sessions and removes its root even when the test
 panics. CI installs tmux and sets `TUI_HARNESS_REQUIRE_TMUX=1`, which turns
-those tests' skip into a failure.
+those tests' skip into a failure. `make test-unit` sets it where tmux is
+installed. A test that does skip prints a `SKIPPED` line past the test
+runner's capture, so a plain `cargo test` shows it.
 
 ## The swatch: the regression target
 

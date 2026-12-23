@@ -170,4 +170,32 @@ check "and keeps the message store" "yes" "$(exists "$WORK/purge-state/attend/si
 kill "$live" 2>/dev/null
 wait "$live" 2>/dev/null
 
+# test-unit builds tui-harness, names it for the terminal tests and requires
+# tmux where there is one. Stub cargo and tmux show what the tests would see.
+mkdir -p "$WORK/unit-bin"
+cat > "$WORK/unit-bin/cargo" <<'STUB'
+#!/bin/sh
+case "$1" in
+    build) echo '{"reason":"compiler-artifact","executable":"'"$STUB_BIN"'"}' ;;
+    test) echo "bin=$TUI_HARNESS_BIN require=$TUI_HARNESS_REQUIRE_TMUX"; exit "${STUB_TEST:-0}" ;;
+esac
+STUB
+printf '#!/bin/sh\nexit "${STUB_TMUX:-0}"\n' > "$WORK/unit-bin/tmux"
+chmod +x "$WORK/unit-bin/cargo" "$WORK/unit-bin/tmux"
+unit() {  # VAR=value...
+    env -u TUI_HARNESS_BIN -u TUI_HARNESS_REQUIRE_TMUX PATH="$WORK/unit-bin:$PATH" "$@" make -s -C "$ROOT" test-unit 2>&1
+}
+harness="$WORK/unit-bin/cargo"  # any executable file stands in for the binary
+out=$(unit STUB_BIN="$harness")
+check "test-unit names the harness it built and requires tmux" "yes" "$(has "$out" "bin=$harness require=1")"
+check "and says the tests passed" "Unit tests passed." "$(tail -1 <<< "$out")"
+out=$(unit STUB_BIN="$harness" STUB_TMUX=127)
+check "without tmux it names the harness and does not require tmux" "yes" "$(grep -qxF "bin=$harness require=" <<< "$out" && echo yes || echo no)"
+check "and its last line says the terminal tests were skipped" "yes" "$(has "$(tail -1 <<< "$out")" "terminal tests were SKIPPED")"
+unit STUB_BIN="$harness" STUB_TEST=1 >/dev/null
+check "test-unit fails when a test fails" "yes" "$([[ $? -ne 0 ]] && echo yes || echo no)"
+out=$(unit STUB_BIN="$WORK/no-such-binary"); rc=$?
+check "test-unit fails when the build names no binary" "yes" "$([[ $rc -ne 0 ]] && echo yes || echo no)"
+check "and runs no test" "no" "$(has "$out" "require=")"
+
 exit $fail

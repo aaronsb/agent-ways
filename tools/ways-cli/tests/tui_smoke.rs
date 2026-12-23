@@ -8,12 +8,15 @@
 //! screen that fails to start, draw, or take keys on a terminal.
 //!
 //! Each test skips when tmux or the `tui-harness` binary is missing, and
-//! fails instead under `TUI_HARNESS_REQUIRE_TMUX=1` (CI). Build the binary
-//! first: `cargo build --manifest-path tools/Cargo.toml -p tui-harness`.
+//! fails instead under `TUI_HARNESS_REQUIRE_TMUX=1` (CI, and
+//! `make test-unit` where tmux is installed). `make test-unit` builds the
+//! binary; before a direct `cargo test`, build it with
+//! `cargo build --manifest-path tools/Cargo.toml -p tui-harness`.
 //! `tools/ways-cli/shots/verify.sh` takes PNGs of every state.
 
 #![cfg(unix)]
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -40,17 +43,30 @@ fn required() -> bool {
     std::env::var("TUI_HARNESS_REQUIRE_TMUX").is_ok_and(|v| v == "1")
 }
 
-/// Whether the harness can run here; a skip names what is missing.
+/// The `tui-harness` binary: the one `TUI_HARNESS_BIN` names, else the one
+/// Cargo built beside `ways`, else what [`helper_binary`] finds. Cargo puts
+/// both binaries in the target directory even when its `build-dir` setting
+/// puts this test program elsewhere, where `helper_binary` cannot find them.
+fn harness_binary() -> Option<PathBuf> {
+    let beside = PathBuf::from(env!("CARGO_BIN_EXE_ways")).with_file_name("tui-harness");
+    let named = std::env::var_os("TUI_HARNESS_BIN").is_some_and(|v| !v.is_empty());
+    let found = if !named && beside.is_file() { Some(beside) } else { helper_binary(None).ok() };
+    found.filter(|p| p.is_file())
+}
+
+/// Whether the harness can run here; a skip names what is missing. It
+/// writes to stderr itself, since the test runner hides what `eprintln!`
+/// prints in a test that passes.
 fn harness_or_skip(test: &str) -> bool {
     let missing = if !tmux_available() {
         "tmux is not installed"
-    } else if !helper_binary(None).is_ok_and(|p| p.is_file()) {
+    } else if harness_binary().is_none() {
         "the tui-harness binary is not built (cargo build -p tui-harness)"
     } else {
         return true;
     };
     assert!(!required(), "TUI_HARNESS_REQUIRE_TMUX=1 but {missing}");
-    eprintln!("SKIPPED {test}: {missing}");
+    let _ = writeln!(std::io::stderr(), "SKIPPED {test}: {missing}");
     false
 }
 
@@ -111,7 +127,7 @@ impl Fx {
             ("LANG".into(), "C.UTF-8".into()),
         ];
         std::fs::create_dir_all(self.root.join("run")).unwrap();
-        let opts = LaunchOptions { cols: 80, rows: 25, env, cwd: Some(home.join("shop")), ..LaunchOptions::default() };
+        let opts = LaunchOptions { cols: 80, rows: 25, env, cwd: Some(home.join("shop")), helper: harness_binary(), ..LaunchOptions::default() };
         let mut cmd = vec![env!("CARGO_BIN_EXE_ways").to_string()];
         cmd.extend(args.iter().map(|a| a.to_string()));
         self.harness.launch(&name, &opts, &cmd).expect("launch")

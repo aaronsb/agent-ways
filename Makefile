@@ -61,7 +61,7 @@ help:
 	@echo "  make dev-restore  Put the installed app's own binaries back in its bin/"
 	@echo "  make lint         Run clippy on Rust workspace (warnings = errors)"
 	@echo "  make test         Run all tests (lint + smoke + unit + sim + adr + statusline + hooks)"
-	@echo "  make test-unit    Run Rust unit tests"
+	@echo "  make test-unit    Run Rust unit tests, the terminal tests included (those need tmux)"
 	@echo "  make test-sim     Run session simulator (8 scenarios)"
 	@echo "  make test-adr     Run adr tool tests (lint, archive, golden, import, macro) and the feature catalog check"
 	@echo "  make test-statusline  Test statusline.sh segments against stub attend builds"
@@ -457,9 +457,20 @@ test-hooks:
 test-unit:
 	@echo "Running Rust unit tests..."
 	@# Every crate, including agent-theme (and its raw-colour lint over the workspace, ADR-504 §6)
-	@# and ways-cli's piped_output test.
-	@cargo test --manifest-path tools/Cargo.toml --workspace --no-fail-fast --quiet
-	@echo "Unit tests passed."
+	@# and ways-cli's piped_output test. The terminal tests drive tmux through the tui-harness binary,
+	@# so build it and name it: Cargo's build-dir setting can put a test program where it cannot find
+	@# the binary. With tmux here a terminal test that would skip fails; without it the last line says
+	@# they did not run.
+	@set -o pipefail; \
+	bin=$$(cargo build --manifest-path tools/Cargo.toml -p tui-harness --message-format=json-render-diagnostics \
+		| sed -n 's/.*"executable":"\([^"]*\)".*/\1/p') || exit 1; \
+	[ -x "$$bin" ] || { echo "cargo build -p tui-harness named no binary: '$$bin'" >&2; exit 1; }; \
+	export TUI_HARNESS_BIN="$$bin"; \
+	result="Unit tests passed."; \
+	if tmux -V >/dev/null 2>&1; then export TUI_HARNESS_REQUIRE_TMUX=1; \
+	else result="Unit tests passed, but the terminal tests were SKIPPED: tmux is not installed."; fi; \
+	cargo test --manifest-path tools/Cargo.toml --workspace --no-fail-fast --quiet || exit 1; \
+	echo "$$result"
 
 test-sim: ways
 	@echo "Running session simulator (8 scenarios)..."

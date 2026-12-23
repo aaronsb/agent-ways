@@ -67,7 +67,7 @@ Before the push, run each row below that the change reaches. Leave a row the cha
 
 | Command | Checks |
 |---|---|
-| `make test` | lint, smoke, unit, simulation, ADR tool, statusline and hook suites; `make test-unit` runs every crate |
+| `make test` | lint, smoke, unit, simulation, ADR tool, statusline and hook suites; `make test-unit` runs every crate, and builds `tui-harness` for the terminal tests, which fail rather than skip when tmux is installed |
 
 Run `make test` once per tree: on the combined tree at integration, or leave it to CI. A fix round on a branch does not re-run it. A tree that passed it, locally or in CI, is not tested again until the tree changes (delivery/ci(softwaredev)).
 

@@ -4,11 +4,14 @@
 
 //! Shared helpers for the tmux-backed integration tests.
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// Whether this test should run. Skips with a message when tmux is absent,
 /// unless `TUI_HARNESS_REQUIRE_TMUX=1`, in which case a missing tmux fails.
+/// The message goes to stderr directly, since the test runner hides what
+/// `eprintln!` prints in a test that passes.
 pub fn tmux_or_skip(test: &str) -> bool {
     if tui_harness::tmux_available() {
         return true;
@@ -16,7 +19,7 @@ pub fn tmux_or_skip(test: &str) -> bool {
     if std::env::var("TUI_HARNESS_REQUIRE_TMUX").is_ok_and(|v| v == "1") {
         panic!("TUI_HARNESS_REQUIRE_TMUX=1 but tmux is not installed");
     }
-    eprintln!("SKIPPED {test}: tmux is not installed");
+    let _ = writeln!(std::io::stderr(), "SKIPPED {test}: tmux is not installed");
     false
 }
 
