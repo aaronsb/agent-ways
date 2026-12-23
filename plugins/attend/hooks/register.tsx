@@ -45,7 +45,7 @@ import {
   DORMANT_REFUSAL,
   OPERATOR_ORIGINS,
   WRITE_FAILED,
-  canListenLater,
+  isSessionUnknown,
   isNotListening,
   LISTEN_AGAIN_ARGV,
   listenResult,
@@ -284,10 +284,10 @@ async function registerActiveTools($: $) {
  *  next drain applies the cold-start rule: what was addressed to the project
  *  since this Claude Code process started arrives, and what `#open` and the
  *  channels carry from now on. An answer that can change is owed: the poll
- *  asks again ({@link canListenLater}). */
+ *  asks again ({@link isSessionUnknown}). */
 async function listenOn($: $, mod: Mod): Promise<ProcessRunResult> {
   const r = await run($, LISTEN_ON_ARGV)
-  mod.isListenOwed = canListenLater(r)
+  mod.isListenOwed = isSessionUnknown(r)
   await updateStatus($, s => ({ ...s, listening: r.exitCode === 0 }))
   return r
 }
@@ -300,7 +300,7 @@ async function listenOn($: $, mod: Mod): Promise<ProcessRunResult> {
 async function listenAgain($: $, mod: Mod) {
   const r = await run($, LISTEN_AGAIN_ARGV)
   // An attend_listen call settled it while attend answered.
-  if (!mod.isListenOwed || canListenLater(r) || r.exitCode === WRITE_FAILED) return
+  if (!mod.isListenOwed || isSessionUnknown(r) || r.exitCode === WRITE_FAILED) return
   mod.isListenOwed = false
   if (r.exitCode !== 0 || isNotListening(r.stdout)) return
   mod.isListeningOff = false
@@ -338,6 +338,48 @@ async function rememberListening($: $, mod: Mod, id: string) {
   }
 }
 
+/** Reads the stop exit an earlier process recorded for a session this one
+ *  resumes, from attend's ledger, so the operator's prompt resets it. While
+ *  attend does not know the session, nothing is learned and the mod asks
+ *  again ({@link askExitAgain}). Where the operator has prompted since the
+ *  resume, the prompt cleared that exit but no reset reached the ledger: it
+ *  is sent now, so the exit comes back neither here nor at a later resume.
+ *
+ *  References:
+ *  - ADR-418 item 9: an operator prompt disarms the exit. */
+async function learnExit($: $, mod: Mod) {
+  const ka = mod.ka
+  if (ka.exit !== undefined || !mod.isInteractive || mod.config.keepwarm !== 'on') return
+  const isFirst = !ka.isExitRead
+  const r = await run($, KEEPWARM_EXIT_ARGV)
+  // A /clear or a /resume meanwhile: the answer is for the session that ended.
+  if (isSessionUnknown(r) || mod.move) return
+  const exit = stopExitOfStatus(r.stdout)
+  // Read after the call: a prompt during it counts, and so does an exit this
+  // process recorded.
+  if (isFirst && exit !== undefined && ka.exit === undefined && ka.operatorEpoch !== ka.resumeEpoch) {
+    const at = ka.operatorPromptAtMs ?? (await $.clock.now())
+    ka.heldPromptMs = undefined
+    ka.isExitRead = !isSessionUnknown(await serialize(ka, () => run($, resetArgv(at / 1000))))
+    return
+  }
+  ka.isExitRead = true
+  ka.exit ??= exit
+}
+
+/** Asks for the stop exit once more while attend has not answered for it: at
+ *  each poll, before a policy check, and at a main-loop turn's end, a dormant
+ *  session's included.
+ *  Not while a /clear or a /resume settles, when attend may still name the
+ *  session that ended. */
+async function askExitAgain($: $, mod: Mod) {
+  const ka = mod.ka
+  if (ka.isExitRead || ka.exit !== undefined || mod.move || mod.gaveUp || mod.isRelistening) return
+  await learnExit($, mod)
+  if (ka.exit === undefined) return
+  if (setExit(mod, ka.exit) && mod.running.size === 0) await armKeepalive($, mod, (await $.clock.now()) + POLICY_START_MS)
+}
+
 /** Makes session `id` active for the rest of the process: listening, the
  *  poll, the sensor host, and the record a resume reads; the caller has
  *  registered the tools. Idempotent. `isAsked` is the agent's attend_listen
@@ -349,14 +391,7 @@ async function activate($: $, mod: Mod, id: string, isAsked = false): Promise<Pr
   try {
     mod.config = await readConfig($, mod.cwd)
     mod.canPoll = mod.canPoll || mod.config.headlessPoll
-    // A process that resumes a session learns of a stop exit an earlier one
-    // recorded, from attend's ledger, so the operator's prompt resets it.
-    //
-    // References:
-    // - ADR-418 item 9: an operator prompt disarms the exit.
-    if (mod.ka.exit === undefined && mod.isInteractive && mod.config.keepwarm === 'on') {
-      mod.ka.exit = stopExitOfStatus((await run($, KEEPWARM_EXIT_ARGV)).stdout)
-    }
+    await learnExit($, mod)
     // The config read again may change whether the policy applies: one judge
     // per ledger, the policy's timer or the poll's plain check.
     const didApply = mod.ka.applies
@@ -803,7 +838,11 @@ async function tick($: $, mod: Mod, force: boolean, isCue = false) {
     const interval = pollInterval(mod.config, now - mod.lastActivityMs, isTurnRunning)
     if (!force && now - mod.lastPollMs < interval) return
     mod.lastPollMs = now
-    if (!isTurnRunning && !mod.isRelistening) await poll($, mod)
+    if (!isTurnRunning && !mod.isRelistening) {
+      await poll($, mod)
+      // A request to listen still owed: attend does not know the session yet.
+      if (!mod.isListenOwed) await askExitAgain($, mod)
+    }
     await refreshUnread($, mod)
     // A cue forces the poll alone: a burst of signals lists no more peers.
     if ((force && !isCue) || now - mod.lastPeersMs >= PEERS_EVERY_MS) await refreshPeers($, mod)
@@ -1128,6 +1167,9 @@ async function checkKeepalive($: $, mod: Mod) {
   // An operator prompt while attend judges disarmed the exit: this
   // decision is older than it.
   const operatorThen = ka.operatorEpoch
+  // Before attend judges by its ledger: a stop exit that a prompt cleared
+  // while attend did not know the session is reset first.
+  await askExitAgain($, mod)
   await serialize(ka, async () => {
     const gate = await readGate($, ka)
     const isListening = await isOn($, mod)
@@ -2009,6 +2051,8 @@ export const register: Register = on => {
       operatorPromptAtMs: undefined,
       relay: false,
       exit: undefined,
+      isExitRead: false,
+      resumeEpoch: 0,
       boundary: undefined,
       isAfterWrapDue: false,
     },
@@ -2025,15 +2069,8 @@ export const register: Register = on => {
     if (!mod.config.install) return next(e)
     mod.canPoll = e.isInteractive || mod.config.headlessPoll
     mod.isInteractive = e.isInteractive
-    // A process that resumes a session learns of a stop exit an earlier one
-    // recorded, from attend's ledger, so the operator's prompt resets it,
-    // dormant or not; activate's read then finds it known.
-    //
-    // References:
-    // - ADR-418 item 9: an operator prompt disarms the exit.
-    if (mod.ka.exit === undefined && e.isInteractive && mod.config.keepwarm === 'on') {
-      mod.ka.exit = stopExitOfStatus((await run($, KEEPWARM_EXIT_ARGV)).stdout)
-    }
+    // Dormant or not; activate's read then finds the exit known.
+    await learnExit($, mod)
     mod.ka.applies = keepaliveApplies(mod.config, e.isInteractive, mod.ka.exit !== undefined)
     mod.ka.relay = mod.config.relay
     // The first check reads where the transcript stands (a resumed session
@@ -2114,6 +2151,10 @@ export const register: Register = on => {
     if (mod.isStarted && mod.startWatch && (e.reason === 'clear' || e.reason === 'resume')) {
       mod.isMoveListened = false
       recordMove(mod, e.sessionId, e.reason, mod.active)
+      // The operator's prompts so far went to the session that ended. One
+      // resumed may hold a stop exit; a new conversation holds none.
+      mod.ka.resumeEpoch = mod.ka.operatorEpoch
+      mod.ka.isExitRead = e.reason === 'clear'
       mod.startWatch()
     }
     return next(e)
@@ -2318,6 +2359,8 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return done
     mod.running.delete(e.turnId)
     mod.lastActivityMs = await $.clock.now()
+    // Before this turn's end reports a wrap, which a late reset would clear.
+    await askExitAgain($, mod)
     await keepaliveTurnEnded($, mod, e)
     scheduleBoundary($, mod)
     // Whatever the Stop hook left (or all of it, where no Stop hook runs).

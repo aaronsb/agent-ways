@@ -19,7 +19,7 @@ import {
   relayStopOf,
   rowAfterResume,
   keepaliveSegment,
-  canListenLater,
+  isSessionUnknown,
   isUnknownFlag,
   policyArgv,
   skillsFrom,
@@ -209,8 +209,14 @@ type World = {
   agents?: string[]
   /** `$.agent.list()` fails. */
   agentsFail?: boolean
-  /** What `attend keepwarm status --json` answers; no exit when not given. */
+  /** What `attend keepwarm status --json` answers; no exit when not given.
+   *  A `keepwarm reset` attend accepts clears it. */
   exitStatus?: string
+  /** Holds each `keepwarm status` in flight until it settles; attend read
+   *  its ledger as the call started. */
+  holdExit?: Promise<void>
+  /** How many `keepwarm reset` calls attend cannot write the ledger for. */
+  resetFailsFor?: number
   /** The handoff `$.fs.read` finds at the path ways names for
    *  `handoffSession` started in `handoffDir`; absent: no file. */
   handoff?: string
@@ -472,6 +478,7 @@ function host(on: On, world: World) {
     const value = run([...e.argv], stdin)
     // A drain held in flight is recorded as it starts.
     if (e.argv.slice(1, 4).join(' ') === 'message inbox --drain' && world.holdDrain) await world.holdDrain
+    if (e.argv.slice(1, 3).join(' ') === 'keepwarm status' && world.holdExit) await world.holdExit
     return { value }
   })
   // The model's steps: each answers in turn from `world.steps`, ending it.
@@ -624,7 +631,7 @@ function host(on: On, world: World) {
     if (argv[0] === 'ways') return ok(configJson({ 'continuity.keepalive': true, ...world.config }))
     if (cmd.startsWith('listen') && world.noListen) return { ...ok(), exitCode: 2, stderr: "error: unrecognized subcommand 'listen'" }
     if (cmd.includes('--unless-off') && world.noUnlessOff) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--unless-off' found" }
-    if ((world.unknownFor ?? 0) > 0 && /^(listen|message inbox|keepwarm status)/.test(cmd)) {
+    if ((world.unknownFor ?? 0) > 0 && /^(listen|message inbox|keepwarm (status|reset))/.test(cmd)) {
       if (cmd.startsWith('listen on')) world.unknownFor = world.unknownFor! - 1
       const why = 'this process runs under claude-code, and nothing binds it to one of its sessions: its shell names a codex session'
       return { ...ok(cmd.includes('--json') ? JSON.stringify({ error: { kind: 'unbound_session', harness: 'claude-code' }, message: why }) : ''), exitCode: 3, stderr: `attend: ${why}` }
@@ -653,6 +660,14 @@ function host(on: On, world: World) {
     if (cmd === 'message lapse --events' && world.lapseFails) return { ...ok(), exitCode: 127, stderr: 'attend: aborted' }
     if (cmd.startsWith('message send') && world.sendRefused) return { ...ok(), exitCode: 1, stderr: world.sendRefused }
     if (cmd === 'keepwarm check') return ok(world.keepwarm ?? '')
+    if (cmd.startsWith('keepwarm reset')) {
+      if ((world.resetFailsFor ?? 0) > 0) {
+        world.resetFailsFor = world.resetFailsFor! - 1
+        return { ...ok(), exitCode: 1, stderr: 'keepwarm: could not write the ledger: No space left on device' }
+      }
+      world.exitStatus = undefined
+      return ok('keepalive count reset\n')
+    }
     if (cmd === 'keepwarm status --json') return ok(world.exitStatus ?? '{"exit":null}')
     if (cmd.startsWith('message inbox --drain')) return ok(world.drains?.shift() ?? DRAIN_EMPTY)
     return ok('[attend] sent\n')
@@ -3552,17 +3567,185 @@ describe('the armed exit', () => {
     expect(policyChecks(h).length).toBe(1)
   })
 
-  // The operator's prompt came before attend knew the session, so no reset
-  // reached the ledger, which still holds the earlier process's stop.
-  test('a stop exit from an earlier process does not come back after the operator has prompted', async ($, on) => {
+  const FINISHED = JSON.stringify({ exit: { state: 'finished', wrap_id: WRAP_ID, finished_at: S - 3600 } })
+  const stillFinished = decision({ policy: false, state: 'finished', reason: 'finished at 06:00' })
+  const exitReads = (h: ReturnType<typeof host>) => h.count('keepwarm status --json')
+  const resets = (h: ReturnType<typeof host>) => h.argvs.filter(a => a.slice(1, 3).join(' ') === 'keepwarm reset')
+
+  test('a stop exit attend could not name at the start is learned once attend knows the session, and the next prompt resets it', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
-    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 3, exitStatus: '{"exit":{"state":"finished"}}', policy: [finish] })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 3, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(60_000)
+    expect((await row($))?.text).toMatch(/⟳ finished/)
+    expect(resets(h)).toEqual([])
+    // Once answered, it is asked no more.
+    const reads = exitReads(h)
+    await clock.advance(5 * 60_000)
+    expect(exitReads(h)).toBe(reads)
+    await typed($)
+    await clock.advance(1_000)
+    expect(resets(h).length).toBe(1)
+    expect(await row($)).toBeUndefined()
+  })
+
+  // No reset of that prompt reached the ledger, which still holds the stop.
+  test('a stop exit the operator\'s prompt cleared before attend knew the session does not come back, here or at a later resume', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 3, exitStatus: FINISHED, policy: [stillFinished] })
     await $.session.start(INTERACTIVE)
     await typed($)
     await clock.advance(60_000)
     expect(h.ran('listen on --host mod --unless-off')).toBe(true)
     expect(policyChecks(h)).toEqual([])
     expect(await row($)).toBeUndefined()
+    // The ledger hears of the prompt, with its time, and holds no stop now.
+    expect(resets(h)).toEqual([['attend', 'keepwarm', 'reset', '--at', String(S)]])
+    expect(h.world.exitStatus).toBeUndefined()
+  })
+
+  test('a prompt while the later read is in flight clears the stop that read finds', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    let release = () => {}
+    h.world.unknownFor = 0
+    h.world.holdExit = new Promise<void>(r => (release = r))
+    const reads = exitReads(h)
+    await clock.advance(10_000)
+    expect(exitReads(h)).toBe(reads + 1)
+    await typed($)
+    expect(resets(h)).toEqual([])
+    release()
+    h.world.holdExit = undefined
+    await clock.advance(10_000)
+    expect(await row($)).toBeUndefined()
+    expect(policyChecks(h)).toEqual([])
+    expect(resets(h).length).toBe(1)
+  })
+
+  test('a reset attend could not record is sent again, and the stop stays cleared', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 2, resetFailsFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await typed($)
+    await clock.advance(60_000)
+    expect(resets(h).length).toBe(2)
+    expect(h.world.exitStatus).toBeUndefined()
+    expect(await row($)).toBeUndefined()
+  })
+
+  test('with listening turned off before attend knew the session, the stop exit is learned all the same', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    h.world.isOff = true
+    await clock.advance(60_000)
+    expect(h.world.isOff).toBe(true)
+    expect((await row($))?.text).toMatch(/⟳ finished/)
+  })
+
+  test('a dormant session\'s turn end sends the reset its prompt could not, and attend_listen brings no stop back', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { 'continuity.keepalive': false }, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await typed($)
+    h.world.unknownFor = 0
+    await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+    await $.turn.complete(done('t1'))
+    expect(resets(h).length).toBe(1)
+    await clock.advance(60_000)
+    await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)
+    await clock.advance(5_000)
+    expect(await row($)).toBeUndefined()
+  })
+
+  test('attend_listen in the prompt\'s own turn sends the reset, and learns no stop', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { 'continuity.keepalive': false }, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await typed($, 'use attend')
+    h.world.unknownFor = 0
+    await $.turn.start({ text: 'use attend', turnId: 't1' } as never)
+    await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)
+    expect(resets(h).length).toBe(1)
+    await $.turn.complete(done('t1'))
+    await clock.advance(5_000)
+    expect(await row($)).toBeUndefined()
+    expect(policyChecks(h)).toEqual([])
+  })
+
+  // The policy's own check reads the ledger too, and its first due point can
+  // come before the next poll.
+  test('where the policy runs, the reset goes before its check', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { 'continuity.relay': 'on' }, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [decision({ relay: true })] })
+    await $.session.start(INTERACTIVE)
+    await typed($)
+    h.world.unknownFor = 0
+    h.world.exitStatus = FINISHED
+    await clock.advance(1_500)
+    const order = keepwarmArgvs(h).map(a => a[2])
+    expect(order.indexOf('reset', order.indexOf('reset') + 1)).toBeLessThan(order.indexOf('check'))
+    expect(h.world.exitStatus).toBeUndefined()
+  })
+
+  test('the reset still owed at a wrap\'s turn end goes before the wrap is reported', async ($, on) => {
+    mock.clock(on, { now: T0 })
+    const h = host(on, { config: { 'continuity.relay': 'on' }, autocompact: true, unknownFor: 1, exitStatus: FINISHED, policy: [decision({ relay: true })] })
+    await $.session.start(INTERACTIVE)
+    await typed($, '/wrap')
+    await $.turn.start({ text: '/wrap', turnId: 't1' } as never)
+    h.world.unknownFor = 0
+    const before = keepwarmArgvs(h).length
+    await $.turn.complete({ turnId: 't1', reason: 'answer', answer: `wrapped\nrelay: continue tasks=2 goal=none wrap=20261126T214012Z-s1abcdef head=e6bbfbdd`, durationMs: 1, isAborted: false } as never)
+    expect(keepwarmArgvs(h).slice(before).map(a => a[2])).toEqual(['status', 'reset', 'wrapped'])
+  })
+
+  test('an in-session /resume reads the resumed session\'s stop exit, whatever the operator typed before it', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await typed($)
+    await clock.advance(5_000)
+    await clear($, h, 's2', 'resume')
+    h.world.exitStatus = FINISHED
+    await clock.advance(20_000)
+    expect((await row($))?.text).toMatch(/⟳ finished/)
+    expect(resets(h)).toEqual([])
+  })
+
+  test('a prompt after an in-session /resume and before the read clears the resumed session\'s stop', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    await clear($, h, 's2', 'resume')
+    h.world.exitStatus = FINISHED
+    await typed($)
+    await clock.advance(20_000)
+    expect(await row($)).toBeUndefined()
+    expect(resets(h).length).toBe(1)
+  })
+
+  test('a /clear ends the asking: the new conversation holds no stop', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 100, exitStatus: FINISHED, policy: [stillFinished] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(5_000)
+    // A read the /clear overtakes answers for the session that ended.
+    let release = () => {}
+    h.world.unknownFor = 0
+    h.world.holdExit = new Promise<void>(r => (release = r))
+    await clock.advance(5_000)
+    await clear($, h, 's2')
+    release()
+    h.world.holdExit = undefined
+    const reads = exitReads(h)
+    await clock.advance(60_000)
+    expect(await row($)).toBeUndefined()
+    expect(exitReads(h)).toBe(reads)
+    expect(resets(h)).toEqual([])
   })
 
   test('the operator\'s next prompt resets the exit, whatever autocompact says, and the session pings as before', async ($, on) => {
@@ -5105,7 +5288,7 @@ describe('keepalive policy: the pure pieces', () => {
     expect(isUnknownFlag({ exitCode: 2, stderr: "error: unexpected argument '--skills' found" })).toBe(true)
     expect(isUnknownFlag({ exitCode: 1, stderr: 'unexpected argument' })).toBe(false)
     // attend asks again for an unknown session, not for a failed write.
-    expect([0, 1, 2, 3, 5].filter(exitCode => canListenLater({ exitCode }))).toEqual([1, 3])
+    expect([0, 1, 2, 3, 5].filter(exitCode => isSessionUnknown({ exitCode }))).toEqual([1, 3])
   })
 
   test('the compaction after the wrap: its plan, its focus and its report', () => {
