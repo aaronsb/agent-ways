@@ -25,6 +25,7 @@
 use anyhow::Result;
 use std::path::Path;
 
+use crate::cmd::introspect::named;
 use crate::session;
 use agent_fmt::say;
 use agent_theme::{paint, Role, Style};
@@ -59,6 +60,10 @@ pub fn run(session: Option<&str>, all: bool, confirm: bool) -> Result<()> {
     let sessions = if all {
         session::list_sessions()
     } else if let Some(sid) = session {
+        if !named::exists(sid) {
+            agent_fmt::print_block(&format!("Nothing to clear: {}.\n", named::unknown(sid)));
+            return Ok(());
+        }
         // Resolved once, before anything is removed: the runtime folder's
         // native file, or a store the member id names, is what maps a
         // native id to the member id.

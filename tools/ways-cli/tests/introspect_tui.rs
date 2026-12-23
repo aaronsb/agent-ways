@@ -302,7 +302,7 @@ fn non_ascii_session_ids_do_not_panic() {
     assert!(out.contains("session aééééééééééé"), "{out}");
     let (out, err, code) = fx.run(&["session", "replay", "--session", "zéééééééééééé", "--snap", "40x10"]);
     assert_eq!(code, 0, "replay: {err}");
-    assert!(out.contains("no events for session zééééééééééé"), "{out}");
+    assert!(out.contains("No session matches zéééééééééééé"), "{out}");
 }
 
 #[test]
@@ -483,9 +483,78 @@ fn the_short_id_opens_one_session_and_refuses_a_collision() {
     let path = fx.home().join(".local/state/agent-ways/events.jsonl");
     let content = std::fs::read_to_string(&path).unwrap();
     std::fs::write(path, content.replace(OLD, "bbbbbbbb-0000-4000-8000-000000000001")).unwrap();
+    // A refused prefix lists its matches, on stderr and as JSON.
+    let both = ["bbbbbbbb-0000-4000-8000-000000000001", NEW];
     for args in [&args, &ways] {
-        let (_, err, code) = fx.run(args);
+        let (out, err, code) = fx.run(args);
         assert_ne!(code, 0, "{args:?}");
-        assert!(err.contains("ambiguous"), "{err}");
+        assert!(err.contains("ambiguous") && both.iter().all(|id| err.contains(id)), "{err}");
+        let refused: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+        assert_eq!((&refused["session"], &refused["matches"]), (&NEW[..12].into(), &both[..].into()), "{refused}");
+        assert!(refused["error"].as_str().is_some_and(|e| e.contains("ambiguous")), "{refused}");
+    }
+    let (out, err, code) = fx.run(&["session", "fires", "--session", &NEW[..12]]);
+    assert_ne!(code, 0);
+    assert!(out.is_empty() && both.iter().all(|id| err.contains(id)), "the plain form prints no JSON: {out}{err}");
+}
+
+/// An id that matches no session says so on every verb that takes
+/// `--session`, whether it is cut short as the list prints it or whole. It
+/// is no error: the exit code stays 0.
+#[test]
+fn an_id_that_matches_no_session_says_so() {
+    let fx = Fx::new();
+    let run = |args: &[&str]| {
+        let (out, err, code) = fx.run(&[&["session"], args].concat());
+        assert_eq!(code, 0, "{args:?}: {err}");
+        (out, err)
+    };
+    for id in ["zzzzzzzz-zzz", "zzzzzzzz-0000-4000-8000-000000000009"] {
+        for verb in ["ways", "replay", "live", "fires"] {
+            let (out, _) = run(&[verb, "--session", id]);
+            assert!(out.contains(&format!("No session matches {id}")), "{verb}: {out}");
+        }
+        for args in [&["ways", "--json"][..], &["replay", "--json"], &["dump"], &["fires", "--json"]] {
+            let (out, _) = run(&[args, &["--session", id]].concat());
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{args:?}: {e}: {out}"));
+            assert_eq!(v, serde_json::json!({"error": "no session matches this id", "session": id}), "{args:?}");
+        }
+        // The verbs that change a session's state take the full id.
+        let none = format!("no session has the id {id}");
+        for args in [&["reset"][..], &["reset", "--confirm"]] {
+            let (out, _) = run(&[args, &["--session", id]].concat());
+            assert!(out.contains(&none), "{args:?}: {out}");
+        }
+        // A switch is still written, so the second call reads one: the id
+        // names a session no more than before.
+        for args in [&["subagents"][..], &["subagents", "off"], &["subagents"], &["subagents", "on"]] {
+            let (_, err) = run(&[args, &["--session", id]].concat());
+            assert!(err.contains(&none), "{args:?}: {err}");
+            let (out, _) = run(&[args, &["--session", id, "--json"]].concat());
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert!(v["note"].as_str().is_some_and(|n| n.contains(&none)), "{args:?}: {v}");
+        }
+    }
+    let (out, err) = run(&["subagents", "--session", NEW, "--json"]);
+    assert!(!out.contains("\"note\"") && err.is_empty(), "a session on record draws no note: {out}{err}");
+}
+
+/// A session known by its state or its transcript, with no events on
+/// record, is not an unknown one: each verb keeps its own message.
+#[test]
+fn a_session_with_no_events_is_not_an_unknown_one() {
+    let fx = Fx::new();
+    fx.scan(MEMBER, 1);
+    let slug = fx.home().join("my_proj").display().to_string().replace(['/', '_', '.'], "-");
+    std::fs::write(fx.home().join(".claude/projects").join(slug).join(format!("{THREAD}.jsonl")), "{}\n").unwrap();
+    for id in [MEMBER, THREAD] {
+        let (out, _, code) = fx.run(&["session", "replay", "--session", id, "--json"]);
+        assert_eq!((code, out.trim()), (0, format!("{{\"error\":\"no events for session\",\"session\":\"{id}\"}}").as_str()));
+        let (out, _, _) = fx.run(&["session", "replay", "--session", id, "--snap", "40x10"]);
+        assert!(out.contains(&format!("no events for session {}", &id[..12])), "{out}");
+        let (out, _, _) = fx.run(&["session", "ways", "--session", id]);
+        assert!(out.contains("No ways triggered yet"), "{out}");
+        let (out, _, _) = fx.run(&["session", "reset", "--session", id]);
+        assert!(!out.contains("no session has the id"), "{out}");
     }
 }
