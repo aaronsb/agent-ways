@@ -123,37 +123,29 @@ pub(crate) fn resolve(pid: u32) -> Session {
 }
 
 /// The identity of `pid` from what the Claude Code walk found and, when it
-/// found no session, the descriptor resolvers' answer (`registered`). A
-/// walk that stopped at another harness's process makes that harness the
-/// caller's: its evidence must bind a session of it. With no such
-/// evidence, as in a Codex hook process, which has no `CODEX_THREAD_ID`,
-/// or evidence of another harness, the caller is unbound in that harness,
-/// never the person.
+/// found no session, the descriptor resolvers' answer (`registered`), held to
+/// the harness whose process the walk stopped at
+/// ([`harness_api::hold_to_nearest`]). With evidence of another harness, or a
+/// Codex hook process's lack of a `CODEX_THREAD_ID`, the caller is unbound in
+/// that harness, never the person.
+///
+/// A Claude Code process no record names, with no evidence of another harness,
+/// is a session in its first moments: it writes its record soon after it
+/// starts, and until then it is read as a process in no harness.
 ///
 /// References:
 /// - ADR-420 item 2, Discover: conflicting evidence selects no session.
 pub(crate) fn compose(found: attend_presence::session::Walk<Session>, pid: u32, registered: impl FnOnce() -> harness_api::Resolution) -> Session {
     use attend_presence::session::Walk;
-    use harness_api::Resolution;
-    let seen = match found {
+    use harness_api::{HarnessKind, Resolution};
+    let nearest = match found {
         Walk::Session(session) => return session,
-        // A Claude Code process no record names is read as before: what the
-        // resolvers say stands.
-        Walk::Harness(harness_api::HarnessKind::ClaudeCode) | Walk::Root => None,
         Walk::Harness(h) => Some(h),
+        Walk::Root => None,
     };
-    let answer = match (seen, registered()) {
-        (Some(h), answer) if answer.harness() != Some(h) => {
-            let why = match (answer.harness(), h.descriptor()) {
-                (Some(other), _) => format!("its shell names a {other} session"),
-                (None, Some(d)) => format!("{} is unset", d.session_var),
-                (None, None) => "its shell names no session".to_string(),
-            };
-            Resolution::Unbound { harness: h, reason: format!("this process runs under {h}, and nothing binds it to one of its sessions: {why}") }
-        }
-        (_, answer) => answer,
-    };
-    attend_presence::session::identity_of(&answer, pid)
+    let said = registered();
+    let nearest = nearest.filter(|h| *h != HarnessKind::ClaudeCode || said != Resolution::NoHarness);
+    attend_presence::session::identity_of(&harness_api::hold_to_nearest(nearest, said), pid)
 }
 
 /// This process's session, resolved now ([`resolve`]). Not the memoized
@@ -386,5 +378,20 @@ mod tests {
         let person = compose(Walk::Root, 1, || Resolution::NoHarness);
         assert_eq!((person.harness, person.refusal()), (None, None), "a person's shell");
         assert!(compose(Walk::Root, 1, || bound(HarnessKind::Codex)).session_resolved, "a sandbox that hides its host");
+    }
+
+    /// A Claude Code process no record names never acts as the Codex session
+    /// whose variable it inherited, registered or not. With no such variable
+    /// it is a session whose record is still to come, read as before.
+    #[test]
+    fn a_walk_stopped_at_claude_code_never_binds_a_codex_thread() {
+        let under = |answer: Resolution| compose(Walk::Harness(HarnessKind::ClaudeCode), 1, move || answer);
+        for said in [bound(HarnessKind::Codex), Resolution::Unbound { harness: HarnessKind::Codex, reason: "not registered".into() }] {
+            let me = under(said);
+            assert_eq!((me.session_resolved, me.harness), (false, Some(HarnessKind::ClaudeCode)));
+            assert!(me.refusal().is_some_and(|r| r.contains("names a codex session")), "{me:?}");
+        }
+        let early = under(Resolution::NoHarness);
+        assert_eq!((early.harness, early.refusal()), (None, None));
     }
 }

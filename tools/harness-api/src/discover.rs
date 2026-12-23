@@ -4,7 +4,7 @@
 
 //! Resolving the calling process to a session.
 
-use crate::Resolution;
+use crate::{HarnessKind, Resolution};
 
 /// One harness's answer to "which session is this process". An adapter
 /// implements it from its own evidence, such as Claude Code's session
@@ -32,10 +32,27 @@ pub fn resolve_first(resolvers: &[&dyn Discover], pid: u32) -> Resolution {
     resolvers.iter().map(|r| r.resolve(pid)).find(|r| *r != Resolution::NoHarness).unwrap_or(Resolution::NoHarness)
 }
 
+/// `said`, what a process's variables and attend's registry say of it, held
+/// to `nearest`, the harness whose process comes first above it. That harness
+/// owns the process, so evidence of another harness, such as a variable
+/// inherited from an outer session, binds nothing: the process is unbound in
+/// `nearest`. With no harness process seen, `said` stands.
+///
+/// References:
+/// - ADR-420 item 2, Discover: the nearest harness process owns the caller,
+///   and conflicting evidence selects no session.
+pub fn hold_to_nearest(nearest: Option<HarnessKind>, said: Resolution) -> Resolution {
+    let Some(harness) = nearest.filter(|h| said.harness() != Some(*h)) else { return said };
+    let why = match said.harness() {
+        Some(other) => format!("its shell names a {other} session"),
+        None => format!("{} is unset", harness.registered().session_var),
+    };
+    Resolution::Unbound { harness, reason: format!("this process runs under {harness}, and nothing binds it to one of its sessions: {why}") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::HarnessKind;
     use std::cell::Cell;
 
     struct Fixed(Resolution, Cell<u32>);
@@ -60,5 +77,20 @@ mod tests {
         assert_eq!(later.1.get(), 0, "a resolver after the answer is not asked");
         assert_eq!(resolve_first(&[&none, &none], 1), Resolution::NoHarness);
         assert_eq!(resolve_first(&[], 1), Resolution::NoHarness);
+    }
+
+    #[test]
+    fn evidence_of_another_harness_than_the_nearest_binds_nothing() {
+        use HarnessKind::{ClaudeCode, Codex};
+        let codex = Resolution::Stale { harness: Codex, reason: "ended".into() };
+        assert_eq!(hold_to_nearest(Some(Codex), codex.clone()), codex, "its own evidence stands");
+        assert_eq!(hold_to_nearest(None, codex.clone()), codex, "no harness process seen");
+        assert_eq!(hold_to_nearest(None, Resolution::NoHarness), Resolution::NoHarness);
+        let reason = |r: Resolution, h| match r {
+            Resolution::Unbound { harness, reason } if harness == h => reason,
+            other => panic!("{other:?}"),
+        };
+        assert!(reason(hold_to_nearest(Some(ClaudeCode), codex), ClaudeCode).ends_with("its shell names a codex session"));
+        assert!(reason(hold_to_nearest(Some(Codex), Resolution::NoHarness), Codex).ends_with("CODEX_THREAD_ID is unset"));
     }
 }
