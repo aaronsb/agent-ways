@@ -9,6 +9,11 @@
 # Skills are not required to be installed. This tells Claude what exists
 # and how to invoke it. The user installs on first use.
 
+# The table lists Claude Code plugins and how to install them, so another
+# agent gets none of it. `ways` leaves WAYS_HARNESS unset when it does not know
+# the agent, and the engine's default is Claude Code.
+[[ "${WAYS_HARNESS:-claude-code}" == claude-code ]] || exit 0
+
 # Check which writing-relevant skills are installed
 # `ways` exports the enabled plugin ids, one per line (name@marketplace).
 installed="${WAYS_ENABLED_PLUGINS:-}"

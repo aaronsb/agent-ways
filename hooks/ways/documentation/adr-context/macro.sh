@@ -15,13 +15,17 @@ PROJECT_DIR="$CLAUDE_PROJECT_DIR"
 ADR_SCRIPT="${WAYS_ADR_TOOL:-}"
 
 if [[ -n "$ADR_SCRIPT" ]]; then
-  # Tooling installed — show quick-reference
+  # Tooling installed — show quick-reference. Read is Claude Code's tool.
+  # `ways` leaves WAYS_HARNESS unset when it does not know the agent, and the
+  # engine's default is Claude Code.
+  READ_WITH=""
+  [[ "${WAYS_HARNESS:-claude-code}" == claude-code ]] && READ_WITH=" with Read tool"
   echo "**ADR tool available**: \`$ADR_SCRIPT\`"
   echo ""
   echo "| Discover | Read |"
   echo "|----------|------|"
   echo "| \`$ADR_SCRIPT list --group\` | \`$ADR_SCRIPT view <N>\` |"
-  echo "| \`$ADR_SCRIPT domains\` | \`$ADR_SCRIPT view <N>\` with Read tool |"
+  echo "| \`$ADR_SCRIPT domains\` | \`$ADR_SCRIPT view <N>\`$READ_WITH |"
 else
   # No tool — check for ADR files directly
   ADR_COUNT=$(find "$PROJECT_DIR" -name "ADR-*.md" 2>/dev/null | wc -l)

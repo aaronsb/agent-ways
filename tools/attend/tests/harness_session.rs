@@ -303,3 +303,32 @@ mod with_peers {
         assert_eq!(v["self"]["session_id"].as_str(), Some(member.as_str()), "the positive control: unmarked, it binds");
     }
 }
+
+/// The attend way's macro finds a registered Codex thread from the id `ways`
+/// gives it, where no process names the session, as in a Codex hook. A thread
+/// that never registered gets nothing.
+#[cfg(unix)]
+#[test]
+fn the_attend_ways_macro_finds_a_registered_codex_thread() {
+    let f = Fixture::new("harness-macro");
+    register(&f, "thread-m");
+    let bin = f.home.join("bin");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_attend"), bin.join("attend")).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../hooks/ways/softwaredev/environment/attend/macro.sh");
+    let macro_for = |thread: &str| {
+        let mut cmd = f.command_from(std::path::Path::new("bash"));
+        cmd.arg(script).env("PATH", &path).env("WAYS_HARNESS", "codex").env("CLAUDE_SESSION_ID", thread).env("WAYS_SCOPE", "agent");
+        let out = cmd.env_remove("CLAUDE_AGENT_ID").env_remove(THREAD_VAR).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let (idle, listening, stranger) = f.without_session(|| {
+        let idle = macro_for("thread-m");
+        let on = f.attend_with(&["listen", "on"], &[(THREAD_VAR, OsStr::new("thread-m"))]);
+        assert!(on.status.success(), "listen on: {}", String::from_utf8_lossy(&on.stderr));
+        (idle, macro_for("thread-m"), macro_for("thread-unknown"))
+    });
+    assert!(idle.starts_with("**Status**: not listening, so nothing is delivered to this session."), "{idle}");
+    assert!(listening.starts_with("**Status**: listening. ") && listening.contains("**Channels**: this session hears project, #open"), "{listening}");
+    assert_eq!(stranger, "");
+}

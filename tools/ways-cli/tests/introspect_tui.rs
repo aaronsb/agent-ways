@@ -22,6 +22,16 @@ static SEQ: AtomicUsize = AtomicUsize::new(0);
 const OLD: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const NEW: &str = "bbbbbbbb-0000-4000-8000-000000000002";
 
+/// The `ways` binary, run by a shell whose name is `agent`, which stands in
+/// for that agent's process. The nearest agent process decides whose shell
+/// this is, and the tests may themselves run under one.
+fn ways_under(agent: &str) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = Command::new("bash");
+    cmd.arg0(agent).args(["-c", "\"$0\" \"$@\"; exit $?", env!("CARGO_BIN_EXE_ways")]);
+    cmd
+}
+
 struct Fx {
     root: PathBuf,
 }
@@ -89,7 +99,7 @@ impl Fx {
     /// `run_as`, in the directory `dir` of the home.
     fn run_in(&self, dir: &str, args: &[&str], own: Option<&str>) -> (String, String, i32) {
         let home = self.home();
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
+        let mut cmd = if own == Some(THREAD) { ways_under("codex") } else { Command::new(env!("CARGO_BIN_EXE_ways")) };
         cmd.args(args)
             .current_dir(home.join(dir))
             .env_clear()

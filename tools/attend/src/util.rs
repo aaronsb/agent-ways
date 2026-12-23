@@ -137,8 +137,10 @@ pub(crate) fn compose(found: attend_presence::session::Walk<Session>, pid: u32, 
     use harness_api::Resolution;
     let seen = match found {
         Walk::Session(session) => return session,
+        // A Claude Code process no record names is read as before: what the
+        // resolvers say stands.
+        Walk::Harness(harness_api::HarnessKind::ClaudeCode) | Walk::Root => None,
         Walk::Harness(h) => Some(h),
-        Walk::Root => None,
     };
     let answer = match (seen, registered()) {
         (Some(h), answer) if answer.harness() != Some(h) => {

@@ -4,6 +4,7 @@
 
 //! Content rendering utilities — pure functions for file processing.
 
+use harness_api::HarnessKind;
 use std::path::Path;
 use std::process::Command;
 
@@ -59,21 +60,25 @@ pub(crate) trait MacroFacts {
     fn project_tool(&self, run: &MacroRun, name: &str) -> Option<String>;
 }
 
-/// The environment a macro runs with. Always: `CLAUDE_SESSION_ID`,
+/// The environment a macro runs with. Always: `CLAUDE_SESSION_ID` (the
+/// session's native id, also for a run that names it by member id),
 /// `CLAUDE_PROJECT_DIR` (resolved, never empty), `WAYS_SESSIONS_ROOT`,
 /// `WAYS_SESSION_DIR` (the session's runtime folder, named by its member
-/// id; removed when the run names no session) and `WAYS_SCOPE`. On demand, when the macro's source names them:
+/// id; removed when the run names no session), `WAYS_SCOPE` and
+/// `WAYS_HARNESS` ([`macro_harness`]; removed when the harness is unknown).
+/// On demand, when the macro's source names them:
 /// `WAYS_CONTEXT_USED`, `WAYS_CONTEXT_REMAINING`, `WAYS_CONTEXT_PCT_REMAINING`,
 /// `WAYS_ENABLED_PLUGINS` (one id per line), `WAYS_ADR_TOOL` and
 /// `WAYS_DOC_TOOL`. A name with no value is removed from the environment
 /// rather than inherited.
 pub(crate) fn macro_env(source: &str, run: &MacroRun, facts: &dyn MacroFacts) -> Vec<(&'static str, Option<String>)> {
     let mut env: Vec<(&'static str, Option<String>)> = vec![
-        ("CLAUDE_SESSION_ID", Some(run.session_id.to_string())),
+        ("CLAUDE_SESSION_ID", Some(native_session(run.session_id))),
         ("CLAUDE_PROJECT_DIR", Some(run.project_dir.to_string())),
         ("WAYS_SESSIONS_ROOT", Some(crate::session::sessions_root())),
         ("WAYS_SESSION_DIR", session_dir_var(run.session_id)),
         ("WAYS_SCOPE", Some(run.scope.to_string())),
+        ("WAYS_HARNESS", macro_harness(run.session_id).map(|h| h.as_str().to_string())),
     ];
     // Each on-demand name is pushed whether computed or not: a name the macro
     // does not mention is removed, never inherited from the hook's process.
@@ -87,6 +92,27 @@ pub(crate) fn macro_env(source: &str, run: &MacroRun, facts: &dyn MacroFacts) ->
         env.push((var, source.contains(var).then(|| facts.project_tool(run, tool)).flatten()));
     }
     env
+}
+
+/// `WAYS_HARNESS` for a macro run for `session_id`: the harness this process
+/// serves, which a hook or `ways lookup` names when it starts, else the one recorded for the session, else another
+/// harness than Claude Code that the session's own evidence names. `None`
+/// when nothing names one, as in a run by hand with no session: the resolver
+/// answers Claude Code there by default, which a macro is not told as a fact.
+fn macro_harness(session_id: &str) -> Option<HarnessKind> {
+    crate::session::hook_harness()
+        .or_else(|| crate::session::recorded_harness(session_id))
+        .or_else(|| Some(crate::session::harness_of_session(session_id)).filter(|h| *h != HarnessKind::ClaudeCode))
+}
+
+/// The native id of the session `id` names, as a hook or attend's registry
+/// recorded it. An MCP pull names its session by member id, which another
+/// harness than Claude Code does not know.
+fn native_session(id: &str) -> String {
+    session_dir_var(id)
+        .and_then(|_| crate::session::recorded_native(id))
+        .or_else(|| attend_presence::registry::Registry::user().read(id).map(|r| r.native_id.to_string()))
+        .unwrap_or_else(|| id.to_string())
 }
 
 /// `WAYS_SESSION_DIR` for a macro or postcheck run for `session_id`: the

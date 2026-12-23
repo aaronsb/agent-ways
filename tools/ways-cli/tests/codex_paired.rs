@@ -444,6 +444,208 @@ fn a_codex_macro_gets_the_member_folder_as_its_session_dir() {
     assert_eq!(line, want, "the macro's WAYS_SESSION_DIR is not the member folder");
 }
 
+/// The `ways` binary, run by a shell whose name is `agent`, which stands in
+/// for that agent's process. The nearest agent process decides whose shell
+/// this is, and the tests may themselves run under one.
+#[cfg(unix)]
+fn ways_under(agent: &str) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = Command::new("bash");
+    cmd.arg0(agent).args(["-c", "\"$0\" \"$@\"; exit $?", env!("CARGO_BIN_EXE_ways")]);
+    cmd
+}
+
+/// Each host tells a macro which agent it runs for, and the id that agent
+/// knows its session by. A pull over MCP names a Codex session by member id;
+/// its macro still gets the thread id. A run by hand that names no session
+/// leaves the variable unset, whatever the calling shell exported.
+#[cfg(unix)]
+#[test]
+fn a_macro_is_told_which_agent_it_runs_for() {
+    let f = Fixture::new();
+    let body = "echo \"for=[${WAYS_HARNESS-unset}] id=[$CLAUDE_SESSION_ID]\"";
+    f.write_macro(body);
+    let (c, x) = (session("harness-claude"), session("harness-codex"));
+    let (claude, codex) = both_starts(&f, &c, &x);
+    assert!(claude.contains(&format!("for=[claude-code] id=[{c}]")), "{claude}");
+    assert!(codex.contains(&format!("for=[codex] id=[{x}]")), "{codex}");
+
+    let way = f.base.join("home/.local/share/agent-ways/hooks/ways/paired/told");
+    std::fs::create_dir_all(&way).unwrap();
+    std::fs::write(way.join("told.md"), "---\ndescription: told\nscope: agent\nrefire: 0.15\nmacro: append\n---\n# Told\n").unwrap();
+    std::fs::write(way.join("macro.sh"), format!("{body}\n")).unwrap();
+    let pull = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ways"))
+            .args(["lookup", "read", "paired/told"])
+            .args(args)
+            .current_dir(&f.project)
+            .env("WAYS_HARNESS", "inherited")
+            .env_remove("CODEX_THREAD_ID")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let by_member = pull(&["--session", &member(&x)]);
+    assert!(by_member.contains(&format!("for=[codex] id=[{x}]")), "{by_member}");
+    // A thread attend has registered and no ways hook has seen.
+    let registered = session("harness-registered");
+    attend_presence::registry::Registry::user().register(harness_api::HarnessKind::Codex, &registered, f.project.to_str().unwrap()).unwrap();
+    let by_registry = pull(&["--harness", "codex", "--session", &member(&registered)]);
+    assert!(by_registry.contains(&format!("for=[codex] id=[{registered}]")), "{by_registry}");
+    let by_hand = pull(&[]);
+    assert!(by_hand.contains("for=[unset] id=[]"), "{by_hand}");
+}
+
+/// A lookup for a Codex thread no hook has recorded still reaches the macro
+/// as Codex's: `ways-mcp` names the harness it knows from its client, with or
+/// without a session, and in a Codex tool shell the shell names it. Claude
+/// Code's plugin table is what such a lookup once printed.
+#[cfg(unix)]
+#[test]
+fn a_lookup_for_an_unrecorded_codex_thread_is_codexs() {
+    let f = Fixture::new();
+    let way = f.base.join("home/.local/share/agent-ways/hooks/ways/research");
+    std::fs::create_dir_all(&way).unwrap();
+    let shipped = concat!(env!("CARGO_MANIFEST_DIR"), "/../../hooks/ways/research");
+    for file in ["research.md", "macro.sh"] {
+        std::fs::copy(format!("{shipped}/{file}"), way.join(file)).unwrap();
+    }
+    let x = session("unrecorded");
+    let read = |args: &[&str], thread: Option<&str>| {
+        let mut cmd = thread.map_or_else(|| Command::new(env!("CARGO_BIN_EXE_ways")), |_| ways_under("codex"));
+        cmd.args(["lookup", "read", "research"]).args(args).current_dir(&f.project).env_remove("CODEX_THREAD_ID");
+        cmd.envs(thread.map(|t| ("CODEX_THREAD_ID", t)));
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let member = member(&x);
+    let cases: [(&[&str], Option<&str>); 5] = [
+        (&["--harness", "codex"], None),
+        (&["--harness", "codex", "--session", &member], None),
+        (&[], Some(&x)),
+        (&["--session", &x], Some(&x)),
+        (&["--session", &member], Some(&x)),
+    ];
+    for (args, thread) in cases {
+        let text = read(args, thread);
+        assert!(text.contains("# Research Way") && !text.contains("claude plugin install"), "{args:?} in thread {thread:?}: {text}");
+    }
+    let claude = read(&["--harness", "claude-code"], Some(&x));
+    assert_eq!(count(&claude, "claude plugin install"), 4, "{claude}");
+}
+
+/// One agent started from the other's shell inherits its session variable. A
+/// lookup there with no session takes the nearest agent's, though no session
+/// record or registration names it.
+#[cfg(unix)]
+#[test]
+fn a_lookup_takes_the_nearest_agent_not_an_inherited_variable() {
+    let f = Fixture::new();
+    let way = f.base.join("home/.local/share/agent-ways/hooks/ways/paired/told");
+    std::fs::create_dir_all(&way).unwrap();
+    std::fs::write(way.join("told.md"), "---\ndescription: told\nscope: agent\nrefire: 0.15\nmacro: append\n---\n# Told\n").unwrap();
+    std::fs::write(way.join("macro.sh"), "echo \"for=[${WAYS_HARNESS-unset}]\"\n").unwrap();
+    let told = |agent: &str, vars: &[(&str, &str)]| {
+        let mut cmd = ways_under(agent);
+        cmd.args(["lookup", "read", "paired/told"]).current_dir(&f.project).env_remove("CODEX_THREAD_ID").envs(vars.iter().copied());
+        let text = String::from_utf8(cmd.output().unwrap().stdout).unwrap();
+        text.split("for=[").nth(1).and_then(|t| t.split(']').next()).unwrap_or_else(|| panic!("{agent}: {text}")).to_string()
+    };
+    let (thread, claude) = (("CODEX_THREAD_ID", "thread-outer"), ("CLAUDE_CODE_SESSION_ID", "3f9a1c2e-0000-0000-0000-000000000000"));
+    assert_eq!(told("claude", &[thread, claude]), "claude-code", "Claude Code started from a Codex shell");
+    assert_eq!(told("claude", &[thread]), "unset", "Claude Code that names no session is not Codex");
+    assert_eq!(told("codex", &[thread, claude]), "codex", "Codex started from a Claude Code shell");
+    assert_eq!(told("codex", &[claude]), "codex", "Codex that names no thread, as in its hooks");
+}
+
+/// Each shipped macro whose text once named Claude Code to every agent:
+/// Claude Code still gets that text, and Codex gets what holds for it, or
+/// nothing. `tests/hooks-test.sh` covers the macros that call gh and attend.
+#[cfg(unix)]
+#[test]
+fn a_shipped_macro_prints_what_holds_for_its_agent() {
+    use std::os::unix::fs::PermissionsExt;
+    /// A macro, what Claude Code reads, what Codex reads (none: nothing),
+    /// and what Codex must not read.
+    struct Case {
+        way: &'static str,
+        claude: &'static [&'static str],
+        codex: &'static [&'static str],
+        never_codex: &'static [&'static str],
+    }
+    let cases = [
+        Case { way: "meta/memory", claude: &["**MEMORY.md has 2 lines.**"], codex: &[], never_codex: &["MEMORY.md"] },
+        Case { way: "research", claude: &["`claude plugin install research-synthesis@knowledge-work-plugins`"], codex: &[], never_codex: &["claude plugin", "WebSearch"] },
+        Case { way: "writing", claude: &["`claude plugin install pptx@anthropic-agent-skills`"], codex: &[], never_codex: &["claude plugin"] },
+        Case {
+            way: "softwaredev/delivery/implement",
+            claude: &["Enter plan mode and think through work collision", "| `Agent(isolation: \"worktree\")` |", "| `Agent(subagent_type: ...)` |", "editing `config.yaml`"],
+            codex: &["\nThink through work collision", "`git worktree add`", "A read-only subagent where you have one", "editing `config.yaml`", "### Execution Order"],
+            never_codex: &["plan mode", "Agent("],
+        },
+        Case {
+            way: "documentation/adr-context",
+            claude: &["`docs/scripts/adr view <N>` with Read tool |"],
+            codex: &["| `docs/scripts/adr domains` | `docs/scripts/adr view <N>` |"],
+            never_codex: &["Read tool"],
+        },
+        Case {
+            way: "meta/start",
+            claude: &["## Context gauge at start", "tokens used"],
+            codex: &["**Context gauge**: unavailable for this session"],
+            never_codex: &["Context gauge at start", "tokens used"],
+        },
+    ];
+
+    let f = Fixture::new();
+    let home = f.base.join("home");
+    // A project with a record and the ADR tool, a MEMORY.md, and a transcript
+    // for the Claude Code session alone.
+    std::fs::create_dir_all(f.project.join("docs/architecture")).unwrap();
+    std::fs::write(f.project.join("docs/architecture/ADR-N.md"), "").unwrap();
+    std::fs::create_dir_all(f.project.join("docs/scripts")).unwrap();
+    std::fs::write(f.project.join("docs/scripts/adr"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(f.project.join("docs/scripts/adr"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let claude_project = home.join(".claude/projects").join(claude_sessions::project_slug(f.project.to_str().unwrap()));
+    std::fs::create_dir_all(claude_project.join("memory")).unwrap();
+    std::fs::write(claude_project.join("memory/MEMORY.md"), "a\nb\n").unwrap();
+    // The macros call `ways` by name: this build, ahead of any installed one.
+    let bin = f.base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ways"), bin.join("ways")).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    std::env::set_var("PATH", format!("{}:{path}", bin.display()));
+
+    let mut wrong = Vec::new();
+    for case in cases {
+        let tag = case.way.replace('/', "-");
+        let shipped = format!("{}/../../hooks/ways/{}/macro.sh", env!("CARGO_MANIFEST_DIR"), case.way);
+        std::fs::copy(&shipped, home.join(".local/share/agent-ways/hooks/ways/macro.sh")).unwrap();
+        let (c, x) = (session(&format!("{tag}-claude")), session(&format!("{tag}-codex")));
+        let turn = r#"{"type":"assistant","message":{"model":"claude-opus-4-8","usage":{"cache_read_input_tokens":500000,"cache_creation_input_tokens":0,"input_tokens":0}}}"#;
+        std::fs::write(claude_project.join(format!("{c}.jsonl")), format!("{turn}\n")).unwrap();
+        let (claude, codex) = both_starts(&f, &c, &x);
+        wrong.extend(case.claude.iter().filter(|t| !claude.contains(**t)).map(|t| format!("{}: Claude Code is not told {t:?}: {claude}", case.way)));
+        wrong.extend(case.codex.iter().filter(|t| !codex.contains(**t)).map(|t| format!("{}: Codex is not told {t:?}: {codex}", case.way)));
+        wrong.extend(case.never_codex.iter().filter(|t| codex.contains(**t)).map(|t| format!("{}: Codex is told {t:?}", case.way)));
+        // The macro's output leads the core posture.
+        if case.codex.is_empty() && !codex.starts_with(CORE) {
+            wrong.push(format!("{}: Codex is told something: {codex}", case.way));
+        }
+    }
+    std::env::set_var("PATH", path);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The session-start text of Claude Code session `c` and Codex session `x`.
+#[cfg(unix)]
+fn both_starts(f: &Fixture, c: &str, x: &str) -> (String, String) {
+    let start = json!({ "hook_event_name": "SessionStart", "source": "startup" });
+    let claude = claude(f, &[("session-start", claude_payload(f, c, start.clone())), ("state", claude_payload(f, c, start))]);
+    (claude, codex_context(&codex_payload(f, "session-start", x)))
+}
+
 /// A folder named by the thread id that holds no native file, as an
 /// earlier build left one or a commit made while the member folder had
 /// none, does not take the session's disclosures: each commit writes to

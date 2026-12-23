@@ -233,6 +233,10 @@ enum Commands {
         /// Project directory (default: CLAUDE_PROJECT_DIR, else the working directory)
         #[arg(long, global = true)]
         project: Option<PathBuf>,
+        /// The agent the lookup is for, `claude-code` or `codex` (default: the
+        /// one recorded for the session, else the one this command runs under)
+        #[arg(long, global = true)]
+        harness: Option<harness_api::HarnessKind>,
         #[command(subcommand)]
         what: LookupCommand,
     },
@@ -1645,19 +1649,21 @@ fn run() -> Result<()> {
             Ok(())
         }
         Commands::Status { json } => cmd::status::run(json),
-        Commands::Lookup { project, what } => {
+        Commands::Lookup { project, harness, what } => {
             // Every reader below resolves the project as a hook would, from the
             // environment, before the config is first read.
             if let Some(p) = project {
                 std::env::set_var("CLAUDE_PROJECT_DIR", p);
             }
-            // A lookup runs in a fresh process. Use the harness the hook
-            // recorded for this member, without deriving a second member id.
+            // A lookup runs in a fresh process. Use the harness the caller
+            // names, else the one the hook recorded for this member, without
+            // deriving a second member id, else the calling process's own.
             let member = match &what {
                 LookupCommand::Search { session, .. } | LookupCommand::Read { session, .. }
                 | LookupCommand::Neighbors { session, .. } => session.as_deref(),
             };
-            if let Some(harness) = member.and_then(session::recorded_harness) {
+            let harness = harness.or_else(|| member.and_then(session::recorded_harness)).or_else(|| session::caller_harness(member));
+            if let Some(harness) = harness {
                 session::set_hook_harness(harness, None);
             }
             cmd::lookup::emit(match what {

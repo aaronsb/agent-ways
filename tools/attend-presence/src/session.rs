@@ -334,10 +334,12 @@ pub fn walk_in_dirs(dirs: &[PathBuf], own_pid: u32, is_claude: impl Fn(u32) -> b
 pub enum Walk<S> {
     /// A Claude Code session record names an ancestor: the session.
     Session(S),
-    /// A process of another harness came first; that harness owns the
-    /// caller, and its own evidence decides which session.
+    /// A process of this harness came first, and no session record names
+    /// it: that harness owns the caller. Another harness's own evidence
+    /// decides which session; a Claude Code process with no record leaves
+    /// the session unknown.
     Harness(harness_api::HarnessKind),
-    /// A Claude Code process no record names, pid 1, or the step limit.
+    /// Pid 1, or the step limit.
     Root,
 }
 
@@ -360,8 +362,8 @@ impl<S> Walk<S> {
 
 /// Climb from `own_pid` by `parent`, at most 15 steps, to the first pid
 /// `records` names, with its session. Stop at a process of another harness
-/// (`described`), and with nothing at a Claude Code process no record
-/// names, or at pid 1.
+/// (`described`) or a Claude Code process no record names, with that
+/// harness, and with nothing at pid 1.
 ///
 /// References:
 /// - ADR-420 item 2, Discover: the nearest harness process owns the caller.
@@ -380,7 +382,10 @@ pub fn walk(
         if let Some(h) = described(pid) {
             return Walk::Harness(h);
         }
-        if is_claude(pid) || pid <= 1 {
+        if is_claude(pid) {
+            return Walk::Harness(harness_api::HarnessKind::ClaudeCode);
+        }
+        if pid <= 1 {
             break;
         }
         match parent(pid) {
@@ -758,6 +763,8 @@ mod tests {
         assert_eq!(walk_in(&codex_in_claude, 20, 10), Walk::Session(("sess-claude".to_string(), 10)), "Claude Code's own tool shell");
         assert_eq!(walk_in(&claude_in_codex, 60, 50), Walk::Session(("sess-claude".to_string(), 50)), "Claude Code inside Codex stays Claude Code");
         assert_eq!(walk_in(&tree(&[(7, 1)]), 7, 10), Walk::Root, "a person's shell");
+        let unrecorded = walk(60, &HashMap::new(), |p| claude_in_codex.get(&p).copied(), |p| p == 50, described);
+        assert_eq!(unrecorded, Walk::Harness(harness_api::HarnessKind::ClaudeCode), "no record, and still not Codex's");
     }
 
     /// Whether a host is above `own` in a process tree of each pid's
