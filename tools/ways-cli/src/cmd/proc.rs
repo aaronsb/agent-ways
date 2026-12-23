@@ -3,8 +3,9 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! Running a child process under a time limit. Used for the `claude` CLI
-//! calls of a repair ([`super::mcp_register`], [`super::attend_mod`]) and for
-//! way macros ([`super::show`]).
+//! calls of a repair ([`super::mcp_register`], [`super::attend_mod`]), for way
+//! macros ([`super::show`]) and for the `attend` call of the pre-compact hook
+//! ([`super::hook`]).
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -155,7 +156,8 @@ mod tests {
     /// `output_within` runs it once the writer has closed it. The writer
     /// closes at the first wait, on a clock the test advances; later waits
     /// really sleep, for a parallel test whose fork holds the descriptor a
-    /// little longer. Only Linux refuses to exec such a file.
+    /// little longer. Only Linux refuses to exec such a file, and its kernels
+    /// 6.11.0 to 6.11.10 and 6.12.0 to 6.12.1 do not: the test fails there.
     ///
     /// References:
     /// - #1570: a stub written a moment ago failed the hook that ran it.
@@ -169,7 +171,7 @@ mod tests {
         std::fs::write(&bin, "#!/bin/sh\necho ran\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let writer = std::fs::File::options().append(true).open(&bin).unwrap();
-        let busy = Command::new(&bin).spawn().expect_err("the open writer keeps the program busy");
+        let busy = Command::new(&bin).spawn().expect_err("the open writer keeps the program busy, except on Linux 6.11.0 to 6.11.10 and 6.12.0 to 6.12.1");
         assert_eq!(busy.kind(), std::io::ErrorKind::ExecutableFileBusy);
         let clock = ManualClock::new().at_first_sleep(move || drop(writer)).really_sleeping_after_the_first();
         let out = output_within_on(&clock, Command::new(&bin), Duration::from_secs(5));

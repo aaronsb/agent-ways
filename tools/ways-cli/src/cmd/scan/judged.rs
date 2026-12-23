@@ -576,7 +576,7 @@ fn spawn_at(exe: &std::path::Path, text: &str, slot: &std::path::Path, sink: gat
         let _ = std::fs::remove_file(slot);
         log(&reason);
     };
-    let mut child = match cmd.spawn() {
+    let mut child = match crate::cmd::proc::retry_if_busy(|| cmd.spawn()) {
         Ok(c) => c,
         Err(e) => {
             failed(format!("spawn {}: {e}", exe.display()));

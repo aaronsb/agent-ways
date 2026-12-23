@@ -41,9 +41,10 @@ fn esc(seq: &str) -> String {
 }
 
 fn alive(pid: i32) -> bool {
-    // A zombie still answers signal 0; read its state to tell.
+    // A zombie still answers signal 0; read its state to tell. A killed
+    // process reads `Z` until it is reaped and `X` while it is being reaped.
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => !stat.split_whitespace().nth(2).is_some_and(|s| s == "Z"),
+        Ok(stat) => !stat.split_whitespace().nth(2).is_some_and(|s| s == "Z" || s == "X"),
         Err(_) => false,
     }
 }
