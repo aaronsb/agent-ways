@@ -3,11 +3,14 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! Running a child process under a time limit. Used for the `claude` CLI
-//! calls of a repair ([`super::mcp_register`], [`super::attend_mod`]) and for
-//! way macros ([`super::show`]).
+//! calls of a repair ([`super::mcp_register`], [`super::attend_mod`]), for way
+//! macros ([`super::show`]) and for the `attend` call of the pre-compact hook
+//! ([`super::hook`]).
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::clock::{Clock, SystemClock};
 
 /// Why [`output_within`] gave no stdout.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,16 +44,21 @@ impl std::fmt::Display for ProcError {
 /// or cancelling the hook that runs a macro), the child's group is not
 /// signalled and the child runs on as an orphan. On Windows only the direct
 /// child is killed at the limit.
-pub(crate) fn output_within(mut cmd: Command, limit: Duration) -> Result<String, ProcError> {
+///
+/// A busy executable is waited out by [`retry_if_busy`]. `limit` bounds the
+/// child's own run, so it starts once the child has started; the tries before
+/// that, 80 ms of waiting at most, come on top of it.
+pub(crate) fn output_within(cmd: Command, limit: Duration) -> Result<String, ProcError> {
+    output_within_on(&SystemClock, cmd, limit)
+}
+
+/// [`output_within`], waiting out a busy executable on `clock`.
+fn output_within_on(clock: &dyn Clock, mut cmd: Command, limit: Duration) -> Result<String, ProcError> {
     use std::io::Read;
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| ProcError::Spawn(e.to_string()))?;
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = retry_if_busy_on(clock, || cmd.spawn()).map_err(|e| ProcError::Spawn(e.to_string()))?;
     // Read both pipes on threads, so a child that fills one never blocks.
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
@@ -95,14 +103,19 @@ pub(crate) fn output_within(mut cmd: Command, limit: Duration) -> Result<String,
 /// written a moment ago, by this process or a parallel one, refuses to exec
 /// with ETXTBSY while a forked child still holds its write handle. That clears
 /// in milliseconds, so a few short retries tell it apart from a broken binary.
-pub(crate) fn retry_if_busy<T>(mut spawn: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+pub(crate) fn retry_if_busy<T>(spawn: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    retry_if_busy_on(&SystemClock, spawn)
+}
+
+/// [`retry_if_busy`], waiting between tries on `clock`.
+fn retry_if_busy_on<T>(clock: &dyn Clock, mut spawn: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     const TRIES: u32 = 5;
     let mut tries = 1;
     loop {
         match spawn() {
             Err(e) if tries < TRIES && e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
                 tries += 1;
-                std::thread::sleep(Duration::from_millis(20));
+                clock.sleep(Duration::from_millis(20));
             }
             other => return other,
         }
@@ -139,6 +152,32 @@ mod tests {
         assert_eq!(n, 1, "retried an error that is not busy");
     }
 
+    /// A program still open for writing refuses to start, and
+    /// `output_within` runs it once the writer has closed it. The writer
+    /// closes at the first wait, on a clock the test advances; later waits
+    /// really sleep, for a parallel test whose fork holds the descriptor a
+    /// little longer. Only Linux refuses to exec such a file, and its kernels
+    /// 6.11.0 to 6.11.10 and 6.12.0 to 6.12.1 do not: the test fails there.
+    ///
+    /// References:
+    /// - #1570: a stub written a moment ago failed the hook that ran it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn output_within_waits_out_a_busy_program() {
+        use crate::clock::ManualClock;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_dir::TestDir::at(std::env::temp_dir().join(format!("ways-proc-busy-{}", std::process::id())));
+        let bin = dir.join("stub");
+        std::fs::write(&bin, "#!/bin/sh\necho ran\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let writer = std::fs::File::options().append(true).open(&bin).unwrap();
+        let busy = Command::new(&bin).spawn().expect_err("the open writer keeps the program busy, except on Linux 6.11.0 to 6.11.10 and 6.12.0 to 6.12.1");
+        assert_eq!(busy.kind(), std::io::ErrorKind::ExecutableFileBusy);
+        let clock = ManualClock::new().at_first_sleep(move || drop(writer)).really_sleeping_after_the_first();
+        let out = output_within_on(&clock, Command::new(&bin), Duration::from_secs(5));
+        assert_eq!(out.as_deref(), Ok("ran\n"));
+        assert!(clock.elapsed() >= Duration::from_millis(20), "waited for the writer: {:?}", clock.elapsed());
+    }
 
     #[cfg(unix)]
     #[test]
@@ -173,8 +212,9 @@ mod tests {
         let pid = std::fs::read_to_string(&pidfile).unwrap().trim().to_string();
         std::fs::remove_file(&pidfile).ok();
         // Reaped by init once killed; the poll ends as soon as it is gone,
-        // and gives a slow runner 10 s to get there.
-        let alive = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "));
+        // and gives a slow runner 10 s to get there. A killed process reads
+        // `Z` until it is reaped and `X` while it is being reaped.
+        let alive = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z ") && !s.contains(") X "));
         for _ in 0..500 {
             if !alive() {
                 break;

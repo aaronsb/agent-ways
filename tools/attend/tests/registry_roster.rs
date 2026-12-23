@@ -18,6 +18,7 @@
 mod common;
 use common::{age_file, Fixture};
 use std::ffi::OsStr;
+use std::path::Path;
 use std::time::Duration;
 
 const THREAD_VAR: &str = "CODEX_THREAD_ID";
@@ -26,6 +27,33 @@ const HOUR: Duration = Duration::from_secs(3600);
 
 fn nickname(cwd: &str) -> String {
     agent_identity::Identity::for_cwd(cwd, agent_theme::ColorDepth::NoColor).nickname.to_string()
+}
+
+/// A project directory under `home` whose nickname differs from that of
+/// `origin`. The nickname comes from a small pool by the path's hash, and a
+/// fixture's path holds the process id, so a fixed second directory has the
+/// first one's nickname on some runs.
+///
+/// References:
+/// - #1574: a direct message was then refused as one to oneself.
+fn named_apart(home: &Path, origin: &str) -> String {
+    let taken = nickname(origin);
+    (1..).map(|n| home.join(format!("codexproj{n}")).to_string_lossy().into_owned()).find(|dir| nickname(dir) != taken).unwrap()
+}
+
+/// The two project directories of a fixture get different nicknames, also
+/// for a process id where the first choice has the origin's nickname. The
+/// paths are only names here, so every run tests the same ones.
+#[test]
+fn a_second_project_is_named_apart_from_the_first() {
+    let mut collided = 0;
+    for pid in 1..=10_000 {
+        let home = Path::new("/tmp").join(format!("attend-it-roster-dm-{pid}"));
+        let origin = home.join("proj").to_string_lossy().into_owned();
+        collided += usize::from(nickname(&home.join("codexproj1").to_string_lossy()) == nickname(&origin));
+        assert_ne!(nickname(&named_apart(&home, &origin)), nickname(&origin), "pid {pid}");
+    }
+    assert!(collided > 0, "no process id here gives the first choice the origin's nickname, so nothing was tested");
 }
 
 /// `attend session register --json` for Codex thread `thread` at `cwd`.
@@ -153,7 +181,7 @@ fn a_resume_elsewhere_outlives_a_late_end_of_the_old_attachment() {
     for d in [&first, &elsewhere] {
         std::fs::create_dir_all(d).unwrap();
     }
-    let register = |cwd: &std::path::Path| -> serde_json::Value {
+    let register = |cwd: &Path| -> serde_json::Value {
         serde_json::from_str(&f.ok(&["session", "register", "--harness", "claude-code", "--session", CLAUDE_SID, "--cwd", &cwd.to_string_lossy(), "--json"])).unwrap()
     };
     assert_eq!(register(&first)["generation"], 1);
@@ -250,13 +278,14 @@ fn a_codex_only_tray_survives_cleanup_while_its_session_is_live_or_offline() {
 #[test]
 fn a_threaded_direct_message_crosses_both_ways() {
     let f = Fixture::new("roster-dm");
-    let codex_dir = f.home.join("codexproj");
+    let codex_dir = named_apart(&f.home, &f.origin);
     std::fs::create_dir_all(&codex_dir).unwrap();
-    let codex = register_codex(&f, "thread-dm", &codex_dir.to_string_lossy());
+    let codex = register_codex(&f, "thread-dm", &codex_dir);
     let (member, codex_name) = (codex["member_id"].as_str().unwrap().to_string(), codex["name"].as_str().unwrap().to_string());
     let mut claude = common::Claude::start(&f, CLAUDE_SID);
     held_name(&f, &f.origin, CLAUDE_SID);
     let claude_name = nickname(&f.origin);
+    assert_ne!(codex_name, claude_name, "each name reaches one session");
     // The Claude shell's attend writes stdout and stderr to one file: the
     // JSON document is its last line.
     let json = |out: &str| -> serde_json::Value { serde_json::from_str(out.lines().last().unwrap_or_default()).unwrap_or_else(|e| panic!("{e}: {out}")) };
