@@ -58,6 +58,11 @@ function bareChannel(channel: string): string {
 /** `listen on` names the mod as the host, so attend's Stop-hook drain speaks
  *  the mod's format and tools in this session. */
 export const LISTEN_ON_ARGV = [ATTEND, 'listen', 'on', '--host', 'mod'] as const
+/** `listen on` asked again for a request made at `askedMs`: attend refuses it
+ *  where the session was told to stop listening since. */
+export function listenAgainArgv(askedMs: number): string[] {
+  return [ATTEND, 'listen', 'on', '--host', 'mod', '--unless-off-since', String(Math.floor(askedMs))]
+}
 export const LISTEN_OFF_ARGV = [ATTEND, 'listen', 'off'] as const
 export const DRAIN_ARGV = [ATTEND, 'message', 'inbox', '--drain', '--json'] as const
 /** The idle poll's drain: it takes nothing unless something pending is
@@ -365,9 +370,10 @@ export type Mod = {
   /** attend's drain said the session is not listening (`attend listen off`
    *  elsewhere): the host is ended until a drain says it listens again. */
   isListeningOff: boolean
-  /** attend's last answer to `listen on` was one that can change: each poll
-   *  asks again until it answers yes. */
-  isListenOwed: boolean
+  /** When `listen on` was asked and got an answer that can change: each poll
+   *  asks again, naming this time, until attend accepts, or says that
+   *  listening was turned off since. */
+  listenOwedMs: number | undefined
   /** When each respawn after an exit of the host's own ran, within
    *  HOST_WINDOW_MS. */
   hostRespawns: number[]
@@ -620,6 +626,12 @@ export function canListenLater(r: { exitCode: number }): boolean {
   return r.exitCode !== 0 && r.exitCode !== 2
 }
 
+/** Whether attend's answer to a `listen` verb says the session does not
+ *  listen, as `listen on` asked again does where an off came since. */
+export function isNotListening(stdout: string): boolean {
+  return stdout.trim().startsWith('not listening')
+}
+
 /** How the session stood before an attend_listen call: dormant, listening,
  *  or active with attend's last answer saying it was not listening (`attend
  *  listen off` from a shell, a private scene). */
@@ -637,7 +649,7 @@ export function listenResult(r: { exitCode: number; stderr: string }, was: Liste
   if (r.exitCode !== 0) {
     const until =
       canPoll && canListenLater(r)
-        ? 'so no message is delivered to it yet; the mod asks again at each poll, and until attend accepts, the row says "attend not listening" and a send may be refused too.'
+        ? 'so no message is delivered to it yet; the mod asks again at each poll, unless listening is turned off meanwhile, and until attend accepts, the row says "attend not listening" and a send may be refused too.'
         : 'so no message will be delivered to it; the tools can still send.'
     return {
       result: `attend could not set this session listening, ${until}${tools}\nattend listen on failed (${r.exitCode}): ${r.stderr.trim()}`,

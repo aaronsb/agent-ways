@@ -45,6 +45,8 @@ import {
   DORMANT_REFUSAL,
   OPERATOR_ORIGINS,
   canListenLater,
+  isNotListening,
+  listenAgainArgv,
   listenResult,
   toolResult,
   LISTEN_TOOL,
@@ -283,10 +285,49 @@ async function registerActiveTools($: $) {
  *  channels carry from now on. An answer that can change is owed: the poll
  *  asks again ({@link canListenLater}). */
 async function listenOn($: $, mod: Mod): Promise<ProcessRunResult> {
+  // Before the call: an off that attend accepts from here on is the later word.
+  const askedMs = await $.clock.now()
   const r = await run($, LISTEN_ON_ARGV)
-  mod.isListenOwed = canListenLater(r)
+  mod.listenOwedMs = canListenLater(r) ? askedMs : undefined
   await updateStatus($, s => ({ ...s, listening: r.exitCode === 0 }))
   return r
+}
+
+/** Asks again for the listening attend could not give at `askedMs`. attend
+ *  checks and enrolls in one step: where the operator turned listening off
+ *  since, it leaves it off, and the request is dropped for good. So it is
+ *  with an attend that cannot check, which refuses the flag: the session then
+ *  listens once attend_listen is called. Once attend accepts, it knows the
+ *  session, so its ledger can say what it could not at the start. */
+async function listenAgain($: $, mod: Mod, askedMs: number) {
+  const r = await run($, listenAgainArgv(askedMs))
+  // A later request took this one's place while attend answered.
+  if (mod.listenOwedMs !== askedMs) return
+  if (canListenLater(r)) return
+  mod.listenOwedMs = undefined
+  if (r.exitCode !== 0 || isNotListening(r.stdout)) return
+  mod.isListeningOff = false
+  await updateStatus($, s => ({ ...s, listening: true }))
+  await readPolicy($, mod)
+  syncHost(mod)
+}
+
+/** What the keepalive policy starts from: a stop exit attend's ledger holds
+ *  from an earlier process of a resumed session, so the operator's prompt
+ *  resets it, and with it and the config, whether the policy applies.
+ *
+ *  References:
+ *  - ADR-418 item 9: an operator prompt disarms the exit. */
+async function readPolicy($: $, mod: Mod) {
+  if (mod.ka.exit === undefined && mod.isInteractive && mod.config.keepwarm === 'on') {
+    mod.ka.exit = stopExitOfStatus((await run($, KEEPWARM_EXIT_ARGV)).stdout)
+  }
+  // One judge per ledger, the policy's timer or the poll's plain check.
+  const didApply = mod.ka.applies
+  mod.ka.applies = keepaliveApplies(mod.config, mod.isInteractive, mod.ka.exit !== undefined)
+  mod.ka.relay = mod.config.relay
+  if (mod.ka.applies && !didApply) await armKeepalive($, mod, (await $.clock.now()) + POLICY_START_MS)
+  if (!mod.ka.applies) mod.ka.timer?.cancel()
 }
 
 /** The sessions that listened, newest last, as $.store holds them. */
@@ -330,21 +371,8 @@ async function activate($: $, mod: Mod, id: string, isAsked = false): Promise<Pr
   try {
     mod.config = await readConfig($, mod.cwd)
     mod.canPoll = mod.canPoll || mod.config.headlessPoll
-    // A process that resumes a session learns of a stop exit an earlier one
-    // recorded, from attend's ledger, so the operator's prompt resets it.
-    //
-    // References:
-    // - ADR-418 item 9: an operator prompt disarms the exit.
-    if (mod.ka.exit === undefined && mod.isInteractive && mod.config.keepwarm === 'on') {
-      mod.ka.exit = stopExitOfStatus((await run($, KEEPWARM_EXIT_ARGV)).stdout)
-    }
-    // The config read again may change whether the policy applies: one judge
-    // per ledger, the policy's timer or the poll's plain check.
-    const didApply = mod.ka.applies
-    mod.ka.applies = keepaliveApplies(mod.config, mod.isInteractive, mod.ka.exit !== undefined)
-    mod.ka.relay = mod.config.relay
-    if (mod.ka.applies && !didApply) await armKeepalive($, mod, (await $.clock.now()) + POLICY_START_MS)
-    if (!mod.ka.applies) mod.ka.timer?.cancel()
+    // The config read again may change whether the policy applies.
+    await readPolicy($, mod)
     mod.lastActivityMs = await $.clock.now()
     await updateStatus($, s => ({ ...s, mode: 'active' as const }))
     r = await listenOn($, mod)
@@ -827,11 +855,10 @@ async function poll($: $, mod: Mod) {
   try {
     if (mod.pending.length === 0) {
       // attend did not know this session yet. Until it does, nothing is
-      // listening and there is nothing to drain; then the host starts too.
-      if (mod.isListenOwed) {
-        if ((await listenOn($, mod)).exitCode !== 0) return
-        mod.isListeningOff = false
-        syncHost(mod)
+      // listening and there is nothing to drain.
+      if (mod.listenOwedMs !== undefined) {
+        await listenAgain($, mod, mod.listenOwedMs)
+        if (mod.listenOwedMs !== undefined) return
       }
       // Only what is addressed to the session, or posted in one of its
       // named channels, starts a turn; other #open posts wait for its next
@@ -1962,7 +1989,7 @@ export const register: Register = on => {
     lastHost: undefined,
     hostFor: undefined,
     isListeningOff: false,
-    isListenOwed: false,
+    listenOwedMs: undefined,
     hostRespawns: [],
     isHostStopped: false,
     isHostWaiting: false,

@@ -121,6 +121,11 @@ type World = {
    *  its record is not written: `listen on` counts, and a drain meanwhile is
    *  refused as well. */
   unknownFor?: number
+  /** When listening was last turned off by hand, which `listen on
+   *  --unless-off-since` gives way to. */
+  offAtMs?: number
+  /** An attend whose `listen on` has no `--unless-off-since`. */
+  noUnlessOff?: boolean
   /** An attend whose `listen on` has no `--host`. */
   noHostFlag?: boolean
   /** An attend that predates `listen beat --mod`. */
@@ -615,13 +620,20 @@ function host(on: On, world: World) {
     if (argv[0] === 'ways' && world.waysFails) return { ...ok(), exitCode: 1, stderr: 'ways: settings unreadable' }
     if (argv[0] === 'ways') return ok(configJson({ 'continuity.keepalive': true, ...world.config }))
     if (cmd.startsWith('listen') && world.noListen) return { ...ok(), exitCode: 2, stderr: "error: unrecognized subcommand 'listen'" }
-    if ((world.unknownFor ?? 0) > 0 && (cmd.startsWith('listen') || cmd.startsWith('message inbox'))) {
+    if (cmd.includes('--unless-off-since') && world.noUnlessOff) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--unless-off-since' found" }
+    if ((world.unknownFor ?? 0) > 0 && /^(listen|message inbox|keepwarm status)/.test(cmd)) {
       if (cmd.startsWith('listen on')) world.unknownFor = world.unknownFor! - 1
       const why = 'this process runs under claude-code, and nothing binds it to one of its sessions: its shell names a codex session'
       return { ...ok(cmd.includes('--json') ? JSON.stringify({ error: { kind: 'unbound_session', harness: 'claude-code' }, message: why }) : ''), exitCode: 3, stderr: `attend: ${why}` }
     }
     if (cmd.startsWith('listen beat --mod') && world.noModFlag) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--mod' found" }
     if (cmd.includes('--host') && world.noHostFlag) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--host' found" }
+    if (cmd.startsWith('listen on')) {
+      const since = argv[argv.indexOf('--unless-off-since') + 1]
+      if (cmd.includes('--unless-off-since') && world.offAtMs !== undefined && world.offAtMs >= Number(since)) return ok('not listening\n')
+      world.offAtMs = undefined
+    }
+    if (cmd.startsWith('message inbox --drain') && world.offAtMs !== undefined) return ok(DRAIN_NOT_LISTENING)
     if (cmd.startsWith('listen')) return ok(cmd === 'listen off' ? 'not listening\n' : 'listening\n')
     if (cmd === 'peer list') return ok('...\n  3 agent(s), 0 channel(s)\n')
     if (cmd === 'message unread --json') return ok(world.unread ?? '{"unread":0,"held_back":0,"listening":true,"rooms":[]}')
@@ -3534,6 +3546,18 @@ describe('the armed exit', () => {
     expect(policyChecks(h).length).toBe(1)
   })
 
+  test('a resumed session learns of a stop exit once attend knows it, and the operator\'s prompt resets it', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: DEFAULT, autocompact: true, unknownFor: 2, exitStatus: '{"exit":{"state":"finished"}}', policy: [decision({ policy: false, state: 'finished' })] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(20_000)
+    expect(h.count('listen on')).toBe(3)
+    expect(h.ran('keepwarm reset')).toBe(false)
+    await typed($)
+    await clock.advance(1_000)
+    expect(h.ran('keepwarm reset')).toBe(true)
+  })
+
   test('the operator\'s next prompt resets the exit, whatever autocompact says, and the session pings as before', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
     const h = host(on, { config: DEFAULT, autocompact: true, policy: [finish] })
@@ -5178,6 +5202,44 @@ describe('the sensor host (ADR-416 item 2)', () => {
     expect(h.hostLogs).toEqual([])
     await clock.advance(30_000)
     expect(h.count('listen on')).toBe(3)
+  })
+
+  // Polls stop while a turn runs, so the record can appear and the operator
+  // turn listening off before the mod asks again.
+  for (const noUnlessOff of [false, true]) {
+    test(`the operator's off stands against a request to listen still owed${noUnlessOff ? ', with an attend that cannot check for it' : ''}`, async ($, on) => {
+      const clock = mock.clock(on, { now: T0 })
+      const h = host(on, { config: { listening: 'active', keepwarm: 'off' }, host: true, unknownFor: 1, noUnlessOff })
+      await $.session.start(INTERACTIVE)
+      await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+      await clock.advance(10_000)
+      expect(h.count('listen on')).toBe(1)
+      // attend knows the session now, and accepts the operator's off.
+      h.world.unknownFor = 0
+      h.world.offAtMs = T0 + 10_000
+      await clock.advance(5_000)
+      await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'hi', durationMs: 1, isAborted: false } as never)
+      await clock.advance(60_000)
+      expect(h.world.offAtMs).toBe(T0 + 10_000)
+      expect(h.spawns).toEqual([])
+      expect(await shows($, /attend not listening/)).toBe(true)
+      // Asked once more, conditionally, and then never again.
+      expect(h.argvs.filter(a => a[1] === 'listen' && a[2] === 'on').slice(1)).toEqual([
+        ['attend', 'listen', 'on', '--host', 'mod', '--unless-off-since', String(T0)],
+      ])
+      // attend_listen is a new request, and listens.
+      await $.tool.call({ tool: 'mcp__attend__attend_listen' } as never)
+      await clock.advance(5_000)
+      expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
+    })
+  }
+
+  test('an off from before the session was asked to listen does not hold it back', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { listening: 'active', keepwarm: 'off' }, host: true, unknownFor: 1, offAtMs: T0 - 1 })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(20_000)
+    expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
   })
 
   test('attend_listen in a session attend does not know yet says the mod asks again, and it does', async ($, on) => {
