@@ -34,6 +34,7 @@ All values must be single-line. `ways author lint` validates each field against 
 
 - `when:` - Deterministic gate checked before any matching. If unmet, way is skipped entirely.
   - `project:` - Only fire in this project directory (e.g., `~/.claude`). Path is resolved for comparison.
+  - `file_exists:` - Only fire when this path or glob, relative to the project, exists (e.g., `spe/README.md`).
 
 ```yaml
 when:

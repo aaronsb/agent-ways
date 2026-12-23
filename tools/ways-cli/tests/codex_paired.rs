@@ -307,16 +307,20 @@ fn a_session_start_shows_the_same_core_posture() {
     assert_eq!(codex, claude);
 }
 
-/// `when:` is a gate on every lane, the state lane included, and a project's
-/// own ways reach both hosts.
+/// The state lane checks a way's `when:` block, and a project's own ways
+/// reach both hosts.
 #[test]
 fn a_state_way_fires_only_where_its_when_block_holds() {
     let f = Fixture::new();
+    std::fs::create_dir_all(f.project.join("docs")).unwrap();
     std::fs::write(f.project.join("present.txt"), "").unwrap();
+    std::fs::write(f.project.join("docs/a.md"), "").unwrap();
     let ways = [
         ("bare", String::new()),
         ("met", "when:\n  file_exists: present.txt\n".to_string()),
         ("here", format!("when:\n  project: {}\n", f.project.display())),
+        ("glob", "when:\n  file_exists: docs/*.md\n".to_string()),
+        ("noglob", "when:\n  file_exists: docs/*.txt\n".to_string()),
         ("nofile", "when:\n  file_exists: absent.txt\n".to_string()),
         ("elsewhere", "when:\n  project: /nonexistent\n".to_string()),
     ];
@@ -334,10 +338,10 @@ fn a_state_way_fires_only_where_its_when_block_holds() {
     let claude = claude(&f, &[("session-start", claude_payload(&f, &c, start.clone())), ("state", claude_payload(&f, &c, start))]);
     let codex = codex_context(&codex_payload(&f, "session-start", &x));
     for (host, text) in [("claude", &claude), ("codex", &codex)] {
-        for name in ["bare", "met", "here"] {
+        for name in ["bare", "met", "here", "glob"] {
             assert_eq!(count(text, &format!("GATED-{name}.")), 1, "{host}, {name}: {text}");
         }
-        for name in ["nofile", "elsewhere"] {
+        for name in ["nofile", "noglob", "elsewhere"] {
             assert_eq!(count(text, &format!("GATED-{name}.")), 0, "{host}, {name}: {text}");
         }
     }

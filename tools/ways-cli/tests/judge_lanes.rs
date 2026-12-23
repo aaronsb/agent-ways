@@ -654,8 +654,9 @@ fn the_state_lane_judges_its_triggered_ways() {
 #[test]
 fn the_post_tool_lane_judges_what_the_postchecks_ask_for() {
     let s = Sim::new("post", Some(ENFORCE));
-    for id in ["postkeep", "postdrop"] {
-        s.way(id, "scope: agent");
+    // `postaway` asks to fire too, and its `when:` block holds elsewhere.
+    for (id, extra) in [("postkeep", "scope: agent"), ("postdrop", "scope: agent"), ("postaway", "scope: agent\nwhen:\n  project: /nonexistent")] {
+        s.way(id, extra);
         let script = s.home.join(format!(".local/share/agent-ways/hooks/ways/judged/{id}/postcheck.sh"));
         std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
         #[cfg(unix)]
@@ -668,7 +669,24 @@ fn the_post_tool_lane_judges_what_the_postchecks_ask_for() {
     let prompts = host.join().unwrap();
     assert!(prompts[0].contains("Used the Bash tool."), "{}", prompts[0]);
     assert!(out.contains("# Marker postkeep") && !out.contains("# Marker postdrop"), "{out}");
+    assert!(!prompts[0].contains("postaway") && !out.contains("# Marker postaway"), "{}\n{out}", prompts[0]);
     s.wait_decision(|r| r["surface"] == "post_tool");
+}
+
+/// An attend signal reaches a way by id, and its `when:` block still decides.
+#[test]
+fn an_attend_signal_skips_a_way_whose_when_block_fails() {
+    let s = Sim::new("signal", None);
+    s.way("sigaway", "trigger:\n  type: attend\n  signals:\n    - away\nwhen:\n  project: /nonexistent");
+    s.way("sighere", "trigger:\n  type: attend\n  signals:\n    - here");
+    let show = |signal: &str| {
+        let out = s.ways().args(["show", "attend", signal, "--session", &s.session]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert!(show("here").contains("# Marker sighere"));
+    let away = show("away");
+    assert!(!away.contains("# Marker sigaway"), "{away}");
 }
 
 /// A parent the judge blocks keeps its rank before its child in the record,
