@@ -133,7 +133,7 @@ Enrolling also tells the session its name, `you are <name>`, in output the model
 Enrollment is durable. A stale heartbeat does not end it, and neither does the pruning of a channel membership after the session's process has gone. Only an explicit opt-out ends it:
 
 - Leaving the last channel, or activating a scene that leaves none, withdraws the join. A session that also listens stays enrolled.
-- `attend listen off` and `attend channel scene private` withdraw every way, and the record keeps when. `attend listen on --unless-off-since <ms>` leaves the session off where that came at or after the time it names; any other way of listening clears it.
+- `attend listen off` and `attend channel scene private` withdraw every way, and the record keeps that it was told to stop in this Claude Code process. `attend listen on --unless-off` then leaves the session off; any other way of listening clears it.
 
 For a session that is not enrolled the drain is a silent no-op. It delivers nothing, including a message sent to its project with `--to`, and writes nothing, not even the heartbeat, so the session does not look alive to peers or to `/purge`. Its messages stay on disk.
 

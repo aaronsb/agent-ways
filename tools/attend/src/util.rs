@@ -222,11 +222,11 @@ pub(crate) fn enroll_as(
 }
 
 /// [`enroll_as`] by listening, unless the session was told to stop listening
-/// at or after `since_ms` ([`attend_presence::enrollment::enroll_unless_off`]).
+/// in this process ([`attend_presence::enrollment::enroll_unless_off`]).
 /// Returns whether it enrolled.
-pub(crate) fn enroll_unless_off(ident: &Session, host: Option<attend_presence::enrollment::Host>, since_ms: u64) -> std::io::Result<bool> {
+pub(crate) fn enroll_unless_off(ident: &Session, host: Option<attend_presence::enrollment::Host>) -> std::io::Result<bool> {
     let was = adopt_previous_enrollment(ident);
-    let enrolled = attend_presence::enrollment::enroll_unless_off(&ident.session_id, host, since_ms)?;
+    let enrolled = attend_presence::enrollment::enroll_unless_off(&ident.session_id, host)?;
     if enrolled && !was {
         attend_state::StateStore::new(Some(ident.session_id.clone())).reopen_cold_start();
     }

@@ -129,7 +129,7 @@ Listen: the drain delivers to this session. Messages addressed to its project wh
   - `mod`:
     The attend mod (ADR-406)
 
-* `--unless-off-since <MS>` — Leave the session not listening, and print so, when it was told to stop (`listen off`, the private scene) at or after this time, in milliseconds since the epoch. The attend mod passes the time it first asked when it asks again, so a later off stands
+* `--unless-off` — Leave the session not listening, and print so, when it was told to stop (`listen off`, the private scene) in this Claude Code process and has not listened since. The attend mod passes it when it asks again after attend did not know the session
 
 
 

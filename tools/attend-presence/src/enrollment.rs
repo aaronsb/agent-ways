@@ -37,9 +37,9 @@
 //!   leaves listening and keepwarm as they were. Listening again
 //!   (`enroll` by `listen`) clears the mark, and a
 //!   `/clear` leaves it behind with the earlier id ([`carry`]);
-//! - `off <ms>`, when the session was told to stop listening
-//!   ([`opt_out`]), in milliseconds since the epoch, until it listens
-//!   again. A request to listen made before then can so give way to it
+//! - `off`, once the session was told to stop listening in the process the
+//!   `claude` line names ([`opt_out`]), until it listens again. A request to
+//!   listen that attend could not meet before can so give way to it
 //!   ([`enroll_unless_off`]).
 //!
 //! The session is enrolled while the record holds a way. A record whose
@@ -125,9 +125,8 @@ struct Record {
     since: Option<u64>,
     /// When the session was marked finished, in seconds since the epoch.
     finished: Option<u64>,
-    /// When the session was told to stop listening, in milliseconds since
-    /// the epoch.
-    off: Option<u64>,
+    /// The session was told to stop listening in the process `claude` names.
+    off: bool,
     /// The ids this session had before each `/clear`, oldest first.
     previous: Vec<String>,
 }
@@ -150,6 +149,7 @@ impl Record {
                 "join" => r.sources.push(Source::Join),
                 "listen" => r.sources.push(Source::Listen),
                 "add" => r.sources.push(Source::Add),
+                "off" => r.off = true,
                 // Lines `attend run` left (#1316), skipped.
                 "run" | "optout" => {}
                 _ => {
@@ -161,8 +161,6 @@ impl Record {
                         r.since = secs.trim().parse().ok();
                     } else if let Some(secs) = line.strip_prefix("finished ") {
                         r.finished = secs.trim().parse().ok();
-                    } else if let Some(ms) = line.strip_prefix("off ") {
-                        r.off = ms.trim().parse().ok();
                     } else if let Some(rest) = line.strip_prefix("host ") {
                         let mut words = rest.split_whitespace();
                         r.host = words
@@ -193,8 +191,8 @@ impl Record {
         if let Some(secs) = self.finished {
             out.push_str(&format!("finished {secs}\n"));
         }
-        if let Some(ms) = self.off {
-            out.push_str(&format!("off {ms}\n"));
+        if self.off {
+            out.push_str("off\n");
         }
         for sid in &self.previous {
             out.push_str(&format!("previous {sid}\n"));
@@ -452,15 +450,17 @@ pub fn withdraw_in(dir: &Path, session_id: &str, source: Source) -> io::Result<(
 }
 
 /// [`enroll`] by [`Source::Listen`], unless the session was told to stop
-/// listening at or after `since_ms`, in milliseconds since the epoch: the
-/// time of a request to listen that could not be met then. The check and the
-/// write are one edit under the lock, so an off that came later than the
-/// request always stands. Returns whether it enrolled.
-pub fn enroll_unless_off(session_id: &str, host: Option<Host>, since_ms: u64) -> io::Result<bool> {
+/// listening in this Claude Code process. For a request to listen that attend
+/// refused while it did not know the session: it accepted no off before then
+/// either, so an off from this process came after the request, and it
+/// stands. The check and the write are one edit under the lock. Returns
+/// whether it enrolled.
+pub fn enroll_unless_off(session_id: &str, host: Option<Host>) -> io::Result<bool> {
     let mut enrolled = false;
     let claude = own_claude_key();
     edit(session_id, |r| {
-        enrolled = r.off.is_none_or(|off| off < since_ms);
+        let is_here = r.claude.as_deref().zip(claude.as_deref()).is_some_and(|(recorded, own)| same_process(recorded, own));
+        enrolled = !(r.off && is_here);
         if enrolled {
             add_way(r, Source::Listen, host, claude);
         }
@@ -477,7 +477,7 @@ fn add_way(r: &mut Record, source: Source, host: Option<Host>, claude: Option<St
     if r.sources.is_empty() {
         r.since = Some(now_secs());
     }
-    r.off = None;
+    r.off = false;
     if source == Source::Listen {
         r.finished = None;
     }
@@ -492,14 +492,9 @@ fn add_way(r: &mut Record, source: Source, host: Option<Host>, claude: Option<St
     }
 }
 
-/// Now, since the epoch.
-fn now() -> std::time::Duration {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default()
-}
-
 /// Now, in seconds since the epoch.
 fn now_secs() -> u64 {
-    now().as_secs()
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// Mark `session_id` finished now. The session keeps its ways and its
@@ -560,18 +555,21 @@ pub fn withdraw(session_id: &str, source: Source) -> io::Result<()> {
 
 /// `attend channel scene private` and `attend listen off`: the explicit
 /// opt-out. Withdraws every way. The record keeps the session's process
-/// ([`process_has_exited`]) and the time of the opt-out, for a session that
-/// never listened too, so an earlier request to listen that is asked again
-/// gives way ([`enroll_unless_off`]). Only a record that names a process keeps
-/// the time: the sweep removes no other ([`prune_exited`]).
+/// ([`process_has_exited`]) and that it was told to stop there
+/// ([`enroll_unless_off`]), for a session that never listened too. The
+/// process is this one: a resumed session's record names an earlier one, by
+/// which a sweep would remove it ([`prune_exited`]).
 pub fn opt_out(session_id: &str) -> io::Result<()> {
-    let own = own_claude_key();
+    opt_out_in_process(session_id, own_claude_key())
+}
+
+fn opt_out_in_process(session_id: &str, own: Option<String>) -> io::Result<()> {
     edit(session_id, |r| {
         r.sources.clear();
-        if r.claude.is_none() {
+        r.off = own.is_some();
+        if own.is_some() {
             r.claude = own;
         }
-        r.off = r.claude.as_ref().map(|_| u64::try_from(now().as_millis()).unwrap_or(u64::MAX));
     })
 }
 
@@ -770,10 +768,8 @@ mod tests {
                 r.since = Some(1);
             })
             .unwrap();
-            opt_out("off").unwrap();
-            let kept = read("off").unwrap();
-            assert!(kept.off.is_some(), "and when it was told to stop");
-            assert_eq!(kept, Record { claude: Some(own_key()), off: kept.off, ..Record::default() });
+            opt_out_in_process("off", Some(own_key())).unwrap();
+            assert_eq!(read("off"), Some(Record { claude: Some(own_key()), off: true, ..Record::default() }), "and that it was told to stop");
             assert!(!is_enrolled("off") && !is_enrolled_in(&records_dir(), "off"));
             assert!(sources("off").is_empty() && listening_since("off").is_none() && host("off").is_none());
             assert!(!crate::alive("off", &none) && !crate::has_exited("off"), "its process runs, and it does not listen");
@@ -783,7 +779,7 @@ mod tests {
 
             let gone = format!("{}-1@{}", gone_pid(), crate::process::host_name());
             enroll_in("exited", &gone);
-            opt_out("exited").unwrap();
+            opt_out_in_process("exited", None).unwrap();
             assert!(crate::has_exited("exited"), "its process has exited");
         });
     }
@@ -989,28 +985,6 @@ mod tests {
             assert_eq!(Record::parse(&read("s").unwrap().render()).sources, vec![Source::Listen, Source::Join]);
             opt_out("s").unwrap();
             assert!(!is_enrolled("s"), "every way ends");
-        });
-    }
-
-    /// A request to listen that is asked again gives way to an off that came
-    /// at or after it, and not to one from before it. Listening again, by any
-    /// way, spends the off.
-    #[test]
-    fn a_later_off_stands_against_an_earlier_request_to_listen() {
-        with_cache(|| {
-            let off_at = |ms| edit("s", |r| *r = Record { claude: Some(own_key()), off: Some(ms), ..Record::default() }).unwrap();
-            off_at(1_000);
-            for since in [999, 1_000] {
-                assert!(!enroll_unless_off("s", Some(Host::Mod), since).unwrap());
-                assert!(!is_enrolled("s") && read("s").unwrap().off == Some(1_000), "nothing changed");
-            }
-            assert!(enroll_unless_off("s", Some(Host::Mod), 1_001).unwrap(), "asked after the off");
-            assert_eq!((sources("s"), read("s").unwrap().off), (vec![Source::Listen], None));
-            assert!(enroll_unless_off("s", None, 0).unwrap(), "no off stands");
-            assert!(enroll_unless_off("never", None, 0).unwrap(), "nor for a session with no record");
-            off_at(1_000);
-            enroll("s", Source::Join, None).unwrap();
-            assert!(enroll_unless_off("s", None, 0).unwrap(), "a join listens again");
         });
     }
 

@@ -81,19 +81,15 @@ pub fn status() -> Listening {
 /// before now are held back and counted.
 /// Delivers nothing itself. `host` names what hosts delivery (the attend
 /// mod passes [`Host::Mod`]); `None` keeps the host already recorded.
-/// With `unless_off_since`, a time in milliseconds since the epoch, a
-/// session told to stop listening at or after it stays not listening, and
-/// the state returned says so: the mod asks again for a request attend could
-/// not meet, and an off that came since must stand.
-pub fn on(host: Option<Host>, unless_off_since: Option<u64>) -> Result<Listening, ListenError> {
+/// With `unless_off`, a session told to stop listening in this Claude Code
+/// process stays not listening, and the state returned says so: the mod asks
+/// again for a request attend could not meet, and an off since must stand.
+pub fn on(host: Option<Host>, unless_off: bool) -> Result<Listening, ListenError> {
     let me = current_session();
     if !me.resolved() {
         return Err(ListenError::Unresolved);
     }
-    let enrolled = match unless_off_since {
-        Some(since) => enroll_unless_off(&me, host, since),
-        None => enroll_as(&me, Source::Listen, host).map(|_| true),
-    };
+    let enrolled = if unless_off { enroll_unless_off(&me, host) } else { enroll_as(&me, Source::Listen, host).map(|_| true) };
     if !enrolled.map_err(|e| ListenError::Unwritable { error: e.to_string() })? {
         return Ok(state(&me, false));
     }

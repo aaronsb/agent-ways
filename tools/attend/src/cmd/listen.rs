@@ -15,7 +15,7 @@ use crate::verbs::unread;
 /// marked finished; `--json` prints [`Listening`].
 pub(crate) fn cmd_listen(sub: ListenCmd, json: bool) {
     let result = match sub {
-        ListenCmd::On { host, unless_off_since } => listen::on(host.map(|ListenHost::Mod| Host::Mod), unless_off_since),
+        ListenCmd::On { host, unless_off } => listen::on(host.map(|ListenHost::Mod| Host::Mod), unless_off),
         ListenCmd::Off => listen::off(),
         ListenCmd::Status => Ok(listen::status()),
         ListenCmd::Beat { ref mod_version } => listen::beat(mod_version.as_deref()),

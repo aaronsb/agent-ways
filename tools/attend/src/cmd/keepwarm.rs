@@ -97,7 +97,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
             // References:
             // - ADR-418 item 13: an operator prompt disarms the exit.
             if attend_presence::enrollment::is_finished(sid) && crate::verbs::listen::status().listening {
-                match crate::verbs::listen::on(None, None) {
+                match crate::verbs::listen::on(None, false) {
                     Ok(_) => println!("the session is no longer finished"),
                     Err(e) => {
                         eprintln!("keepwarm: could not clear the finished mark: {e}");
