@@ -524,10 +524,9 @@ runs_agent() {
       script="$w"; break
     fi
   done < <(cmdline "$2")
-  script="${script%.js}"
   [[ "${program##*/}" == "$1" || "${script##*/}" == "$1" ]] && return 0
   case "$1:$program:$script" in
-    claude:*/claude/versions/*:* | claude:*:*@anthropic-ai/claude-code/* | claude:*:*@anthropic-ai/claude-agent-sdk/cli) return 0 ;;
+    claude:*/claude/versions/*:* | claude:*:*@anthropic-ai/claude-code/* | claude:*:*@anthropic-ai/claude-agent-sdk/cli.js) return 0 ;;
     codex:*:*@openai/codex/*) return 0 ;;
   esac
   return 1

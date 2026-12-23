@@ -441,11 +441,14 @@ assert_eq "a Claude Code session started from a Codex shell keeps its list" "$(n
 # A background Claude Code session runs its versioned binary, so the process
 # is named by the version, and an npm install runs under node. The second
 # round reads the processes through `ps`, as on macOS.
-mkdir -p "$TMP/claude/versions" "$TMP/npm/@anthropic-ai/claude-code" "$TMP/npm/@openai/codex/bin" "$TMP/plain/.claude"
+mkdir -p "$TMP/claude/versions" "$TMP/npm/@anthropic-ai/claude-code" "$TMP/npm/@anthropic-ai/claude-agent-sdk" \
+  "$TMP/npm/@openai/codex/bin" "$TMP/npm/plain" "$TMP/plain/.claude"
 ln -s "$(command -v bash)" "$TMP/claude/versions/2.1.306"
 ln -s "$(command -v bash)" "$TMP/agents/node"
 ln -s "$(command -v bash)" "$TMP/plain/.claude/helper"
-printf '"$1" dir 2>&1; true\n' | tee "$TMP/npm/@anthropic-ai/claude-code/cli.js" >"$TMP/npm/@openai/codex/bin/codex.js"
+for f in @anthropic-ai/claude-code/cli.js @anthropic-ai/claude-agent-sdk/cli.js @openai/codex/bin/codex.js plain/claude.js plain/codex.js; do
+  printf '"$1" dir 2>&1; true\n' >"$TMP/npm/$f"
+done
 under_node() { CODEX_THREAD_ID="$THREAD" "$TMP/agents/$1" -c '"$@"; true' _ "$TMP/agents/node" "$TMP/npm/$2" "$GH_TASKS"; }
 for route in /proc /nonexistent; do
   export GH_TASKS_PROC="$route"
@@ -455,6 +458,10 @@ for route in /proc /nonexistent; do
     "$(run_nested "$TMP/claude/versions/2.1.306" "$TMP/agents/codex")" "$MIRROR"
   assert_eq "a Claude Code session under node keeps its list ($route)" "$(under_node codex @anthropic-ai/claude-code/cli.js)" "$STORE"
   assert_has "a Codex session under node is Codex's ($route)" "$(under_node claude @openai/codex/bin/codex.js)" "$MIRROR"
+  assert_has "a node script named claude.js is not Claude Code ($route)" "$(under_node codex plain/claude.js)" "$MIRROR"
+  assert_eq "a node script named codex.js is not Codex ($route)" "$(under_node claude plain/codex.js)" "$STORE"
+  assert_eq "a Claude Code session under the Agent SDK keeps its list ($route)" \
+    "$(under_node codex @anthropic-ai/claude-agent-sdk/cli.js)" "$STORE"
   assert_has "a program under a .claude folder is not Claude Code ($route)" \
     "$(run_nested "$TMP/agents/codex" "$TMP/plain/.claude/helper")" "$MIRROR"
 done
