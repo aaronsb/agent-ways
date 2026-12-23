@@ -122,7 +122,7 @@ fn a_record_that_cannot_be_written_is_not_an_unknown_session() {
     std::fs::create_dir_all(records.parent().unwrap()).unwrap();
     std::fs::write(&records, "a file where the folder goes").unwrap();
     let out = f.attend(&["listen", "on"]);
-    assert_eq!(out.status.code(), Some(4), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(5), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("could not record"));
     f.without_session(|| assert_eq!(f.attend(&["listen", "on"]).status.code(), Some(1)));
 }

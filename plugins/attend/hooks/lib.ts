@@ -616,11 +616,14 @@ export const DORMANT_REFUSAL = {
   isError: true as const,
 }
 
+/** attend's exit code for a record it could not write. */
+export const WRITE_FAILED = 5
+
 /** Whether a failed `listen on` may succeed later: attend cannot tell which
  *  session this is while Claude Code has not written the session's record.
  *  It exits 1 then, or 3 where the session was started from another agent's
  *  shell, whose variable names the other's session. A record attend could
- *  not write is exit 4, and nothing asks again for it. */
+ *  not write is {@link WRITE_FAILED}, and no request is owed for it. */
 export function canListenLater(r: { exitCode: number }): boolean {
   return r.exitCode === 1 || r.exitCode === 3
 }

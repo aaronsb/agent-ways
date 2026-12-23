@@ -44,6 +44,7 @@ import {
   configNotice,
   DORMANT_REFUSAL,
   OPERATOR_ORIGINS,
+  WRITE_FAILED,
   canListenLater,
   isNotListening,
   LISTEN_AGAIN_ARGV,
@@ -294,11 +295,12 @@ async function listenOn($: $, mod: Mod): Promise<ProcessRunResult> {
 /** Asks again for the listening attend could not give. attend checks and
  *  enrolls in one step: where listening was turned off since, it stays off,
  *  and the request is dropped for good. So it is with an attend that cannot
- *  check, which refuses the flag. */
+ *  check, which refuses the flag. A failed write settles nothing: the
+ *  session is known by then, and the next poll asks once more. */
 async function listenAgain($: $, mod: Mod) {
   const r = await run($, LISTEN_AGAIN_ARGV)
   // An attend_listen call settled it while attend answered.
-  if (!mod.isListenOwed || canListenLater(r)) return
+  if (!mod.isListenOwed || canListenLater(r) || r.exitCode === WRITE_FAILED) return
   mod.isListenOwed = false
   if (r.exitCode !== 0 || isNotListening(r.stdout)) return
   mod.isListeningOff = false

@@ -122,6 +122,8 @@ type World = {
    *  its record is not written: `listen on` counts, and a drain meanwhile is
    *  refused as well. */
   unknownFor?: number
+  /** How many `listen on --unless-off` calls attend cannot write the record for. */
+  writeFailsFor?: number
   /** Listening was turned off by hand in this process, which `listen on
    *  --unless-off` gives way to. */
   isOff?: boolean
@@ -626,6 +628,10 @@ function host(on: On, world: World) {
       if (cmd.startsWith('listen on')) world.unknownFor = world.unknownFor! - 1
       const why = 'this process runs under claude-code, and nothing binds it to one of its sessions: its shell names a codex session'
       return { ...ok(cmd.includes('--json') ? JSON.stringify({ error: { kind: 'unbound_session', harness: 'claude-code' }, message: why }) : ''), exitCode: 3, stderr: `attend: ${why}` }
+    }
+    if (cmd.includes('--unless-off') && (world.writeFailsFor ?? 0) > 0) {
+      world.writeFailsFor = world.writeFailsFor! - 1
+      return { ...ok(), exitCode: 5, stderr: 'attend listen: could not record the listening state: No space left on device' }
     }
     if (cmd.startsWith('listen beat --mod') && world.noModFlag) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--mod' found" }
     if (cmd.includes('--host') && world.noHostFlag) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--host' found" }
@@ -5099,7 +5105,7 @@ describe('keepalive policy: the pure pieces', () => {
     expect(isUnknownFlag({ exitCode: 2, stderr: "error: unexpected argument '--skills' found" })).toBe(true)
     expect(isUnknownFlag({ exitCode: 1, stderr: 'unexpected argument' })).toBe(false)
     // attend asks again for an unknown session, not for a failed write.
-    expect([0, 1, 2, 3, 4].filter(exitCode => canListenLater({ exitCode }))).toEqual([1, 3])
+    expect([0, 1, 2, 3, 5].filter(exitCode => canListenLater({ exitCode }))).toEqual([1, 3])
   })
 
   test('the compaction after the wrap: its plan, its focus and its report', () => {
@@ -5236,6 +5242,16 @@ describe('the sensor host (ADR-416 item 2)', () => {
       expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
     })
   }
+
+  test('a retry attend could not write is asked again at the next poll', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { listening: 'active', keepwarm: 'off' }, host: true, unknownFor: 1, writeFailsFor: 1 })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(30_000)
+    // The first ask, the retry that could not write, and the one that listens.
+    expect(h.argvs.filter(a => a[1] === 'listen' && a[2] === 'on').map(a => a.includes('--unless-off'))).toEqual([false, true, true])
+    expect(h.live().map(sp => sp.argv)).toEqual([HOST('s1')])
+  })
 
   test('attend_listen in a session attend does not know yet says the mod asks again, and it does', async ($, on) => {
     const clock = mock.clock(on, { now: T0 })
