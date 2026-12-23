@@ -54,7 +54,7 @@ make publish-release COMPONENT="ways attend attend-chat" PUSH=1    # tags each <
 
 `COMPONENT` lists the components, separated by spaces or commas. An entry can name its own level, as in `COMPONENT="ways:minor attend:patch"`, and `LEVEL` sets the level of each entry that names none. A release of several components gets the branch `release/<date>-<n>components`, and the PR title lists each `<c> vX.Y.Z`. A release of one component gets the branch `release/<c>-vX.Y.Z`. `publish-release` checks every listed component before it creates any tag, then pushes the tags one at a time, because GitHub starts no workflow for a push that creates more than three tags.
 
-A release that includes a change under `plugins/attend/` needs a new plugin version, and attend's bump sets that version. When the range since a component's last tag changed the mod, include attend in the same release; `cut-release` refuses the other components otherwise.
+A release that includes a change under `plugins/attend/` needs a new plugin version, and attend's bump sets that version. When the range since a component's last tag changed the mod, include attend in the same release. Without attend, `cut-release` refuses each component whose last tag has the mod's current version.
 
 The mod reaches users before that release. Sessions read it in place from the app checkout, which `ways manage update --commit` moves to `main`, while attend stays at the last released binary. So a merge to `main` that makes the mod send attend a new flag, or read a new exit code or output, also carries a fallback for the released attend, and is tried against that binary before it merges (`docs/attend-and-monitor/mod.md`).
 
