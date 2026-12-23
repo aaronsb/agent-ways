@@ -675,14 +675,8 @@ impl Harness {
                 .stderr(log)
                 .status()
         };
-        let restarts = std::cell::Cell::new(0);
         let fail = |msg: String| -> anyhow::Error {
-            let mut log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            // Each start empties the log, so a launch that fails right after
-            // a restart gives the reason for the restart.
-            if log.trim().is_empty() && restarts.get() > 0 {
-                log = SERVER_LOST.to_string();
-            }
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
             // The session may yet appear, or be up and untagged: never
             // leave it running without state.
             kill_session(&tmux_name);
@@ -711,6 +705,7 @@ impl Harness {
                 Err(e) => Err(format!("running tmux new-session: {e}")),
             }
         };
+        let mut restarts = 0;
         start().map_err(&fail)?;
 
         // setsid -f returns before tmux has made the session. Wait until the
@@ -740,13 +735,13 @@ impl Harness {
             // Another session was the server's last and ended as this launch
             // reached it. That server is gone, so the next client starts one.
             if refused() && Instant::now() <= deadline {
-                if restarts.get() == MAX_RESTARTS {
+                if restarts == MAX_RESTARTS {
                     return Err(fail(format!(
                         "tmux lost its server on each of {} starts of '{tmux_name}'",
                         MAX_RESTARTS + 1
                     )));
                 }
-                restarts.set(restarts.get() + 1);
+                restarts += 1;
                 start().map_err(&fail)?;
             }
             let tagged = session_owner(&tmux_name).flatten().as_deref() == Some(root_tag.as_str());
@@ -764,7 +759,12 @@ impl Harness {
                 break;
             }
             if Instant::now() > deadline {
-                let why = if !tagged {
+                let log_empty = std::fs::read_to_string(&log_path).map_or(true, |l| l.trim().is_empty());
+                let why = if !tagged && restarts > 0 && log_empty {
+                    // Each start empties the log, and the newest has not
+                    // spoken yet: the reason is that of the last restart.
+                    format!("tmux session '{tmux_name}' did not appear: {SERVER_LOST}")
+                } else if !tagged {
                     format!("tmux session '{tmux_name}' did not appear")
                 } else if !taken {
                     format!("the command in '{tmux_name}' never took its environment file")

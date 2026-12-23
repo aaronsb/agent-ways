@@ -599,6 +599,42 @@ fn a_launch_whose_server_never_stays_up_fails_with_the_reason() {
     }
 }
 
+/// A launch that lost one server and then fails for its own reason gives
+/// that reason alone.
+#[cfg(unix)]
+#[test]
+fn a_restarted_launch_reports_only_its_own_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    if !tmux_or_skip("a_restarted_launch_reports_only_its_own_failure") {
+        return;
+    }
+    let mut scratch = Scratch::new("restarted");
+    let bin = scratch.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let lost = scratch.path("lost");
+    // The first `new-session` loses its server; the rest is real tmux.
+    let stub = format!(
+        "#!/bin/sh\ncase \"$*\" in\n*new-session*) if [ ! -e '{0}' ]; then : > '{0}'; echo 'server exited unexpectedly' >&2; exit 1; fi;;\nesac\nexec '{1}' \"$@\"\n",
+        lost.display(),
+        which("tmux").display()
+    );
+    let tmux = bin.join("tmux");
+    std::fs::write(&tmux, stub).unwrap();
+    std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    let name = scratch.name("restarted");
+    let out = cli(&scratch.root)
+        .args(["launch", &name, "--", "/nonexistent/program"])
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(lost.exists(), "the stub never lost a server");
+    assert!(!out.status.success() && err.contains("cannot start"), "{err}");
+    assert!(!err.contains("server exited unexpectedly"), "{err}");
+}
+
 /// A root spelled through `..`, whose directory does not exist until the
 /// launch creates it, owns the session it launched: later commands from the
 /// same spelling, and from the plain one, reach it.
