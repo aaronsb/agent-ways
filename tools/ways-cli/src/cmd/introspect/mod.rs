@@ -15,6 +15,7 @@
 //! - [`sessions`] — session enumeration, the `list` table, transcript discovery.
 //! - [`live`] — which sessions are being written to, by stat on a backoff.
 //! - [`dump`] — `replay --json` and `list --json`.
+//! - [`named`] — the session a `--session` id names.
 //! - [`why`] — the why-fired index and detail.
 //! - [`table`] — the ways table and context lines on agent-tui.
 //! - [`screen`] — the picker, timeline and why-fired screens.
@@ -26,6 +27,7 @@ mod model;
 mod picker;
 mod fires_tab;
 mod live;
+pub(crate) mod named;
 mod report;
 mod scope;
 mod screen;
@@ -53,27 +55,6 @@ use screen::{Introspect, Replay};
 /// log need not be ASCII.
 pub(crate) fn short_id(id: &str) -> String {
     id.chars().take(12).collect()
-}
-
-
-/// Accept the short form printed by the table on read-only commands.
-/// An exact native id wins. Never guess between matching prefixes.
-pub(crate) fn expand_id(id: Option<String>) -> Result<Option<String>> {
-    let Some(short) = id.as_ref().filter(|s| s.chars().count() == 12) else { return Ok(id) };
-    let mut matched = None;
-    let mut ambiguous = false;
-    for s in sessions::gather_sessions(&ways_core::firing::load_events_text(), None) {
-        if s.id == *short {
-            return Ok(id);
-        }
-        if s.id.starts_with(short) && matched.replace(s.id).is_some() {
-            ambiguous = true;
-        }
-    }
-    if ambiguous {
-        bail!("session prefix {short} is ambiguous. Use the full id from `ways session list --json`.");
-    }
-    Ok(matched.or(id))
 }
 
 fn need_terminal(open: &Open, mode: &str) -> Result<()> {

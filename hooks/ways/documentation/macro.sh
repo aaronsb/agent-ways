@@ -21,7 +21,8 @@ ROOT=$(project_root "$PROJECT_DIR")
 
 # State 1: Declined
 if [[ -f "$ROOT/.agents/no-doc-tooling" ]]; then
-  echo "Documentation catalog tooling declined for this project. Remove \`$ROOT/.agents/no-doc-tooling\` to enable."
+  printf 'Documentation catalog tooling declined for this project. '
+  enable_hint "$PROJECT_DIR" "$ROOT" no-doc-tooling
   exit 0
 fi
 
@@ -57,4 +58,4 @@ echo "- Coverage matrix + dangling-edge and supersede-cycle linting"
 echo ""
 echo "To vendor it, use the \`docs\` skill — it carries the install steps and the shared \`adr.yaml\` requirement. Or run \`/project-init\` to scaffold it alongside the rest of the repo."
 echo ""
-echo "To decline permanently: \`mkdir -p '$ROOT/.agents' && touch '$ROOT/.agents/no-doc-tooling'\`"
+decline_hint "$PROJECT_DIR" "$ROOT" no-doc-tooling

@@ -73,11 +73,12 @@ enum Outcome {
     Drifted(PathBuf),
 }
 
-/// Seed or verify `MEMORY.md` for the given project. Idempotent: returns
-/// quietly when the seed is intact; only emits stdout when drift is
-/// detected (so the SessionStart pipeline doesn't get noisy on every run).
-pub fn apply(project_dir: &str) -> Result<()> {
-    let memory_dir = project_memory_dir(project_dir);
+/// Seed or verify `MEMORY.md` for the given project, under the config dir
+/// `claude`. Idempotent: returns quietly when the seed is intact; only emits
+/// stdout when drift is detected (so the SessionStart pipeline doesn't get
+/// noisy on every run).
+pub fn apply(claude: &claude_sessions::ClaudeDir, project_dir: &str) -> Result<()> {
+    let memory_dir = claude.project_dir(project_dir).join("memory");
     if let Outcome::Drifted(diff_path) = reconcile(&memory_dir)? {
         emit_review_prompt(&memory_dir.join("MEMORY.md"), &diff_path);
     }
@@ -123,10 +124,6 @@ fn reconcile(memory_dir: &Path) -> Result<Outcome> {
     let diff_path = write_drift_diff(memory_dir, &content)?;
     write_seed(&memory_file, parsed.as_ref().and_then(preserved).as_deref())?;
     Ok(Outcome::Drifted(diff_path))
-}
-
-fn project_memory_dir(project_dir: &str) -> PathBuf {
-    crate::claude_dir().project_dir(project_dir).join("memory")
 }
 
 fn write_seed(path: &Path, user_context: Option<&str>) -> Result<()> {

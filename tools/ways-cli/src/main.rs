@@ -1813,24 +1813,24 @@ fn run() -> Result<()> {
         }
         Commands::Session { action: Some(action) } => match action {
             SessionCommand::Ways { session, sort, json, matched } => {
-                cmd::list::run(cmd::introspect::expand_id(session)?.as_deref(), &sort, json, matched)
+                cmd::introspect::named::with_session(session, json, |s| cmd::list::run(s, &sort, json, matched))
             }
             SessionCommand::Replay { session, project, all, speed, json, matched, keys, snap, depth } => {
                 let open = cmd::introspect::Open { keys, snap, depth };
-                cmd::introspect::replay(cmd::introspect::expand_id(session)?.as_deref(), project.as_deref(), all, speed, json, matched, &open)
+                cmd::introspect::named::with_session(session, json, |s| cmd::introspect::replay(s, project.as_deref(), all, speed, json, matched, &open))
             }
             SessionCommand::List { project, all, json } => {
                 cmd::introspect::list(project.as_deref(), all, json)
             }
             SessionCommand::Dump { session, project, all, matched } => {
-                cmd::introspect::dump(cmd::introspect::expand_id(session)?.as_deref(), project.as_deref(), all, matched)
+                cmd::introspect::named::with_session(session, true, |s| cmd::introspect::dump(s, project.as_deref(), all, matched))
             }
             SessionCommand::Live { session, project, keys, snap, depth } => {
                 let open = cmd::introspect::Open { keys, snap, depth };
-                cmd::introspect::live(cmd::introspect::expand_id(session)?.as_deref(), project.as_deref(), &open)
+                cmd::introspect::named::with_session(session, false, |s| cmd::introspect::live(s, project.as_deref(), &open))
             }
             SessionCommand::Fires { session, project, all, max_score, limit, matched, json } => {
-                cmd::introspect::fires(cmd::introspect::expand_id(session)?.as_deref(), project.as_deref(), all, max_score, limit, matched, json)
+                cmd::introspect::named::with_session(session, json, |s| cmd::introspect::fires(s, project.as_deref(), all, max_score, limit, matched, json))
             }
             SessionCommand::Reset { session, all, confirm } => cmd::reset::run(session.as_deref(), all, confirm),
             SessionCommand::Subagents { state, session, json } => cmd::subagents::run(state.as_deref(), session.as_deref(), json),

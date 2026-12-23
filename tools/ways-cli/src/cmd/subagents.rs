@@ -13,6 +13,7 @@
 
 use anyhow::{bail, Result};
 
+use super::introspect::named;
 use super::list::{detect_session, NoSession};
 use crate::session;
 
@@ -37,14 +38,11 @@ pub fn run(state: Option<&str>, session: Option<&str>, json: bool) -> Result<()>
     if !session::is_plain_session_id(&session_id) {
         bail!("not a session id: {session_id}");
     }
-    // A named session with no transcript is most likely a typo; the switch is
-    // still written, since a session can be named before its first turn lands.
-    if state.is_some()
-        && session.is_some()
-        && session::harness_of_session(&session_id) == harness_api::HarnessKind::ClaudeCode
-        && claude_sessions::find_transcript_in(&crate::cmd::context::projects_root(), None, &session_id).is_none()
-    {
-        eprintln!("note: no transcript for session {session_id}; check the id (`ways session list` lists them)");
+    // An id that names no session is most likely a typo; the switch is still
+    // written, since a session can be named before its first turn lands.
+    let note = session.filter(|id| !named::exists(id)).map(named::unknown);
+    if let Some(note) = &note {
+        eprintln!("note: {note}");
     }
     if let Some(state) = state {
         session::set_subagents(&session_id, state == "on")?;
@@ -60,7 +58,7 @@ pub fn run(state: Option<&str>, session: Option<&str>, json: bool) -> Result<()>
     };
     let word = |b: bool| if b { "on" } else { "off" };
     if json {
-        let report = serde_json::json!({
+        let mut report = serde_json::json!({
             "session": session_id,
             "subagents": word(on),
             "switch": switch,
@@ -68,6 +66,9 @@ pub fn run(state: Option<&str>, session: Option<&str>, json: bool) -> Result<()>
             "configured": word(configured),
             "project": project,
         });
+        if let Some(note) = note {
+            report["note"] = note.into();
+        }
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }

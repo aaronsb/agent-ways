@@ -360,10 +360,13 @@ resolve_attr_key() {
 }
 
 # Shorten $HOME to ~ for display. Don't use ${var/#$HOME/~}: bash
-# tilde-expands the replacement, turning ~ back into $HOME (a no-op).
+# tilde-expands the replacement, turning ~ back into $HOME (a no-op). A path
+# that holds a control character or a backtick could add text of its own to
+# the agent's context, so it is named from .claude/.
 src_label() {
   case "$1" in
     "") echo "not set in any settings file" ;;
+    *[[:cntrl:]\`]*) echo ".claude/${1##*/}" ;;
     "$HOME"/*) echo "~${1#"$HOME"}" ;;
     *) echo "$1" ;;
   esac

@@ -30,6 +30,10 @@ pub fn fixture(name: &str, setup: impl FnOnce(&Path)) -> &'static Path {
             root.display()
         );
         let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // The chat names its project by the working directory, whose path is
+        // resolved. macOS reaches its temporary folder through a link.
+        let root = ways_core::util::strip_verbatim(&std::fs::canonicalize(&root).unwrap());
         for d in ["home", "config", "cache", "state", "data"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }

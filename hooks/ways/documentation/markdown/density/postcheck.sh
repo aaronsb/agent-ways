@@ -27,8 +27,15 @@ INPUT=$(cat)
 
 # One jq pass — this runs on every Edit/Write PostToolUse, so bail early and
 # keep forks minimal.
+#
+# A path that holds a control character or a backtick reads as empty, and so
+# as no match. The macro prints the path in a code span, where a backtick
+# could add text of its own, and a tab or a newline ends its field here and in
+# the queue.
 { read -r tool; read -r path; read -r session; } < <(
-  printf '%s' "$INPUT" | jq -r '.tool_name // "", (.tool_input.file_path // ""), (.session_id // "")'
+  printf '%s' "$INPUT" | jq -r '.tool_name // "",
+    (.tool_input.file_path // "" | if explode | any(. < 32 or . == 96 or (. >= 127 and . < 160)) then "" else . end),
+    (.session_id // "")'
 )
 
 case "$tool" in Write | Edit | MultiEdit) ;; *) exit 1 ;; esac
