@@ -158,9 +158,11 @@ impl std::fmt::Display for TargetsUnreadable {
 
 impl std::error::Error for TargetsUnreadable {}
 
-/// `p` with a leading `~` or `~/` replaced by the home directory.
+/// `p` with a leading `~` or `~/` replaced by the home directory, and `~\`
+/// too on Windows.
 pub fn expand_tilde(p: &str) -> PathBuf {
-    if let Some(rest) = p.strip_prefix("~/") {
+    let rest = p.strip_prefix("~/").or_else(|| if cfg!(windows) { p.strip_prefix("~\\") } else { None });
+    if let Some(rest) = rest {
         home_dir().join(rest)
     } else if p == "~" {
         home_dir()

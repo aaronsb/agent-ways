@@ -350,6 +350,8 @@ pub(crate) fn way_id_from_path(path: &Path, base: &Path) -> String {
     crate::util::path_to_id(parent.strip_prefix(base).unwrap_or(parent))
 }
 
+/// The value of `name` in the `when:` block, without a trailing YAML comment
+/// (a `#` after a space).
 pub(crate) fn get_when_field(fm: &str, name: &str) -> Option<String> {
     let mut in_when = false;
     let prefix = format!("  {name}:");
@@ -360,6 +362,7 @@ pub(crate) fn get_when_field(fm: &str, name: &str) -> Option<String> {
         }
         if in_when {
             if let Some(val) = line.strip_prefix(&prefix) {
+                let val = val.find(" #").map_or(val, |at| &val[..at]);
                 return Some(val.trim().to_string());
             }
             if !line.starts_with("  ") && !line.is_empty() {
@@ -408,18 +411,26 @@ pub(crate) fn when_holds(content: &str, project_dir: &str) -> bool {
 
 /// Whether `pattern`, a path or a glob relative to the project, names
 /// something that exists there. The path is tried as written first, so a file
-/// whose name holds a glob character is still found.
+/// whose name holds a glob character is still found. A leading `/` is the
+/// project's root, and a dangling link does not exist.
 pub(crate) fn exists_in_project(pattern: &str, project_dir: &str) -> bool {
-    if Path::new(project_dir).join(pattern).exists() {
+    if Path::new(&format!("{project_dir}/{pattern}")).exists() {
         return true;
     }
     let full = format!("{}/{pattern}", glob::Pattern::escape(project_dir));
-    glob::glob(&full).is_ok_and(|mut paths| paths.any(|p| p.is_ok()))
+    glob::glob(&full).is_ok_and(|mut paths| paths.any(|p| p.is_ok_and(|p| p.exists())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_when_value_ends_at_a_trailing_comment() {
+        let fm = "when:\n  project: ~/.claude    # only here\n  file_exists: a#b.md\n";
+        assert_eq!(get_when_field(fm, "project").as_deref(), Some("~/.claude"));
+        assert_eq!(get_when_field(fm, "file_exists").as_deref(), Some("a#b.md"));
+    }
 
     /// A `~` inside the path is part of a name, as in the Windows short name
     /// `RUNNER~1`, and a glob character in the project's own path is literal.
@@ -435,6 +446,14 @@ mod tests {
         assert!(check_when(&Some(dir.clone()), &None, &dir));
         assert!(!check_when(&Some("~".to_string()), &None, &dir));
         assert!(file("docs/a.md") && file("docs/*.md") && !file("docs/*.txt"));
+        // Never outside the project, whatever the path looks like.
+        std::fs::write(base.join("outside.txt"), "").unwrap();
+        assert!(!file(&base.join("outside.txt").to_string_lossy()));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("gone", project.join("docs/dangling.lnk")).unwrap();
+            assert!(!file("docs/dangling.lnk") && !file("docs/*.lnk"));
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 
