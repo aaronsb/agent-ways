@@ -40,6 +40,10 @@ Some guidance depends on project state that can't be known at authoring time:
 
 Static way content handles the universal guidance ("here's how to write good commits"). Macros handle the situational guidance ("this project has 3 files over 800 lines - here they are").
 
+## Size
+
+A macro's output counts toward the size of its way, and the engine shows a way whole or not at all. Codex gives a hook output 7,500 bytes, so a way that prints more never reaches a Codex session. A macro whose result grows with the project prints a short part of it and names the command that prints the rest. The macro of `meta/knowledge/optimization` prints the twelve ways that need attention most and names `macro.sh --all` for the whole table. `tools/ways-cli/tests/way_sizes.rs` holds every shipped way, and the macros that print the most, under the limit.
+
 ## Examples
 
 ### ADR Tooling Detection (documentation/adr)
@@ -47,10 +51,10 @@ Static way content handles the universal guidance ("here's how to write good com
 Implements tri-state detection:
 
 1. **Declined**: `.agents/no-adr-tooling` exists at the project root, the nearest directory holding `.agents/`, else the nearest git checkout. The macro outputs a one-liner noting the project opted out, then the v0 record format, and stops suggesting installation.
-2. **Installed**: `docs/scripts/adr` exists. The macro reads the vendored tool's `TOOL_VERSION` and the `contract:` in `docs/architecture/adr.yaml`, and outputs the guidance for that combination (ADR-304 §10): the v0 commands and record format, the same plus a note that adopting adr/v1 is a decision, the adr/v1 guide, or a warning that the tool cannot enforce the declared contract.
+2. **Installed**: `docs/scripts/adr` exists. The macro reads the vendored tool's `TOOL_VERSION` and the `contract:` in `docs/architecture/adr.yaml`, and outputs the guidance for that combination: the v0 commands and record format, the same plus a note that adopting adr/v1 is a decision, the adr/v1 commands, or a warning that the tool cannot enforce the declared contract.
 3. **Available**: Neither file exists. The macro suggests installing ADR tooling, with setup instructions, and outputs the v0 record format.
 
-The way body stays contract-neutral; everything that depends on the contract comes from the macro. `tests/adr-macro-test.sh` covers each state.
+The way body stays contract-neutral; everything that depends on the contract comes from the macro. The adr/v1 record format is long, so it comes from the macro of a child way, `documentation/adr/record`, and the adr/v1 commands name that way. `tests/adr-macro-test.sh` covers each state.
 
 ### Team Detection (softwaredev/github)
 

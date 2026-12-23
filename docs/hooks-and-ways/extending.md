@@ -56,7 +56,7 @@ The way content goes into Claude's context window, so every token costs somethin
 
 - **Be directive**: "Use conventional commits", not "It is recommended to use conventional commits"
 - **Be specific**: include the exact format, pattern, or command
-- **Be brief**: past about 40 lines, ask whether all of it is needed every time; past 10,000 characters lint fails the way
+- **Be brief**: past about 40 lines, ask whether all of it is needed every time; past 7,500 bytes, macro output included, a Codex session never receives the way, and past 10,000 characters lint fails it
 - **Use tables**: they are dense and scannable
 - **Skip preambles**: deliver the guidance, not a description of it
 
