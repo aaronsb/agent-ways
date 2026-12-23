@@ -365,6 +365,16 @@ mod tests {
     }
 
     #[test]
+    fn conditions_read_back_from_their_own_json_render_the_same_prompt() {
+        // Prices as keepwarm computes them, with every digit a float has.
+        for price in [0.39427020962578635, 0.1 + 0.2, 1.0 / 3.0, 0.0123456789012345] {
+            let c = Conditions { price_per_ping_usd: Measured::Known(price), ..conditions() };
+            let back: Conditions = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+            assert_eq!(render_prompt("the handoff", &back), render_prompt("the handoff", &c), "{price}");
+        }
+    }
+
+    #[test]
     fn an_unknown_verdict_falls_back() {
         for word in ["stop decision", "STOP", "wrap", "", "relay: stop doubt"] {
             let e = parse_reply(&with("verdict", word.into())).unwrap_err();

@@ -29,16 +29,24 @@
 //! Each provider call is logged as a `judge_call` event with purpose
 //! `continuance`, which `ways agent cost` sums with the disclosure calls.
 //!
+//! Each call also leaves one record of what the judge read and answered
+//! ([`ways_agent_core::briefs`]), a fallback before any provider call
+//! included. On `claude-code` the job step keeps it pending and `--parse`
+//! answers it. The record is written after the line is printed, and one
+//! that cannot be written says so on stderr and changes neither the line
+//! nor the exit code. A call that exits 2 judged nothing and leaves none.
+//!
 //! References:
 //! - ADR-418 §10: the judge decides and never works.
 //! - ADR-418 §14: on the Claude Code engine the call is `$.model.complete`.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde_json::json;
+use ways_agent_core::briefs::{self, Brief};
 use ways_agent_core::continuance::{self, Conditions, Verdict};
 use ways_agent_core::cost::{JudgeCall, Usage};
 use ways_agent_core::engine::{self, Continuance, Resolution};
@@ -66,6 +74,15 @@ impl Outcome {
         }
         .unwrap_or_else(|e| json!({ "fallback": format!("encode: {e}") }).to_string())
     }
+
+    /// The outcome as the call's record keeps it.
+    fn kept(&self) -> briefs::Outcome {
+        match self {
+            Outcome::Verdict(v) => briefs::Outcome::Verdict { verdict: v.clone() },
+            Outcome::Job(_) => briefs::Outcome::Pending,
+            Outcome::Fallback(reason) => briefs::Outcome::Fallback { reason: reason.clone() },
+        }
+    }
 }
 
 /// Where an event goes: `session::log_event` outside tests.
@@ -91,7 +108,7 @@ pub fn run(session: &str, handoff: Option<&Path>, parse: bool, caller_hosts: boo
     );
     let project = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     let log = SpendLog { session, project: &project, sink: &|fields| crate::session::log_event(fields) };
-    let outcome = if parse {
+    let (outcome, brief) = if parse {
         let answer: JudgeAnswer = serde_json::from_str(&input).unwrap_or_else(|e| usage(&format!("not a judge answer: {e}")));
         parse_answer(answer, judgement, &log)
     } else {
@@ -100,6 +117,11 @@ pub fn run(session: &str, handoff: Option<&Path>, parse: bool, caller_hosts: boo
         judge(session, handoff, conditions, judgement, |req, wait| ways_agent_core::client::call(req, wait, true), &log)
     };
     println!("{}", outcome.line());
+    let briefs = briefs::Store::continuance();
+    if let Err(e) = if parse { briefs.answer(brief) } else { briefs.keep(&brief) } {
+        // Not eprintln, which panics when nobody reads stderr.
+        let _ = writeln!(std::io::stderr(), "ways judge continuance: the record was not kept in {}: {e}", briefs.dir().display());
+    }
     Ok(())
 }
 
@@ -130,6 +152,7 @@ fn usage(message: &str) -> ! {
 
 /// Judges the boundary: a job for the caller on `claude-code`, else the
 /// verdict the agent answers through `call`, else a fallback naming why.
+/// Beside it, the call's record.
 pub fn judge(
     session: &str,
     handoff: &Path,
@@ -137,11 +160,34 @@ pub fn judge(
     judgement: Result<Continuance, String>,
     call: impl FnOnce(Request, Duration) -> Result<Reply, String>,
     log: &SpendLog<'_>,
+) -> (Outcome, Brief) {
+    let mut brief = Brief::new(session, log.project, crate::LONG_VERSION);
+    let outcome = ask(session, handoff, conditions, judgement, call, log, &mut brief);
+    brief.outcome = outcome.kept();
+    (outcome, brief)
+}
+
+/// [`judge`]'s outcome. What the judge reads, and the call as it was made,
+/// go into `brief` as they are known.
+fn ask(
+    session: &str,
+    handoff: &Path,
+    conditions: Conditions,
+    judgement: Result<Continuance, String>,
+    call: impl FnOnce(Request, Duration) -> Result<Reply, String>,
+    log: &SpendLog<'_>,
+    brief: &mut Brief,
 ) -> Outcome {
+    brief.conditions = serde_json::to_value(&conditions).ok();
+    if let Ok(c) = &judgement {
+        (brief.engine, brief.provider, brief.model) = (Some(c.engine.clone()), Some(c.provider), Some(c.model.clone()));
+        brief.timeout_ms = Some(c.timeout_ms);
+    }
     let text = match std::fs::read_to_string(handoff) {
         Ok(t) => t,
         Err(e) => return Outcome::Fallback(format!("handoff: reading {}: {e}", handoff.display())),
     };
+    brief.set_read(&text, &conditions);
     let c = match judgement {
         Ok(c) => c,
         Err(reason) => return Outcome::Fallback(reason),
@@ -162,12 +208,14 @@ pub fn judge(
         Ok(Reply::Continued(r)) => {
             if let Some(call) = &r.call {
                 log_call(call, None, log);
+                brief.usage = call.usage.clone();
             }
             Outcome::Verdict(r.verdict)
         }
         Ok(Reply::Fallback { reason, call, .. }) => {
             if let Some(call) = &call {
                 log_call(call, Some(&reason), log);
+                brief.usage = call.usage.clone();
             }
             Outcome::Fallback(reason)
         }
@@ -180,14 +228,25 @@ pub fn judge(
 
 /// The verdict in the caller's `$.model.complete` answer to a job, logged
 /// as a call on the Claude Code account. A reason, no text, or a reply that
-/// is not the closed verdict is a fallback.
-pub fn parse_answer(answer: JudgeAnswer, judgement: Result<Continuance, String>, log: &SpendLog<'_>) -> Outcome {
+/// is not the closed verdict is a fallback. Beside it, the call's record as
+/// this step knows it, which answers the one the job step kept.
+pub fn parse_answer(answer: JudgeAnswer, judgement: Result<Continuance, String>, log: &SpendLog<'_>) -> (Outcome, Brief) {
     let (engine, model) = match &judgement {
         Ok(c) if c.provider == Provider::ClaudeCode => (c.engine.clone(), c.model.clone()),
         Ok(c) => (Provider::ClaudeCode.as_str().to_string(), c.model.clone()),
         Err(_) => (Provider::ClaudeCode.as_str().to_string(), "unknown".to_string()),
     };
-    let account = |usage: Option<Usage>| continuance::account_call(&engine, Provider::ClaudeCode, &model, usage);
+    let mut brief = Brief::new(log.session, log.project, crate::LONG_VERSION);
+    (brief.engine, brief.provider, brief.model) = (Some(engine.clone()), Some(Provider::ClaudeCode), Some(model.clone()));
+    brief.usage = answer.usage.clone();
+    let outcome = verdict_in(answer, &engine, &model, log);
+    brief.outcome = outcome.kept();
+    (outcome, brief)
+}
+
+/// [`parse_answer`]'s outcome, with the call logged on `engine` and `model`.
+fn verdict_in(answer: JudgeAnswer, engine: &str, model: &str, log: &SpendLog<'_>) -> Outcome {
+    let account = |usage: Option<Usage>| continuance::account_call(engine, Provider::ClaudeCode, model, usage);
     let JudgeAnswer { text, usage, reason } = answer;
     // A reason is a failed call whatever text came with it.
     let (Some(text), None) = (text, &reason) else {
@@ -255,7 +314,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ways-continuance-cmd-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("handoff.md");
-        std::fs::write(&path, "<!-- wrap=w1 head=abc -->\nContinue work on the judge.\nDO NEXT: write the verb\n").unwrap();
+        std::fs::write(&path, "<!-- wrap=wrap-0001 head=abc -->\nContinue work on the judge.\nDO NEXT: write the verb\n").unwrap();
         path
     }
 
@@ -313,7 +372,7 @@ mod tests {
         let base = ways_agent_core::profile::shipped()["anthropic"].clone();
         let c = judgement("anthropic", Provider::Anthropic).unwrap();
         let call = continuance::priced_call(&c, &base, Some(Usage { input_tokens: 4000, output_tokens: 100, ..Default::default() }));
-        let (out, events) = with_log(|log| {
+        let ((out, _), events) = with_log(|log| {
             judge("s1", &path, conditions(), judgement("anthropic", Provider::Anthropic), |req, wait| {
                 let Request::Continuance(req) = req else { panic!("not a continuance request") };
                 assert_eq!((req.engine.as_str(), req.deadline_ms, req.session.as_str()), ("anthropic", Some(30_000), "s1"));
@@ -353,7 +412,7 @@ mod tests {
             (Ok(Reply::Error { message: "bad request: unknown variant `continuance`".into() }), "agent_error: bad request: unknown variant `continuance`"),
             (Ok(Reply::Fallback { reason: "no_key".into(), latency_ms: 0, call: None }), "no_key"),
         ] {
-            let (out, events) = with_log(|log| judge("s1", &path, conditions(), judgement("anthropic", Provider::Anthropic), |_, _| reply, log));
+            let ((out, _), events) = with_log(|log| judge("s1", &path, conditions(), judgement("anthropic", Provider::Anthropic), |_, _| reply, log));
             assert_eq!(out, Outcome::Fallback(want.to_string()));
             assert_eq!(out.line(), json!({ "fallback": want }).to_string());
             assert!(events.is_empty(), "no call was made: {events:?}");
@@ -362,21 +421,28 @@ mod tests {
         let c = judgement("anthropic", Provider::Anthropic).unwrap();
         let base = ways_agent_core::profile::shipped()["anthropic"].clone();
         let call = Box::new(continuance::priced_call(&c, &base, None));
-        let (out, events) = with_log(|log| {
+        let ((out, _), events) = with_log(|log| {
             judge("s1", &path, conditions(), Ok(c.clone()), |_, _| Ok(Reply::Fallback { reason: "deadline".into(), latency_ms: 30_000, call: Some(call) }), log)
         });
         assert_eq!(out, Outcome::Fallback("deadline".into()));
         assert_eq!((field(&events[0], "outcome"), field(&events[0], "reason"), field(&events[0], "cost_source")), (Some("fallback"), Some("deadline"), Some("unknown")));
+        // Its record holds what the call used, and why it fell back.
+        let used = Usage { input_tokens: 4000, output_tokens: 7, ..Default::default() };
+        let call = Box::new(continuance::priced_call(&c, &base, Some(used.clone())));
+        let ((_, brief), _) = with_log(|log| {
+            judge("s1", &path, conditions(), Ok(c), |_, _| Ok(Reply::Fallback { reason: "invalid_reply: x".into(), latency_ms: 900, call: Some(call) }), log)
+        });
+        assert_eq!((brief.outcome, brief.usage), (briefs::Outcome::Fallback { reason: "invalid_reply: x".into() }, Some(used)));
     }
 
     #[test]
     fn no_judgement_or_no_handoff_is_a_fallback_and_calls_nothing() {
         let path = handoff("none");
         let never = |_: Request, _: Duration| -> Result<Reply, String> { panic!("called the agent") };
-        let (out, _) = with_log(|log| judge("s1", &path, conditions(), Err("no key".into()), never, log));
+        let ((out, _), _) = with_log(|log| judge("s1", &path, conditions(), Err("no key".into()), never, log));
         assert_eq!(out, Outcome::Fallback("no key".into()));
         let missing = path.with_file_name("gone.md");
-        let (out, _) = with_log(|log| judge("s1", &missing, conditions(), judgement("anthropic", Provider::Anthropic), never, log));
+        let ((out, _), _) = with_log(|log| judge("s1", &missing, conditions(), judgement("anthropic", Provider::Anthropic), never, log));
         assert!(matches!(&out, Outcome::Fallback(r) if r.starts_with("handoff: reading ")), "{out:?}");
     }
 
@@ -384,7 +450,7 @@ mod tests {
     fn on_claude_code_the_job_names_the_continuance_model_budget_and_deadline() {
         let path = handoff("cc");
         let never = |_: Request, _: Duration| -> Result<Reply, String> { panic!("called the agent") };
-        let (out, events) = with_log(|log| judge("s1", &path, conditions(), judgement("claude-code", Provider::ClaudeCode), never, log));
+        let ((out, _), events) = with_log(|log| judge("s1", &path, conditions(), judgement("claude-code", Provider::ClaudeCode), never, log));
         let Outcome::Job(job) = &out else { panic!("not a job: {out:?}") };
         assert_eq!((job.model.as_str(), job.max_tokens, job.timeout_ms), ("claude-haiku-5-5", 4096, 30_000));
         assert_eq!(job.system, continuance::SYSTEM);
@@ -394,7 +460,7 @@ mod tests {
         // References:
         // - ADR-713 §5: the continuance judge's jobs send no effort.
         assert_eq!(job.effort, None);
-        assert!(job.prompt.contains("```handoff\n<!-- wrap=w1 head=abc -->\nContinue work on the judge.\nDO NEXT: write the verb\n```"), "{}", job.prompt);
+        assert!(job.prompt.contains("```handoff\n<!-- wrap=wrap-0001 head=abc -->\nContinue work on the judge.\nDO NEXT: write the verb\n```"), "{}", job.prompt);
         assert!(!job.prompt.contains("record_judgements"));
         let line: serde_json::Value = serde_json::from_str(&out.line()).unwrap();
         assert_eq!(line["job"]["model"], "claude-haiku-5-5");
@@ -409,20 +475,20 @@ mod tests {
             "usage": {"input_tokens": 4000, "output_tokens": 120, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
         }))
         .unwrap();
-        let (out, events) = with_log(|log| parse_answer(answer, judgement("claude-code", Provider::ClaudeCode), log));
+        let ((out, _), events) = with_log(|log| parse_answer(answer, judgement("claude-code", Provider::ClaudeCode), log));
         let Outcome::Verdict(v) = &out else { panic!("not a verdict: {out:?}") };
         assert_eq!((v.verdict, v.handoff, v.turns_left), (Decision::Continue, Sufficiency::Sufficient, 6));
         let e = &events[0];
         assert_eq!((field(e, "purpose"), field(e, "cost_source"), field(e, "engine"), field(e, "input_tokens")), (Some("continuance"), Some(CostSource::Account.as_str()), Some("claude-code"), Some("4000")));
         // Prose besides the verdict, a model error, or no text: a fallback.
         let prose = JudgeAnswer { text: Some(format!("I would continue.\n{VALID}")), ..Default::default() };
-        let (out, events) = with_log(|log| parse_answer(prose, judgement("claude-code", Provider::ClaudeCode), log));
+        let ((out, _), events) = with_log(|log| parse_answer(prose, judgement("claude-code", Provider::ClaudeCode), log));
         assert!(matches!(&out, Outcome::Fallback(r) if r.starts_with("invalid_reply: ")), "{out:?}");
         assert_eq!((field(&events[0], "outcome"), field(&events[0], "cost_source")), (Some("fallback"), Some("unknown")));
         let failed = JudgeAnswer { reason: Some("api-error".into()), text: Some(VALID.into()), ..Default::default() };
-        let (out, _) = with_log(|log| parse_answer(failed, Err("no key".into()), log));
+        let ((out, _), _) = with_log(|log| parse_answer(failed, Err("no key".into()), log));
         assert_eq!(out, Outcome::Fallback("model_error: api-error".into()));
-        let (out, _) = with_log(|log| parse_answer(JudgeAnswer::default(), judgement("claude-code", Provider::ClaudeCode), log));
+        let ((out, _), _) = with_log(|log| parse_answer(JudgeAnswer::default(), judgement("claude-code", Provider::ClaudeCode), log));
         assert_eq!(out, Outcome::Fallback("model_error: no text".into()));
     }
 }
