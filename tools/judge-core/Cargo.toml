@@ -14,5 +14,7 @@ publish = false
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 # Object keys keep their insertion order, as in every binary that links this
-# crate, so the continuance brief quotes the conditions in field order.
-serde_json = { version = "1", features = ["preserve_order"] }
+# crate, so the continuance brief quotes the conditions in field order. A
+# float reads back as the value that was written, so the prompt the ways agent
+# renders from a request, or a reader from a kept brief, matches the verb's.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
