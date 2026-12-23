@@ -25,6 +25,10 @@ impl Fx {
     fn new(name: &str) -> Fx {
         let root = std::env::temp_dir().join(format!("ways-lifecycle-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // The target verbs record a resolved path. macOS reaches its
+        // temporary folder through a link.
+        let root = ways_core::util::strip_verbatim(&std::fs::canonicalize(&root).unwrap());
         for d in ["home/.config", "home/.local/share", "home/.local/state", "home/.claude", "cache", "project", "other"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
