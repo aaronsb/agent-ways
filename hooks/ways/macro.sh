@@ -98,7 +98,7 @@ offer_handoff() {
   dir="$real"
   while [[ "$dir" == "$root" || "$dir" == "$root/"* ]]; do
     for note in "$dir/.agents/handoff.wrap.md" "$dir/handoff.wrap.md"; do
-      [[ "$note" == *[[:cntrl:]\`]* ]] && continue
+      printable "$note" || continue
       if [[ -f "$note" && ! -L "$note" && -r "$note" ]]; then
         printf '\nProject handoff available, left by this or another session, at `%s`.\n' "$note"
         return 0
@@ -127,7 +127,7 @@ offer_handoff
 # - ADR-519 item 1: gen2 reads a project's files only from .agents/, and
 #   the base guidance names the migration script for some releases.
 
-if [[ -d "$ROOT/.claude" && "$ROOT" != *[[:cntrl:]\`]* ]]; then
+if [[ -d "$ROOT/.claude" ]] && printable "$ROOT"; then
   left=()
   if [[ -d "$ROOT/.claude/ways" ]]; then
     n=$(find "$ROOT/.claude/ways" ! -type d ! -path "$ROOT/.claude/ways/_template.md" 2>/dev/null | wc -l | tr -d ' ')

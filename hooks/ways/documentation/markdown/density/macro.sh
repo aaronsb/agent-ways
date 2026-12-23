@@ -48,6 +48,9 @@ FRESH=()
 while IFS=$'\t' read -r stamp path words sig sig_rate dash_rate; do
   [[ -n "${path:-}" ]] || continue
   [[ "$stamp" =~ ^[0-9]+$ ]] || continue
+  # A path that holds a control character or a backtick could add text of its
+  # own to the agent's context.
+  [[ "$path" != *[[:cntrl:]\`]* ]] || continue
   (( NOW - stamp <= TTL )) || continue
   FRESH+=("$(printf '`%s` — %s words, %s significance clauses (%s per 1k), %s em-dashes per 1k' \
     "$path" "${words:-?}" "${sig:-?}" "${sig_rate:-?}" "${dash_rate:-?}")")

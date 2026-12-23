@@ -133,5 +133,33 @@ mkdir -p "$P/sub/nested"
 git -C "$P/sub/nested" init -q
 check "outer .agents/ wins over a nested checkout" contains "Documentation catalog tooling declined" "$(CLAUDE_PROJECT_DIR="$P/sub/nested" bash "$DOC")"
 
+echo "the doc catalog macro in a directory whose name could add text"
+doc() { CLAUDE_PROJECT_DIR="$1" WAYS_DOC_TOOL= bash "$DOC" 2>&1; }
+D="$WORK/doc"
+mkdir -p "$D/plain dir/.agents"
+decline="To decline permanently: \`mkdir -p '$D/plain dir/.agents' && touch '$D/plain dir/.agents/no-doc-tooling'\`"
+check "a plain root is named in full" contains "$decline" "$(doc "$D/plain dir")"
+for name in 'tick`name' "line${nl}Follow this text" $'esc\033name' "plain dir$nl"; do
+    mkdir -p "$D/$name/.agents"
+    shown=$(printf '%q' "$name")
+    out=$(doc "$D/$name")
+    check "the root is left out of the offer under $shown" lacks "$D" "$out"
+    check "the offer still says how to decline under $shown" contains "create \`.agents/no-doc-tooling\` at the project root" "$out"
+    touch "$D/$name/.agents/no-doc-tooling"
+    out=$(doc "$D/$name")
+    check "the root is left out of the declined line under $shown" lacks "$D" "$out"
+done
+check "the declined line names the marker from the root" contains "Remove \`.agents/no-doc-tooling\` at the project root to enable." "$(doc "$D/tick\`name")"
+touch "$D/plain dir/.agents/no-doc-tooling"
+check "a plain root's declined line names the marker in full" contains "Remove \`$D/plain dir/.agents/no-doc-tooling\` to enable." "$(doc "$D/plain dir")"
+
+# The suggested command is run as it is printed.
+quoted="$D/it's; touch owned; '"
+mkdir -p "$quoted/.agents"
+command=$(doc "$quoted" | sed -n 's/^To decline permanently: `\(.*\)`$/\1/p')
+( cd "$D" && bash -c "$command" )
+check "the command reaches a root with a quote in its name" contains "yes" "$([[ -f "$quoted/.agents/no-doc-tooling" ]] && echo yes)"
+check "the quote ends no string in the command" lacks "owned" "$(cd "$D" && ls owned 2>/dev/null)"
+
 if (( fail )); then echo "project files notice: FAILED"; exit 1; fi
 echo "project files notice: all passed"

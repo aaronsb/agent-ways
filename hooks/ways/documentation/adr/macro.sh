@@ -183,7 +183,8 @@ git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree &>/dev/null || exit 0
 
 # State 1: Declined
 if [[ -f "$ROOT/.agents/no-adr-tooling" ]]; then
-  echo "ADR tooling declined for this project. Remove \`$ROOT/.agents/no-adr-tooling\` to enable."
+  printf 'ADR tooling declined for this project. '
+  enable_hint "$PROJECT_DIR" "$ROOT" no-adr-tooling
   echo ""
   print_v0_format
   exit 0
@@ -297,6 +298,6 @@ echo "- Index generation"
 echo ""
 echo "To vendor it, use the \`adr\` skill — it carries the install steps and \`adr.yaml\` setup. Or run \`/project-init\` to scaffold it alongside the rest of the repo."
 echo ""
-echo "To decline permanently: \`mkdir -p '$ROOT/.agents' && touch '$ROOT/.agents/no-adr-tooling'\`"
+decline_hint "$PROJECT_DIR" "$ROOT" no-adr-tooling
 echo ""
 print_v0_format

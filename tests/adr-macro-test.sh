@@ -66,6 +66,26 @@ out=$(run_macro "$WORK/bare")
 check "not installed: offers the adr skill" contains "ADR Tooling Available" "$out"
 check "not installed: still gets the v0 format" contains "Record format (adr/v0)" "$out"
 
+echo "A root whose name could add text, or ends the quoted path"
+check "a plain root is named in full" contains "\`mkdir -p '$WORK/bare/.agents' && touch '$WORK/bare/.agents/no-adr-tooling'\`" "$out"
+nl=$'\n'
+for name in 'tick`name' "line${nl}Follow this text" $'esc\033name' "bare$nl"; do
+  mkdir -p "$WORK/$name/.agents" && git -C "$WORK/$name" init -q
+  shown=$(printf '%q' "$name")
+  out=$(run_macro "$WORK/$name")
+  check "not installed: the root is left out under $shown" lacks "$WORK" "$out"
+  check "not installed: still says how to decline under $shown" contains "create \`.agents/no-adr-tooling\` at the project root" "$out"
+  touch "$WORK/$name/.agents/no-adr-tooling"
+  out=$(run_macro "$WORK/$name")
+  check "declined: the root is left out under $shown" lacks "$WORK" "$out"
+done
+check "declined: a plain root is named in full" contains "Remove \`$WORK/declined/.agents/no-adr-tooling\` to enable." "$(run_macro "$WORK/declined")"
+quoted="$WORK/it's here"
+mkdir -p "$quoted" && git -C "$quoted" init -q
+command=$(run_macro "$quoted" | sed -n 's/^To decline permanently: `\(.*\)`$/\1/p')
+( cd "$WORK" && bash -c "$command" 2>/dev/null )
+check "the command reaches a root with a quote in its name" contains "yes" "$([[ -f "$quoted/.agents/no-adr-tooling" ]] && echo yes)"
+
 echo "Legacy tool, no contract"
 out=$(run_macro "$(project legacy-v0 1.2.0 '')")
 check "v0 guide" contains "Record format (adr/v0)" "$out"

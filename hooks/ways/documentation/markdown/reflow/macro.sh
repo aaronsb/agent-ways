@@ -44,6 +44,9 @@ FRESH=()
 while IFS=$'\t' read -r stamp path ranges; do
   [[ -n "${path:-}" ]] || continue
   [[ "$stamp" =~ ^[0-9]+$ ]] || continue
+  # A path that holds a control character or a backtick could add text of its
+  # own to the agent's context.
+  [[ "$path" != *[[:cntrl:]\`]* ]] || continue
   if (( NOW - stamp <= TTL )); then
     if [[ -n "${ranges:-}" ]]; then
       FRESH+=("\`$path\` (lines $ranges)")

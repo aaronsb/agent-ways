@@ -395,6 +395,19 @@ check "a subagent leaves the parent's density queue" "present" \
     "$([[ -s $SESSIONS/sess-env/markdown-density/pending ]] && echo present || echo absent)"
 rm -rf "$CORE/envdom" "$CORE/documentation"
 
+# The markdown macros name the file they counted in a code span. A path that
+# holds a backtick or a control character could add text of its own, so its
+# entry is skipped.
+for kind in density reflow; do
+    Q="$WORK/md-$kind"
+    mkdir -p "$Q/markdown-$kind"
+    for path in 'docs/tick`x.md' $'docs/esc\033.md' docs/plain.md; do
+        printf '%s\t%s\t500\t3\t6\t20\n' "$(date +%s)" "$path"
+    done > "$Q/markdown-$kind/pending"
+    out=$(CLAUDE_SESSION_ID=sess-md WAYS_SCOPE=agent WAYS_SESSION_DIR="$Q" bash "$HOOKS/documentation/markdown/$kind/macro.sh")
+    check "the $kind macro names only the path it can print" "docs/plain.md" "$(grep -o 'docs/[^ ]*md' <<< "$out" | tr '\n' ' ' | sed 's/ $//')"
+done
+
 # #932: the attend macro reports this session's attend state through the
 # CLI. A stand-in `attend` prints canned JSON from $FIX. PATH holds it and
 # the system tools the macro needs, so no installed attend is reachable.
@@ -552,6 +565,16 @@ check "github macro: a hung community profile leaves its six checks unknown" \
 gh_macro GH_SLOW=community GH_404="protection labels" GH_SECURITY=false
 check "github macro: the full table shows a hung check as couldn't check" "| README | couldn't check | — |" \
     "$(grep '^| README |' "$WORK/gh.out")"
+# A settings file is named by its path under the root, so a root whose name
+# holds a backtick or a control character is left out.
+mkdir -p "$WORK/gh-tick\`root/.claude" "$WORK/gh-plain/.claude"
+for d in "$WORK/gh-tick\`root" "$WORK/gh-plain"; do
+    git -C "$d" init -q
+    echo '{"attribution":{"sessionUrl":false}}' > "$d/.claude/settings.json"
+done
+gh_label() { ( cd "$1" && PATH="$GH_SHIMS:$PATH" bash "$HOOKS/softwaredev/delivery/github/macro.sh" 2>/dev/null ) | sed -n 's/^\*\*Session-link trailer.*\[\(.*\)\]$/\1/p'; }
+check "github macro names a settings file by its path" "$WORK/gh-plain/.claude/settings.json" "$(gh_label "$WORK/gh-plain")"
+check "github macro leaves out a root that could add text" ".claude/settings.json" "$(gh_label "$WORK/gh-tick\`root")"
 # Without `timeout` (stock macOS) the macro still runs, its calls unbounded.
 GH_NOTIMEOUT="$WORK/gh-notimeout"
 mkdir -p "$GH_NOTIMEOUT"
