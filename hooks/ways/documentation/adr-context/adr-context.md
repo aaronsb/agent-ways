@@ -3,7 +3,7 @@ description: planning how to implement a feature, deciding an approach, understa
 vocabulary: plan approach debate implement build work pick understand investigate why how decision context tradeoff evaluate option consider scope superseding surveys selective
 scope: agent, subagent
 macro: prepend
-requires: ["Read", "Bash(find:*)", "Bash(wc:*)"]
+requires: ["Read", "Bash(find:*)", "Bash(tr:*)", "Bash(wc:*)"]
 refire: 0.15
 ---
 <!-- epistemic: convention -->

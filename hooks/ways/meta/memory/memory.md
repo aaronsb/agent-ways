@@ -7,7 +7,7 @@ pattern: save.{0,30}(to|this|that).{0,30}memory|note.{0,30}(for|this).{0,30}(lat
 files: projects/[^/]+/memory/.*\.md$
 macro: prepend
 scope: agent
-requires: ["Bash(jq:*)", "Bash(sed:*)", "Bash(ways:*)", "Bash(wc:*)"]
+requires: ["Bash(jq:*)", "Bash(sed:*)", "Bash(ways:*)", "Bash(tr:*)", "Bash(wc:*)"]
 refire: 0.15
 ---
 <!-- epistemic: convention -->
