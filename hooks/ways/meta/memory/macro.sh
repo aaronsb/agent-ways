@@ -34,6 +34,6 @@ if [ ! -f "$MEMORY_FILE" ]; then
 elif [ ! -s "$MEMORY_FILE" ]; then
     echo "**MEMORY.md exists but is empty.** Run \`ways init\` to seed it (ADR-128)."
 else
-    LINES=$(wc -l < "$MEMORY_FILE")
+    LINES=$(wc -l < "$MEMORY_FILE" | tr -d ' ')
     echo "**MEMORY.md has ${LINES} lines.** Review for drift against the ADR-128 seed; add only cross-project user facts under \`## User Context\`."
 fi

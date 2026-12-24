@@ -92,7 +92,7 @@ CURRENT_USER=$(gh config get user -h github.com 2>/dev/null)
 
 # Active contributors — anyone who committed in the last 90 days
 # Local git log is faster and more accurate than API for this
-ACTIVE_CONTRIBUTORS=$(git log --since="90 days ago" --format='%aN' 2>/dev/null | sort -u | wc -l)
+ACTIVE_CONTRIBUTORS=$(git log --since="90 days ago" --format='%aN' 2>/dev/null | sort -u | wc -l | tr -d ' ')
 ACTIVE_CONTRIBUTORS=${ACTIVE_CONTRIBUTORS:-0}
 
 # Repo details
