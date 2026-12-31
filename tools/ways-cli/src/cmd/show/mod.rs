@@ -9,6 +9,7 @@
 mod helpers;
 mod metrics;
 pub mod pull;
+mod recall;
 
 use anyhow::Result;
 use serde_json::json;
@@ -20,6 +21,7 @@ use crate::{frontmatter, session};
 use crate::session::deferred;
 use crate::session::shown::{self, Standing};
 use helpers::{extract_attend_signals, check_sections_text, run_macro, MacroRun};
+pub(crate) use recall::recall_line;
 pub(crate) use helpers::{is_executable, is_project_trusted, session_dir_var};
 use crate::frontmatter::body_text;
 use metrics::{compute_tree_metrics, count_siblings, update_status_text};
@@ -644,7 +646,10 @@ pub(crate) fn apply_disclosure(writes: &[deferred::Disclosure]) {
                     session::bump_check_fires(id, session_id);
                 }
             }
-            Disclosure::Core { session: session_id } => session::stamp_core(session_id),
+            Disclosure::Core { session: session_id, listed } => {
+                session::stamp_core(session_id);
+                session::stamp_listed(session_id, listed);
+            }
         }
     }
 }
@@ -1123,7 +1128,7 @@ pub fn core(session_id: &str) -> Result<String> {
     output.push_str(&update_status_text());
 
     // Stamp core marker, or queue it in a deferred run.
-    if !deferred::defer(deferred::Disclosure::Core { session: session_id.to_string() }) {
+    if !deferred::defer(deferred::Disclosure::Core { session: session_id.to_string(), listed: Vec::new() }) {
         session::stamp_core(session_id);
     }
 

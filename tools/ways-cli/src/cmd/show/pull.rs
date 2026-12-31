@@ -117,6 +117,11 @@ fn resolve(id: &str, project_dir: &str) -> Result<(PathBuf, bool)> {
     Ok((file, local))
 }
 
+/// Whether [`read`] would serve `id`: it is on and resolves.
+pub(super) fn serves(id: &str, project_dir: &str) -> bool {
+    resolve(id, project_dir).is_ok()
+}
+
 /// Whether `file`, links resolved, sits under one of the ways roots, links resolved.
 fn inside_a_root(file: &Path, project_dir: &str) -> bool {
     let Ok(file) = std::fs::canonicalize(file) else { return false };
@@ -265,6 +270,11 @@ fn log_pulled(p: &Pulled) {
         fields.push(("reason", r));
     }
     let mut extra = vec![("out_of_band", json!(p.out_of_band)), ("stamped", json!(p.stamped))];
+    // Whether the line after a compaction named the way in this window, where
+    // the window had one: a read that followed a line.
+    if let Some(listed) = session::was_listed(p.session_id, p.id) {
+        extra.push(("listed", json!(listed)));
+    }
     if let Some(d) = p.epoch_distance {
         extra.push(("epoch_distance", json!(d)));
     }

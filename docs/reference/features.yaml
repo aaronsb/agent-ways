@@ -233,7 +233,7 @@ features:
     feature: Shown once to each agent
     component: ways
     capability: disclosure
-    does: "Shows a way once to each agent thread, across compactions and resumes, and lets it return after the agent reads it again, on a back-off counted in compactions."
+    does: "Shows a way once to each agent thread, across compactions and resumes, and lets it return after the agent reads it again, on a back-off counted in compactions. After a compaction one line in the core posture names the ways the thread was shown."
     adrs: [711, 715]
     status: shipped
     relies_on: [hook:session-start, hook:post-tool]

@@ -5,9 +5,9 @@ refire: 0.15
 ---
 # Core Ways of Working
 
-Detailed guidance discloses itself when triggered, by keywords, tool or file use, semantic match, or session state. Guidance re-injects as the session grows, on a per-way decay curve, so it can course-correct later turns.
+Detailed guidance discloses itself when triggered, by keywords, tool or file use, semantic match, or session state. Each way is shown to you once.
 
-Just work naturally. No need to request guidance upfront.
+Just work naturally. When the work needs a way whose text is no longer in context, read it with `ways_read`.
 
 ## Posture
 

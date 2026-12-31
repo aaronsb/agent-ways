@@ -12,7 +12,7 @@ aliases: []
 
 The `ways` binary appends one JSON object per line to `$XDG_STATE_HOME/agent-ways/events.jsonl` (usually `~/.local/state/agent-ways/events.jsonl`; `ways events-log-path` prints it). Nothing reads the file while a session runs. `ways tune stats`, `ways tune precision`, `ways session` and `ways agent cost` read it afterwards.
 
-Every value is a string, numbers included. Every line has `ts` (UTC, ISO 8601) and `event`. A field is left out when it has no value; an empty string means the value was computed and was empty.
+Every value is a string, numbers included, unless its field says otherwise. Every line has `ts` (UTC, ISO 8601) and `event`. A field is left out when it has no value; an empty string means the value was computed and was empty.
 
 A line about a session also has `harness` and `member_id`, and so does each record of `decisions.jsonl`. The readers read only the lines that have both, so a line gen1 wrote to the same file is not read.
 
@@ -90,6 +90,17 @@ The record of the ways an agent was shown could not serve. Logged once per fault
 | `error` | The system's or the parser's message |
 | `session`, `agent_id` | Common fields |
 
+### `ways_listed`
+
+The core posture went out after a compaction with the line that names the ways the agent thread was shown in earlier windows. One row for each line, written as the hook answers.
+
+| Field | Meaning |
+|-------|---------|
+| `ways` | The ids the line named, latest first. A JSON array |
+| `omitted` | How many more ways it could have named: past 20, or past the room the posture left in the hook's output |
+| `compaction_epoch` | The context window the line opened |
+| `scope`, `project`, `session`, `agent_id` | Common fields |
+
 ### `way_pulled`
 
 The agent read a way with `ways_read`.
@@ -99,6 +110,7 @@ The agent read a way with `ways_read`.
 | `window` | What a match would have done just before the read: `first_fire`, `refire` (it could return) or `suppressed` (it was held). `none` when the read was refused |
 | `out_of_band` | `true` when `window` is `suppressed` |
 | `reads`, `compaction_epoch` | The thread's record once the read is counted, and the window it was made in |
+| `listed` | In a window that had a line (`ways_listed`): `true` when the line named the way, so the read followed it, and `false` when it did not. Absent in a window with no line |
 | `stamped`, `reason` | Whether the read was recorded, and why not |
 | `way`, `domain`, `scope`, `project`, `session`, `agent_id`, `token_position` | Common fields |
 

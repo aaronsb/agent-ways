@@ -78,7 +78,7 @@ sequenceDiagram
         Note over U,S: Auto-compact
         C->>W: SessionStart:compact → ways hook session-start
         W->>W: clear {SESSIONS_ROOT}/{member_id}/, keep the record of shown ways
-        W-->>C: core.md again from the state scan
+        W-->>C: core.md again from the state scan, with a line naming the ways shown
         Note right of C: a way already shown stays quiet until the agent reads it (ways_read)
     end
 ```

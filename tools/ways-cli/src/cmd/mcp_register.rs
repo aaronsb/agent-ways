@@ -259,6 +259,12 @@ pub fn status(dest_root: &Path, default_root: &Path) -> Option<String> {
     registered_command(&config_file(&config_dir(dest_root, default_root).1))
 }
 
+/// Whether the registered `agent-ways` entry runs a `ways-mcp`, from
+/// whichever install.
+pub fn runs_ways_mcp(dest_root: &Path, default_root: &Path) -> bool {
+    status(dest_root, default_root).as_deref().is_some_and(is_ours)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

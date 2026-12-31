@@ -65,15 +65,21 @@ pub enum Disclosure {
         #[serde(default)]
         seen: u64,
     },
-    /// The core posture shown.
-    Core { session: String },
+    /// The core posture shown, with the ways its line after a compaction
+    /// listed. The list travels here and not as a write of its own, which an
+    /// engine from before it could not read, and with it the whole commit.
+    Core {
+        session: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        listed: Vec<String>,
+    },
 }
 
 impl Disclosure {
     /// The session the write belongs to.
     pub fn session(&self) -> &str {
         match self {
-            Disclosure::Commit { session, .. } | Disclosure::Way { session, .. } | Disclosure::Check { session, .. } | Disclosure::Core { session } => session,
+            Disclosure::Commit { session, .. } | Disclosure::Way { session, .. } | Disclosure::Check { session, .. } | Disclosure::Core { session, .. } => session,
         }
     }
 }
@@ -102,6 +108,18 @@ pub fn defer(write: Disclosure) -> bool {
         }
         None => false,
     }
+}
+
+/// Adds the ways the core posture's line listed to the queued posture and
+/// returns true; returns false outside a deferred run, and the caller
+/// records them now.
+pub fn defer_listed(ways: &[String]) -> bool {
+    let mut pending = pending();
+    let Some(queue) = pending.as_mut() else { return false };
+    if let Some(Disclosure::Core { listed, .. }) = queue.iter_mut().rev().find(|w| matches!(w, Disclosure::Core { .. })) {
+        *listed = ways.to_vec();
+    }
+    true
 }
 
 /// Whether this run has queued the way as shown.

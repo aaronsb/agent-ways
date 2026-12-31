@@ -124,7 +124,7 @@ The naive approach would be: at session start, inject every way that's possibly 
 - Ways only fire when their triggers match the current situation, never speculatively
 - Once a way has been shown to an agent, it does not fire again in that agent's thread, in this context window or a later one
 - Each agent keeps its own record: what a subagent was shown does not silence the main agent, or the reverse
-- An agent that needs a way whose text is gone reads it with `ways_read`, which delivers it at once
+- After a compaction one line names the ways the agent was shown, and an agent that needs one whose text is gone reads it with `ways_read`, which delivers it at once
 - That read opens the way to return on a match, after 2 compactions, then 4, then 8 as the agent reads it again
 
 This is *habituation* in the biological sense. The first mention of something is fully attended to, and repeated mentions become background. The cheap substrate cannot tell whether Claude has taken a premise in or lost it, so it does not guess: Claude says so by reading the way again.

@@ -173,6 +173,36 @@ impl Fixture {
             .collect()
     }
 
+    /// The `event` rows about `session`, oldest first.
+    fn events(&self, event: &str, session: &str) -> Vec<Value> {
+        self.rows("events", session).into_iter().filter(|r| r["event"] == event).collect()
+    }
+
+    /// Registers the MCP server with both harnesses, each in its own file,
+    /// as their activations leave it.
+    fn offer_the_tools(&self) {
+        let home = self.base.join("home");
+        let server = home.join(".local/share/agent-ways/bin").join(format!("ways-mcp{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(home.join(".claude.json"), json!({"mcpServers": {"agent-ways": {"command": server}}}).to_string()).unwrap();
+        self.claude_settings("{}");
+        self.codex_settings("");
+    }
+
+    fn claude_settings(&self, text: &str) {
+        let dir = self.base.join("home/.claude");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), text).unwrap();
+    }
+
+    /// Codex's settings with the plugin on, and `server` in the table of its
+    /// MCP server.
+    fn codex_settings(&self, server: &str) {
+        let dir = self.base.join("home/codex-work");
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!("[plugins.\"agent-ways@agent-ways\"]\nenabled = true\n[plugins.\"agent-ways@agent-ways\".mcp_servers.agent-ways]\n{server}\n");
+        std::fs::write(dir.join("config.toml"), text).unwrap();
+    }
+
     /// The store `name` under the state root, such as `refire-counts`.
     fn state(&self, name: &str) -> PathBuf {
         self.base.join("home/.local/state/agent-ways").join(name)
@@ -1002,7 +1032,7 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
     commit(&first);
     commit(&second);
     let record = || std::fs::read_to_string(f.state("refire-counts").join(member(&x)).join("main.json")).unwrap();
-    let once = r#"{"paired/chk":{"reads":0,"epoch":0}}"#;
+    let once = r#"{"paired/chk":{"reads":0,"epoch":0,"order":1}}"#;
     assert_eq!(record(), once, "the way is recorded as shown once");
     assert_eq!(f.check_count(&x, "paired/chk"), 1, "and the check's");
     commit(&first);
@@ -1075,28 +1105,30 @@ fn probe_both(f: &Fixture, c: &str, x: &str) -> (usize, usize) {
 }
 
 /// A read in a later window than the way's showing opens it to return, two
-/// compactions on, by the same count in both hosts.
+/// compactions on, then four after a second read, then eight, by the same
+/// count in both hosts.
 #[test]
-fn a_read_opens_the_way_to_return_in_both_hosts() {
+fn each_read_opens_the_way_to_return_in_both_hosts() {
     let f = Fixture::new();
     let (c, x) = (session("read-claude"), session("read-codex"));
-    let mut shown = vec![probe_both(&f, &c, &x)];
-    compact_both(&f, &c, &x);
-    claude_read(&f, &c, "paired/probe");
-    read_in_codex(&f, &x, "paired/probe");
-    shown.push(probe_both(&f, &c, &x));
-    for _ in 0..3 {
+    assert_eq!(probe_both(&f, &c, &x), (1, 1));
+    for wait in [2, 4, 8] {
         compact_both(&f, &c, &x);
-        shown.push(probe_both(&f, &c, &x));
+        claude_read(&f, &c, "paired/probe");
+        read_in_codex(&f, &x, "paired/probe");
+        for passed in 0..wait {
+            assert_eq!(probe_both(&f, &c, &x), (0, 0), "{passed} of {wait} compactions after the read");
+            compact_both(&f, &c, &x);
+        }
+        assert_eq!(probe_both(&f, &c, &x), (1, 1), "{wait} compactions after the read");
     }
-    assert_eq!(shown, [(1, 1), (0, 0), (0, 0), (1, 1), (0, 0)], "shown, read, one compaction on, two, three");
-    let pulls = |session: &str| f.rows("events", session).into_iter().filter(|r| r["event"] == "way_pulled").collect::<Vec<_>>();
     for (session, harness, id) in [(&c, "claude-code", c.clone()), (&x, "codex", member(&x))] {
-        let rows = pulls(session);
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        let r = &rows[0];
-        assert_eq!((&r["harness"], &r["member_id"], &r["agent_id"]), (&json!(harness), &json!(id), &json!("main")), "{r}");
-        assert_eq!((&r["stamped"], &r["window"], &r["reads"]), (&json!(true), &json!("suppressed"), &json!("1")), "{r}");
+        let rows = f.events("way_pulled", session);
+        assert_eq!(rows.iter().map(|r| &r["reads"]).collect::<Vec<_>>(), ["1", "2", "3"]);
+        for r in rows {
+            assert_eq!((&r["harness"], &r["member_id"], &r["agent_id"]), (&json!(harness), &json!(id), &json!("main")), "{r}");
+            assert_eq!((&r["stamped"], &r["window"]), (&json!(true), &json!("suppressed")), "{r}");
+        }
     }
 }
 
@@ -1119,7 +1151,7 @@ fn a_codex_read_that_delivered_nothing_does_not_count() {
     let x = session("failed-codex");
     codex(&serde_json::to_vec(&codex_read(&f, &x, "paired/probe", true)).unwrap());
     read_in_codex(&f, &x, "paired/absent");
-    let reasons: Vec<Value> = f.rows("events", &x).into_iter().filter(|r| r["event"] == "way_pulled").map(|r| json!([r["reason"], r["stamped"]])).collect();
+    let reasons: Vec<Value> = f.events("way_pulled", &x).iter().map(|r| json!([r["reason"], r["stamped"]])).collect();
     assert_eq!(reasons, [json!(["read failed", false]), json!(["not found", false])]);
     std::fs::write(f.project.join(".agents/ways.yaml"), "enabled: false\n").unwrap();
     read_in_codex(&f, &x, "paired/probe");
@@ -1152,6 +1184,153 @@ fn each_codex_subagent_keeps_its_own_record() {
     }
     let record = |agent: &str| f.state("refire-counts").join(member(&x)).join(format!("{agent}.json")).is_file();
     assert!(["main", "sub-1", "sub-2", "sub-read"].into_iter().all(record));
+}
+
+/// What the line after a compaction opens with.
+const LINE: &str = "Ways shown to you earlier, latest first: ";
+
+/// The line in `text`, whole, or `None`.
+fn line_in(text: &str) -> Option<&str> {
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains(LINE)).collect();
+    assert!(lines.len() < 2, "more than one line: {text}");
+    lines.first().copied()
+}
+
+/// After a compaction the core posture ends in one line that names the ways
+/// the thread was shown, latest first, by the same text in both hosts. A
+/// start before any compaction has none. Each line is a log row, and a read
+/// of a way it named says so.
+#[test]
+fn a_compaction_adds_the_line_in_both_hosts() {
+    let f = Fixture::new();
+    f.offer_the_tools();
+    let (c, x) = (session("line-claude"), session("line-codex"));
+    let start = json!({ "hook_event_name": "SessionStart", "source": "startup" });
+    let first = claude(&f, &[("session-start", claude_payload(&f, &c, start.clone())), ("state", claude_payload(&f, &c, start))]);
+    assert_eq!((line_in(&first), line_in(&codex_context(&codex_payload(&f, "session-start", &x)))), (None, None));
+    let bare = compact_both(&f, &c, &x);
+    assert_eq!((line_in(&bare.0), line_in(&bare.1)), (None, None), "a thread that was shown nothing");
+
+    probe_both(&f, &c, &x);
+    let bash = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "printenv" } });
+    claude_hook(&f, "command", claude_payload(&f, &c, bash));
+    codex_context(&codex_payload(&f, "pre-exec-command", &x));
+    let (claude, codex) = compact_both(&f, &c, &x);
+    let want = format!("{LINE}paired/printenv, paired/probe. If the work at hand needs one that is no longer in context, read it with `ways_read`.");
+    assert_eq!(line_in(&claude), Some(want.as_str()), "{claude}");
+    assert_eq!(codex, claude);
+    assert!(codex.find(CORE) < codex.find(LINE) && codex.ends_with(&want), "it ends the posture: {codex}");
+    let prompt = codex_context(&codex_payload(&f, "prompt-submit", &x));
+    assert_eq!(line_in(&prompt), None, "once a window");
+
+    claude_read(&f, &c, "paired/probe");
+    claude_read(&f, &c, "paired/one");
+    read_in_codex(&f, &x, "paired/probe");
+    read_in_codex(&f, &x, "paired/one");
+    for session in [&c, &x] {
+        let sent = f.events("ways_listed", session);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["ways"], json!(["paired/printenv", "paired/probe"]));
+        assert_eq!((&sent[0]["omitted"], &sent[0]["compaction_epoch"], &sent[0]["agent_id"]), (&json!("0"), &json!("2"), &json!("main")));
+        let listed: Vec<Value> = f.events("way_pulled", session).iter().map(|r| r["listed"].clone()).collect();
+        assert_eq!(listed, [json!(true), json!(false)], "a read of a way the line named, and one of another");
+    }
+    let (claude, codex) = compact_both(&f, &c, &x);
+    let latest = format!("{LINE}paired/one, paired/probe, paired/printenv. If");
+    assert!(claude.contains(&latest) && codex == claude, "a read makes its way the latest: {claude}");
+}
+
+/// The line names only ways a read would serve, and only where the harness
+/// is known to offer the tool that reads them.
+#[test]
+fn the_line_is_left_out_where_it_would_be_no_use() {
+    let f = Fixture::new();
+    let (c, x) = (session("useless-claude"), session("useless-codex"));
+    probe_both(&f, &c, &x);
+    let lines = || {
+        let (claude, codex) = compact_both(&f, &c, &x);
+        assert!(claude.contains(CORE) && codex.contains(CORE));
+        (line_in(&claude).is_some(), line_in(&codex).is_some())
+    };
+    assert_eq!(lines(), (false, false), "no server is registered");
+    f.offer_the_tools();
+    assert_eq!(lines(), (true, true));
+    for rule in ["mcp__agent-ways__ways_read", "mcp__agent-ways", "mcp__agent-ways__*"] {
+        f.claude_settings(&json!({"permissions": {"deny": [rule]}}).to_string());
+        assert_eq!(lines(), (false, true), "denied in Claude Code by {rule}");
+    }
+    f.claude_settings(r#"{"permissions":{"allow":["mcp__agent-ways__*"],"deny":["mcp__agent-ways__attend_send"]}}"#);
+    for server in ["enabled = false", "disabled_tools = [\"ways_read\"]", "enabled_tools = [\"ways_search\"]"] {
+        f.codex_settings(server);
+        assert_eq!(lines(), (true, false), "withheld in Codex by {server}");
+    }
+    f.codex_settings("enabled_tools = [\"ways_read\"]");
+    assert_eq!(lines(), (true, true));
+    let user = f.base.join("home/.claude.json");
+    std::fs::write(&user, json!({"mcpServers": {"agent-ways": {"command": "/elsewhere/other-server"}}}).to_string()).unwrap();
+    assert_eq!(lines(), (false, true), "the user's own server has the name");
+    std::fs::write(&user, json!({"mcpServers": {"agent-ways": {"command": "/a/checkout/bin/ways-mcp"}}}).to_string()).unwrap();
+    assert_eq!(lines(), (true, true), "a checkout's server");
+    std::fs::write(f.project.join(".agents/ways.yaml"), "ways:\n  paired/probe: false\n").unwrap();
+    assert_eq!(lines(), (false, false), "its one way is switched off");
+    std::fs::write(f.project.join(".agents/ways.yaml"), "").unwrap();
+    std::fs::remove_dir_all(f.base.join("home/.local/share/agent-ways/hooks/ways/paired/probe")).unwrap();
+    assert_eq!(lines(), (false, false), "its one way is gone");
+}
+
+/// The line names at most 20 ways, and in Codex as many as the shipped
+/// posture leaves bytes for, and says how many it left out.
+#[test]
+fn the_line_is_capped_by_count_and_by_the_bytes_left() {
+    let f = Fixture::with_core(&shipped_core(), None);
+    f.offer_the_tools();
+    let (c, x) = (session("cap-claude"), session("cap-codex"));
+    let ids: Vec<String> = (0..25).map(|n| format!("paired/a-way-with-a-longer-name-{n:02}")).collect();
+    for id in &ids {
+        let dir = f.base.join("home/.local/share/agent-ways/hooks/ways").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.md", id.rsplit('/').next().unwrap())), "---\ndescription: x\nrefire: 0.15\n---\nbody\n").unwrap();
+        claude_read(&f, &c, id);
+        read_in_codex(&f, &x, id);
+    }
+    // Room in Codex for the line and some of the ways.
+    let base = compact_both(&f, &c, &x).1.lines().filter(|l| !l.contains(LINE)).map(|l| l.len() + 1).sum::<usize>();
+    f.write_core(&format!("{}{}", shipped_core(), padding(harness_codex::BUDGET_BYTES - 400 - base)));
+    let (claude, codex) = compact_both(&f, &c, &x);
+    let named = |text: &str| ids.iter().filter(|id| text.contains(id.as_str())).count();
+    let line = line_in(&claude).unwrap();
+    assert_eq!(named(line), 20);
+    assert!(line.contains(", and 5 more. If") && line.contains(&format!("{LINE}{}, {}", ids[24], ids[23])), "{line}");
+    let line = line_in(&codex).unwrap();
+    let n = named(line);
+    assert!((1..20).contains(&n) && line.contains(&format!(", and {} more. If", 25 - n)), "{line}");
+    assert!(codex.len() <= harness_codex::BUDGET_BYTES && !codex.contains(CUT_NOTE), "{} bytes", codex.len());
+    assert!(codex.len() + ids[0].len() + 2 > harness_codex::BUDGET_BYTES, "one more would have fitted in {} bytes", codex.len());
+    assert_eq!(f.events("ways_listed", &x).last().unwrap()["omitted"], json!((25 - n).to_string()));
+
+    f.write_core(&format!("{}{}", shipped_core(), padding(harness_codex::BUDGET_BYTES - 20 - base)));
+    let codex = compact_both(&f, &c, &x).1;
+    assert_eq!(line_in(&codex), None, "no room for one way");
+    assert!(!codex.contains(CUT_NOTE), "and the posture is whole: {codex}");
+}
+
+/// A line the host failed to write is sent again with the posture, and no
+/// read is taken to follow it until then.
+#[test]
+fn a_line_that_was_not_written_is_sent_again() {
+    let f = Fixture::new();
+    f.offer_the_tools();
+    let (c, x) = (session("lost-claude"), session("lost-codex"));
+    probe_both(&f, &c, &x);
+    let mut v: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
+    v["source"] = json!("compact");
+    let full: &mut [u8] = &mut [];
+    assert!(harness_codex::host().run(&serde_json::to_vec(&v).unwrap()[..], full, &OPERATIONS).is_err());
+    read_in_codex(&f, &x, "paired/probe");
+    assert!(f.events("way_pulled", &x)[0].get("listed").is_none(), "no line reached the agent");
+    compact_both(&f, &c, &x);
+    read_in_codex(&f, &x, "paired/probe");
+    assert_eq!(f.events("way_pulled", &x)[1]["listed"], json!(true));
 }
 
 /// A detached judge a Codex hook starts runs with no hook of its own and no
