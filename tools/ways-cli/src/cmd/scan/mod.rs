@@ -245,7 +245,7 @@ fn has_shown_ancestor(id: &str, shown: &HashSet<String>) -> bool {
 
 /// [`effective_thresholds`], also boosting a way whose ancestor fired earlier
 /// in the same scan (`fired_in_scan`). Lanes show their hits after matching
-/// (scan/order.rs), so an ancestor fired in this scan has no session marker yet;
+/// (scan/order.rs), so an ancestor fired in this scan is not recorded yet;
 /// the lanes walk candidates in tree order, so the ancestor is decided first.
 /// The flag is true when only this scan's ancestor supplied the boost: the
 /// caller then shows the way only if that ancestor is shown.
@@ -257,7 +257,14 @@ fn effective_thresholds_in_scan(
     let cfg = crate::config::global();
     let base = cfg.semantic_fire_probability;
 
-    let by_session = ancestors(&way.id).any(|a| session::way_is_shown(a, session_id));
+    // An ancestor shown in an earlier context window counts: it is not shown
+    // again, so its child would otherwise lose the boost for good at the
+    // first compaction.
+    let by_session = ancestors(&way.id).any(|a| session::way_is_shown(a, session_id))
+        || {
+            let thread = session::shown::thread(session_id);
+            ancestors(&way.id).any(|a| thread.showing(a).is_some())
+        };
     let by_scan = !by_session && ancestors(&way.id).any(|a| fired_in_scan.contains(a));
 
     let semantic = if by_session || by_scan {

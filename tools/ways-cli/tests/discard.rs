@@ -895,6 +895,24 @@ fn a_switched_off_child_keeps_an_enabled_parents_boost_on_the_command_lane() {
     assert_eq!(f.discarded(), expected(Source::ProjectWayKey, "command", &["ctl/kw/child"]));
 }
 
+/// A parent shown in an earlier context window still boosts its child. The
+/// parent is shown once, so a boost that ended with its window would leave
+/// the child out of reach for the rest of the thread: here, withheld for a
+/// parent that is itself held.
+#[cfg(unix)]
+#[test]
+fn a_parent_shown_before_a_compaction_still_boosts_its_child() {
+    let f = Fixture::base("boost-later", Source::None, "ctl/kw/child");
+    write_way(&f.ways_root(), "ctl/kw", "gadget");
+    write_semantic_way(&f.ways_root(), "ctl/kw/child");
+    f.scan(&["file", "--path", "/src/a.gadget"]);
+    assert_eq!(f.fired(), ["ctl/kw"]);
+    f.hook("session-start", &format!(r#"{{"session_id":"{}","hook_event_name":"SessionStart","source":"compact"}}"#, f.session));
+    install_stub_engine(&f.engine(), &["ctl/kw", "ctl/kw/child"], &[("ctl/kw", 0.0), ("ctl/kw/child", 0.23)]);
+    f.scan(&["command", "--command", "gadgetctl run", "--description", "run the gadget"]);
+    assert_eq!(f.fired(), ["ctl/kw", "ctl/kw/child"]);
+}
+
 /// A stash written while a way was on, claimed after it was switched off,
 /// injects only the enabled way and logs the other as a discarded fire on the
 /// subagent lane, in the subagent's scope.
