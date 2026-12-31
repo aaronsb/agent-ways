@@ -61,18 +61,13 @@ pub fn state(
     // transcript is tiny. Removed.)
     if !session::core_is_shown(session_id) {
         let mark = session::deferred::mark();
-        let out = capture_show_core(session_id);
-        // Core is the first unit, admitted whole under Claude Code's cap.
-        // Under a byte cap that it does not fit, it is cut to the room rather
-        // than dropped, so the session never goes without it; a core cut to
-        // nothing is not recorded as shown.
-        let out = if budget.admit(&out) {
-            out
-        } else {
-            let cut = budget.cut_to_fit(&out);
-            budget.admit(&cut);
-            cut
-        };
+        let (index, posture) = crate::cmd::show::core_parts(session_id).unwrap_or_default();
+        // Core is the first unit. Where it does not fit, its index of the
+        // ways is cut before its own text, and it is cut rather than dropped,
+        // so the session never goes without it; a core cut to nothing is not
+        // recorded as shown.
+        let out = budget.fit_core(&index, &posture);
+        budget.admit(&out);
         if out.is_empty() {
             session::deferred::truncate(mark);
         } else {
@@ -206,10 +201,6 @@ fn evaluate_context_threshold(threshold_pct: u64, transcript: Option<&str>) -> b
         crate::cmd::context::pct_used_from_transcript(transcript),
         Some(pct) if pct >= threshold_pct
     )
-}
-
-fn capture_show_core(session_id: &str) -> String {
-    crate::cmd::show::core(session_id).unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -98,6 +98,7 @@ impl World {
             let text = format!("---\ndescription: {name} guidance\nvocabulary: {name} words\n{trigger}\nscope: agent\nrefire: 0.15\n---\n{body}\n");
             std::fs::write(dir.join(format!("{name}.md")), text).unwrap();
         }
+        std::fs::create_dir_all(&corpus).unwrap();
         std::fs::write(corpus.join("core.md"), format!("---\nname: core\n---\n{CORE_BODY}\n")).unwrap();
         w
     }
@@ -315,12 +316,53 @@ fn play(scenario: &Scenario, index: usize, adapter: &Adapter) -> Result<(), Stri
     Ok(())
 }
 
-/// The scenarios set this process's environment, so one test runs them all.
-#[test]
-fn every_adapter_gets_the_same_decisions_but_for_its_facts() {
+/// Takes this process's environment for one test: a world sets it, and the
+/// hosts that run in process read it.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let held = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     for var in ["CLAUDE_AGENT_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CONTEXT_WINDOW", "CODEX_THREAD_ID", "WAYS_AGENT_SOCK"] {
         std::env::remove_var(var);
     }
+    held
+}
+
+/// Where the core posture and the index its macro prints do not both fit, the
+/// index gives way first, in every harness and under an unknown limit too.
+#[test]
+fn a_long_index_gives_way_to_the_posture() {
+    use std::os::unix::fs::PermissionsExt;
+    let _held = alone();
+    let scenario = Scenario { name: "index", options: "", ways: &[], steps: &[] };
+    for a in adapters() {
+        let w = World::new(&scenario, 99, a.name);
+        let script = w.home().join(".local/share/agent-ways/hooks/ways/macro.sh");
+        std::fs::write(&script, "#!/bin/sh\ni=1; while [ $i -le 400 ]; do echo \"| way/number-$i | what it is about |\"; i=$((i+1)); done\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let long = "A line of the posture; eighteen of them take most of the room of 2,000 bytes.\n".repeat(18);
+        let core = w.home().join(".local/share/agent-ways/hooks/ways/core.md");
+        std::fs::write(core, format!("---\nname: core\n---\n{CORE_BODY}\n{long}The posture's last line.\n")).unwrap();
+        for (key, value) in w.env() {
+            std::env::set_var(key, value);
+        }
+        let text = (a.deliver)(&w, &event(&w, Act::Start(StartSource::Startup)).unwrap());
+        let limit = match a.name {
+            "claude-code" => harness_claude::limits::HOOK_TEXT.max,
+            "codex" => harness_codex::START_BUDGET_BYTES,
+            _ => hook_host::QUIET_BYTES,
+        };
+        assert!(text.len() <= limit, "{}: {} bytes", a.name, text.len());
+        let (index, posture) = text.split_once(CORE_BODY).unwrap_or_else(|| panic!("{}: no posture: {text}", a.name));
+        assert!(posture.contains(&long) && posture.contains("The posture's last line.") && posture.contains("Ways version"), "{}: {posture}", a.name);
+        assert!(index.contains("way/number-1 ") && index.contains("[Cut to fit this hook's size limit.]"), "{}: {index}", a.name);
+        assert!(!text.contains("way/number-400 "), "{}", a.name);
+    }
+}
+
+/// The scenarios set this process's environment, so one test runs them all.
+#[test]
+fn every_adapter_gets_the_same_decisions_but_for_its_facts() {
+    let _held = alone();
     let failures: Vec<String> = SCENARIOS
         .iter()
         .enumerate()

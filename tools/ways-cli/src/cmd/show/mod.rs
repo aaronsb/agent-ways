@@ -189,14 +189,49 @@ impl ContextBudget {
     /// note fits; as a harness that previews keeps the head itself. Otherwise,
     /// and when `text` fits, `text` as it is. Charges nothing.
     pub fn cut_to_fit(&self, text: &str) -> String {
-        let room = self.limit.max.saturating_sub(self.used + self.reserved);
-        if self.limit.over == Over::Preview || text.len() <= room {
+        if self.limit.over == Over::Preview || self.measure(text) <= self.room() {
             return text.to_string();
         }
-        let Some(keep) = room.checked_sub(CUT_NOTE.len()) else { return String::new() };
-        let mut end = keep;
-        while !text.is_char_boundary(end) {
-            end -= 1;
+        self.cut(text, self.room())
+    }
+
+    /// The core posture in the room left: `index`, the ways its macro lists,
+    /// then `posture`, its own text. Where both do not fit, the index is cut
+    /// first, at a line break, and ends in [`CUT_NOTE`]: the agent can search
+    /// for a way it was not told of, and not for a rule. A posture that does
+    /// not fit alone goes without the index, through
+    /// [`ContextBudget::cut_to_fit`]. Charges nothing.
+    pub fn fit_core(&self, index: &str, posture: &str) -> String {
+        let whole = format!("{index}{posture}");
+        if self.measure(&whole) <= self.room() {
+            return whole;
+        }
+        let Some(left) = self.room().checked_sub(self.measure(posture)) else { return self.cut_to_fit(posture) };
+        let index = self.cut(index, left.saturating_sub(2));
+        if index.is_empty() {
+            return posture.to_string();
+        }
+        format!("{index}\n\n{posture}")
+    }
+
+    /// The units left in this invocation.
+    fn room(&self) -> usize {
+        self.limit.max.saturating_sub(self.used + self.reserved)
+    }
+
+    /// The head of `text` up to the last line break that leaves room for
+    /// [`CUT_NOTE`] in `room` units, followed by the note, or nothing when not
+    /// even the note fits.
+    fn cut(&self, text: &str, room: usize) -> String {
+        let Some(keep) = room.checked_sub(self.measure(CUT_NOTE)) else { return String::new() };
+        let mut end = 0;
+        let mut taken = 0;
+        for (at, c) in text.char_indices() {
+            taken += self.measure(c.encode_utf8(&mut [0; 4]));
+            if taken > keep {
+                break;
+            }
+            end = at + c.len_utf8();
         }
         let head = &text[..end];
         let head = head.rfind('\n').map_or(head, |i| &head[..i]);
@@ -1082,8 +1117,17 @@ fn version_footer() -> String {
     format!("\n---\n_Ways version: {}_", crate::LONG_VERSION)
 }
 
+/// The session preamble whole, as `ways show core` prints it.
 pub fn core(session_id: &str) -> Result<String> {
+    let (index, posture) = core_parts(session_id)?;
+    Ok(index + &posture)
+}
+
+/// The session preamble in two parts: what the core macro prints, which lists
+/// the ways, and the posture's own text with its footer.
+pub(crate) fn core_parts(session_id: &str) -> Result<(String, String)> {
     let ways_dir = crate::paths::shipped_ways_root();
+    let mut index = String::new();
     let mut output = String::new();
 
     // Run the macro for the dynamic ways table
@@ -1092,8 +1136,8 @@ pub fn core(session_id: &str) -> Result<String> {
         let project_dir = crate::util::project_dir();
         let run = MacroRun { session_id, project_dir: &project_dir, scope: "agent" };
         if let Some(out) = run_macro(&macro_file, &run) {
-            output.push_str(&out);
-            output.push('\n');
+            index.push_str(&out);
+            index.push('\n');
         }
     }
 
@@ -1126,7 +1170,7 @@ pub fn core(session_id: &str) -> Result<String> {
         session::stamp_core(session_id);
     }
 
-    Ok(output)
+    Ok((index, output))
 }
 
 // ── ways show attend/<signal> ──────────────────────────────────
