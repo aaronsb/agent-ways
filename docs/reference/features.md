@@ -46,7 +46,7 @@ Each row's Relies on column names facilities from this list. The Features column
 | `hook:session-start` | A hook that runs when a session starts, resumes, clears or compacts, and can add context to the session | 8 |
 | `hook:prompt` | A hook that runs when the operator submits a prompt, and can add context to the turn | 9 |
 | `hook:pre-tool` | A hook that runs before a tool call, can add context, and can deny the call | 12 |
-| `hook:post-tool` | A hook that runs after a tool call succeeds or fails, and can add context | 7 |
+| `hook:post-tool` | A hook that runs after a tool call succeeds or fails, and can add context | 8 |
 | `hook:stop` | A hook that runs when the agent ends its turn, and can continue the turn with more input | 2 |
 | `hook:pre-compact` | A hook that runs before a compaction, and can supply the compaction instructions | 1 |
 | `hook:subagent-start` | A hook that runs when a subagent starts, and can add context to its first turn | 2 |
@@ -57,7 +57,7 @@ Each row's Relies on column names facilities from this list. The Features column
 | `mcp` | The harness runs an MCP server and offers its tools to the model | 2 |
 | `mcp-register` | agent-ways registers its MCP server in the harness's configuration | 5 |
 | `mcp-channel` | The harness delivers an MCP server's events into the turn and wakes an idle session | 1 |
-| `transcript` | The session transcript files the harness writes, which agent-ways reads for messages, token counts and history | 15 |
+| `transcript` | The session transcript files the harness writes, which agent-ways reads for messages, token counts and history | 14 |
 | `session-registry` | The harness's record of running sessions, which maps a process to its session id | 4 |
 | `prompt-cache` | The model provider's prompt cache that the harness's requests use, and how long an entry lives | 3 |
 | `compaction-control` | A mod or tool can start a compaction with its own instructions and then submit the next turn | 2 |

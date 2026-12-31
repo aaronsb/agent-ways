@@ -230,13 +230,13 @@ features:
     relies_on: [hook:prompt, hook:pre-tool]
     support: {claude-code: yes, codex: unknown}
   - id: refire
-    feature: Re-disclosure and the reset after compaction
+    feature: Shown once to each agent
     component: ways
     capability: disclosure
-    does: "Shows a way again after a wait that grows with each fire and scales with the context window, per agent, and allows one more fire after each compaction."
-    adrs: [126, 166, 711]
+    does: "Shows a way once to each agent thread, across compactions and resumes, and lets it return after the agent reads it again, on a back-off counted in compactions."
+    adrs: [711, 715]
     status: shipped
-    relies_on: [hook:session-start, transcript]
+    relies_on: [hook:session-start, hook:post-tool]
     support: {claude-code: yes, codex: unknown}
   - id: pre-compact-handoff
     feature: Compaction steered by the handoff
