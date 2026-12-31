@@ -819,4 +819,59 @@ mod tests {
         assert_eq!(s.at("resumed", "main", "d/w"), Some((0, 0)), "the one that starts is not");
         assert_eq!(s.at("new", "main", "d/w"), Some((0, 0)), "the fresh one stays");
     }
+
+    /// The fires recorded while a compaction brought every way back, replayed
+    /// through the gate and the store as each thread's compactions and
+    /// matches came. A match in every recorded window, and no read: each way
+    /// comes once to each thread.
+    ///
+    /// References:
+    /// - ADR-715: the figures its evidence gives for these rows.
+    #[test]
+    fn the_recorded_fires_come_once_to_each_thread() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay/fires.tsv");
+        // The ways each thread matched, by epoch.
+        let mut threads: BTreeMap<(String, String), BTreeMap<u64, Vec<String>>> = BTreeMap::new();
+        for line in std::fs::read_to_string(path).unwrap().lines() {
+            let [harness, thread, way, epochs] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line}") };
+            let matches = threads.entry((harness.into(), thread.into())).or_default();
+            for epoch in epochs.split(',') {
+                matches.entry(epoch.parse().unwrap()).or_default().push(way.into());
+            }
+        }
+        let s = Scratch::new("replay");
+        // The matches of one thread, and how many of them the gate lets fire.
+        let replay = |session: &str, matches: &BTreeMap<u64, Vec<String>>| {
+            let (mut matched, mut fired) = (0, 0);
+            for (epoch, ways) in matches {
+                while s.0.epoch(session) < *epoch {
+                    s.0.bump_epoch(session);
+                }
+                for way in ways {
+                    let mut record = s.open(session, "main");
+                    matched += 1;
+                    if record.standing(way).may_fire() {
+                        assert!(record.show(way, record.epoch()), "{session} {way}");
+                        fired += 1;
+                    }
+                }
+            }
+            (matched, fired)
+        };
+        let mut totals: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        // The threads share nothing, so they replay side by side.
+        std::thread::scope(|scope| {
+            let replay = &replay;
+            let running: Vec<_> = threads
+                .iter()
+                .map(|((harness, thread), matches)| (harness, scope.spawn(move || replay(&format!("{harness}-{thread}"), matches))))
+                .collect();
+            for (harness, thread) in running {
+                let (matched, fired) = thread.join().unwrap();
+                let total = totals.entry(harness).or_default();
+                *total = (total.0 + matched, total.1 + fired);
+            }
+        });
+        assert_eq!(totals, BTreeMap::from([("claude-code", (3_545, 906)), ("codex", (1_564, 480))]));
+    }
 }
