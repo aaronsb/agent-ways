@@ -19,7 +19,7 @@
 //!   the lanes in the ways engine and returns a [`Part`] whose commit records
 //!   the disclosure.
 //!
-//! The engine itself, the matching, the refire curves and the disclosure
+//! The engine itself, the matching, the firing gate and the disclosure
 //! state, lives in the `ways` binary and does not change. [`inject`] reaches
 //! it through `ways hook inject`, which reads a [`Call`] and writes a
 //! [`Reply`], and records the disclosure through `ways hook commit` only
@@ -64,9 +64,10 @@ pub const FILE_TOOLS: [&str; 2] = ["Edit", "Write"];
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "lane", rename_all = "kebab-case")]
 pub enum Lane {
-    /// The session-start upkeep: clear the session's disclosure state, so
-    /// the new context window gets its guidance again. `source` is the
-    /// harness's SessionStart source as text.
+    /// The session-start upkeep: clear the session's window state, so the
+    /// core posture is shown again, and count a compaction. The record of
+    /// the ways each thread was shown stays. `source` is the harness's
+    /// SessionStart source as text.
     Reset { source: String },
     /// The state triggers and the core posture.
     State { hook_event: String, prompt: Option<String> },
@@ -113,7 +114,7 @@ pub fn source_name(source: StartSource) -> &'static str {
 
 /// The lanes `event` runs, in order.
 ///
-/// - A SessionStart resets the session's disclosure state, except on a
+/// - A SessionStart resets the session's window state, except on a
 ///   resume, which keeps the context window it had, and then runs the state
 ///   triggers. Claude Code registers the reset on startup, compact and
 ///   clear; a fork starts a session of its own id, so it resets as a

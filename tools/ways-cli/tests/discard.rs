@@ -336,6 +336,13 @@ impl Fixture {
         self.home.join(".cache/agent-ways/user")
     }
 
+    /// Whether main's record says it was shown `way`.
+    fn shown(&self, way: &str) -> bool {
+        let path = self.home.join(".local/state/agent-ways/refire-counts").join(&self.session).join("main.json");
+        let record = std::fs::read_to_string(path).unwrap_or_default();
+        serde_json::from_str::<serde_json::Value>(&record).is_ok_and(|v| v.get(way).is_some())
+    }
+
     /// Run `ways hook <event>` with `payload` on stdin; return stdout.
     fn hook(&self, event: &str, payload: &str) -> String {
         use std::io::Write;
@@ -721,7 +728,7 @@ fn add_check_and_state_ways(f: &Fixture) {
 
 /// A check refused for its switched-off way logs a discarded check fire once
 /// its score clears the threshold, apart from the way's own discarded fire;
-/// a state way logs once per refire window however often its condition holds.
+/// a state way logs once however often its condition holds.
 #[test]
 fn check_and_state_lanes_log_a_discarded_fire() {
     let on = Fixture::new("check-state-on", Source::None);
@@ -749,7 +756,7 @@ fn check_and_state_lanes_log_a_discarded_fire() {
     f.scan(&["command", "--command", "widgetctl run"]);
     let counts: Vec<String> = f.events("check_fired").iter().map(|v| v["fire_count"].as_str().unwrap_or("").to_string()).collect();
     assert_eq!(counts, ["1", "2"]);
-    assert_eq!(f.discarded().len(), 2, "the way's own discard is held by its refire window: {:?}", f.discarded());
+    assert_eq!(f.discarded().len(), 2, "the way's own discard is held by its record: {:?}", f.discarded());
     assert!(!PathBuf::from(format!("{}/{}/check-fires/lab/kw/.value", sessions_root(), f.session)).exists(), "the real check count is untouched");
 
     let project = f.project.to_str().unwrap();
@@ -759,28 +766,47 @@ fn check_and_state_lanes_log_a_discarded_fire() {
     assert_eq!(v["discarded_fires"]["by_way"], serde_json::json!({"lab/kw": {"domain": 1}, "lab/st": {"domain": 1}}), "{v:#}");
 }
 
-/// The reviewer's repro: two `refire: once` ways, one on and one switched
-/// off, met three times on the prompt lane and twice per round on the file
-/// lane. The enabled way fires once and is held once; the switched-off way
-/// logs one discarded fire, as the refire window allows one fire.
+/// Two ways, one on and one switched off, met three times on the prompt lane
+/// and twice per round on the file lane, in each of two windows. The enabled
+/// way fires once and is held once a window; the switched-off way logs one
+/// discarded fire, since a delivered one would have come once.
+///
+/// References:
+/// - ADR-715 item 2: a way is shown once to each agent thread.
 #[test]
-fn a_discarded_fire_meets_the_refire_window() {
+fn a_discarded_fire_follows_the_rule_of_a_delivered_one() {
     let f = Fixture::base("refire", Source::ProjectDomain, "lab/once");
     write_way_with(&f.ways_root(), "lab/once", "doohickey", "agent", "once");
     write_way_with(&f.ways_root(), "ctl/once", "thingamajig", "agent", "once");
-    for _ in 0..3 {
-        f.scan(&["prompt", "--query", "fix the doohickey and the thingamajig"]);
-        f.scan(&["file", "--path", "/src/a.doohickey"]);
-        f.scan(&["file", "--path", "/src/a.thingamajig"]);
+    for window in 0..2 {
+        if window > 0 {
+            f.hook("session-start", &format!(r#"{{"session_id":"{}","hook_event_name":"SessionStart","source":"compact"}}"#, f.session));
+        }
+        for _ in 0..3 {
+            f.scan(&["prompt", "--query", "fix the doohickey and the thingamajig"]);
+            f.scan(&["file", "--path", "/src/a.doohickey"]);
+            f.scan(&["file", "--path", "/src/a.thingamajig"]);
+        }
     }
     assert_eq!(f.fired(), ["ctl/once"], "the enabled way fires once");
     let held: Vec<String> = f.events("way_suppressed").iter().map(|v| v["way"].as_str().unwrap_or("").to_string()).collect();
-    assert_eq!(held, ["ctl/once"], "and is held once in its window");
-    assert_eq!(f.discarded(), expected(Source::ProjectDomain, "prompt", &["lab/once"]), "one discarded fire in the window");
-    assert!(
-        !PathBuf::from(format!("{}/{}/way-engagement/lab__once.json", sessions_root(), f.session)).exists(),
-        "the switched-off way's own refire state is never written"
-    );
+    assert_eq!(held, ["ctl/once", "ctl/once"], "and is held once in each window");
+    assert_eq!(f.discarded(), expected(Source::ProjectDomain, "prompt", &["lab/once"]), "one discarded fire in the thread");
+    assert!(f.shown("ctl/once") && !f.shown("lab/once"), "a discard is not recorded as a showing");
+}
+
+/// A way the thread was shown before it was switched off would not have
+/// been delivered again, so its later matches discard nothing.
+#[test]
+fn a_way_shown_before_it_was_switched_off_discards_nothing() {
+    let f = Fixture::new("late-off", Source::None);
+    f.scan(&["prompt", "--query", "please build the widget"]);
+    assert_eq!(f.fired(), ["lab/kw"]);
+    std::fs::create_dir_all(f.project.join(".agents")).unwrap();
+    std::fs::write(f.project.join(".agents/ways.yaml"), "ways:\n  lab/kw: false\n").unwrap();
+    f.scan(&["prompt", "--query", "please build the widget"]);
+    f.scan(&["file", "--path", "/src/a.widget"]);
+    assert!(f.discarded().is_empty(), "{:?}", f.discarded());
 }
 
 /// The same prompt twice discards once, like the enabled way it would be.
@@ -821,8 +847,8 @@ fn a_keyword_hit_under_the_floor_logs_nothing() {
 }
 
 /// A pull refused for a switched-off way logs one discarded fire on the
-/// pull lane, and the hook that follows records no delivery and no refire
-/// state. With nothing switched off the pull is served and stamped.
+/// pull lane, and the hook that follows records no delivery and no
+/// showing. With nothing switched off the pull is served and stamped.
 #[test]
 fn the_pull_lane_logs_a_refused_read() {
     let pull = |f: &Fixture| {
@@ -830,17 +856,16 @@ fn the_pull_lane_logs_a_refused_read() {
         f.hook("pull", &format!(r#"{{"session_id":"{}","tool_name":"ways_read","tool_input":{{"id":"lab/kw"}},"tool_response":{{"content":"x"}}}}"#, f.session));
         String::from_utf8_lossy(&out.stdout).to_string()
     };
-    let engagement = |f: &Fixture| PathBuf::from(format!("{}/{}/way-engagement/lab__kw.json", sessions_root(), f.session)).exists();
 
     let on = Fixture::new("pull-on", Source::None);
     assert!(pull(&on).contains("Marker lab/kw"), "the read serves the body");
     assert!(on.discarded().is_empty());
-    assert!(engagement(&on), "the hook stamps the pull");
+    assert!(on.shown("lab/kw"), "the hook stamps the pull");
 
     let f = Fixture::new("pull", Source::ProjectWayKey);
     assert!(!pull(&f).contains("Marker lab/kw"), "the read is refused");
     assert_eq!(f.discarded(), expected(Source::ProjectWayKey, "pull", &["lab/kw"]));
-    assert!(f.fired().is_empty() && !engagement(&f), "no delivery and no refire state");
+    assert!(f.fired().is_empty() && !f.shown("lab/kw"), "no delivery and no showing");
 
     // A read with no session belongs to no session's fires.
     ways_cmd(&f.home, &f.project).args(["lookup", "read", "--", "lab/kw"]).output().expect("Failed to run ways lookup read");
@@ -983,11 +1008,12 @@ fn an_unshown_parent_boosts_no_discard() {
     }
 }
 
-/// A session-start way is delivered once per session, so its discard logs
-/// once per session as the ticks advance past its refire window; a
-/// file-exists way keeps the window on both sides.
+/// A session-start way and a file-exists way are each delivered once to
+/// their thread, so their discards log once as the ticks advance and across
+/// a compaction. Each held way logs one `shown` row a window, though the
+/// state lane runs on every prompt.
 #[test]
-fn a_session_start_way_discards_once_per_session() {
+fn a_state_way_discards_once_as_it_is_delivered_once() {
     let f = Fixture::base("session-start", Source::ProjectDomain, "lab/ss");
     let way = |id: &str, trigger: &str| {
         let dir = f.ways_root().join(id);
@@ -1001,7 +1027,10 @@ fn a_session_start_way_discards_once_per_session() {
     way("ctl/fe", "trigger: file-exists\npath: marker.txt");
     std::fs::write(f.project.join("marker.txt"), "").unwrap();
     let transcript = f.base.join(format!("{}.jsonl", f.session));
-    for tick in [1_000u64, 2_000, 80_000, 90_000, 200_000] {
+    for (i, tick) in [1_000u64, 2_000, 80_000, 90_000, 200_000].into_iter().enumerate() {
+        if i == 3 {
+            f.hook("session-start", &format!(r#"{{"session_id":"{}","hook_event_name":"SessionStart","source":"compact"}}"#, f.session));
+        }
         let line = format!(r#"{{"type":"assistant","message":{{"model":"claude-opus-5-5","usage":{{"input_tokens":{tick},"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#);
         std::fs::write(&transcript, format!("{line}\n")).unwrap();
         f.scan(&["state", "--hook-event", "UserPromptSubmit", "--transcript", transcript.to_str().unwrap()]);
@@ -1012,8 +1041,11 @@ fn a_session_start_way_discards_once_per_session() {
         fires.chain(f.events("way_redisclosed")).filter(|v| v["way"] == id).count()
     };
     let discarded = |id: &str| f.discarded().iter().filter(|d| d.0 == id).count();
-    assert_eq!((shown("ctl/ss"), discarded("lab/ss")), (1, 1), "once per session on both sides");
-    assert_eq!((shown("ctl/fe"), discarded("lab/fe")), (2, 2), "a file-exists way refires past its window on both sides");
+    assert_eq!((shown("ctl/ss"), discarded("lab/ss")), (1, 1), "a session-start way, on both sides");
+    assert_eq!((shown("ctl/fe"), discarded("lab/fe")), (1, 1), "a file-exists way, on both sides");
+    let held = |id: &str| f.events("way_suppressed").iter().filter(|v| v["way"] == id).map(|v| v["compaction_epoch"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
+    assert_eq!(held("ctl/fe"), ["0", "1"], "one row a window");
+    assert_eq!(held("ctl/ss"), ["1"], "its trigger is spent in the window it was shown in");
 }
 
 /// Parallel hooks claim a discarded fire once, as they deliver a fire once:

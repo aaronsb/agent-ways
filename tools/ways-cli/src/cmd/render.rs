@@ -7,7 +7,12 @@
 //!
 //! `list` prints the table as ANSI text into a String buffer. The replay
 //! screens draw the same columns on agent-tui and take the cell values and
-//! their styles from here ([`next_cell`], [`traffic`], [`WaypointSet`]).
+//! their styles from here ([`next_cell`], [`zones`], [`traffic`],
+//! [`WaypointSet`]).
+//!
+//! References:
+//! - ADR-715: a way returns only after a read, and then after a number of
+//!   compactions.
 
 use std::fmt::Write;
 use agent_theme::{pair, paint, painter, Events, Role, Style};
@@ -18,16 +23,13 @@ use agent_theme::{pair, paint, painter, Events, Role, Style};
 pub trait WayRow {
     fn id(&self) -> &str;
     fn epoch_fired(&self) -> u64;
-    fn token_pos(&self) -> u64;
     fn trigger(&self) -> &str;
     fn check_fires(&self) -> u64;
     fn depth(&self) -> u64 { 0 }
     fn agent_id(&self) -> &str { "main" }
-    /// Per-way re-fire distance in thousands of tokens, derived from
-    /// this way's ADR-123 `Curve::refire_delta(REFIRE_FLOOR)`. Replaces
-    /// the pre-ADR-123 shared `redisclose_threshold_k` constant — each
-    /// way now renders against its own curve.
-    fn refire_threshold_k(&self) -> u64;
+    /// The compactions before a match may show the way in its agent's
+    /// thread: 0 when one may now, `None` when only a read brings it back.
+    fn compactions_left(&self) -> Option<u64>;
 }
 
 // ── Constants ─────────────────────────────────────────────────
@@ -170,15 +172,15 @@ fn display_id_width<W: WayRow>(w: &W) -> usize {
 pub struct Layout {
     /// Width of the Way ID column
     pub way_col: usize,
-    /// Width of the progress/forecast bar: the terminal less the indent and
+    /// Width of the progress bar: the terminal less the indent and
     /// the gauge's label
     pub bar_width: usize,
     /// Total separator width
     pub separator: usize,
-    /// The terminal width the layout was made for; the timeline's text lines
-    /// fit within it
+    /// The terminal width the layout was made for; the text lines under the
+    /// table fit within it
     pub width: usize,
-    /// The waypoints the rows and the forecast draw
+    /// The waypoints the rows draw
     pub waypoints: WaypointSet,
 }
 
@@ -217,67 +219,21 @@ impl Layout {
         let max_id = ways.iter().map(display_id_width).max().unwrap_or(0);
         Self::for_id_width(max_id)
     }
-
-    /// Bar-only layout for callers that render the timeline bar but no table rows
-    /// (they read `bar_width`/`separator` only); the Way column falls back to its
-    /// floor since there is no content to measure.
-    pub fn detect() -> Self {
-        Self::for_id_width(0)
-    }
 }
 
 // ── Table rendering ───────────────────────────────────────────
 
-/// Compute bar positions for each way's re-disclosure point. Each way
-/// uses its own `refire_threshold_k`, so the resulting positions reflect
-/// per-curve schedules instead of a shared step.
-pub fn compute_bar_positions<W: WayRow>(
-    ways: &[W],
-    context_window_k: u64,
-) -> Vec<Option<usize>> {
-    compute_bar_positions_in(ways, context_window_k, Layout::detect().bar_width)
+/// The distinct numbers of compactions the ways wait, in order. They number
+/// the waypoints, so ways that may return together share one; a way only a
+/// read brings back has none.
+pub fn return_groups<W: WayRow>(ways: &[W]) -> Vec<u64> {
+    ways.iter().filter_map(WayRow::compactions_left).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
 }
 
-/// [`compute_bar_positions`] for a bar `bw` cells wide.
-pub fn compute_bar_positions_in<W: WayRow>(
-    ways: &[W],
-    context_window_k: u64,
-    bw: usize,
-) -> Vec<Option<usize>> {
-    let bw = bw.max(1);
-    ways.iter()
-        .map(|w| {
-            if context_window_k == 0 {
-                return None;
-            }
-            let fire_pos_k = w.token_pos() / 1000;
-            bar_position(fire_pos_k + w.refire_threshold_k(), context_window_k, bw)
-        })
-        .collect()
-}
-
-/// The cell of a bar `bw` cells wide over `context_window_k` that a
-/// re-disclosure at `redisclose_at_k` falls in; `None` with no window.
-pub fn bar_position(redisclose_at_k: u64, context_window_k: u64, bw: usize) -> Option<usize> {
-    let bw = bw.max(1);
-    if context_window_k == 0 {
-        return None;
-    }
-    let bar_pos = ((redisclose_at_k * bw as u64) / context_window_k) as usize;
-    Some(bar_pos.min(bw - 1))
-}
-
-/// Deduplicated sorted positions for cluster assignment.
-pub fn unique_positions(bar_positions: &[Option<usize>]) -> Vec<usize> {
-    let mut positions: Vec<usize> = bar_positions.iter().filter_map(|p| *p).collect();
-    positions.sort();
-    positions.dedup();
-    positions
-}
-
-/// Map a bar position to its cluster index, among `set` waypoints.
-pub fn cluster_of(bar_pos: usize, unique_positions: &[usize], set: usize) -> usize {
-    unique_positions.iter().position(|&p| p == bar_pos).unwrap_or(0) % set.max(1)
+/// The cluster of a way that waits `group` compactions, among `groups` and
+/// for a set of `set` waypoints.
+pub fn cluster_of(group: u64, groups: &[u64], set: usize) -> usize {
+    groups.iter().position(|&g| g == group).unwrap_or(0) % set.max(1)
 }
 
 /// Render table header against a content-sized layout (`Layout::for_rows`).
@@ -300,16 +256,13 @@ pub fn write_way_row_with<W: WayRow>(
     out: &mut String,
     w: &W,
     current_epoch: u64,
-    current_tokens_k: u64,
-    bar_positions: &[Option<usize>],
-    unique_pos: &[usize],
-    index: usize,
+    groups: &[u64],
     row_prefix: &str,
     row_suffix: &str,
     layout: &Layout,
 ) {
     let distance = current_epoch.saturating_sub(w.epoch_fired());
-    let next = predict_next(w, current_epoch, current_tokens_k);
+    let next = predict_next(w, current_epoch);
 
     let prefix = if w.depth() > 0 {
         format!("{}{}", "  ".repeat(w.depth() as usize), "└ ")
@@ -322,8 +275,8 @@ pub fn write_way_row_with<W: WayRow>(
     let (dist_on, dist_off) = pair(distance_style(distance, current_epoch));
 
     let wp = &layout.waypoints;
-    let waypoint = match bar_positions.get(index).copied().flatten() {
-        Some(bar_pos) => wp.text(cluster_of(bar_pos, unique_pos, wp.len())),
+    let waypoint = match w.compactions_left() {
+        Some(group) => wp.text(cluster_of(group, groups, wp.len())),
         None => " ".repeat(wp.width()),
     };
 
@@ -371,213 +324,68 @@ pub fn write_way_row_with<W: WayRow>(
 
 // ── Token timeline ────────────────────────────────────────────
 
-/// Render the full token timeline: usage bar, forecast, zone summary, each
-/// line within `layout.width`.
+/// Render the token gauge and, under it, how many ways a match may bring
+/// back and when, each line within `layout.width`.
 pub fn write_token_timeline<W: WayRow>(
     out: &mut String,
     ways: &[W],
-    unique_pos: &[usize],
     current_tokens_k: u64,
     context_window_k: u64,
     layout: &Layout,
 ) {
     let bar_width = layout.bar_width;
-
     let pct = (current_tokens_k * 100).checked_div(context_window_k).unwrap_or(0).min(100);
     let filled = (pct as usize * bar_width / 100).min(bar_width);
-
-    struct RdPoint {
-        at_k: u64,
-        cluster: usize,
-        past: bool,
-    }
-    let mut points: Vec<RdPoint> = Vec::new();
-    let mut zone_past = 0u32;
-    let mut zone_soon = 0u32;
-    let mut zone_later = 0u32;
-
-    for w in ways {
-        let threshold_k = w.refire_threshold_k();
-        let fire_pos_k = w.token_pos() / 1000;
-        let redisclose_at_k = fire_pos_k + threshold_k;
-        let past = current_tokens_k >= redisclose_at_k;
-
-        let full_bar_pos = ((redisclose_at_k * bar_width as u64)
-            .checked_div(context_window_k)
-            .unwrap_or(0) as usize)
-            .min(bar_width - 1);
-
-        let ci = cluster_of(full_bar_pos, unique_pos, layout.waypoints.len());
-
-        points.push(RdPoint {
-            at_k: redisclose_at_k,
-            cluster: ci,
-            past,
-        });
-
-        if past {
-            zone_past += 1;
-        } else {
-            let dist = redisclose_at_k.saturating_sub(current_tokens_k);
-            if threshold_k > 0 && dist <= threshold_k / 4 {
-                zone_soon += 1;
-            } else {
-                zone_later += 1;
-            }
-        }
-    }
-
-    let future_points: Vec<&RdPoint> = points.iter().filter(|p| !p.past).collect();
-
-    let (zoom_start, zoom_end, zoom_span) = if !future_points.is_empty() {
-        let min_rd = future_points.iter().map(|p| p.at_k).min().unwrap_or(current_tokens_k);
-        let max_rd = future_points.iter().map(|p| p.at_k).max().unwrap_or(context_window_k);
-        let zs = current_tokens_k;
-        let ze = (max_rd + (max_rd - min_rd) / 4).min(context_window_k);
-        (zs, ze, ze.saturating_sub(zs).max(1))
-    } else {
-        (0, 0, 0)
-    };
-
-    // Usage bar
-    let bar_style = traffic(pct < 50, pct < 75);
-
-    let zoom_bar_start = if context_window_k > 0 && zoom_span > 0 {
-        ((zoom_start * bar_width as u64) / context_window_k) as usize
-    } else {
-        0
-    };
-    let zoom_bar_end = if context_window_k > 0 && zoom_span > 0 {
-        ((zoom_end * bar_width as u64) / context_window_k) as usize
-    } else {
-        0
-    }
-    .min(bar_width.saturating_sub(1));
-
-    let mut bar = String::new();
-    for i in 0..bar_width {
-        if i < filled {
-            bar.push('█');
-        } else {
-            bar.push('░');
-        }
-    }
+    let bar = format!("{}{}", "█".repeat(filled), "░".repeat(bar_width - filled));
     let _ = writeln!(
         out,
         "  {} {pct}% ({current_tokens_k}K / {context_window_k}K)",
-        paint(bar_style, &bar)
+        paint(traffic(pct < 50, pct < 75), &bar)
     );
 
-    // Zoom boundary arrows
-    if zoom_span > 0 {
-        let mut arrow_line = String::from("  ");
-        for i in 0..bar_width {
-            if i == zoom_bar_start || i == zoom_bar_end {
-                arrow_line.push('^');
-            } else {
-                arrow_line.push(' ');
-            }
-        }
-        let _ = writeln!(out, "{}", paint(Role::Muted, arrow_line));
+    let zones: Vec<String> = zones(ways, &painter().decor().events).into_iter().map(|(text, style)| paint(style, text)).collect();
+    if zones.is_empty() {
+        return;
     }
-
-    // Forecast
-    if !future_points.is_empty() {
-        // A waypoint takes the set's width, so the strip has that many
-        // fewer slots.
-        let wp = &layout.waypoints;
-        let slots = (bar_width / wp.width()).max(1);
-        let mut zoom_markers: Vec<Option<usize>> = vec![None; slots];
-        for p in &future_points {
-            let offset = p.at_k.saturating_sub(zoom_start);
-            let pos = ((offset * slots as u64) / zoom_span) as usize;
-            let pos = pos.min(slots - 1);
-            if zoom_markers[pos].is_none() {
-                zoom_markers[pos] = Some(p.cluster);
-            }
-        }
-
-        let _ = writeln!(out);
-        let _ = writeln!(
-            out,
-            "  {} {}",
-            paint(Style::new().bold(), "Forecast"),
-            paint(Role::Muted, format!("({zoom_start}K → {zoom_end}K)"))
-        );
-
-        let mut marker_str = String::from("  ");
-        for marker in &zoom_markers {
-            match marker {
-                Some(ci) => marker_str.push_str(&wp.text(*ci)),
-                None => marker_str.push_str(&format!("{:<w$}", '·', w = wp.width())),
-            }
-        }
-        let _ = writeln!(out, "{marker_str}");
-
-        // Scale labels
-        let mid_k = zoom_start + zoom_span / 2;
-        let mid_pos = bar_width / 2;
-        let end_label = format!("{zoom_end}K");
-        let end_pos = bar_width - end_label.len();
-        let mut label_line = String::new();
-        let start_label = format!("{zoom_start}K");
-        label_line.push_str(&start_label);
-        let pad1 = mid_pos.saturating_sub(start_label.len());
-        label_line.push_str(&" ".repeat(pad1));
-        let mid_label = format!("{mid_k}K");
-        label_line.push_str(&mid_label);
-        let pad2 = end_pos.saturating_sub(mid_pos + mid_label.len());
-        label_line.push_str(&" ".repeat(pad2));
-        label_line.push_str(&end_label);
-        let _ = writeln!(out, "  {}", paint(Role::Muted, label_line));
+    let room = layout.width.saturating_sub(INDENT);
+    let legend: Vec<String> = [
+        "now = shown again on the next match",
+        "waiting = shown again on a match after more compactions",
+        "after a read = quiet until the agent reads it",
+    ]
+    .iter()
+    .map(|t| paint(Role::Muted, *t))
+    .collect();
+    for line in fit_items(&zones, "  ", room).into_iter().chain(fit_items(&legend, &paint(Role::Muted, "  │  "), room)) {
+        let _ = writeln!(out, "  {line}");
     }
+}
 
-    // Zone summary
-    let mut zones = Vec::new();
-    let ev = painter().decor().events;
-    if zone_past > 0 {
-        zones.push(paint(Role::Ok, format!("{} {zone_past} re-disclose now", ev.due[0])));
-    }
-    if zone_soon > 0 {
-        zones.push(paint(WARN, format!("{} {zone_soon} approaching", ev.approaching)));
-    }
-    if zone_later > 0 {
-        zones.push(paint(Role::Muted, format!("{} {zone_later} distant", ev.due[1])));
-    }
+/// How many ways may return now, wait for a compaction, or wait for a read:
+/// each count that is not zero, with its mark and style.
+pub fn zones<W: WayRow>(ways: &[W], ev: &Events) -> Vec<(String, Style)> {
+    let count = |pick: fn(Option<u64>) -> bool| ways.iter().filter(|w| pick(w.compactions_left())).count();
+    [
+        (count(|l| l == Some(0)), ev.due[0], "now", Style::new().role(Role::Ok)),
+        (count(|l| l.is_some_and(|n| n > 0)), ev.approaching, "waiting", WARN),
+        (count(|l| l.is_none()), ev.due[1], "after a read", Style::new().role(Role::Muted)),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, mark, text, style)| (format!("{mark} {n} {text}"), style))
+    .collect()
+}
 
-    if !zones.is_empty() {
-        // Summarize per-way re-fire intervals. Identical thresholds
-        // render as a single "NK interval"; heterogeneous ones render
-        // as a "min–max K intervals" range so the per-way curve story
-        // stays visible at a glance.
-        let thresholds: Vec<u64> = ways.iter().map(|w| w.refire_threshold_k()).collect();
-        let interval_label = if thresholds.is_empty() {
-            String::from("—")
-        } else {
-            let min = *thresholds.iter().min().unwrap();
-            let max = *thresholds.iter().max().unwrap();
-            if min == max {
-                format!("{min}K interval")
-            } else {
-                format!("{min}–{max}K intervals")
-            }
-        };
-        zones.push(paint(Role::Muted, format!("│ {interval_label}")));
-        let room = layout.width.saturating_sub(INDENT);
-        for line in fit_items(&zones, "  ", room) {
-            let _ = writeln!(out, "  {line}");
-        }
-        let legend: Vec<String> = [
-            "now = past threshold, will re-inject on next match",
-            "approaching = near threshold",
-            "distant = far from re-injection",
-        ]
-        .iter()
-        .map(|t| paint(Role::Muted, *t))
-        .collect();
-        for line in fit_items(&legend, &paint(Role::Muted, "  │  "), room) {
-            let _ = writeln!(out, "  {line}");
-        }
+/// Name the ways shown in earlier context windows, which have no row in this
+/// one and stay quiet all the same.
+pub fn write_shown_earlier(out: &mut String, names: &[String], layout: &Layout) {
+    if names.is_empty() {
+        return;
+    }
+    let room = layout.width.saturating_sub(INDENT);
+    let _ = writeln!(out, "  {}", paint(Style::new().bold(), format!("Shown in earlier windows ({})", names.len())));
+    for line in fit_items(names, "  ", room) {
+        let _ = writeln!(out, "  {}", paint(Role::Muted, line));
     }
 }
 
@@ -606,7 +414,7 @@ fn fit_items(items: &[String], sep: &str, width: usize) -> Vec<String> {
 
 // ── Shared helpers ────────────────────────────────────────────
 
-/// Warn is drawn bold wherever it stands for "approaching".
+/// Warn is drawn bold wherever it stands for a way that is on its way back.
 const WARN: Style = Style::new().role(Role::Warn).bold();
 
 /// The traffic-light style: ok when `good`, warn when `fair`, else err.
@@ -629,41 +437,26 @@ pub fn distance_style(distance: u64, current_epoch: u64) -> Style {
     )
 }
 
-/// Predict when a way will next re-disclose against its own curve.
-pub fn predict_next<W: WayRow>(
-    w: &W,
-    current_epoch: u64,
-    current_tokens_k: u64,
-) -> String {
-    let (text, style) = next_cell(w, current_epoch, current_tokens_k, &painter().decor().events);
+/// [`next_cell`] as ANSI text.
+pub fn predict_next<W: WayRow>(w: &W, current_epoch: u64) -> String {
+    let (text, style) = next_cell(w, current_epoch, &painter().decor().events);
     paint(style, text)
 }
 
-/// The Re-disclose cell's text and style: when a way will next
-/// re-disclose against its own curve. Every form fits the column's
-/// [`RD_W`] cells: `● now`, `◐ 80%`, `↩ epoch 43` for the epoch its check
-/// re-discloses it at, `↩ suppressed` when that is past reach, each mark
-/// the theme's event glyph (`ev`).
-pub fn next_cell<W: WayRow>(
-    w: &W,
-    current_epoch: u64,
-    current_tokens_k: u64,
-    ev: &Events,
-) -> (String, Style) {
-    let threshold_k = w.refire_threshold_k();
-    let token_pos_k = w.token_pos() / 1000;
-    let token_distance_k = current_tokens_k.saturating_sub(token_pos_k);
-    let token_pct = (token_distance_k * 100).checked_div(threshold_k).unwrap_or(0);
+/// The Re-disclose cell's text and style: what brings the way back. Every
+/// form fits the column's [`RD_W`] cells: `● now`, `◐ 1 window`, `◔ 4
+/// windows` for the compactions left, and `after a read`. A way whose check
+/// has fired says what the check waits for instead: `↩ epoch 43` for the
+/// epoch it re-discloses at, `↩ suppressed` when that is past reach. Each
+/// mark is the theme's event glyph (`ev`).
+pub fn next_cell<W: WayRow>(w: &W, current_epoch: u64, ev: &Events) -> (String, Style) {
     let muted = Style::new().role(Role::Muted);
-
-    if token_pct >= 100 {
-        return (format!("{} now", ev.due[0]), Style::new().role(Role::Ok));
-    }
-    if token_pct >= 75 {
-        return (format!("{} {token_pct}%", ev.approaching), WARN);
-    }
-    if token_pct >= 50 {
-        return (format!("{} {token_pct}%", ev.halfway), muted);
+    match w.compactions_left() {
+        Some(0) => return (format!("{} now", ev.due[0]), Style::new().role(Role::Ok)),
+        Some(1) => return (format!("{} 1 window", ev.approaching), WARN),
+        Some(n @ 2..=99) => return (format!("{} {n} windows", ev.halfway), muted),
+        Some(_) => return (format!("{} 99+ windows", ev.halfway), muted),
+        None => {}
     }
 
     let epoch_distance = current_epoch.saturating_sub(w.epoch_fired());
@@ -680,7 +473,7 @@ pub fn next_cell<W: WayRow>(
         }
     }
 
-    ("─".into(), muted)
+    ("after a read".into(), muted)
 }
 
 pub fn format_trigger(trigger: &str) -> String {
@@ -721,11 +514,10 @@ mod tests {
     impl WayRow for MockWay {
         fn id(&self) -> &str { self.id }
         fn epoch_fired(&self) -> u64 { 2 }
-        fn token_pos(&self) -> u64 { 0 }
         fn trigger(&self) -> &str { "keyword" }
         fn check_fires(&self) -> u64 { 0 }
         fn depth(&self) -> u64 { self.depth }
-        fn refire_threshold_k(&self) -> u64 { 40 }
+        fn compactions_left(&self) -> Option<u64> { Some(2) }
     }
 
     fn nights() -> Option<agent_theme::Waypoints> {
@@ -739,34 +531,39 @@ mod tests {
             let layout = Layout::for_id_width_in(3, 120, set);
             let mut out = String::new();
             write_table_header_with(&mut out, &layout);
-            write_way_row_with(&mut out, &MockWay { id: "adr", depth: 0 }, 9, 0, &[Some(0)], &[0], 0, "", "", &layout);
+            write_way_row_with(&mut out, &MockWay { id: "adr", depth: 0 }, 9, &[2], "", "", &layout);
             let lines: Vec<&str> = out.lines().collect();
             let (head, row) = (lines[0], lines[2]);
             // The display column `needle` starts at.
             let col = |line: &str, needle: &str| agent_tui::wrap::str_width(&line[..line.find(needle).unwrap()]);
             assert_eq!(col(row, set.glyph(0)), col(head, WAYPOINT_HEADER), "width {wide}: the waypoint under its header");
-            assert_eq!(col(row, "─"), col(head, "Re-disclose"), "width {wide}: Re-disclose under its header");
+            assert_eq!(col(row, "◔"), col(head, "Re-disclose"), "width {wide}: Re-disclose under its header");
             assert_eq!(col(head, "Re-disclose") - col(head, WAYPOINT_HEADER), wide + COL_GAP);
         }
     }
 
+    /// Ways that may return after the same number of compactions share a
+    /// waypoint, in either set, and a way only a read brings back has none.
     #[test]
-    fn a_two_cell_waypoint_set_halves_the_plain_forecast_slots() {
+    fn ways_that_return_together_share_a_waypoint() {
         let _g = agent_theme::scoped(agent_theme::Painter::plain());
-        let strip = |set: WaypointSet| {
-            let layout = Layout::for_id_width_in(3, 80, set);
-            let mut out = String::new();
-            write_token_timeline(&mut out, &[MockWay { id: "adr", depth: 0 }], &[], 10, 200, &layout);
-            let lines: Vec<String> = out.lines().map(str::to_string).collect();
-            let at = lines.iter().position(|l| l.contains("Forecast")).expect("a forecast");
-            (lines[at + 1].clone(), layout.bar_width)
-        };
-        let (one, bar) = strip(WaypointSet::default());
-        assert_eq!(agent_tui::wrap::str_width(&one), 2 + bar, "one cell a slot");
-        assert!(one.contains("··"));
-        let (two, bar) = strip(WaypointSet::new(nights(), agent_theme::ColorDepth::TrueColor));
-        assert_eq!(agent_tui::wrap::str_width(&two), 2 + bar / 2 * 2, "two cells a slot, half as many");
-        assert!(two.contains('🌴') && !two.contains("··"), "{two}");
+        let ways = [Due { epoch: 1, checks: 0, left: Some(4) }, Due { epoch: 1, checks: 0, left: None }, Due { epoch: 1, checks: 0, left: Some(1) }, Due { epoch: 1, checks: 0, left: Some(4) }];
+        let groups = return_groups(&ways);
+        assert_eq!(groups, vec![1, 4]);
+        for set in [WaypointSet::default(), WaypointSet::new(nights(), agent_theme::ColorDepth::TrueColor)] {
+            let layout = Layout::for_id_width_in(3, 120, set);
+            let rows: Vec<String> = ways
+                .iter()
+                .map(|w| {
+                    let mut out = String::new();
+                    write_way_row_with(&mut out, w, 1, &groups, "", "", &layout);
+                    out
+                })
+                .collect();
+            let has = |row: usize, cluster: usize| rows[row].contains(set.glyph(cluster));
+            assert!(has(0, 1) && has(3, 1) && has(2, 0), "{rows:?}");
+            assert!(!has(1, 0) && !has(1, 1), "{:?}", rows[1]);
+        }
     }
 
     #[test]
@@ -776,7 +573,7 @@ mod tests {
         let (on, off) = p.pair(Role::Selection);
         let layout = Layout::for_id_width_in(3, 120, WaypointSet::default());
         let mut row = String::new();
-        write_way_row_with(&mut row, &MockWay { id: "adr", depth: 0 }, 9, 0, &[None], &[], 0, &on, off, &layout);
+        write_way_row_with(&mut row, &MockWay { id: "adr", depth: 0 }, 9, &[2], &on, off, &layout);
         let line = row.lines().next().unwrap();
         let body = line.strip_suffix(off).expect("the row ends with its own reset");
         let resets = body.matches(agent_theme::RESET).count();
@@ -784,7 +581,7 @@ mod tests {
         assert_eq!(body.matches(&format!("{}{on}", agent_theme::RESET)).count(), resets, "every inner reset re-applies the row style: {line:?}");
         // Without a row style nothing is re-applied.
         let mut plain = String::new();
-        write_way_row_with(&mut plain, &MockWay { id: "adr", depth: 0 }, 9, 0, &[None], &[], 0, "", "", &layout);
+        write_way_row_with(&mut plain, &MockWay { id: "adr", depth: 0 }, 9, &[2], "", "", &layout);
         assert!(!plain.contains(&format!("{}{on}", agent_theme::RESET)));
     }
 
@@ -792,91 +589,64 @@ mod tests {
     struct Due {
         epoch: u64,
         checks: u64,
-        token_k: u64,
+        left: Option<u64>,
     }
 
     impl WayRow for Due {
         fn id(&self) -> &str { "d/w" }
         fn epoch_fired(&self) -> u64 { self.epoch }
-        fn token_pos(&self) -> u64 { self.token_k * 1000 }
         fn trigger(&self) -> &str { "keyword" }
         fn check_fires(&self) -> u64 { self.checks }
-        fn refire_threshold_k(&self) -> u64 { 100 }
+        fn compactions_left(&self) -> Option<u64> { self.left }
     }
 
     /// Every form of the Re-disclose cell fits its column: the check's
-    /// epoch at the largest epochs, `↩ suppressed`, and the percentages.
+    /// epoch at the largest epochs, `↩ suppressed`, and every wait.
     #[test]
     fn every_re_disclose_cell_fits_its_column() {
-        let cell = |w: Due, epoch: u64, tokens_k: u64| next_cell(&w, epoch, tokens_k, &Events::DEFAULT).0;
+        let cell = |epoch: u64, checks: u64, left: Option<u64>| next_cell(&Due { epoch, checks, left }, epoch, &Events::DEFAULT).0;
         // Two check fires put the next one epoch on; nine put it the
         // farthest short of suppression, 288 on.
-        let mut cells = vec![
-            cell(Due { epoch: 5, checks: 2, token_k: 0 }, 5, 0),
-            cell(Due { epoch: 99_000, checks: 9, token_k: 0 }, 99_000, 0),
-            cell(Due { epoch: 9_999_000, checks: 9, token_k: 0 }, 9_999_000, 0),
-            cell(Due { epoch: u64::MAX - 1000, checks: 9, token_k: 0 }, u64::MAX - 1000, 0),
-            cell(Due { epoch: 5, checks: 40, token_k: 0 }, 5, 0),
-            cell(Due { epoch: 5, checks: 0, token_k: 0 }, 5, 67),
-            cell(Due { epoch: 5, checks: 0, token_k: 0 }, 5, 99),
-            cell(Due { epoch: 5, checks: 0, token_k: 0 }, 5, 100),
+        let cells = [
+            cell(5, 2, None),
+            cell(99_000, 9, None),
+            cell(9_999_000, 9, None),
+            cell(u64::MAX - 1000, 9, None),
+            cell(5, 40, None),
+            cell(5, 0, Some(0)),
+            cell(5, 0, Some(1)),
+            cell(5, 9, Some(2)),
+            cell(5, 0, Some(99)),
+            cell(5, 0, Some(u64::MAX)),
+            cell(5, 0, None),
         ];
         assert_eq!(cells[0], "↩ epoch 6");
         assert_eq!(cells[1], "↩ epoch 99288");
         assert_eq!(cells[4], "↩ suppressed");
-        assert_eq!(cells[5], "◔ 67%");
-        cells.push(cell(Due { epoch: 5, checks: 0, token_k: 0 }, 6, 10));
+        assert_eq!(cells[5..], ["● now", "◐ 1 window", "◔ 2 windows", "◔ 99 windows", "◔ 99+ windows", "after a read"]);
         for c in &cells {
             assert!(agent_fmt::visible_len(c) <= RD_W, "{c:?} is wider than {RD_W}");
         }
     }
 
-    /// A way fired at `token_k` with its own refire window.
-    struct Fired {
-        token_k: u64,
-        window_k: u64,
-    }
-
-    impl WayRow for Fired {
-        fn id(&self) -> &str { "d/w" }
-        fn epoch_fired(&self) -> u64 { 1 }
-        fn token_pos(&self) -> u64 { self.token_k * 1000 }
-        fn trigger(&self) -> &str { "keyword" }
-        fn check_fires(&self) -> u64 { 0 }
-        fn refire_threshold_k(&self) -> u64 { self.window_k }
-    }
-
-    /// The gauge, forecast, zones and legend each fit the terminal: the
-    /// bar leaves room for the gauge's widest label, and the zone and legend
-    /// lines break between their items rather than wrap.
+    /// The gauge, zones, legend and the earlier windows' ways each fit the
+    /// terminal: the bar leaves room for the gauge's widest label, and the
+    /// other lines break between their items rather than wrap.
     #[test]
-    fn the_token_timeline_fits_the_terminal() {
+    fn the_lines_under_the_table_fit_the_terminal() {
         let p = agent_theme::Painter::terminal(agent_theme::ColorDepth::TrueColor);
         let _g = agent_theme::scoped(p);
-        // One way of each zone, and a window that makes the label its widest.
-        let ways = [
-            Fired { token_k: 0, window_k: 20 },
-            Fired { token_k: 900, window_k: 120 },
-            Fired { token_k: 960, window_k: 400 },
-        ];
-        // Mid-session, ways ahead of the cursor spread the forecast over a
-        // real zoom: its arrows, markers and scale labels are drawn.
-        let mid = [
-            Fired { token_k: 500, window_k: 40 },
-            Fired { token_k: 520, window_k: 120 },
-            Fired { token_k: 540, window_k: 400 },
-        ];
+        let ways = [Some(0), Some(3), None, None].map(|left| Due { epoch: 1, checks: 0, left });
+        let earlier: Vec<String> = (0..12).map(|i| format!("softwaredev/delivery/way-{i}")).collect();
         for width in [80, 100, 160] {
             let layout = Layout::for_id_width_in(3, width, WaypointSet::default());
-            for (ways, current, gauge) in [(&ways, 1000, "100% (1000K / 1000K)"), (&mid, 550, "55% (550K / 1000K)")] {
-                let pos = compute_bar_positions_in(ways, 1000, layout.bar_width);
-                let unique = unique_positions(&pos);
+            for (current, gauge) in [(1000, "100% (1000K / 1000K)"), (550, "55% (550K / 1000K)")] {
                 let mut out = String::new();
-                write_token_timeline(&mut out, ways, &unique, current, 1000, &layout);
+                write_token_timeline(&mut out, &ways, current, 1000, &layout);
+                write_shown_earlier(&mut out, &earlier, &layout);
                 assert!(out.contains(gauge), "{out}");
-                assert!(out.contains("approaching = near threshold"), "{out}");
-                if current == 550 {
-                    assert!(out.contains("Forecast") && out.contains("550K") && out.contains('^'), "{out}");
+                for zone in ["● 1 now", "◐ 1 waiting", "○ 2 after a read", "quiet until the agent reads it", "way-11"] {
+                    assert!(out.contains(zone), "{zone}: {out}");
                 }
                 for line in out.lines() {
                     let w = agent_fmt::visible_len(line);
@@ -946,8 +716,7 @@ mod tests {
         // in a data row — that's the guarantee the shared constants exist to keep.
         let layout = Layout::for_id_width_in(20, 200, WaypointSet::default());
         let ways = [MockWay { id: "documentation/adr", depth: 0 }];
-        let bar_positions = compute_bar_positions(&ways, 1000);
-        let unique_pos = unique_positions(&bar_positions);
+        let groups = return_groups(&ways);
 
         let mut header = String::new();
         write_table_header_with(&mut header, &layout);
@@ -955,7 +724,7 @@ mod tests {
 
         let mut row = String::new();
         write_way_row_with(
-            &mut row, &ways[0], 2, 0, &bar_positions, &unique_pos, 0, "", "", &layout,
+            &mut row, &ways[0], 2, &groups, "", "", &layout,
         );
         let row_line = row.lines().next().unwrap();
 
@@ -981,7 +750,7 @@ mod tests {
         for id in &ids {
             let way = MockWay { id: Box::leak(id.clone().into_boxed_str()), depth: 0 };
             let mut row = String::new();
-            write_way_row_with(&mut row, &way, 2, 0, &[None], &[], 0, "", "", &layout);
+            write_way_row_with(&mut row, &way, 2, &[2], "", "", &layout);
             let cell = visible_substr(row.lines().next().unwrap(), 2, layout.way_col);
             assert_eq!(cell.chars().count(), layout.way_col);
             assert!(cell.ends_with('…'), "{cell}");

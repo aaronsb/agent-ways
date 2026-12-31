@@ -36,12 +36,22 @@ pub enum Disclosure {
     /// Names the run, so a commit applied twice records once. First in
     /// every commit.
     Commit { session: String, id: String },
-    /// A way shown at `tick` under `curve`: its fire, its fire count and its
-    /// disclosure stamps.
-    Way { id: String, session: String, tick: u64, curve: sensor_trait::Curve },
+    /// A way shown at token position `tick` in compaction epoch `epoch`: its
+    /// record and its disclosure stamps. The engine that answered the call
+    /// wrote this, and an update can put another one in its place before the
+    /// commit runs, so a payload without the epoch is read as shown in the
+    /// epoch the commit finds, and a field this engine does not know is
+    /// passed over.
+    Way {
+        id: String,
+        session: String,
+        tick: u64,
+        #[serde(default)]
+        epoch: Option<u64>,
+    },
     /// A check's sections shown, decided on `seen` recorded fires: its
-    /// fire count. A Codex session has no token position, so the count the
-    /// decision read, not a tick, tells whether another run recorded it.
+    /// fire count. The count the decision read tells whether another run
+    /// recorded it.
     Check {
         id: String,
         session: String,
@@ -116,4 +126,18 @@ pub fn take() -> Vec<Disclosure> {
         return Vec::new();
     }
     queue
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Disclosure;
+
+    /// The commit an engine from before the compaction epoch queued, with
+    /// the refire curve it carried instead, still reads, and names no epoch.
+    #[test]
+    fn a_commit_from_an_older_engine_reads_without_an_epoch() {
+        let raw = r#"{"write":"way","id":"d/w","session":"s","tick":7,"curve":{"Exponential":{"half_life":30000}}}"#;
+        let Disclosure::Way { id, tick, epoch, .. } = serde_json::from_str(raw).unwrap() else { panic!("not a way") };
+        assert_eq!((id.as_str(), tick, epoch), ("d/w", 7, None));
+    }
 }

@@ -198,12 +198,12 @@ pub(super) fn lint_file(
     // declared in `frontmatter::FIRE_BEARING_FIELDS` so adding a new channel
     // flows through automatically. Check files and attend signal handlers
     // are exempt — checks ride on their parent way's firing, and attend
-    // handlers are triggered by signal name rather than the refire engine.
+    // handlers are triggered by signal name.
     let has_refire = has_field(&fm_str, "refire");
     let is_fire_bearing =
         !is_check && !is_attend && crate::frontmatter::fires_on_something(&fm_str);
-    // The firing gate resolves the cadence before the first fire and refuses
-    // a way without one (show::fireable), so the way never reaches the main
+    // The firing gate reads the field before the first fire and refuses a way
+    // without one (show::fireable), so the way never reaches the main
     // agent. Only the Task lane, which stashes on match for a subagent without
     // consulting the gate, can still inject it.
     if is_fire_bearing && !has_refire {

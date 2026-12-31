@@ -813,14 +813,10 @@ fn events_of(state: &Path, session: &str, event: &str) -> Vec<(String, String)> 
         .collect()
 }
 
-/// The refire back-off count main's thread holds for `way` in the isolated
-/// state dir, 0 when none is stored.
-fn fire_count(state: &Path, session: &str, way: &str) -> u64 {
-    std::fs::read_to_string(state.join("agent-ways/refire-counts").join(session).join("main.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v[way].as_u64())
-        .unwrap_or(0)
+/// Whether `agent`'s record in the isolated state dir says it was shown `way`.
+fn recorded_shown(state: &Path, session: &str, agent: &str, way: &str) -> bool {
+    let record = std::fs::read_to_string(state.join("agent-ways/refire-counts").join(session).join(format!("{agent}.json"))).unwrap_or_default();
+    serde_json::from_str::<serde_json::Value>(&record).is_ok_and(|v| v.get(way).is_some())
 }
 
 fn fired_ways(state: &Path, session: &str, event: &str) -> Vec<String> {
@@ -883,15 +879,9 @@ fn scenario_12_pretooluse_cap_withholds_without_firing() {
     }
     // The withheld way was never shown, so it must not be recorded as fired.
     assert_marker_absent(&full(withheld), &session);
-    let engagement = format!(
-        "{}/{session}/way-engagement/capdomain__{withheld}.json",
-        sessions_root()
-    );
-    assert!(!Path::new(&engagement).exists(), "withheld way started its refire curve");
-    // Nor does it count toward its back-off: only the shown ways have n = 1.
-    assert_eq!(fire_count(&state, &session, &full(withheld)), 0, "the withheld way counted a fire");
+    assert!(!recorded_shown(&state, &session, "main", &full(withheld)), "the withheld way was recorded as shown");
     for id in &shown {
-        assert_eq!(fire_count(&state, &session, &full(id)), 1, "{id}");
+        assert!(recorded_shown(&state, &session, "main", &full(id)), "{id}");
     }
     assert_eq!(fired_ways(&state, &session, "way_fired"), shown_full, "turn 1 fires only the shown ways");
     assert_eq!(
@@ -899,18 +889,17 @@ fn scenario_12_pretooluse_cap_withholds_without_firing() {
         vec![(full(withheld), "context_cap".to_string())]
     );
 
-    // Turn 2: the two shown ways are inside their refire window and are
-    // suppressed; the withheld way is free to fire now, as a first fire.
+    // Turn 2: the two shown ways are held; the withheld way is free to fire now, as a first fire.
     let out = scan_command_isolated(&session, "git commit -m y", &home, &state);
     let ctx = assert_pretooluse_envelope(&out, &format!("# Marker {withheld}\n"));
     for id in &shown {
         assert!(
             !ctx.contains(&format!("# Marker {id}\n")),
-            "{id} re-delivered inside its refire window"
+            "{id} was delivered twice"
         );
     }
     assert_marker_exists(&full(withheld), &session);
-    assert_eq!(fire_count(&state, &session, &full(withheld)), 1, "its first fire counts once");
+    assert!(recorded_shown(&state, &session, "main", &full(withheld)), "its first fire is recorded");
     let mut all_fired = shown_full.clone();
     all_fired.push(full(withheld));
     all_fired.sort();
@@ -919,21 +908,21 @@ fn scenario_12_pretooluse_cap_withholds_without_firing() {
         fired_ways(&state, &session, "way_redisclosed").is_empty(),
         "the withheld way was never delivered, so its turn-2 fire is not a redisclosure"
     );
-    let refire_rows = || {
+    let shown_rows = || {
         let mut w: Vec<String> = events_of(&state, &session, "way_suppressed")
             .into_iter()
-            .filter(|(_, r)| r == "refire")
+            .filter(|(_, r)| r == "shown")
             .map(|(w, _)| w)
             .collect();
         w.sort();
         w
     };
-    assert_eq!(refire_rows(), shown_full, "each refire suppression is logged");
+    assert_eq!(shown_rows(), shown_full, "each hold is logged");
 
-    // Turn 3: all three are inside their windows. Refire suppressions log at
-    // most once per way per fire window, so only the turn-2 fire adds a row.
+    // Turn 3: all three are held. A hold logs once per way and context
+    // window, so only the turn-2 fire adds a row.
     scan_command_isolated(&session, "git commit -m z", &home, &state);
-    assert_eq!(refire_rows(), all_fired, "refire rows are deduplicated per fire window");
+    assert_eq!(shown_rows(), all_fired, "one row per way and window");
 
     clean_markers(&session);
     let _ = std::fs::remove_dir_all(&base);
@@ -947,7 +936,7 @@ fn scenario_13_concurrent_scans_fire_a_way_once() {
     let _ = std::fs::remove_dir_all(&base);
     let home = base.join("home");
     let state = base.join("state");
-    // The macro sleeps between the refire decision and the record, which is
+    // The macro sleeps between the first look at the record and the write, which is
     // the window two parallel PreToolUse hooks race through without a lock.
     write_commit_way(
         &home.join(".local/share/agent-ways/hooks/ways/racedomain"),
@@ -986,11 +975,10 @@ fn scenario_13_concurrent_scans_fire_a_way_once() {
     );
     assert_eq!(
         events_of(&state, &session, "way_suppressed"),
-        vec![("racedomain/slow".to_string(), "refire".to_string())],
-        "the losing hook logs a refire suppression"
+        vec![("racedomain/slow".to_string(), "shown".to_string())],
+        "the losing hook logs the hold"
     );
-    // The fire counts toward the way's back-off once, not once per hook.
-    assert_eq!(fire_count(&state, &session, "racedomain/slow"), 1, "the race counted the fire twice");
+    assert!(recorded_shown(&state, &session, "main", "racedomain/slow"));
 
     clean_markers(&session);
     let _ = std::fs::remove_dir_all(&base);
@@ -1471,28 +1459,27 @@ fn check_fires_logged(state: &Path, session: &str) -> Vec<(String, String)> {
 
 #[cfg(unix)]
 #[test]
-fn scenario_per_agent_refire_window() {
+fn scenario_each_agent_is_shown_a_way_once() {
     let (base, home, state, project) = per_agent_fixture("agent-refire");
     let s = format!("sim-agent-refire-{}", std::process::id());
     clean_markers(&s);
-    let root = Path::new(&sessions_root()).join(&s);
-    let engagement = root.join("way-engagement/agentdomain__w.json");
+    let record = state.join("agent-ways/refire-counts").join(&s).join("main.json");
 
-    // Main fires the way; a second match inside its refire window is suppressed.
+    // Main fires the way; its second match is held.
     assert!(hook_command(&home, &state, &project, &s, None).contains("# Marker w"));
-    let main_window = std::fs::read(&engagement).expect("main's engagement at the session root");
     assert_eq!(hook_command(&home, &state, &project, &s, None), "");
+    let mains = std::fs::read(&record).expect("main's record");
 
     // A subagent in the same session gets the way: main's fire does not hold it back.
     assert!(
         hook_command(&home, &state, &project, &s, Some("asub1")).contains("# Marker w"),
-        "the subagent was refire-suppressed by main's fire"
+        "the subagent was held by main's fire"
     );
-    assert_eq!(hook_command(&home, &state, &project, &s, Some("asub1")), "", "the subagent keeps its own window");
-    assert!(root.join("agents/asub1/way-engagement/agentdomain__w.json").is_file());
+    assert_eq!(hook_command(&home, &state, &project, &s, Some("asub1")), "", "the subagent keeps its own record");
+    assert!(recorded_shown(&state, &s, "asub1", "agentdomain/w"));
 
-    // The subagent's fire leaves main's window as it was.
-    assert_eq!(std::fs::read(&engagement).unwrap(), main_window, "main's refire window changed");
+    // The subagent's fire leaves main's record as it was.
+    assert_eq!(std::fs::read(&record).unwrap(), mains, "main's record changed");
     assert_eq!(hook_command(&home, &state, &project, &s, None), "");
 
     clean_markers(&s);
@@ -1604,7 +1591,7 @@ fn scenario_subagent_start_records_injected_ways() {
     // Main dispatches; the subagent starts with the way injected.
     hook_task(&home, &state, &project, &s);
     assert!(start("ainj").contains("# Marker w"));
-    assert!(root.join("agents/ainj/way-engagement/agentdomain__w.json").is_file());
+    assert!(recorded_shown(&state, &s, "ainj", "agentdomain/w"));
     assert!(root.join("ways/agentdomain/w/.marker.ainj").is_file());
     // Its first matching command does not deliver the way a second time.
     assert_eq!(hook_command(&home, &state, &project, &s, Some("ainj")), "");
@@ -2626,15 +2613,18 @@ fn scenario_the_way_pulled_event_keeps_its_fields() {
         .collect();
     let proj = project.to_string_lossy();
     // The event as ways-graph wrote it before pulls joined the decision log,
-    // with the harness and member id every row now carries.
+    // with the harness and member id every row now carries, and on a stamped
+    // pull the reads and the compaction epoch of the thread's record.
     //
     // References:
     // - ADR-519 item 4: each row carries `harness` and `member_id`.
+    // - ADR-715 item 5: a read is logged with its window.
     let golden = [
         serde_json::json!({
             "ts": "<ts>", "event": "way_pulled", "way": "agentdomain/w", "domain": "agentdomain",
             "window": "first_fire", "scope": "agent", "project": proj, "session": s, "agent_id": "main",
-            "token_position": "0", "out_of_band": false, "stamped": true,
+            "token_position": "0", "reads": "0", "compaction_epoch": "0",
+            "out_of_band": false, "stamped": true,
             "harness": "claude-code", "member_id": s,
         }),
         serde_json::json!({
@@ -2653,7 +2643,7 @@ fn scenario_the_way_pulled_event_keeps_its_fields() {
 // ── ADR-704: the tool lane ─────────────────────────────────────
 
 /// A transcript for `session` whose newest assistant turn reports `tokens`
-/// of context: the refire clock reads its position from here.
+/// of context.
 #[cfg(unix)]
 fn transcript_at(dir: &Path, session: &str, tokens: u64) -> PathBuf {
     let t = dir.join(format!("{session}.jsonl"));
@@ -2709,10 +2699,10 @@ fn scenario_tool_triggers() {
     assert!(v["hookSpecificOutput"].get("permissionDecision").is_none());
     assert_marker_exists("testdomain/tool-trigger", &s);
 
-    // Inside its refire window, the next approval is held back.
+    // Shown once: the next approval is held, and so is a later round, however
+    // many tokens on.
     assert_eq!(call("PostToolUse", "ExitPlanMode", 2000), "");
-    // A later round, far past the window, fires again.
-    assert!(call("PostToolUse", "ExitPlanMode", 900_000).contains("# Plan Approved"));
+    assert_eq!(call("PostToolUse", "ExitPlanMode", 900_000), "");
 
     clean_markers(&s);
     let _ = std::fs::remove_dir_all(&project);

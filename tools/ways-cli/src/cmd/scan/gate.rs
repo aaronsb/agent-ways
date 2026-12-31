@@ -7,7 +7,7 @@
 //! After the matcher and the read-only refire check, and before a fire is
 //! recorded, the ways a lane would show are sent to the judge with the
 //! calling agent's recent context. In enforce mode a way judged below the
-//! engine's threshold is not shown and keeps its refire budget; in shadow
+//! engine's threshold is not shown and is not recorded as shown; in shadow
 //! mode every verdict is logged and nothing is blocked. Which trigger kinds
 //! reach the judge is one switch, [`JUDGED`]: every kind (semantic,
 //! keyword, `pattern_strict` and declared: `commands:`, `files:`,
@@ -129,13 +129,12 @@ impl Judges {
 /// The one switch for which trigger kinds reach the judge, on every lane.
 pub(super) const JUDGED: Judges = Judges::Every;
 
-/// The read-only refire check every lane runs before the judge: whether
-/// `id` would fire now. A candidate the refire curve holds is not sent, so
-/// the judge is never paid for a way that would not be shown; both orders
+/// The read-only check every lane runs before the judge: whether `id` would
+/// fire now. A candidate the thread's record holds is not sent, so the judge is never paid for a way that would not be shown; both orders
 /// inject the same set. It is a step of its own so it can move after the
 /// judge without touching the lanes.
-pub(super) fn refire_open(id: &str, session_id: &str, tick: u64) -> bool {
-    crate::cmd::show::would_fire_at(id, session_id, tick)
+pub(super) fn refire_open(id: &str, session_id: &str) -> bool {
+    crate::cmd::show::would_fire(id, session_id)
 }
 
 /// Where gate events go: `session::log_event` in the hook.

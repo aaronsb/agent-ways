@@ -48,7 +48,7 @@ pub fn prompt(
     transcript: Option<&str>,
 ) -> Result<()> {
     // The hook's transcript_path names the invoking agent's transcript; the
-    // firing path reads the model id (and the refire window) from it.
+    // firing path reads the model id and the token position from it.
     crate::cmd::show::set_firing_transcript(transcript);
     // The last-scan marker belongs to the turn before; the scan below writes
     // this turn's, and a turn with no scan is left with none.
@@ -346,18 +346,17 @@ fn scan_prompt_surface(
     order_hits(&mut hits);
 
     // ADR-196: the relevance gate judges the hits that would reach the agent
-    // (those the refire curve still holds back are not sent) and returns the
-    // ones it blocks. A blocked way is skipped before its fire is recorded, so
-    // it keeps its refire budget.
+    // (those the thread's record holds back are not sent) and returns the ones
+    // it blocks. A blocked way is skipped before its fire is recorded, so it
+    // is still unshown.
     let by_id: std::collections::HashMap<&str, &WayCandidate> =
         candidates.iter().map(|w| (w.id.as_str(), w)).collect();
     // The read-only refire check splits the hits: the open ones go to the
     // judge now, a sample of the held ones to the detached judge after.
-    let tick = session::get_token_position(session_id);
     let (open, held): (Vec<_>, Vec<_>) = hits
         .iter()
         .filter_map(|hit| by_id.get(hit.id.as_str()).map(|way| (hit, *way)))
-        .partition(|(_, way)| gate::refire_open(&way.id, session_id, tick));
+        .partition(|(_, way)| gate::refire_open(&way.id, session_id));
     let pending: Vec<gate::Pending<'_>> = open
         .iter()
         .map(|(hit, way)| gate::Pending { id: &way.id, description: &way.description, trigger: judged::matched_trigger(&hit.payload.0, way.pattern_strict) })

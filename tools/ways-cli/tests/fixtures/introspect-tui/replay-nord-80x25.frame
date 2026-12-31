@@ -5,10 +5,11 @@ agent-tui frame 80x25
 |━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━●────────────────────────┼ 3/4|
 |┌ ways at epoch 3 ─────────────────────────────────────────────────────────────┐|
 |│ Way                      Agent  Epoch   Dist  Trigger        ◎  Re-disclose  │|
-|│ …/delivery/commits       main       1      2  keyword        ●  ● now        │|
+|│ …/delivery/commits       main       1      2  keyword           after a read │|
 |│   ✓ ×1 decay 0.50        main                                                │|
-|│ softwaredev/docs/adr     main       2      1  file           ◆  ◐ 85%        │|
-|│▌↩ …/code/testing         main       3      0  embed:en       ■  ─            │|
+|│ softwaredev/docs/adr     main       2      1  file              after a read │|
+|│▌↩ …/code/testing         main       3      0  embed:en       ●  ◐ 1 window   │|
+|│                                                                              │|
 |│                                                                              │|
 |│                                                                              │|
 |│                                                                              │|
@@ -19,8 +20,7 @@ agent-tui frame 80x25
 |└──────────────────────────────────────────────────────────────────────────────┘|
 |┌ context ─────────────────────────────────────────────────────────────────────┐|
 |│███████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░ 66% (132K / 200K)│|
-|│● 1 re-disclose now  ◐ 1 approaching  ○ 1 distant  │ 30–80K intervals         │|
-|│··············◆·································■········ forecast 132K → 179K│|
+|│◐ 1 waiting  ○ 2 after a read                                                 │|
 |│+ ↩ softwaredev/code/testing                                                  │|
 |└──────────────────────────────────────────────────────────────────────────────┘|
 | playing  mouse on (m) │ ? keys · ↑↓ select · ⏎ why · ←→ frame · space pause  |
@@ -60,8 +60,7 @@ styles
   6   2-19  #8cafd1 - -
   6  27-31  #7c8baa - -
   6  41-45  #ff8994 - -
-  6  63-63  #5ac8fa - -
-  6  66-70  #a3be8c - -
+  6  66-77  #7c8baa - -
   6  79-79  #434c5e - -
   7   0-0   #434c5e - -
   7   2-24  #7c8baa - -
@@ -71,8 +70,7 @@ styles
   8   2-21  #a3be8c - -
   8  27-31  #7c8baa - -
   8  41-45  #e49b71 - BOLD
-  8  63-63  #7dd87d - -
-  8  66-70  #e49b71 - BOLD
+  8  66-77  #7c8baa - -
   8  79-79  #434c5e - -
   9   0-0   #434c5e - -
   9   1-17  #c99fc1 #3f3f4e BOLD
@@ -81,10 +79,10 @@ styles
   9  32-40  - #3f3f4e BOLD
   9  41-45  #a3be8c #3f3f4e BOLD
   9  46-62  - #3f3f4e BOLD
-  9  63-63  #ff6b6b #3f3f4e BOLD
+  9  63-63  #5ac8fa #3f3f4e BOLD
   9  64-65  - #3f3f4e BOLD
-  9  66-66  #7c8baa #3f3f4e BOLD
-  9  67-78  - #3f3f4e BOLD
+  9  66-75  #e49b71 #3f3f4e BOLD
+  9  76-78  - #3f3f4e BOLD
   9  79-79  #434c5e - -
  10   0-0   #434c5e - -
  10  79-79  #434c5e - -
@@ -100,24 +98,18 @@ styles
  15  79-79  #434c5e - -
  16   0-0   #434c5e - -
  16  79-79  #434c5e - -
- 17   0-79  #434c5e - -
- 18   0-0   #434c5e - -
- 18   1-9   #bfa2c3 - BOLD
- 18  10-79  #434c5e - -
+ 17   0-0   #434c5e - -
+ 17  79-79  #434c5e - -
+ 18   0-79  #434c5e - -
  19   0-0   #434c5e - -
- 19   1-60  #e49b71 - BOLD
- 19  79-79  #434c5e - -
+ 19   1-9   #bfa2c3 - BOLD
+ 19  10-79  #434c5e - -
  20   0-0   #434c5e - -
- 20   1-19  #a3be8c - -
- 20  22-36  #e49b71 - BOLD
- 20  39-69  #7c8baa - -
+ 20   1-60  #e49b71 - BOLD
  20  79-79  #434c5e - -
  21   0-0   #434c5e - -
- 21   1-14  #7c8baa - -
- 21  15-15  #7dd87d - -
- 21  16-48  #7c8baa - -
- 21  49-49  #ff6b6b - -
- 21  50-78  #7c8baa - -
+ 21   1-11  #e49b71 - BOLD
+ 21  14-29  #7c8baa - -
  21  79-79  #434c5e - -
  22   0-0   #434c5e - -
  22   1-28  #a3be8c - BOLD

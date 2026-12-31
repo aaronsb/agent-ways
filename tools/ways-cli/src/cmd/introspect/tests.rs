@@ -37,61 +37,58 @@ use super::why::build_why_index;
 const SESSION: &str = "8f3a2c1d-5e6f-4a7b-9c8d-0e1f2a3b4c5d";
 const PROJECT: &str = "/home/dev/proj";
 
-/// A detached judge's verdict on a candidate the refire curve held does not
+/// A detached judge's verdict on a candidate the record held does not
 /// mark the way in the frame (#1287).
 #[test]
 fn a_detached_verdict_marks_no_row() {
     let held = WayEvent { verdict: "block".into(), held_refire: true, ..ev("2026-07-03T16:52:02Z", "way_judged", "itops/incident", "") };
     let events = vec![ev("2026-07-03T16:52:01Z", "way_fired", "softwaredev/docs/adr", "file"), held];
-    let f = &build_frames(&events, &[], &HashMap::new(), 50)[0];
+    let f = &build_frames(&events, &[])[0];
     assert!(f.ways.iter().all(|w| w.id != "itops/incident"), "{:?}", f.ways.iter().map(|w| &w.id).collect::<Vec<_>>());
 }
 
-/// Each fire row shows the wait the hook gave it then, not the way's wait
-/// now: after fires 1, 2 and 3 of one way in main, H, 2H and 4H. A
-/// subagent's fire of the same way shows its own thread's wait. A row
-/// written before the field falls back to the current threshold.
+/// Each row says what its event recorded: the compactions before its way
+/// may return, or that only a read brings it back. A subagent's fire of the
+/// same way shows its own thread's wait. A row from before the field reads
+/// as waiting for a read.
 #[test]
-fn each_fire_row_shows_the_threshold_it_was_logged_with() {
-    let fire = |ts: &str, agent: &str, threshold: Option<u64>| WayEvent {
+fn each_fire_row_shows_the_wait_it_was_logged_with() {
+    let row = |ts: &str, event: &str, agent: &str, left: Option<u64>| WayEvent {
         agent_id: agent.into(),
-        refire_threshold: threshold,
-        ..ev(ts, "way_fired", "softwaredev/docs/adr", "file")
+        compactions_left: left,
+        ..ev(ts, event, "softwaredev/docs/adr", "file")
     };
     let sub = "a1b2c3d4e5f6a7b8c";
+    let held = WayEvent { kind: "way".into(), reason: "waiting".into(), ..row("2026-07-03T18:53:00Z", "way_suppressed", sub, Some(1)) };
     let events = vec![
-        fire("2026-07-03T16:52:00Z", "main", Some(30_000)),
-        fire("2026-07-03T16:53:00Z", "main", Some(60_000)),
-        fire("2026-07-03T16:54:00Z", sub, Some(12_000)),
-        fire("2026-07-03T16:55:00Z", "main", Some(120_000)),
-        fire("2026-07-03T16:56:00Z", "main", None),
+        row("2026-07-03T16:52:00Z", "way_fired", "main", None),
+        ev("2026-07-03T17:00:00Z", "session_start", "", ""),
+        row("2026-07-03T17:52:00Z", "way_redisclosed", "main", Some(2)),
+        row("2026-07-03T17:54:00Z", "way_redisclosed", sub, Some(4)),
+        ev("2026-07-03T18:00:00Z", "session_start", "", ""),
+        held,
     ];
-    // The threshold the way has now, at n = 4, in either thread.
-    let now = HashMap::from([("softwaredev/docs/adr".to_string(), 240)]);
-    let frames = build_frames(&events, &[], &now, 50);
-    let row = |f: usize, agent: &str| {
-        frames[f].ways.iter().find(|w| w.agent == agent).map(|w| w.refire_threshold_k).unwrap()
-    };
-    assert_eq!(row(0, "main"), 30, "after fire 1, H");
-    assert_eq!(row(1, "main"), 60, "after fire 2, 2H");
-    assert_eq!(row(2, sub), 12, "the subagent's own wait");
-    assert_eq!(row(2, "main"), 60, "main's row keeps its wait");
-    assert_eq!(row(3, "main"), 120, "after fire 3, 4H");
-    assert_eq!(row(4, "main"), 240, "a row without the field");
+    let frames = build_frames(&events, &[]);
+    let left = |f: usize, agent: &str| frames[f].ways.iter().find(|w| w.agent == agent).map(|w| w.compactions_left).unwrap();
+    assert_eq!(left(0, "main"), None, "a first showing");
+    assert_eq!(left(2, "main"), Some(2), "a return after one read");
+    assert_eq!(left(3, sub), Some(4), "the subagent's own wait");
+    assert_eq!(left(3, "main"), Some(2), "main's row keeps its wait");
+    assert_eq!(left(5, sub), Some(1), "a held row counts from its own window");
 }
 
-/// The fire row's threshold is read from the log.
+/// The compactions left are read from the log.
 #[test]
-fn a_fire_row_threshold_is_read_from_the_log() {
+fn a_fire_rows_wait_is_read_from_the_log() {
     let content = concat!(
-        r#"{"ts":"2026-01-01T00:00:00Z","event":"way_fired","session":"s","way":"d/a","refire_threshold":"30000"}"#,
+        r#"{"ts":"2026-01-01T00:00:00Z","event":"way_redisclosed","session":"s","way":"d/a","reads":"2","compactions_left":"4"}"#,
         "\n",
-        r#"{"ts":"2026-01-01T00:01:00Z","event":"way_fired","session":"s","way":"d/b"}"#,
+        r#"{"ts":"2026-01-01T00:01:00Z","event":"way_fired","session":"s","way":"d/b","refire_threshold":"30000"}"#,
         "\n",
     );
     let evs = load_session_events(content, "s");
-    assert_eq!(evs[0].refire_threshold, Some(30_000));
-    assert_eq!(evs[1].refire_threshold, None);
+    assert_eq!(evs[0].compactions_left, Some(4));
+    assert_eq!(evs[1].compactions_left, None);
 }
 
 /// In shadow mode a tool lane's only verdicts are the detached judge's, so
@@ -100,18 +97,18 @@ fn a_fire_row_threshold_is_read_from_the_log() {
 fn a_detached_shadow_verdict_on_a_shown_way_marks_its_row() {
     let shadow = WayEvent { verdict: "would_block".into(), ..ev("2026-07-03T16:52:02Z", "way_judged", "softwaredev/docs/adr", "") };
     let events = vec![ev("2026-07-03T16:52:01Z", "way_fired", "softwaredev/docs/adr", "file"), shadow];
-    let f = &build_frames(&events, &[], &HashMap::new(), 50)[0];
+    let f = &build_frames(&events, &[])[0];
     let row = f.ways.iter().find(|w| w.id == "softwaredev/docs/adr").expect("the fired row");
     assert_eq!(row.outcome, Outcome::WouldBlock);
 }
 
-/// A way held because the hook was near its deadline is no refire hold: it
+/// A way held because the hook was near its deadline is not held by the record: it
 /// is a note on its frame, not a held row.
 #[test]
 fn a_deadline_hold_is_a_note_not_a_refire_row() {
     let held = WayEvent { kind: "way".into(), reason: "deadline".into(), ..ev("2026-07-03T16:52:02Z", "way_suppressed", "itops/incident", "keyword") };
     let events = vec![ev("2026-07-03T16:52:01Z", "way_fired", "softwaredev/docs/adr", "file"), held];
-    let f = &build_frames(&events, &[], &HashMap::new(), 50)[0];
+    let f = &build_frames(&events, &[])[0];
     assert!(f.ways.iter().all(|w| w.id != "itops/incident"), "{:?}", f.ways.iter().map(|w| &w.id).collect::<Vec<_>>());
     assert!(f.new_events.iter().any(|e| e.contains("itops/incident") && e.contains("deadline")), "{:?}", f.new_events);
 }
@@ -137,7 +134,7 @@ fn ev(ts: &str, event: &str, way: &str, trigger: &str) -> WayEvent {
         kind: String::new(),
         reason: String::new(),
         held_refire: false,
-        refire_threshold: None,
+        compactions_left: None,
     }
 }
 
@@ -149,16 +146,17 @@ fn replay(live: bool) -> Replay {
 }
 
 fn session_events() -> Vec<WayEvent> {
+    let back = |ts: &str, way: &str, trigger: &str, left: u64| WayEvent { compactions_left: Some(left), ..ev(ts, "way_redisclosed", way, trigger) };
     vec![
         ev("2026-07-03T16:52:00Z", "session_start", "", ""),
         ev("2026-07-03T16:52:01Z", "way_fired", "softwaredev/code/testing", "semantic:embedding:en"),
         ev("2026-07-03T16:52:02Z", "way_fired", "softwaredev/delivery/commits", "keyword"),
         ev("2026-07-03T16:53:00Z", "way_fired", "softwaredev/docs/adr", "file"),
         ev("2026-07-03T16:53:01Z", "check_fired", "softwaredev/delivery/commits", ""),
-        ev("2026-07-03T16:55:00Z", "way_redisclosed", "softwaredev/code/testing", "semantic:embedding:en"),
+        back("2026-07-03T16:55:00Z", "softwaredev/code/testing", "semantic:embedding:en", 1),
         ev("2026-07-03T16:55:01Z", "way_judged", "itops/incident", ""),
         ev("2026-07-03T17:52:00Z", "session_start", "", ""),
-        ev("2026-07-03T17:52:01Z", "way_redisclosed", "softwaredev/delivery/commits", "keyword"),
+        back("2026-07-03T17:52:01Z", "softwaredev/delivery/commits", "keyword", 4),
     ]
 }
 
@@ -167,9 +165,7 @@ fn replay_of(events: Vec<WayEvent>, live: bool) -> Replay {
         .iter()
         .map(|(t, k)| (t.to_string(), *k))
         .collect();
-    let refire: HashMap<String, u64> =
-        [("softwaredev/code/testing", 40), ("softwaredev/delivery/commits", 30), ("softwaredev/docs/adr", 80)].iter().map(|(w, k)| (w.to_string(), *k)).collect();
-    let frames = build_frames(&events, &tokens, &refire, 50);
+    let frames = build_frames(&events, &tokens);
     let play = if live { Playback::live(frames.len()) } else { Playback::replay(frames.len()) };
     let mut r = Replay::new(SESSION.into(), PROJECT.into(), 200, frames, play);
     r.judged = has_verdicts(&events);
@@ -488,9 +484,7 @@ fn judged_replay() -> Replay {
         ev("2026-07-03T16:53:00Z", "way_fired", "softwaredev/docs/adr", "file"),
     ];
     let tokens: Vec<(String, u64)> = [("2026-07-03T16:52:00Z", 18), ("2026-07-03T16:53:00Z", 64)].iter().map(|(t, k)| (t.to_string(), *k)).collect();
-    let refire: HashMap<String, u64> =
-        [("softwaredev/code/testing", 40), ("softwaredev/delivery/commits", 30), ("softwaredev/docs/adr", 80)].iter().map(|(w, k)| (w.to_string(), *k)).collect();
-    let frames = build_frames(&events, &tokens, &refire, 50);
+    let frames = build_frames(&events, &tokens);
     let mut r = Replay::new(SESSION.into(), PROJECT.into(), 200, frames, Playback::replay(2));
     r.judged = has_verdicts(&events);
     // The why index from the same events, as the screens read it.
@@ -596,7 +590,7 @@ fn a_row_blocked_with_its_ancestor_names_it() {
         ev("2026-07-03T16:52:01Z", "way_judged", "itops/incident", ""),
         WayEvent { ancestor: "itops/incident".into(), ..ev("2026-07-03T16:52:01Z", "way_judged", "itops/incident/sev1", "") },
     ];
-    let frames = build_frames(&events, &[], &HashMap::new(), 50);
+    let frames = build_frames(&events, &[]);
     let mut r = Replay::new(SESSION.into(), PROJECT.into(), 200, frames, Playback::replay(1));
     r.judged = true;
     let mut s = showing(r, terminal(), Shape::PLAIN);
@@ -1575,7 +1569,7 @@ fn agents_golden_frames() {
 }
 
 /// A frame with every fate a way's row shows: fired, re-disclosed, its
-/// check fired, shadow-judged, judged out, held by its refire window and
+/// check fired, shadow-judged, judged out, already shown and
 /// over the context cap.
 fn outcomes_replay() -> Replay {
     let t = "2026-07-03T16:55:00Z";
@@ -1591,9 +1585,9 @@ fn outcomes_replay() -> Replay {
         shadow("softwaredev/delivery/review"),
         ev(t, "way_fired", "softwaredev/delivery/review", "keyword"),
         ev(t, "way_judged", "itops/incident", ""),
-        held("softwaredev/delivery/commits", "refire"),
+        held("softwaredev/delivery/commits", "shown"),
         held("meta/knowledge", "context_cap"),
-        WayEvent { kind: "check".into(), reason: "refire".into(), ..ev(t, "way_suppressed", "softwaredev/docs/adr", "bash") },
+        WayEvent { kind: "check".into(), reason: "context_cap".into(), ..ev(t, "way_suppressed", "softwaredev/docs/adr", "bash") },
     ];
     replay_of(events, false)
 }
@@ -1656,7 +1650,7 @@ fn two_agents_checks_of_one_way_count_apart() {
         by(ev("2026-07-03T16:52:04Z", "check_fired", "softwaredev/docs/adr", ""), "a1b2c3d4e5f6a7b8c"),
         by(ev("2026-07-03T16:52:05Z", "check_fired", "softwaredev/docs/adr", ""), "a1b2c3d4e5f6a7b8c"),
     ];
-    let frames = build_frames(&events, &[], &HashMap::new(), 50);
+    let frames = build_frames(&events, &[]);
     let counts: Vec<(&str, u64)> = frames[0].ways.iter().map(|w| (w.agent.as_str(), w.check_fires)).collect();
     assert_eq!(counts, [("main", 1), ("a1b2c3d4e5f6a7b8c", 2)]);
 }
@@ -1675,7 +1669,7 @@ fn a_verdict_marks_only_its_agents_row() {
         by(ev("2026-07-03T16:52:02Z", "way_fired", "softwaredev/docs/adr", "file"), sub),
         verdict("itops/incident", "block", sub),
     ];
-    let f = &build_frames(&events, &[], &HashMap::new(), 50)[0];
+    let f = &build_frames(&events, &[])[0];
     let rows: Vec<(&str, &str, Outcome)> = f.ways.iter().map(|w| (w.id.as_str(), w.agent.as_str(), w.outcome)).collect();
     assert_eq!(
         rows,
@@ -1700,7 +1694,7 @@ fn a_verdict_marks_only_its_agents_row() {
         verdict("softwaredev/docs/adr", "would_block", ""),
         by(ev("2026-07-03T16:52:02Z", "way_fired", "softwaredev/docs/adr", "file"), sub),
     ];
-    let f = &build_frames(&legacy, &[], &HashMap::new(), 50)[0];
+    let f = &build_frames(&legacy, &[])[0];
     assert!(f.ways.iter().all(|w| w.outcome == Outcome::WouldBlock));
 }
 
@@ -1719,7 +1713,7 @@ fn a_check_without_an_agent_counts_against_the_last_firer() {
         ev("2026-07-03T17:52:01Z", "check_fired", "softwaredev/docs/adr", ""),
         by(ev("2026-07-03T17:52:02Z", "way_fired", "softwaredev/docs/adr", "file"), "main"),
     ];
-    let frames = build_frames(&events, &[], &HashMap::new(), 50);
+    let frames = build_frames(&events, &[]);
     let counts = |f: &super::model::Frame| f.ways.iter().map(|w| (w.agent.clone(), w.check_fires)).collect::<Vec<_>>();
     assert_eq!(counts(&frames[0]), [("main".to_string(), 0), (sub.to_string(), 1)]);
     let last = frames.last().unwrap();
@@ -1783,25 +1777,18 @@ fn a_two_cell_waypoint_set_widens_its_column_and_keeps_the_columns_aligned() {
     assert!(marked > 0);
 }
 
+/// The line under the table counts what brings the ways back, and a way
+/// only a read brings back carries no waypoint.
 #[test]
-fn a_two_cell_waypoint_set_halves_the_forecast_slots() {
-    let strip = |palette: Palette| {
-        let mut s = showing(replay(false), palette, Shape::PLAIN);
-        press(&mut s, &[KeyCode::End]);
-        let buf = render(&mut s, 120, 35);
-        let y = (0..buf.area.height).find(|&y| cell_of(&buf, y, "forecast").is_some()).expect("the forecast line");
-        (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<Vec<_>>()
-    };
-    let wide = |c: &String| agent_tui::wrap::str_width(c) == 2;
-    let nights = strip(miami_nights());
-    assert!(nights.iter().any(wide), "the strip draws the theme's emoji: {}", nights.concat());
-    for (i, c) in nights.iter().enumerate() {
-        if c == "·" {
-            assert_eq!(nights[i + 1], " ", "an empty slot is two cells: {nights:?}");
-        }
-    }
-    let default = strip(nord()).concat();
-    assert!(default.contains("··"), "one-cell slots sit side by side");
+fn the_context_line_counts_what_brings_the_ways_back() {
+    let mut s = showing(replay(false), terminal(), Shape::PLAIN);
+    press(&mut s, &[KeyCode::Right, KeyCode::Right]);
+    let t = text(&render(&mut s, 120, 35));
+    assert!(t.contains("◐ 1 waiting  ○ 2 after a read"), "{t}");
+    let row = |way: &str| t.lines().find(|l| l.contains(way)).unwrap_or_else(|| panic!("{way}: {t}")).to_string();
+    assert!(row("softwaredev/code/testing").contains("●  ◐ 1 window"), "{t}");
+    let adr = row("softwaredev/docs/adr");
+    assert!(adr.contains("after a read") && !adr.contains('●'), "{adr}");
 }
 
 #[test]

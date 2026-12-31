@@ -154,12 +154,12 @@ impl Fixture {
         std::fs::write(self.base.join("home/.local/share/agent-ways/hooks/ways/core.md"), core).unwrap();
     }
 
-    /// The way's fire count for Codex session `session`'s main agent, from
-    /// the counts its member id names.
-    fn fire_count(&self, session: &str, way: &str) -> u64 {
+    /// Whether the record of Codex session `session`'s main agent, under the
+    /// name its member id gives, says it was shown `way`.
+    fn shown(&self, session: &str, way: &str) -> bool {
         let path = self.state("refire-counts").join(member(session)).join("main.json");
-        let counts: Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
-        counts[way].as_u64().unwrap_or(0)
+        let record: Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+        record.get(way).is_some()
     }
 
     /// The rows of the log `name` (`events` or `decisions`) about `session`.
@@ -809,7 +809,7 @@ fn each_side_logs_its_harness_and_member_id() {
 
 /// `ways session reset` run by hand, outside any Codex shell, takes either
 /// id of a Codex session and removes the one folder its member id names,
-/// and the refire counts that member id names.
+/// and the record of shown ways that member id names.
 ///
 /// References:
 /// - ADR-519 item 4: each session's state is keyed by member id.
@@ -821,7 +821,7 @@ fn a_reset_by_thread_id_or_member_id_removes_the_member_folder() {
     for id in [x.as_str(), derived.as_str()] {
         codex_context(&codex_payload(&f, "prompt-submit", &x));
         assert!(f.folder(&derived).is_dir(), "the prompt made the member folder");
-        assert_eq!(f.fire_count(&x, "paired/probe"), 1, "the prompt counted the way's fire under the member id");
+        assert!(f.shown(&x, "paired/probe"), "the prompt recorded the way under the member id");
         let out = Command::new(env!("CARGO_BIN_EXE_ways"))
             .args(["session", "reset", "--session", id, "--confirm"])
             .env_remove("CODEX_THREAD_ID")
@@ -830,13 +830,13 @@ fn a_reset_by_thread_id_or_member_id_removes_the_member_folder() {
         assert!(out.status.success(), "reset --session {id}: {}", String::from_utf8_lossy(&out.stderr));
         assert!(!f.folder(&derived).exists(), "reset --session {id} left the member folder");
         assert!(f.folders().is_empty(), "reset --session {id}: {:?}", f.folders());
-        assert!(f.state_entries("refire-counts").is_empty(), "reset --session {id} left counts: {:?}", f.state_entries("refire-counts"));
+        assert!(f.state_entries("refire-counts").is_empty(), "reset --session {id} left a record: {:?}", f.state_entries("refire-counts"));
     }
 }
 
-/// A Codex session's refire counts, compaction epoch, subagent switch and
+/// A Codex session's record of shown ways, compaction epoch, subagent switch and
 /// judge state sit under its derived member id, beside its runtime folder,
-/// never under the thread id. The hooks write the counts and the epoch; a
+/// never under the thread id. The hooks write the record and the epoch; a
 /// verb run by hand, outside any Codex shell, given either id, writes and
 /// reads the switch and the judge state there.
 ///
@@ -857,7 +857,7 @@ fn a_codex_sessions_stores_are_named_by_its_member_id() {
     let mut compact: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
     compact["source"] = json!("compact");
     codex_context(&serde_json::to_vec(&compact).unwrap());
-    assert_eq!(f.fire_count(&x, "paired/probe"), 1);
+    assert!(f.shown(&x, "paired/probe"));
     let epoch = std::fs::read_to_string(f.state("refire-counts").join(&derived).join("compactions")).unwrap_or_default();
     assert_eq!(epoch.trim(), "1", "the compaction epoch");
     assert_eq!(f.state_entries("refire-counts"), vec![derived.clone()]);
@@ -877,8 +877,8 @@ fn a_codex_sessions_stores_are_named_by_its_member_id() {
 /// With the runtime directory cleared, as a reboot or a logout clears it,
 /// a verb run by hand outside any Codex shell and handed the thread id
 /// still reaches the stores the session's member id names: the dry run of
-/// a reset reports the counts, the judge state and the subagent switch
-/// land beside them, and a confirmed reset removes the counts.
+/// a reset reports the record, the judge state and the subagent switch
+/// land beside them, and a confirmed reset removes the record.
 ///
 /// References:
 /// - ADR-519 item 4: each session's state is keyed by member id.
@@ -897,11 +897,11 @@ fn a_thread_id_reaches_the_member_stores_without_the_runtime_folder() {
     assert_eq!(f.state_entries("refire-counts"), vec![derived.clone()]);
     std::fs::remove_dir_all(f.base.join("run/agent-ways/sessions")).unwrap();
 
-    let counts = std::fs::read_dir(f.state("refire-counts").join(&derived)).unwrap().flatten().filter(|e| e.path().is_file()).count();
+    let files = std::fs::read_dir(f.state("refire-counts").join(&derived)).unwrap().flatten().filter(|e| e.path().is_file()).count();
     let dry = ways(&["session", "reset", "--session", &x]);
     let short = &derived[..12];
-    assert!(dry.contains(&format!("Session {short}... ({counts} state files)")), "the dry run reports the counts: {dry}");
-    assert!(dry.contains(&format!("refire counts: {counts} files")), "{dry}");
+    assert!(dry.contains(&format!("Session {short}... ({files} state files)")), "the dry run reports the record: {dry}");
+    assert!(dry.contains(&format!("record of shown ways: {files} files")), "{dry}");
     assert_eq!(f.state_entries("refire-counts"), vec![derived.clone()], "the dry run removes nothing");
 
     ways(&["judge", "host", "--session", &x]);
@@ -911,7 +911,7 @@ fn a_thread_id_reaches_the_member_stores_without_the_runtime_folder() {
 
     let confirmed = ways(&["session", "reset", "--session", &x, "--confirm"]);
     assert!(!confirmed.contains("Nothing to clear"), "{confirmed}");
-    assert!(f.state_entries("refire-counts").is_empty(), "reset --session {x} left counts: {:?}", f.state_entries("refire-counts"));
+    assert!(f.state_entries("refire-counts").is_empty(), "reset --session {x} left a record: {:?}", f.state_entries("refire-counts"));
 }
 
 #[test]
@@ -983,11 +983,69 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
     let commit = |reply: &ways_hooks::Reply| engine("commit", &serde_json::to_vec(&reply.commit).unwrap());
     commit(&first);
     commit(&second);
-    assert_eq!(f.fire_count(&x, "paired/chk"), 1, "the way's fire is recorded once");
+    let record = || std::fs::read_to_string(f.state("refire-counts").join(member(&x)).join("main.json")).unwrap();
+    let once = r#"{"paired/chk":{"reads":0,"epoch":0}}"#;
+    assert_eq!(record(), once, "the way is recorded as shown once");
     assert_eq!(f.check_count(&x, "paired/chk"), 1, "and the check's");
     commit(&first);
-    assert_eq!(f.fire_count(&x, "paired/chk"), 1, "a replayed commit records no fire");
+    assert_eq!(record(), once, "a replayed commit records no showing");
     assert_eq!(f.check_count(&x, "paired/chk"), 1, "a replayed commit counts no check");
+
+    // A commit replayed after a compaction, which clears the run it named,
+    // finds a showing of its own epoch and moves nothing.
+    let mut compact: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
+    compact["source"] = json!("compact");
+    codex_context(&serde_json::to_vec(&compact).unwrap());
+    commit(&second);
+    assert_eq!(record(), once, "a late commit moves no epoch");
+}
+
+/// The engine that commits can be newer than the one that answered, when an
+/// update lands between the two. A commit from before the compaction epoch
+/// carries the refire curve instead, and still records its way as shown, in
+/// the epoch the commit finds.
+#[test]
+fn a_commit_from_an_older_engine_records_its_way() {
+    let f = Fixture::new();
+    let x = session("older-commit-codex");
+    codex_context(&codex_payload(&f, "session-start", &x));
+    let writes = json!([
+        {"write": "commit", "session": x, "id": "older-1"},
+        {"write": "way", "id": "paired/probe", "session": x, "tick": 0, "curve": {"Exponential": {"half_life": 30000}}},
+    ]);
+    engine("commit", &serde_json::to_vec(&writes).unwrap());
+    assert!(f.shown(&x, "paired/probe"));
+    assert_eq!(count(&codex_context(&codex_payload(&f, "prompt-submit", &x)), &marker("paired/probe")), 0);
+}
+
+/// The engine counts a read for a Codex session by the compactions that
+/// session had, though it gives no token position: the way returns two
+/// compactions after a read in a later window than its showing. This is the
+/// engine's half. Codex's host runs no lane for a finished tool, so it sends
+/// the engine no read yet. The test calls `ways hook pull`, a Claude Code
+/// hook, with the member id, which names the session's stores under any
+/// harness.
+#[test]
+fn a_read_recorded_for_a_codex_session_opens_the_way_to_return() {
+    let f = Fixture::new();
+    let x = session("read-codex");
+    let prompt = codex_payload(&f, "prompt-submit", &x);
+    let probe = marker("paired/probe");
+    let compact = || {
+        let mut v: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
+        v["source"] = json!("compact");
+        codex_context(&serde_json::to_vec(&v).unwrap());
+    };
+    assert_eq!(count(&codex_context(&prompt), &probe), 1);
+    compact();
+    engine("pull", &serde_json::to_vec(&json!({"session_id": member(&x), "cwd": f.project, "hook_event_name": "PostToolUse", "tool_name": "mcp__agent-ways__ways_read", "tool_input": {"id": "paired/probe"}})).unwrap());
+    assert_eq!(count(&codex_context(&prompt), &probe), 0, "in the window of the read");
+    compact();
+    assert_eq!(count(&codex_context(&prompt), &probe), 0, "one compaction after it");
+    compact();
+    assert_eq!(count(&codex_context(&prompt), &probe), 1, "two compactions after it");
+    compact();
+    assert_eq!(count(&codex_context(&prompt), &probe), 0, "and it waits again");
 }
 
 /// A detached judge a Codex hook starts runs with no hook of its own and no
@@ -1098,9 +1156,10 @@ fn a_stop_a_reentry_and_a_finished_tool_inject_nothing() {
 
 /// The host records a way as shown only once it has written the output: a
 /// failed write leaves the way to fire on the next prompt. A written way is
-/// held after that, and a compaction resets it, as for Claude Code.
+/// held after that. A compaction shows the core posture again and brings no
+/// way back, and nor does a resume, as for Claude Code.
 #[test]
-fn disclosure_is_recorded_after_the_write_and_reset_by_a_compaction() {
+fn disclosure_is_recorded_after_the_write_and_kept_across_a_compaction() {
     let f = Fixture::new();
     let x = session("commit-codex");
     struct Broken;
@@ -1120,11 +1179,26 @@ fn disclosure_is_recorded_after_the_write_and_reset_by_a_compaction() {
     assert_eq!(count(&again, &probe), 0, "the written way is held: {again}");
     assert!(!again.contains(CORE), "the core posture is held as well: {again}");
 
-    let mut compact: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
-    compact["source"] = json!("compact");
-    let after = codex_context(&serde_json::to_vec(&compact).unwrap());
-    assert!(after.contains(CORE), "a compaction shows the core posture again: {after}");
-    assert_eq!(count(&codex_context(&prompt), &probe), 1, "and lets the way fire again");
+    let start = |source: &str| {
+        let mut v: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
+        v["source"] = json!(source);
+        codex_context(&serde_json::to_vec(&v).unwrap())
+    };
+    for source in ["compact", "resume", "compact"] {
+        let after = start(source);
+        if source == "compact" {
+            assert!(after.contains(CORE), "a compaction shows the core posture again: {after}");
+        }
+        let prompt = codex_context(&prompt);
+        assert_eq!(count(&prompt, &probe), 0, "a {source} brings no shown way back: {prompt}");
+    }
+    let rows = f.rows("events", &x);
+    let held: Vec<(&str, &str)> = rows
+        .iter()
+        .filter(|r| r["event"] == "way_suppressed" && r["way"] == "paired/probe")
+        .map(|r| (r["reason"].as_str().unwrap_or(""), r["compaction_epoch"].as_str().unwrap_or("")))
+        .collect();
+    assert_eq!(held, vec![("shown", "0"), ("shown", "1"), ("shown", "2")], "one row a window");
 }
 
 /// A way's macro on a Codex session is given no context figures, though the

@@ -54,8 +54,8 @@ pub(super) fn run_lane(lane: &Lane, session: &str, project: &str, transcript: Op
     }
 }
 
-/// The session-start upkeep: clears this session's disclosure state and
-/// logs the start. `project` names the start's project in the log.
+/// The session-start upkeep: clears this session's window state, keeps its
+/// record of shown ways, and logs the start. `project` names the start's project in the log.
 pub(super) fn reset(session: Option<&str>, source: &str, project: Option<&str>) {
     if let Some(sid) = session {
         crate::cmd::reset::clear_session(sid);
@@ -63,24 +63,24 @@ pub(super) fn reset(session: Option<&str>, source: &str, project: Option<&str>) 
         // the folder; a detached judge that names no harness finds the
         // member folder through them, so they are written again at once.
         session::record_hook_markers();
-        // The clear ends this window's fire clocks; the fire counts
-        // stay, and a compaction moves the epoch to mark the new
-        // window. A resume clears the clocks the same way, keeps the
-        // counts, and leaves the epoch where it was.
+        // The record of the ways each thread was shown stays, so neither
+        // a compaction nor a resume brings one back. A compaction moves
+        // the epoch, which counts the wait of a way the agent has read
+        // since; a resume leaves it where it was.
         //
         // References:
-        // - ADR-711: the fire count survives compaction, and fire rows
-        //   carry the compaction epoch.
+        // - ADR-715 item 1: the record and the epoch survive a compaction
+        //   and a resume.
         if source == "compact" {
-            session::refire_count::bump_compaction_epoch(sid);
+            session::shown::bump_compaction_epoch(sid);
         }
     }
     session::prune_subagent_switches(super::SUBAGENT_SWITCH_MAX_AGE);
-    session::refire_count::prune(super::SUBAGENT_SWITCH_MAX_AGE);
+    session::shown::prune(super::SUBAGENT_SWITCH_MAX_AGE, session);
     session::judge_jobs::prune(super::SUBAGENT_SWITCH_MAX_AGE);
     // The row names its source and the epoch it opens, so a reading
     // of the log can tell a resume from a compaction.
-    let epoch = session.map(session::refire_count::compaction_epoch).unwrap_or(0).to_string();
+    let epoch = session.map(session::shown::compaction_epoch).unwrap_or(0).to_string();
     session::log_event(&[
         ("event", "session_start"),
         ("project", project.unwrap_or("unknown")),

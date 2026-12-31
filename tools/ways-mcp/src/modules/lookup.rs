@@ -47,11 +47,10 @@ pub fn tools() -> Vec<Tool> {
         Tool {
             name: "ways_read",
             description: "Read a way by id, as injection would deliver it. It always returns the way, including \
-                          when the way was disclosed recently and injection would hold it back, and whatever \
+                          when the way was already disclosed and injection would hold it back, and whatever \
                           its scope (a note says when the scope does not match this session). The tool changes \
                           nothing itself: a PostToolUse hook records the pull as a disclosure to the calling \
-                          agent, so injection does not repeat the way on the next turn, and logs it with how \
-                          far it sat inside the refire window. A way the operator disabled, or a project with \
+                          agent, so injection does not repeat what the agent just read, and logs it. A way the operator disabled, or a project with \
                           ways switched off, is refused and the error names the switch.",
             input_schema: json!({
                 "type": "object",

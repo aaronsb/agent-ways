@@ -727,28 +727,22 @@ fn a_held_candidate_under_claude_code_starts_no_detached_judge() {
     s.assert_no_detached_judge();
 }
 
-/// The fires `agent`'s thread has counted for `way` for the refire
-/// back-off, 0 when none.
-fn refire_count(s: &Sim, agent: &str, way: &str) -> u64 {
+/// Whether `agent`'s record says it was shown `way`.
+fn shown(s: &Sim, agent: &str, way: &str) -> bool {
     let path = s.state.join("agent-ways/refire-counts").join(&s.session).join(format!("{agent}.json"));
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v[way].as_u64())
-        .unwrap_or(0)
+    let record = std::fs::read_to_string(path).unwrap_or_default();
+    serde_json::from_str::<serde_json::Value>(&record).is_ok_and(|v| v.get(way).is_some())
 }
 
-/// A candidate the judge blocks leaves the refire back-off as it was: no
-/// fire counted toward its n and no clock started. The way it passed is
-/// counted once.
+/// A candidate the judge blocks was not shown, so nothing is recorded of
+/// it and it is judged again on its next match. The way the judge passed is
+/// recorded as shown.
 #[test]
-fn a_blocked_candidate_leaves_the_refire_count_and_clock_alone() {
+fn a_blocked_candidate_is_not_recorded_as_shown() {
     let s = Sim::new("backoff", Some(ENFORCE));
     let host = s.host(1);
     s.bash(Some("asub1"));
     assert_eq!(host.join().unwrap().len(), 1);
-    assert_eq!(refire_count(&s, "asub1", "judged/drop"), 0, "a blocked way is not counted");
-    assert_eq!(refire_count(&s, "asub1", "judged/keep"), 1);
-    let clock = PathBuf::from(format!("{}/{}/agents/asub1/way-engagement/judged__drop.json", sessions_root(), s.session));
-    assert!(!clock.exists(), "a blocked way starts no clock");
+    assert!(!shown(&s, "asub1", "judged/drop"), "a blocked way is not shown");
+    assert!(shown(&s, "asub1", "judged/keep"));
 }

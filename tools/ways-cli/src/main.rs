@@ -500,9 +500,9 @@ enum SessionCommand {
     ///
     /// Reset session state when ways stop firing or fire incorrectly. Clears
     /// markers, epoch counters, and check fire counts from the sessions root,
-    /// and each way's refire back-off count and the compaction count from the
-    /// state root. Use when: a way should fire but doesn't (stale marker or a
-    /// long back-off), checks fire too aggressively (inflated epoch), or after
+    /// and the record of which ways each agent was shown and the compaction
+    /// count from the state root. Use when: a way should fire but doesn't (it
+    /// was shown once and is held), checks fire too aggressively (inflated epoch), or after
     /// debugging the way tree. Default is dry run — add --confirm to actually
     /// delete.
     Reset {
@@ -845,8 +845,8 @@ enum ScanCommand {
         #[arg(long)]
         response_context: Option<String>,
         /// Transcript path from the hook payload. Fired ways read the session's
-        /// model id from it (stamped on the event as `model`) and its refire
-        /// window; without it the binary locates the transcript by session id.
+        /// model id from it (stamped on the event as `model`) and its token
+        /// position; without it the binary locates the transcript by session id.
         #[arg(long)]
         transcript: Option<String>,
     },
@@ -879,7 +879,7 @@ enum ScanCommand {
         /// Project directory
         #[arg(long)]
         project: Option<String>,
-        /// Transcript path from the hook payload (model id and refire window
+        /// Transcript path from the hook payload (model id and token position
         /// for fired ways; see `scan prompt`).
         #[arg(long)]
         transcript: Option<String>,
@@ -895,7 +895,7 @@ enum ScanCommand {
         /// Project directory
         #[arg(long)]
         project: Option<String>,
-        /// Transcript path from the hook payload (model id and refire window
+        /// Transcript path from the hook payload (model id and token position
         /// for fired ways; see `scan prompt`).
         #[arg(long)]
         transcript: Option<String>,

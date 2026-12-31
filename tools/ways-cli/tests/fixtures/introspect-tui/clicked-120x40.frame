@@ -5,8 +5,9 @@ agent-tui frame 120x40
 |●──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┼ 1/4|
 |┌ ways at epoch 1 ─────────────────────────────────────────────────────────────────────────────────────────────────────┐|
 |│ Way                                                              Agent  Epoch   Dist  Trigger        ◎  Re-disclose  │|
-|│ softwaredev/code/testing                                         main       1      0  embed:en       ◆  ─            │|
-|│▌softwaredev/delivery/commits                                     main       1      0  keyword        ●  ─            │|
+|│ softwaredev/code/testing                                         main       1      0  embed:en          after a read │|
+|│▌softwaredev/delivery/commits                                     main       1      0  keyword           after a read │|
+|│                                                                                                                      │|
 |│                                                                                                                      │|
 |│                                                                                                                      │|
 |│                                                                                                                      │|
@@ -34,8 +35,7 @@ agent-tui frame 120x40
 |└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘|
 |┌ context ─────────────────────────────────────────────────────────────────────────────────────────────────────────────┐|
 |│█████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 9% (18K / 200K)│|
-|│○ 2 distant  │ 30–40K intervals                                                                                       │|
-|│······································································●·······················◆···· forecast 18K → 60K│|
+|│○ 2 after a read                                                                                                      │|
 |│+ softwaredev/code/testing (embed:en), softwaredev/delivery/commits (keyword)                                         │|
 |└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘|
 | replay  mouse on (m) │ ? keys · ↑↓ select · ⏎ why · ←→ frame · space play · +- 1.0s · f matched · esc sessions         |
@@ -66,11 +66,9 @@ styles
   6  67-71  - - BOLD|DIM
   6  72-80  - - BOLD
   6  81-85  Green - BOLD
-  6  86-102 - - BOLD
-  6 103-103 #7dd87d - BOLD
-  6 104-105 - - BOLD
-  6 106-106 - - BOLD|DIM
-  6 107-118 - - BOLD
+  6  86-105 - - BOLD
+  6 106-117 - - BOLD|DIM
+  6 118-118 - - BOLD
   6 119-119 - - DIM
   7   0-0   - - DIM
   7   1-1   Cyan - BOLD|REVERSED
@@ -79,11 +77,9 @@ styles
   7  67-71  - - BOLD|DIM|REVERSED
   7  72-80  - - BOLD|REVERSED
   7  81-85  Green - BOLD|REVERSED
-  7  86-102 - - BOLD|REVERSED
-  7 103-103 #5ac8fa - BOLD|REVERSED
-  7 104-105 - - BOLD|REVERSED
-  7 106-106 - - BOLD|DIM|REVERSED
-  7 107-118 - - BOLD|REVERSED
+  7  86-105 - - BOLD|REVERSED
+  7 106-117 - - BOLD|DIM|REVERSED
+  7 118-118 - - BOLD|REVERSED
   7 119-119 - - DIM
   8   0-0   - - DIM
   8 119-119 - - DIM
@@ -133,20 +129,17 @@ styles
  30 119-119 - - DIM
  31   0-0   - - DIM
  31 119-119 - - DIM
- 32   0-119 - - DIM
- 33   0-0   - - DIM
- 33   1-9   LightBlue - BOLD|DIM
- 33  10-119 - - DIM
+ 32   0-0   - - DIM
+ 32 119-119 - - DIM
+ 33   0-119 - - DIM
  34   0-0   - - DIM
- 34   1-102 Green - -
- 34 119-119 - - DIM
- 35   0-31  - - DIM
+ 34   1-9   LightBlue - BOLD|DIM
+ 34  10-119 - - DIM
+ 35   0-0   - - DIM
+ 35   1-102 Green - -
  35 119-119 - - DIM
- 36   0-70  - - DIM
- 36  71-71  #5ac8fa - -
- 36  72-94  - - DIM
- 36  95-95  #7dd87d - -
- 36  96-119 - - DIM
+ 36   0-16  - - DIM
+ 36 119-119 - - DIM
  37   0-0   - - DIM
  37   1-77  Green - BOLD
  37 119-119 - - DIM

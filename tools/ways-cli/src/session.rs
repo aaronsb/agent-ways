@@ -24,20 +24,10 @@
 use std::path::{Path, PathBuf};
 
 pub mod deferred;
-mod engagement;
 pub mod judge_jobs;
 mod log;
-pub mod refire_count;
+pub mod shown;
 
-// Re-export the ADR-123 firing-dynamics engagement cluster so the rest
-// of the crate keeps addressing these items as `session::REFIRE_FLOOR`,
-// `session::way_fire_outcome`, etc. — no call-site churn from the
-// structural split (issue #52).
-pub use engagement::{
-    backed_off, discarded_fire_outcome, discarded_fire_recorded, first_suppression_in_window, lock_discarded_fire, lock_engagement,
-    record_discarded_fire, record_way_fire, way_fire_outcome, way_refire_threshold, EngagementLock, FireDecision, FireOutcome,
-    REFIRE_FLOOR,
-};
 pub use log::{harness_of_session, hook_harness, log_decision, log_event, log_event_with, record_hook_markers, recorded_harness, recorded_native, set_hook_harness};
 use log::append_jsonl_line;
 
@@ -193,8 +183,8 @@ pub fn session_dir(session_id: &str) -> PathBuf {
 }
 
 /// The member id of the session `session_id` names, by the resolver
-/// [`session_dir`] uses. The stores outside the runtime folder (the refire
-/// counts, the subagent switch and the judge state) are keyed by it, so
+/// [`session_dir`] uses. The stores outside the runtime folder (the record of
+/// shown ways, the subagent switch and the judge state) are keyed by it, so
 /// every store of a session names it alike and either id reaches the same
 /// entries. An id that is not a plain session id is returned as it is.
 ///
@@ -255,7 +245,9 @@ fn ensure_parent(path: &Path) {
 
 // ── Way markers ─────────────────────────────────────────────────
 
-/// Check if a way has been shown for the current agent.
+/// Check if a way has been shown for the current agent in this context
+/// window. The marker goes with the runtime folder at a compaction;
+/// [`shown`] keeps what the thread was shown in every window.
 /// Subagent markers use agent_id — a subagent firing a way does NOT
 /// prevent the main agent (or other subagents) from also getting it.
 /// In a deferred run a way queued as shown counts as shown.
@@ -312,8 +304,9 @@ pub fn agent_key(raw: &str) -> String {
     }
 }
 
-/// The directory holding the current agent's firing state: engagement, way
-/// tokens, way epochs, the epoch counter, and check fires. Subagent hooks
+/// The directory holding the current agent's window state: way tokens, way
+/// epochs, the epoch counter, and check fires. The record of which ways it
+/// was shown outlives the window and is kept in [`shown`]. Subagent hooks
 /// report the parent's session id, so without this every agent in a session
 /// would share them.
 pub fn agent_state_dir(session_id: &str) -> PathBuf {
@@ -389,10 +382,9 @@ impl AgentState<'_> {
         self.transcript().and_then(|t| token_position_of(&t)).unwrap_or(0)
     }
 
-    /// The fires recorded for `way_id` in this agent's thread, which the
-    /// refire back-off reads.
-    pub fn refire_count(&self, way_id: &str) -> u64 {
-        refire_count::fire_count_for(self.session_id, self.agent, way_id)
+    /// This agent thread's record of the ways it was shown.
+    pub fn shown(&self) -> shown::Thread {
+        shown::thread_of(self.session_id, self.agent)
     }
 }
 
@@ -519,10 +511,10 @@ pub fn epoch_distance(way_id: &str, session_id: &str) -> u64 {
     current.saturating_sub(way_ep)
 }
 
-// ── Token position (ADR-123/126 re-disclosure) ──────────────────────
+// ── Token position ──────────────────────────────────────────────────
 
-/// The current agent's own transcript, the one file its token position,
-/// refire window and fire's model are read from. For the main agent: the
+/// The current agent's own transcript, the one file its token position and
+/// its fire's model are read from. For the main agent: the
 /// hook's `transcript_path` when it names this session, else the session-id
 /// lookup. For a subagent: its `agent-<id>.jsonl` under the session's
 /// `subagents/` directory. The parent's transcript never stands in for a
@@ -643,10 +635,6 @@ pub fn stamp_way_tokens(way_id: &str, session_id: &str, position: u64) {
     let _ = std::fs::write(&path, position.to_string());
 }
 
-// ADR-123 engine integration lives in `session::engagement` — see the
-// re-exports at the top of this file. Added in issue #52 when session.rs
-// crossed the 800-line priority threshold.
-
 /// Scan a transcript to detect the model, and resolve its context window through
 /// the one resolver (ADR-166).
 ///
@@ -658,10 +646,6 @@ pub fn stamp_way_tokens(way_id: &str, session_id: &str, position: u64) {
 /// (which states *their current* session's window) must not rescale it — the same
 /// override-leak the peer sensor avoids. The live gauge (`cmd::context`) keeps
 /// honoring the override, because there the operator's window is the right answer.
-///
-/// This is load-bearing beyond reporting: ADR-126 scales a way's refire half-life
-/// as a fraction of the window, so a wrong answer here rescales the disclosure
-/// curve for every way in the replayed session.
 pub(crate) fn context_window_from_transcript(transcript: &std::path::Path) -> u64 {
     let content = std::fs::read_to_string(transcript).unwrap_or_default();
     harness_claude::usage::measure(&content, ways_core::context_fill::Owner::Foreign).window.tokens
@@ -1036,7 +1020,7 @@ fn collect_way_ids(dir: &Path, base: &Path) -> Vec<String> {
     if has_marker || dir.join(".value").exists() {
         if let Ok(rel) = dir.strip_prefix(base) {
             // A way id always uses `/`; on Windows `display()` would give `\`,
-            // and the id would then miss its refire count and its frontmatter.
+            // and the id would then miss its record and its frontmatter.
             let id = crate::util::path_to_id(rel);
             if !id.is_empty() {
                 ids.push(id);
@@ -1064,12 +1048,6 @@ fn read_u64_path(path: &Path) -> u64 {
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0)
 }
-
-
-// Tests for the ADR-123 engagement cluster (classify_outcome,
-// load_engagement_for_tick, FirstFire → ReFire → Suppressed) live in
-// `session::engagement`'s own test module — they moved with the code
-// they cover (issue #52).
 
 #[cfg(test)]
 mod token_position_tests {

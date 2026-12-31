@@ -5,10 +5,11 @@ agent-tui frame 80x25
 |━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━●────────────────────────┼ 3/4|
 |┌ ways at epoch 3 ─────────────────────────────────────────────────────────────┐|
 |│ Way                      Agent  Epoch   Dist  Trigger        ◎  Re-disclose  │|
-|│ …/delivery/commits       main       1      2  keyword        ●  ● now        │|
+|│ …/delivery/commits       main       1      2  keyword           after a read │|
 |│   ✓ ×1 decay 0.50        main                                                │|
-|│ softwaredev/docs/adr     main       2      1  file           ◆  ◐ 85%        │|
-|│▌↩ …/code/testing         main       3      0  embed:en       ■  ─            │|
+|│ softwaredev/docs/adr     main       2      1  file              after a read │|
+|│▌↩ …/code/testing         main       3      0  embed:en       ●  ◐ 1 window   │|
+|│                                                                              │|
 |│                                                                              │|
 |│                                                                              │|
 |│                                                                              │|
@@ -19,8 +20,7 @@ agent-tui frame 80x25
 |└──────────────────────────────────────────────────────────────────────────────┘|
 |┌ context ─────────────────────────────────────────────────────────────────────┐|
 |│███████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░ 66% (132K / 200K)│|
-|│● 1 re-disclose now  ◐ 1 approaching  ○ 1 distant  │ 30–80K intervals         │|
-|│··············◆·································■········ forecast 132K → 179K│|
+|│◐ 1 waiting  ○ 2 after a read                                                 │|
 |│+ ↩ softwaredev/code/testing                                                  │|
 |└──────────────────────────────────────────────────────────────────────────────┘|
 | replay  mouse on (m) │ ? keys · ↑↓ select · ⏎ why · ←→ frame · space play      |
@@ -49,8 +49,7 @@ styles
   6   2-19  LightBlue - -
   6  27-31  - - DIM
   6  41-45  Red - -
-  6  63-63  #5ac8fa - -
-  6  66-70  Green - -
+  6  66-77  - - DIM
   6  79-79  - - DIM
   7   0-0   - - DIM
   7   2-24  - - DIM
@@ -60,8 +59,7 @@ styles
   8   2-21  Green - -
   8  27-31  - - DIM
   8  41-45  Yellow - BOLD
-  8  63-63  #7dd87d - -
-  8  66-70  Yellow - BOLD
+  8  66-77  - - DIM
   8  79-79  - - DIM
   9   0-0   - - DIM
   9   1-17  Cyan - BOLD|REVERSED
@@ -70,10 +68,10 @@ styles
   9  32-40  - - BOLD|REVERSED
   9  41-45  Green - BOLD|REVERSED
   9  46-62  - - BOLD|REVERSED
-  9  63-63  #ff6b6b - BOLD|REVERSED
+  9  63-63  #5ac8fa - BOLD|REVERSED
   9  64-65  - - BOLD|REVERSED
-  9  66-66  - - BOLD|DIM|REVERSED
-  9  67-78  - - BOLD|REVERSED
+  9  66-75  Yellow - BOLD|REVERSED
+  9  76-78  - - BOLD|REVERSED
   9  79-79  - - DIM
  10   0-0   - - DIM
  10  79-79  - - DIM
@@ -89,23 +87,19 @@ styles
  15  79-79  - - DIM
  16   0-0   - - DIM
  16  79-79  - - DIM
- 17   0-79  - - DIM
- 18   0-0   - - DIM
- 18   1-9   LightBlue - BOLD|DIM
- 18  10-79  - - DIM
+ 17   0-0   - - DIM
+ 17  79-79  - - DIM
+ 18   0-79  - - DIM
  19   0-0   - - DIM
- 19   1-60  Yellow - BOLD
- 19  79-79  - - DIM
+ 19   1-9   LightBlue - BOLD|DIM
+ 19  10-79  - - DIM
  20   0-0   - - DIM
- 20   1-19  Green - -
- 20  22-36  Yellow - BOLD
- 20  39-69  - - DIM
+ 20   1-60  Yellow - BOLD
  20  79-79  - - DIM
- 21   0-14  - - DIM
- 21  15-15  #7dd87d - -
- 21  16-48  - - DIM
- 21  49-49  #ff6b6b - -
- 21  50-79  - - DIM
+ 21   0-0   - - DIM
+ 21   1-11  Yellow - BOLD
+ 21  14-29  - - DIM
+ 21  79-79  - - DIM
  22   0-0   - - DIM
  22   1-28  Green - BOLD
  22  79-79  - - DIM

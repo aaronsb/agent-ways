@@ -5,7 +5,8 @@ agent-tui frame 80x25
 |━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━● 4/4|
 |┌ ways at epoch 1 ─────────────────────────────────────────────────────────────┐|
 |│ Way                      Agent  Epoch   Dist  Trigger        ◎  Re-disclose  │|
-|│▌↩ …/delivery/commits     main       1      0  keyword        ●  ─            │|
+|│▌↩ …/delivery/commits     main       1      0  keyword        ●  ◔ 4 windows  │|
+|│                                                                              │|
 |│                                                                              │|
 |│                                                                              │|
 |│                                                                              │|
@@ -19,8 +20,7 @@ agent-tui frame 80x25
 |└──────────────────────────────────────────────────────────────────────────────┘|
 |┌ context ─────────────────────────────────────────────────────────────────────┐|
 |│█████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 15% (31K / 200K)│|
-|│○ 1 distant  │ 30K interval                                                   │|
-|│··························································● forecast 31K → 61K│|
+|│◐ 1 waiting                                                                   │|
 |│+ ⎯ compaction · window 2 ⎯, ↩ softwaredev/delivery/commits                   │|
 |└──────────────────────────────────────────────────────────────────────────────┘|
 | live  mouse on (m) │ ? keys · ↑↓ select · ⏎ why · ←→ frame · space pause       |
@@ -55,8 +55,8 @@ styles
   6  46-62  - - BOLD|REVERSED
   6  63-63  #5ac8fa - BOLD|REVERSED
   6  64-65  - - BOLD|REVERSED
-  6  66-66  - - BOLD|DIM|REVERSED
-  6  67-78  - - BOLD|REVERSED
+  6  66-76  - - BOLD|DIM|REVERSED
+  6  77-78  - - BOLD|REVERSED
   6  79-79  - - DIM
   7   0-0   - - DIM
   7  79-79  - - DIM
@@ -78,18 +78,18 @@ styles
  15  79-79  - - DIM
  16   0-0   - - DIM
  16  79-79  - - DIM
- 17   0-79  - - DIM
- 18   0-0   - - DIM
- 18   1-9   LightBlue - BOLD|DIM
- 18  10-79  - - DIM
+ 17   0-0   - - DIM
+ 17  79-79  - - DIM
+ 18   0-79  - - DIM
  19   0-0   - - DIM
- 19   1-61  Green - -
- 19  79-79  - - DIM
- 20   0-27  - - DIM
+ 19   1-9   LightBlue - BOLD|DIM
+ 19  10-79  - - DIM
+ 20   0-0   - - DIM
+ 20   1-61  Green - -
  20  79-79  - - DIM
- 21   0-58  - - DIM
- 21  59-59  #5ac8fa - -
- 21  60-79  - - DIM
+ 21   0-0   - - DIM
+ 21   1-11  Yellow - BOLD
+ 21  79-79  - - DIM
  22   0-0   - - DIM
  22   1-59  Green - BOLD
  22  79-79  - - DIM

@@ -37,7 +37,8 @@ pub(crate) const RESULTS: [&str; 11] = [
 const SHORT: [&str; 11] = ["fired", "redisc", "refire", "ctxcap", "kwgate", "near", "jblock", "ablock", "ublock", "withheld", "stashed"];
 
 /// The reason a pull that still served the way carries: nothing was stamped
-/// only because the way has no refire curve.
+/// only because the way has no `refire:` field. The text is the reason the
+/// log has always carried.
 const SERVED_UNSTAMPED: &str = "no refire curve";
 
 /// Ways shown in the near-miss leaders and the human outcome table.
@@ -80,7 +81,7 @@ impl JudgeTally {
 
 /// What the window's pulls were. A served pull is a recall miss when its
 /// context had not been given the way ([`Join`]); it is out of band when it
-/// came inside the way's refire window. The two overlap.
+/// came while the thread's record held the way back. The two overlap.
 #[derive(Default, Clone, PartialEq, Debug)]
 pub(crate) struct PullTally {
     pub(crate) total: u32,

@@ -135,8 +135,8 @@ pub fn task(
     order_hits(&mut hits);
 
     // The judge reads the dispatch against the brief the subagent will get,
-    // the subagent's request. The subagent starts with no fires, so nothing
-    // is held by refire; a blocked way is not stashed.
+    // the subagent's request. The subagent starts with no record, so nothing
+    // is held; a blocked way is not stashed.
     let by_id: std::collections::HashMap<&str, &super::WayCandidate> = candidates.iter().map(|w| (w.id.as_str(), w)).collect();
     let judge_candidates: Vec<judged::Candidate> = hits
         .iter()

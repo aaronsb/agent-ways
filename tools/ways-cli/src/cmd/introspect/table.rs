@@ -4,8 +4,8 @@
 
 //! The replay's ways table and its context lines on agent-tui: the columns
 //! `ways session ways` prints (Way, Agent, Epoch, Dist, Trigger, the
-//! waypoint, Re-disclose) as ratatui rows, and the token gauge, forecast and re-disclosure zones
-//! below them. The values and their colours come from `cmd::render`, the
+//! waypoint, Re-disclose) as ratatui rows, and the token gauge and the
+//! counts of what brings the ways back below them. The values and their colours come from `cmd::render`, the
 //! same as `ways session ways`; only the drawing differs.
 
 use agent_tui::ratatui::layout::{Alignment, Constraint};
@@ -171,32 +171,23 @@ fn waypoint(set: &WaypointSet, cluster: usize) -> Span<'static> {
     }
 }
 
-/// Where each way's next re-disclosure ([`due_k`]) falls on a bar `bar`
-/// cells wide, and the distinct positions, which number the clusters.
-pub(super) fn clusters(frame: &Frame, window_k: u64, bar: usize) -> (Vec<Option<usize>>, Vec<usize>) {
-    let pos: Vec<Option<usize>> = frame.ways.iter().map(|w| render::bar_position(due_k(frame, w), window_k, bar)).collect();
-    let unique = render::unique_positions(&pos);
-    (pos, unique)
-}
-
 /// One row per active way of `frame` and agent that fired it: two lines
 /// when its check has fired, the second naming the agent the check counted
 /// against. The name takes its fate's mark and colour ([`look`]); a way
 /// fired or re-disclosed in this frame is bold.
-pub(super) fn rows(frame: &Frame, agents: &Agents, agent_w: u16, window_k: u64, bar: usize) -> Vec<Row<'static>> {
-    let (pos, unique) = clusters(frame, window_k, bar);
-    let way_w = way_width(bar, agent_w);
+pub(super) fn rows(frame: &Frame, agents: &Agents, agent_w: u16, inner: usize) -> Vec<Row<'static>> {
+    let groups = render::return_groups(&frame.ways);
+    let way_w = way_width(inner, agent_w);
     let set = waypoints();
     frame
         .ways
         .iter()
-        .enumerate()
-        .map(|(i, w)| {
-            // Distance and re-disclosure count in the agent's own context.
+        .map(|w| {
+            // Distance counts in the agent's own context.
             let epoch = frame.epoch_of(&w.agent);
             let distance = epoch.saturating_sub(w.epoch_fired);
-            let (next, next_style) = render::next_cell(w, epoch, frame.tokens_k_of(&w.agent), &theme::events());
-            let mark = pos.get(i).copied().flatten().map_or(Span::raw(" "), |p| waypoint(&set, render::cluster_of(p, &unique, set.len())));
+            let (next, next_style) = render::next_cell(w, epoch, &theme::events());
+            let mark = w.compactions_left.map_or(Span::raw(" "), |g| waypoint(&set, render::cluster_of(g, &groups, set.len())));
             let mut way = vec![Line::from(way_name(w, way_w))];
             let mut agent = vec![agent_cell(agents, &w.agent, agent_w)];
             if w.check_fires > 0 {
@@ -220,21 +211,13 @@ pub(super) fn rows(frame: &Frame, agents: &Agents, agent_w: u16, window_k: u64, 
         .collect()
 }
 
-/// Where `w` next re-discloses on main's token axis: main's position plus
-/// how far the row is from re-disclosure in its own agent's context. For
-/// main's rows it is the fire position plus the threshold.
-pub(super) fn due_k(frame: &Frame, w: &ActiveWay) -> u64 {
-    (w.token_pos / 1000 + w.refire_threshold_k + frame.token_position_k).saturating_sub(frame.tokens_k_of(&w.agent))
-}
-
 /// A check's decay after `fires` fires.
 pub(super) fn decay(fires: u64) -> f64 {
     1.0 / (fires as f64 + 1.0)
 }
 
-/// The lines under the table, most useful first: the token gauge, the
-/// re-disclosure zones and what changed in this frame, then the forecast.
-/// Each is `width` columns at most; the caller keeps as many as fit.
+/// The lines under the table, most useful first: the token gauge, what brings
+/// the ways back, and what changed in this frame. Each is `width` columns at most; the caller keeps as many as fit.
 pub(super) fn context(frame: &Frame, window_k: u64, width: usize) -> Vec<(u8, Line<'static>)> {
     let mut out: Vec<(u8, Line<'static>)> = Vec::new();
     let tokens_k = frame.token_position_k;
@@ -246,73 +229,15 @@ pub(super) fn context(frame: &Frame, window_k: u64, width: usize) -> Vec<(u8, Li
         let style = ink(render::traffic(pct < 50, pct < 75));
         out.push((0, Line::from(vec![Span::styled(format!("{}{}", "█".repeat(filled), "░".repeat(bar - filled)), style), Span::raw(label)])));
 
-        let (_, unique) = clusters(frame, window_k, bar);
-        let set = waypoints();
-        let (mut now, mut soon, mut later) = (0, 0, 0);
-        let mut future: Vec<(u64, usize)> = Vec::new();
-        for w in &frame.ways {
-            let threshold = w.refire_threshold_k;
-            let at = due_k(frame, w);
-            if tokens_k >= at {
-                now += 1;
-                continue;
-            }
-            if threshold > 0 && at - tokens_k <= threshold / 4 {
-                soon += 1;
-            } else {
-                later += 1;
-            }
-            let full = ((at * bar as u64).checked_div(window_k).unwrap_or(0) as usize).min(bar - 1);
-            future.push((at, render::cluster_of(full, &unique, set.len())));
-        }
         let mut zones: Vec<Span<'static>> = Vec::new();
-        for (n, text, style) in [
-            (now, "re-disclose now", theme::ok()),
-            (soon, "approaching", theme::warn().add_modifier(Modifier::BOLD)),
-            (later, "distant", theme::muted()),
-        ] {
-            if n > 0 {
-                let ev = theme::events();
-                let mark = match text {
-                    "re-disclose now" => ev.due[0],
-                    "approaching" => ev.approaching,
-                    _ => ev.due[1],
-                };
-                if !zones.is_empty() {
-                    zones.push(Span::raw("  "));
-                }
-                zones.push(Span::styled(format!("{mark} {n} {text}"), style));
+        for (text, style) in render::zones(&frame.ways, &theme::events()) {
+            if !zones.is_empty() {
+                zones.push(Span::raw("  "));
             }
+            zones.push(Span::styled(text, ink(style)));
         }
         if !zones.is_empty() {
-            let th: Vec<u64> = frame.ways.iter().map(|w| w.refire_threshold_k).collect();
-            let (lo, hi) = (th.iter().min().copied().unwrap_or(0), th.iter().max().copied().unwrap_or(0));
-            let interval = if lo == hi { format!("{lo}K interval") } else { format!("{lo}–{hi}K intervals") };
-            zones.push(Span::styled(format!("  │ {interval}"), theme::muted()));
             out.push((1, Line::from(zones)));
-        }
-
-        if !future.is_empty() {
-            let lo = tokens_k;
-            let (min, max) = (future.iter().map(|f| f.0).min().unwrap_or(lo), future.iter().map(|f| f.0).max().unwrap_or(lo));
-            let end = (max + (max - min) / 4).min(window_k).max(lo + 1);
-            let label = format!(" forecast {lo}K → {end}K");
-            let strip = width.saturating_sub(label.chars().count()).max(1);
-            // A waypoint takes the set's width, so the strip has that many
-            // fewer slots.
-            let slots = (strip / set.width()).max(1);
-            let mut cells: Vec<Option<usize>> = vec![None; slots];
-            for (at, c) in &future {
-                let x = ((at.saturating_sub(lo) * slots as u64) / (end - lo)) as usize;
-                let x = x.min(slots - 1);
-                if cells[x].is_none() {
-                    cells[x] = Some(*c);
-                }
-            }
-            let empty = format!("{:<w$}", '·', w = set.width());
-            let mut spans: Vec<Span<'static>> = cells.into_iter().map(|c| c.map_or(Span::styled(empty.clone(), theme::muted()), |c| waypoint(&set, c))).collect();
-            spans.push(Span::styled(label, theme::muted()));
-            out.push((3, Line::from(spans)));
         }
     }
     if !frame.new_events.is_empty() {

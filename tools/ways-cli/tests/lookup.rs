@@ -7,9 +7,10 @@
 //! Drives the binary against an isolated HOME, state and cache, and asserts on
 //! the JSON it prints, the on-disk session stamps and the event log.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 fn ways_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_ways"))
@@ -212,8 +213,14 @@ fn a_subagents_pull_is_stamped_for_the_subagent_and_not_for_main() {
     assert!(env.scan_command("git commit -m x").contains("# Marker guide"));
 }
 
+/// A pull of a shown way is out of band, stamped at its own tick. In the
+/// window the way was shown in it changes nothing; in a later one it opens the
+/// way to return after two more compactions, whatever tokens have passed.
+///
+/// References:
+/// - ADR-715 item 3: a read says the way was lost and is needed.
 #[test]
-fn a_pull_inside_the_refire_window_is_out_of_band_and_restarts_the_window() {
+fn a_pull_of_a_shown_way_is_out_of_band_and_opens_it_to_return() {
     let env = guide_env("ticks");
     let transcript = env.base.join(format!("{}.jsonl", env.session));
     let at = |tokens: u64| {
@@ -233,9 +240,14 @@ fn a_pull_inside_the_refire_window_is_out_of_band_and_restarts_the_window() {
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    // The window is 0.15 of 100k tokens: a way re-discloses once more than 15k tokens have passed.
+    let compact = |env: &Env| {
+        let mut child = env.cmd(&["hook", "session-start"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let payload = json!({"session_id": env.session, "cwd": env.project, "hook_event_name": "SessionStart", "source": "compact"});
+        child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    };
     at(20_000);
-    assert!(scan(&env).contains("# Marker guide"), "T1: injection fires the way");
+    assert!(scan(&env).contains("# Marker guide"), "injection fires the way");
     at(30_000);
     assert!(env.hook_pull("lookupdomain/guide", None, Some(&transcript)).status.success());
     let pulls = env.events("way_pulled");
@@ -245,10 +257,20 @@ fn a_pull_inside_the_refire_window_is_out_of_band_and_restarts_the_window() {
     assert_eq!(pulls[0]["token_position"], "30000", "the pull is stamped at the tick it happened at");
     let stamp_tick = std::fs::read_to_string(env.marker("lookupdomain/guide")).unwrap();
     assert!(stamp_tick.starts_with("30000\t"), "the marker carries the tick: {stamp_tick:?}");
-    at(40_000);
-    assert!(!scan(&env).contains("# Marker guide"), "T2+10k is inside the window the pull restarted (T1+20k would have refired)");
-    at(50_000);
-    assert!(scan(&env).contains("# Marker guide"), "T2+20k is past the window: the way refires");
+    at(90_000);
+    assert!(!scan(&env).contains("# Marker guide"), "60k tokens after the pull");
+    for _ in 0..3 {
+        compact(&env);
+    }
+    assert!(!scan(&env).contains("# Marker guide"), "the pull of its first window did not count");
+    assert!(env.hook_pull("lookupdomain/guide", None, Some(&transcript)).status.success());
+    let pulls = env.events("way_pulled");
+    let recorded: Vec<(&str, &str)> = pulls.iter().map(|p| (p["reads"].as_str().unwrap(), p["compaction_epoch"].as_str().unwrap())).collect();
+    assert_eq!(recorded, [("0", "0"), ("1", "3")], "the reads and the window each pull was made in");
+    compact(&env);
+    assert!(!scan(&env).contains("# Marker guide"), "one compaction after the counted pull");
+    compact(&env);
+    assert!(scan(&env).contains("# Marker guide"), "two compactions after it, the way returns");
     assert_eq!(env.events("way_redisclosed").len(), 1);
 }
 

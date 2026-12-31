@@ -5,7 +5,7 @@
 //! Probe scans (ADR-701): what the prompt and Bash lanes decide for one piece of
 //! text, with nothing carried between calls.
 //!
-//! A probe is a fresh session. It reads no refire stamps and no parent markers
+//! A probe is a fresh session. It reads no record of shown ways and no parent markers
 //! (the session id names no state), runs no relevance judge, and shows no body,
 //! so it writes no marker, log or decision record. Every decision comes from the
 //! scan's own functions: candidate collection, eligibility, the late-interaction

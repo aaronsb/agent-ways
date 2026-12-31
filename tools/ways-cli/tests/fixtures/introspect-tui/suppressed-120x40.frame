@@ -5,7 +5,7 @@ agent-tui frame 120x40
 |━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━●────────────────────────────────────────────────────────────────────────────⊝ 2/4|
 |┌ ways at epoch 2 ─────────────────────────────────────────────────────────────────────────────────────────────────────┐|
 |│ Way                                                              Agent  Epoch   Dist  Trigger        ◎  Re-disclose  │|
-|│▌softwaredev/code/testing                                         main       1      1  embed:en       ●  ● now        │|
+|│▌softwaredev/code/testing                                         main       1      1  embed:en          after a read │|
 |│                                                                                                                      │|
 |│                                                                                                                      │|
 |│                                                                                                                      │|
@@ -35,7 +35,7 @@ agent-tui frame 120x40
 |└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘|
 |┌ context ─────────────────────────────────────────────────────────────────────────────────────────────────────────────┐|
 |│████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 32% (64K / 200K)│|
-|│● 1 re-disclose now  │ 40K interval                                                                                   │|
+|│○ 1 after a read                                                                                                      │|
 |│⊝ suppressed: dispatch (session switch), agent a7f3c2 (session switch)                                                │|
 |└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘|
 | replay  mouse on (m) │ ? keys · ↑↓ select · ⏎ why · ←→ frame · space play · +- 1.0s · f matched · 1-9 tabs             |
@@ -67,11 +67,9 @@ styles
   6  67-71  - - BOLD|DIM|REVERSED
   6  72-80  - - BOLD|REVERSED
   6  81-85  Red - BOLD|REVERSED
-  6  86-102 - - BOLD|REVERSED
-  6 103-103 #5ac8fa - BOLD|REVERSED
-  6 104-105 - - BOLD|REVERSED
-  6 106-110 Green - BOLD|REVERSED
-  6 111-118 - - BOLD|REVERSED
+  6  86-105 - - BOLD|REVERSED
+  6 106-117 - - BOLD|DIM|REVERSED
+  6 118-118 - - BOLD|REVERSED
   6 119-119 - - DIM
   7   0-0   - - DIM
   7 119-119 - - DIM
@@ -132,9 +130,7 @@ styles
  35   0-0   - - DIM
  35   1-101 Green - -
  35 119-119 - - DIM
- 36   0-0   - - DIM
- 36   1-19  Green - -
- 36  20-35  - - DIM
+ 36   0-16  - - DIM
  36 119-119 - - DIM
  37   0-0   - - DIM
  37   1-70  Yellow - -

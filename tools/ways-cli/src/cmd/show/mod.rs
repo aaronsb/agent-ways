@@ -18,6 +18,7 @@ use std::sync::OnceLock;
 
 use crate::{frontmatter, session};
 use crate::session::deferred;
+use crate::session::shown::{self, Standing};
 use helpers::{extract_attend_signals, check_sections_text, run_macro, MacroRun};
 pub(crate) use helpers::{is_executable, is_project_trusted, session_dir_var};
 use crate::frontmatter::body_text;
@@ -34,11 +35,11 @@ pub fn way(id: &str, session_id: &str, trigger: &str) -> Result<String> {
 /// decision once more for the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShowOutcome {
-    /// Shown for the first time in its refire window.
+    /// Shown to this agent thread for the first time.
     Fired,
-    /// Shown again after its refire window passed.
+    /// Shown again, once the wait after the agent's last read ended.
     Redisclosed,
-    /// Held back by its refire curve.
+    /// Held back: the thread was shown it, and it may not return yet.
     HeldRefire,
     /// Held back by the hook's context budget.
     HeldContextCap,
@@ -110,9 +111,8 @@ pub fn static_way_body(content: &str) -> String {
 /// admission order `scan/order.rs` sets. A unit that fits is admitted whole. A
 /// unit that does not fit is skipped: it is withheld and logged, and admission
 /// continues with the later candidates, so a smaller way further down can
-/// still use the room left. A withheld way is not recorded as fired, so its
-/// refire curve does not start for guidance the model never saw, and it is
-/// free to fire on its next match. Bodies are never split.
+/// still use the room left. A withheld way is not recorded as shown, since the
+/// model never saw it, and it is free to fire on its next match. Bodies are never split.
 ///
 /// A check and the parent way it pulls in are one unit: the check reserves
 /// room for its sections while the parent is admitted, and the pair goes out
@@ -261,8 +261,11 @@ pub(crate) fn with_byte_cap<R>(cap: usize, f: impl FnOnce() -> R) -> R {
 /// Why a matched way or check was not shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Suppression {
-    /// The way's refire curve (ADR-126) still holds it back.
-    Refire,
+    /// The thread was shown the way and has not read it since.
+    Shown,
+    /// The thread read the way after its showing, and this many more
+    /// compactions must pass before it may return.
+    Waiting(u64),
     /// The hook's context budget had no room for it.
     ContextCap,
     /// The hook was too near its deadline to show it.
@@ -270,9 +273,19 @@ enum Suppression {
 }
 
 impl Suppression {
+    /// Why a way in `standing` is held, `None` for one that may fire.
+    fn of(standing: Standing) -> Option<Self> {
+        match standing {
+            Standing::Unshown | Standing::Open => None,
+            Standing::Shown => Some(Self::Shown),
+            Standing::Waiting(left) => Some(Self::Waiting(left)),
+        }
+    }
+
     fn reason(self) -> &'static str {
         match self {
-            Self::Refire => "refire",
+            Self::Shown => "shown",
+            Self::Waiting(_) => "waiting",
             Self::ContextCap => "context_cap",
             Self::Deadline => "deadline",
         }
@@ -280,17 +293,17 @@ impl Suppression {
 }
 
 /// Record a way or check that matched but was not shown, so the work of the
-/// refire curve, the context cap and the hook's deadline is countable in the
-/// event log. Cheap by design: no transcript read and no engagement reload.
+/// thread's record, the context cap and the hook's deadline is countable in the
+/// event log. Cheap by design: no transcript read.
 ///
-/// `kind` is `way` or `check`. Refire rows are deduplicated by the caller to
-/// one per way per fire window; context-cap and deadline rows are rare and
-/// log as they happen. A way's row carries its [`RefireState`] at the call;
-/// a check has no refire curve of its own and carries none.
+/// `kind` is `way` or `check`. The caller limits `shown` and `waiting` rows
+/// to one per way, thread and context window; context-cap and deadline rows
+/// are rare and log as they happen. A way's row carries its
+/// [`RecordFields`]; a check, which decays on its own count, carries none.
 ///
 /// References:
-/// - ADR-711 §5: suppression rows carry the tick, the backed-off threshold
-///   and n; this change adds the compaction epoch to them as well.
+/// - ADR-715 item 5: the reasons `shown` and `waiting`, and the compactions
+///   left.
 #[allow(clippy::too_many_arguments)]
 fn log_way_suppressed(
     kind: &str,
@@ -301,7 +314,7 @@ fn log_way_suppressed(
     scope: &str,
     project_dir: &str,
     session_id: &str,
-    refire: Option<&RefireState>,
+    record: Option<&RecordFields>,
 ) {
     let agent_id = session::current_agent();
     let mut fields: Vec<(&str, String)> = vec![
@@ -316,52 +329,54 @@ fn log_way_suppressed(
         ("session", session_id.into()),
         ("agent_id", agent_id),
     ];
-    if let Some(r) = refire {
+    if let Some(r) = record {
         fields.extend(r.fields());
     }
     let refs: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
     session::log_event(&refs);
 }
 
-/// Where a way stands on its refire schedule in this agent thread, as its
-/// `way_fired`, `way_redisclosed` and `way_suppressed` rows record it.
-///
-/// References:
-/// - ADR-711 §5: the fields the event rows carry, the compaction epoch
-///   among them.
-struct RefireState {
-    /// The thread's token position at the call.
+/// Where a way stands in its agent thread, as its `way_fired`,
+/// `way_redisclosed` and `way_suppressed` rows record it.
+struct RecordFields {
+    /// The thread's token position at the call. It dates the row and
+    /// decides nothing.
     tick: u64,
-    /// The fires recorded for the way in the thread: after the fire on a
-    /// fire row, before the call on a suppressed row.
-    n: u64,
-    /// Tokens after the last fire at which the next refire opens, from the
-    /// curve backed off by `n`; `None` for a curve that never reopens.
-    threshold: Option<u64>,
+    /// How many times the agent has read the way since its showing.
+    reads: u64,
+    /// The compactions before the way may return: on a fire row counted
+    /// from the fire, on a suppressed row from now. `None` for a way that
+    /// was never read since its showing, which no compaction brings back.
+    left: Option<u64>,
     /// The session's compaction epoch, so a measurement can split a
     /// thread's rows by context window.
     epoch: u64,
 }
 
-impl RefireState {
+impl RecordFields {
+    /// The fields of a fire row, for a showing `thread` does not hold yet.
+    fn fired(thread: &shown::Thread, id: &str, tick: u64) -> Self {
+        let reads = thread.showing(id).map_or(0, |s| s.reads);
+        RecordFields { tick, reads, left: shown::return_after(reads), epoch: thread.epoch() }
+    }
+
+    /// The fields of a suppressed row, for way `id` as `thread` records it.
+    fn of(thread: &shown::Thread, id: &str, tick: u64) -> Self {
+        let left = thread.standing(id).compactions_left().filter(|left| *left > 0);
+        RecordFields { tick, reads: thread.showing(id).map_or(0, |s| s.reads), left, epoch: thread.epoch() }
+    }
+
     fn fields(&self) -> Vec<(&'static str, String)> {
         let mut out = vec![
             ("token_position", self.tick.to_string()),
-            ("refire_n", self.n.to_string()),
+            ("reads", self.reads.to_string()),
             ("compaction_epoch", self.epoch.to_string()),
         ];
-        if let Some(t) = self.threshold {
-            out.push(("refire_threshold", t.to_string()));
+        if let Some(left) = self.left {
+            out.push(("compactions_left", left.to_string()));
         }
         out
     }
-}
-
-/// Whether a resolved context actually detected its window, rather than falling
-/// back to `DEFAULT_WINDOW`. `EnvOverride` and `ModelTable` are detections;
-/// `Default` is the absence of one (ADR-166).
-fn window_detected(ctx: &crate::cmd::context::ContextInfo) -> bool {
-    ctx.window_source != ways_core::context_window::WindowSource::Default
 }
 
 /// The transcript the invoking hook named (`transcript_path` in its payload),
@@ -391,94 +406,27 @@ pub(crate) fn firing_transcript() -> Option<&'static str> {
     FIRING_TRANSCRIPT.get().map(String::as_str)
 }
 
-/// What a firing way needs from the session's transcript: the window its
-/// `refire:` fraction resolves against, and the model id stamped on the event.
-#[derive(Clone, Debug, PartialEq)]
-struct FiringContext {
-    window: u64,
-    /// The model the invoking agent is running, or `None` when its own
-    /// transcript ([`session::current_transcript`]) did not yield one.
-    ///
-    /// Only that transcript may supply it. Subagent hooks report the parent's
-    /// session id, so the session-id lookup would read the *parent's*
-    /// transcript for a subagent, and the project heuristic may land on a
-    /// sibling session; either would stamp a fire with a model it did not run
-    /// under, and a wrong model is worse than an absent one.
-    model: Option<String>,
-}
-
+/// The model id a fire in this process is stamped with, `unknown` when none
+/// was resolved: the one the invoking agent is running, read from its own
+/// transcript ([`session::current_transcript`]). Only that transcript may
+/// supply it. Subagent hooks report the parent's session id, so a lookup by
+/// session or project could stamp a fire with a model it did not run under,
+/// and a wrong model is worse than an absent one.
+///
 /// Resolved once per process. One `ways` invocation serves one hook call, and
 /// every way it fires shares the transcript, so the parse is not repeated per
-/// way (an invocation delivering N ways would otherwise read it N times).
-static FIRING_CONTEXT: OnceLock<FiringContext> = OnceLock::new();
-
-fn firing_context(session_id: &str, project_dir: &str) -> &'static FiringContext {
-    FIRING_CONTEXT.get_or_init(|| {
-        let is_main = session::current_agent() == session::MAIN_AGENT;
-        firing_context_from(session::current_transcript(session_id).as_deref(), is_main, session_id, project_dir)
-    })
+/// way.
+pub(crate) fn firing_model(session_id: &str) -> &'static str {
+    static MODEL: OnceLock<String> = OnceLock::new();
+    MODEL.get_or_init(|| model_of(session::current_transcript(session_id).as_deref()))
 }
 
-/// The model id a fire in this process is stamped with, `unknown` when none
-/// was resolved.
-pub(crate) fn firing_model(session_id: &str, project_dir: &str) -> String {
-    firing_context(session_id, project_dir).model.clone().unwrap_or_else(|| crate::cmd::context::UNKNOWN_MODEL.to_string())
-}
-
-/// The refire curve of the way at `way_file`, resolved against this
-/// process's window as [`fireable`] resolves it; `None` without `refire:`.
-pub(crate) fn refire_curve(way_file: &Path, session_id: &str, project_dir: &str) -> Option<sensor_trait::Curve> {
-    frontmatter::parse(way_file).ok()?.resolved_curve(firing_context(session_id, project_dir).window)
-}
-
-/// [`firing_context`] with the agent's own transcript given: the window and
-/// model come from the file the token position is read from. Only the main
-/// agent falls back to the session and project lookups. For a subagent both
-/// would read another agent's transcript (the session id is the parent's), so
-/// a subagent without a detected window of its own takes the resolver's
-/// default, which honors `CLAUDE_CONTEXT_WINDOW`.
-fn firing_context_from(
-    transcript: Option<&Path>,
-    is_main: bool,
-    session_id: &str,
-    project_dir: &str,
-) -> FiringContext {
-    resolve_firing_context(
-        transcript.and_then(|t| crate::cmd::context::get_context_for_transcript(&t.to_string_lossy()).ok()),
-        || is_main.then(|| crate::cmd::context::get_context_for_session(session_id).ok()).flatten(),
-        || is_main.then(|| crate::cmd::context::get_context_near_session(session_id, project_dir).ok()).flatten(),
-    )
-}
-
-/// Choose the window a firing way's `refire:` fraction resolves against, and
-/// the model the fire is stamped with.
-///
-/// Window candidates in order: the agent's own transcript (`explicit`),
-/// the session-pinned lookup, then the project heuristic. A candidate
-/// contributes its window only when it detected one — a transcript with no
-/// assistant turn yet returns `Ok` carrying a defaulted window, and accepting
-/// that would be worse than the next candidate. Both later candidates are
-/// lazy: the pinned lookup walks the projects dir, the heuristic scans every
-/// project dir. The model comes from `explicit` alone (see
-/// [`FiringContext::model`]).
-fn resolve_firing_context(
-    explicit: Option<crate::cmd::context::ContextInfo>,
-    pinned: impl FnOnce() -> Option<crate::cmd::context::ContextInfo>,
-    fallback: impl FnOnce() -> Option<crate::cmd::context::ContextInfo>,
-) -> FiringContext {
-    let model = explicit
-        .as_ref()
-        .map(|ctx| ctx.model.clone())
-        .filter(|m| m != crate::cmd::context::UNKNOWN_MODEL);
-    let detected = |ctx: crate::cmd::context::ContextInfo| {
-        window_detected(&ctx).then_some(ctx.tokens_total)
-    };
-    let window = explicit
-        .and_then(detected)
-        .or_else(|| pinned().and_then(detected))
-        .or_else(|| fallback().and_then(detected))
-        .unwrap_or_else(|| ways_core::context_window::resolve(None).tokens);
-    FiringContext { window, model }
+/// The model the transcript names, `unknown` for none or for a transcript
+/// with no assistant turn yet.
+fn model_of(transcript: Option<&Path>) -> String {
+    transcript
+        .and_then(|t| crate::cmd::context::get_context_for_transcript(&t.to_string_lossy()).ok())
+        .map_or_else(|| crate::cmd::context::UNKNOWN_MODEL.to_string(), |ctx| ctx.model)
 }
 
 /// Bound a matched surface to a single readable line for the `surface` telemetry
@@ -504,16 +452,15 @@ struct Fireable {
     way_file: std::path::PathBuf,
     is_project_local: bool,
     content: String,
-    firing: &'static FiringContext,
-    /// The way's refire curve for this agent thread: `refire:` resolved
-    /// against the window, then backed off by `fires`.
-    curve: sensor_trait::Curve,
-    /// The fires the gate has recorded for the way in this thread, n.
-    fires: u64,
 }
 
 /// Resolves a way for firing: the disable switches, its file, its scope and
-/// its refire curve. `None` when it is disabled, missing or out of scope.
+/// its `refire:` field, which every firing way declares. `None` when it is
+/// disabled, missing or out of scope, and an error without the field.
+///
+/// References:
+/// - ADR-126: the `refire:` field.
+/// - ADR-715: the field no longer decides when a way returns.
 fn fireable(id: &str, session_id: &str) -> Result<Option<Fireable>> {
     fireable_in_scope(id, session_id, true)
 }
@@ -543,55 +490,10 @@ fn fireable_in_scope(id: &str, session_id: &str, enforce_scope: bool) -> Result<
         return Ok(None);
     }
 
-    // Session firing gate: consult the engine with this way's resolved curve.
-    // First-fire always allowed; re-fire when the outward gate's salience has
-    // decayed below REFIRE_FLOOR; otherwise suppress.
-    //
-    // ADR-126: the cadence comes from `refire:` (fraction of window), resolved
-    // against the session's current window — fetched from the active transcript.
-    // When the transcript can't be read at all, fall back through the one resolver
-    // (ADR-166) rather than a second hardcoded constant, so the operator's
-    // CLAUDE_CONTEXT_WINDOW is still honored on this path.
-    //
-    // Pin the lookup to the *firing* session. Resolving by `project_dir` alone
-    // sends `resolve_transcript` down its newest-transcript-in-project branch,
-    // which reads whichever session in that project wrote last — not necessarily
-    // this one. Concurrent sessions under one project therefore resolve each
-    // other's windows, and a way firing in a 200k session against a 1M sibling's
-    // transcript re-fires five times too slowly (or the reverse).
-    //
-    // A *successful* lookup is not automatically a good one: a transcript that
-    // exists but has no assistant turn yet resolves to DEFAULT_WINDOW and still
-    // returns `Ok`. Accepting that would hand a launching subagent a defaulted
-    // window where the project heuristic would have found a real one, so both
-    // candidates are filtered on `window_source` — the field ADR-166 added so a
-    // default is never mistaken for a detection. `EnvOverride` counts as
-    // detected, keeping CLAUDE_CONTEXT_WINDOW authoritative on this path.
-    //
-    // The invoking agent's own transcript (`session::current_transcript`)
-    // comes first: the token position is read from it too, and the same read
-    // yields the model id the event is stamped with. Resolved once per process
-    // and shared by every way this invocation fires.
-    //
-    // The half-life backs off with each fire recorded for the way in this
-    // agent thread, so the n-th refire waits H × g^(n-1). The count lives
-    // outside the session directory and survives compaction; the fire clock
-    // does not, so the first match in a new window still fires.
-    //
-    // References:
-    // - ADR-711: geometric back-off per agent thread, with one fire granted
-    //   after compaction.
-    let fm = frontmatter::parse(&way_file)?;
-    let firing = firing_context(session_id, &project_dir);
-    let curve = fm.resolved_curve(firing.window).ok_or_else(|| {
-        anyhow::anyhow!(
-            "way {} is missing a `refire:` field in its frontmatter (ADR-126)",
-            id
-        )
-    })?;
-    let fires = session::refire_count::fire_count(session_id, id);
-    let curve = session::backed_off(&curve, fires, crate::config::global().refire_backoff());
-    Ok(Some(Fireable { project_dir, domain, scope, way_file, is_project_local, content, firing, curve, fires }))
+    if frontmatter::parse(&way_file)?.refire.is_none() {
+        anyhow::bail!("way {id} is missing a `refire:` field in its frontmatter (ADR-126)");
+    }
+    Ok(Some(Fireable { project_dir, domain, scope, way_file, is_project_local, content }))
 }
 
 /// A way's delivered text: its static `body` with the `macro:` output prepended
@@ -642,11 +544,11 @@ fn render_way(
 /// A way as a subagent receives it at SubagentStart (`ways hook
 /// subagent-start`): disable-checked, resolved across the project, user and
 /// core roots, and rendered as [`way_scored`] renders it, but with no scope
-/// check or refire gate. The matching `ways scan task` already chose the way
+/// check and no look at the record. The matching `ways scan task` already chose the way
 /// for the subagent's scope (`subagent` or `teammate`, exported to its macro
 /// as `WAYS_SCOPE`), and the subagent starts with fresh context whatever the
-/// parent session has already been shown. The fire is recorded under the
-/// subagent's own state (see [`record_injected`]). Empty when disabled or
+/// parent session has already been shown. The showing is recorded in the
+/// subagent's own record (see [`record_injected`]). Empty when disabled or
 /// missing.
 pub fn subagent_way(id: &str, session_id: &str, scope: &str) -> Result<String> {
     let project_dir = crate::util::project_dir();
@@ -654,7 +556,7 @@ pub fn subagent_way(id: &str, session_id: &str, scope: &str) -> Result<String> {
     let Some((way_file, is_project_local)) = session::resolve_way_file(id, &project_dir) else {
         return Ok(String::new());
     };
-    // Injection here meets no refire gate, so neither does its discard.
+    // Injection here is not held by the record, so neither is its discard.
     if let Some(why) = discarded {
         let at = crate::cmd::scan::discard::LaneLog { lane: "subagent", scope, session: session_id, project: &project_dir };
         crate::cmd::scan::discard::log_one(&crate::cmd::scan::discard::Hit { way: id, trigger: "subagent-start", span: None, scores: None }, &why, &at);
@@ -665,33 +567,30 @@ pub fn subagent_way(id: &str, session_id: &str, scope: &str) -> Result<String> {
     let run = MacroRun { session_id, project_dir: &project_dir, scope };
     let output = render_way(&body, &content, &way_file, is_project_local, &run);
     if !output.is_empty() {
-        record_injected(id, session_id, &way_file, &project_dir);
+        record_injected(id, session_id, &way_file);
     }
     Ok(output)
 }
 
-/// Record a way injected at SubagentStart as fired for the subagent: its
-/// engagement, marker, token position and epoch, as [`way_scored`] records a
+/// Record a way injected at SubagentStart as shown to the subagent: its
+/// record, marker, token position and epoch, as [`way_scored`] records a
 /// fire. Without it the subagent's first match would deliver the way again.
 /// The tick is the subagent's token position, 0 before its transcript exists.
-/// The injection is the subagent's first fire of the way and counts toward
-/// its n, so its first refire waits H.
-/// Skipped when the payload named no agent: the fire is not main's.
+/// Skipped when the payload named no agent: the showing is not main's.
 ///
 /// References:
-/// - ADR-711 §4: a SubagentStart injection is the subagent's first fire.
-fn record_injected(id: &str, session_id: &str, way_file: &Path, project_dir: &str) {
+/// - ADR-711 item 4: a SubagentStart injection is the subagent's first fire.
+fn record_injected(id: &str, session_id: &str, way_file: &Path) {
     if session::current_agent() == session::MAIN_AGENT {
         return;
     }
-    let Ok(fm) = frontmatter::parse(way_file) else { return };
-    let Some(curve) = fm.resolved_curve(firing_context(session_id, project_dir).window) else { return };
-    let tick = session::get_token_position(session_id);
-    let lock = session::lock_engagement(id, session_id);
-    session::record_way_fire(id, session_id, &curve, tick);
-    session::refire_count::bump_fire_count(session_id, id);
-    drop(lock);
-    stamp_disclosure(id, session_id, tick);
+    if !frontmatter::parse(way_file).is_ok_and(|fm| fm.refire.is_some()) {
+        return;
+    }
+    let mut thread = shown::lock_thread(session_id);
+    thread.show(id, thread.epoch());
+    drop(thread);
+    stamp_disclosure(id, session_id, session::get_token_position(session_id));
 }
 
 /// Stamp that a way was disclosed to the session at `tick`: its marker, token
@@ -710,12 +609,13 @@ fn stamp_disclosure(id: &str, session_id: &str, tick: u64) -> u64 {
 /// path records it when it shows a way, a check or the core posture.
 ///
 /// Applying a commit is idempotent. The commit's first write names its run,
-/// and a run already applied records nothing again. A way's fire is
-/// re-checked under its lock at the tick it was shown: when another run
-/// recorded it since (two hooks of parallel tool calls that both showed the
-/// way), this one records nothing, so the fire and its count stand once.
-/// A check's count is re-checked the same way, against the count its run
-/// decided on. A write for a session id that is not plain is skipped.
+/// and a run already applied records nothing again. A way's showing is
+/// recorded under the thread's lock, in the compaction epoch it was shown in:
+/// when the record already holds a showing or a read of that epoch or a later
+/// one (two hooks of parallel tool calls that both showed the way), this one
+/// records nothing. A check's count is re-checked under the same lock,
+/// against the count its run decided on. A write for a session id that is
+/// not plain is skipped.
 pub(crate) fn apply_disclosure(writes: &[deferred::Disclosure]) {
     use deferred::Disclosure;
     for write in writes {
@@ -728,20 +628,18 @@ pub(crate) fn apply_disclosure(writes: &[deferred::Disclosure]) {
                     return;
                 }
             }
-            Disclosure::Way { id, session: session_id, tick, curve } => {
-                let lock = session::lock_engagement(id, session_id);
-                if !session::way_fire_outcome(id, session_id, curve, *tick).outcome.is_allowed() {
-                    continue;
+            Disclosure::Way { id, session: session_id, tick, epoch } => {
+                let mut thread = shown::lock_thread(session_id);
+                let recorded = thread.show(id, epoch.unwrap_or_else(|| thread.epoch()));
+                drop(thread);
+                if recorded {
+                    stamp_disclosure(id, session_id, *tick);
                 }
-                session::record_way_fire(id, session_id, curve, *tick);
-                session::refire_count::bump_fire_count(session_id, id);
-                drop(lock);
-                stamp_disclosure(id, session_id, *tick);
             }
             Disclosure::Check { id, session: session_id, seen } => {
-                // Under the way's lock: another run that showed the check on
-                // the same count recorded it already.
-                let _lock = session::lock_engagement(id, session_id);
+                // Under the thread's lock: another run that showed the check
+                // on the same count recorded it already.
+                let _thread = shown::lock_thread(session_id);
                 if session::get_check_fires(id, session_id) == *seen {
                     session::bump_check_fires(id, session_id);
                 }
@@ -756,17 +654,13 @@ pub(crate) fn apply_disclosure(writes: &[deferred::Disclosure]) {
 const SHOW_MARGIN: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Whether [`way_scored`] would show this way now, budget aside: not disabled,
-/// in scope, and allowed by its refire curve at the token position `tick`,
-/// which a scan reads once for all its candidates. Read-only. The relevance
+/// in scope, and free to fire by the thread's record. Read-only. The relevance
 /// gate asks it so it judges only ways that would reach the agent.
 ///
 /// References:
 /// - ADR-196 §1: the gate judges only what would be shown.
-pub(crate) fn would_fire_at(id: &str, session_id: &str, tick: u64) -> bool {
-    match fireable(id, session_id) {
-        Ok(Some(f)) => session::way_fire_outcome(id, session_id, &f.curve, tick).outcome.is_allowed(),
-        _ => false,
-    }
+pub(crate) fn would_fire(id: &str, session_id: &str) -> bool {
+    matches!(fireable(id, session_id), Ok(Some(_))) && shown::thread(session_id).standing(id).may_fire()
 }
 
 /// Like [`way`], but records the embedding score that caused a semantic fire
@@ -793,41 +687,36 @@ pub fn way_scored(
     surface: Option<&str>,
     mut budget: Option<&mut ContextBudget>,
 ) -> Result<Shown> {
-    let Some(Fireable { project_dir, domain, scope, way_file, is_project_local, content, firing, curve, fires }) =
-        fireable(id, session_id)?
-    else {
+    let Some(Fireable { project_dir, domain, scope, way_file, is_project_local, content }) = fireable(id, session_id)? else {
         return Ok(Shown::held(ShowOutcome::NotFireable));
     };
     // Shown earlier in this deferred run: held, as a recorded fire would be.
     if deferred::way_pending(id, session_id) {
         return Ok(Shown::held(ShowOutcome::HeldRefire));
     }
-    // One transcript read per fire: the same tick feeds the fast-path decision,
-    // the re-check under the lock, the recorded fire, and the stamps below.
+    // One transcript read per fire: the same tick dates the row and the
+    // stamps below.
     let token_pos = session::get_token_position(session_id);
-    // A refire suppression logs once per way per fire window; a context-cap
-    // or deadline withhold logs every time (it is rare, and each one is a
-    // missed delivery).
-    let suppress = |why: Suppression, last_fire: Option<u64>| {
-        if why == Suppression::Refire
-            && !last_fire.is_some_and(|t| session::first_suppression_in_window(id, session_id, t))
-        {
-            return;
-        }
-        let held = RefireState {
-            tick: token_pos,
-            n: fires,
-            threshold: curve.refire_delta(session::REFIRE_FLOOR),
-            epoch: session::refire_count::compaction_epoch(session_id),
-        };
+    // A way held by the thread's record logs once per context window; a
+    // context-cap or deadline withhold logs every time (it is rare, and each
+    // one is a missed delivery).
+    let suppress = |why: Suppression, thread: &shown::Thread| {
+        let held = RecordFields::of(thread, id, token_pos);
         log_way_suppressed("way", id, &domain, trigger, why, &scope, &project_dir, session_id, Some(&held));
+    };
+    let hold = |why: Suppression, thread: shown::Thread| {
+        // Released first: marking the hold takes the thread's lock again.
+        let thread = thread.unlocked();
+        if shown::first_hold_in_window(session_id, id) {
+            suppress(why, &thread);
+        }
+        Ok(Shown::held(ShowOutcome::HeldRefire))
     };
 
     // Fast path, unlocked: most suppressed ways stop here without the lock.
-    let decision = session::way_fire_outcome(id, session_id, &curve, token_pos);
-    if !decision.outcome.is_allowed() {
-        suppress(Suppression::Refire, decision.last_fire);
-        return Ok(Shown::held(ShowOutcome::HeldRefire));
+    let thread = shown::thread(session_id);
+    if let Some(why) = Suppression::of(thread.standing(id)) {
+        return hold(why, thread);
     }
     // A static body that cannot fit is withheld before its macro runs: the
     // macro only adds to it. Later, smaller candidates may still fit.
@@ -835,67 +724,55 @@ pub fn way_scored(
     if let Some(b) = budget.as_deref_mut() {
         if !b.fits(&body) {
             b.refuse();
-            suppress(Suppression::ContextCap, decision.last_fire);
+            suppress(Suppression::ContextCap, &thread);
             return Ok(Shown::held(ShowOutcome::HeldContextCap));
         }
     }
 
-    // The macro runs outside the engagement lock: a macro may call git or gh,
+    // The macro runs outside the thread's lock: a macro may call git or gh,
     // and holding the lock across it would serialize parallel hooks.
     let run = MacroRun { session_id, project_dir: &project_dir, scope: &scope };
     let output = render_way(&body, &content, &way_file, is_project_local, &run);
 
     // Critical section: re-check, admit, record. Parallel tool calls run
     // concurrent hooks, and another process may have fired this way while the
-    // macro ran; the re-check under the lock sees its record, so a way is
-    // delivered at most once per refire window. The fire is recorded only once
-    // the body is admitted: a way the budget withholds must not start its
-    // refire curve, or the curve would hold back guidance the model never saw.
+    // macro ran; the re-check under the lock sees its record, so the way is
+    // delivered once. The showing is recorded only once the body is admitted:
+    // a way the budget withholds was not shown, and must stay free to fire.
     // A hook past its deadline is killed with its output, so a fire recorded
     // now would stand for text the agent never sees. The hold is logged, so
     // a session with the gate off still shows it.
     if crate::hook_deadline::nearly_passed(SHOW_MARGIN) {
-        suppress(Suppression::Deadline, decision.last_fire);
+        suppress(Suppression::Deadline, &thread);
         return Ok(Shown::held(ShowOutcome::HeldDeadline));
     }
-    let lock = session::lock_engagement(id, session_id);
-    let decision = session::way_fire_outcome(id, session_id, &curve, token_pos);
-    if !decision.outcome.is_allowed() {
-        drop(lock);
-        suppress(Suppression::Refire, decision.last_fire);
-        return Ok(Shown::held(ShowOutcome::HeldRefire));
+    let mut thread = shown::lock_thread(session_id);
+    let standing = thread.standing(id);
+    if let Some(why) = Suppression::of(standing) {
+        return hold(why, thread);
     }
     if let Some(b) = budget {
         if !b.admit(&output) {
-            drop(lock);
-            suppress(Suppression::ContextCap, decision.last_fire);
+            suppress(Suppression::ContextCap, &thread.unlocked());
             return Ok(Shown::held(ShowOutcome::HeldContextCap));
         }
     }
-    // A deferred run queues the fire for its commit; n is then the count the
-    // commit will reach.
+    // The row says what the record holds once the showing is written.
+    let shown_in = thread.epoch();
+    let recorded = RecordFields::fired(&thread, id, token_pos);
+    // A deferred run queues the showing for its commit, in the epoch it was
+    // decided in.
     let deferring = deferred::defer(deferred::Disclosure::Way {
         id: id.to_string(),
         session: session_id.to_string(),
         tick: token_pos,
-        curve: curve.clone(),
+        epoch: Some(shown_in),
     });
-    let n = if deferring {
-        fires + 1
-    } else {
-        session::record_way_fire(id, session_id, &curve, token_pos);
-        // The fire counts toward n under the way's lock, as the clock does, so
-        // two hooks that both pass the re-check cannot both count it.
-        session::refire_count::bump_fire_count(session_id, id)
-    };
-    drop(lock);
-    let shown = RefireState {
-        tick: token_pos,
-        n,
-        threshold: next_refire_threshold(&curve, fires, n),
-        epoch: session::refire_count::compaction_epoch(session_id),
-    };
-    let is_redisclosure = decision.outcome.is_redisclosure();
+    if !deferring {
+        thread.show(id, shown_in);
+    }
+    drop(thread);
+    let is_redisclosure = standing == Standing::Open;
 
     let epoch = if deferring { session::get_epoch(session_id) } else { stamp_disclosure(id, session_id, token_pos) };
 
@@ -941,25 +818,15 @@ pub fn way_scored(
         // assistant turn yet (the launch race). Rows that lack the field
         // predate it. Identification only: nothing reads this field to decide
         // whether a way fires.
-        (
-            "model",
-            firing
-                .model
-                .clone()
-                .unwrap_or_else(|| crate::cmd::context::UNKNOWN_MODEL.to_string()),
-        ),
+        ("model", firing_model(session_id).to_string()),
         // Which agent the fire was delivered to. Subagent hooks report the
         // parent's session id, so without this a parallel fan-out reads as one
         // session on the read side; `ways tune stats` keys hook invocations on it.
         ("agent_id", agent_id),
     ];
-    // The tick, the fire's n, the threshold the next refire waits in this
-    // thread, and the session's compaction epoch.
-    //
-    // References:
-    // - ADR-711 §5: fire rows carry the tick, the threshold, n and the
-    //   compaction epoch.
-    log_fields.extend(shown.fields());
+    // The tick, the reads, the compactions before the way may return, and the
+    // session's compaction epoch.
+    log_fields.extend(recorded.fields());
     // ADR-134 task D: the calibrated probability that fired this way, feeding the
     // fire-score telemetry that calibration (ADR-156) is fit from. Logged on every
     // semantic fire — first-fire *and* redisclosure — so precision is measurable
@@ -1008,16 +875,6 @@ pub fn way_scored(
 
     let outcome = if is_redisclosure { ShowOutcome::Redisclosed } else { ShowOutcome::Fired };
     Ok(Shown { body: output, outcome })
-}
-
-/// The tokens the way's next refire waits after a fire that took the
-/// thread's count from `before` to `after`. `curve` was backed off for
-/// `before` fires, so it is stretched once more for each fire counted since,
-/// which is one unless a parallel hook counted a fire in between.
-fn next_refire_threshold(curve: &sensor_trait::Curve, before: u64, after: u64) -> Option<u64> {
-    let stretches = after.saturating_sub(before.max(1));
-    let next = session::backed_off(curve, stretches + 1, crate::config::global().refire_backoff());
-    next.refire_delta(session::REFIRE_FLOOR)
 }
 
 // ── ways show check ─────────────────────────────────────────────
@@ -1331,7 +1188,6 @@ fn normalize_way_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ways_core::context_window::WindowSource;
 
     /// The footer names the version the binary was built with, exactly as
     /// `ways --version` prints it, and never `unknown`.
@@ -1343,22 +1199,6 @@ mod tests {
         assert!(!footer.contains("Ways version: unknown"));
     }
 
-    fn ctx(tokens_total: u64, window_source: WindowSource) -> crate::cmd::context::ContextInfo {
-        crate::cmd::context::ContextInfo {
-            tokens_used: 0,
-            tokens_total,
-            tokens_remaining: tokens_total,
-            pct_used: 0,
-            pct_remaining: 100,
-            model: "test".to_string(),
-            method: "test".to_string(),
-            session: "test".to_string(),
-            window_source,
-            transcript: String::new(),
-            usage_tail: Vec::new(),
-        }
-    }
-
     /// Every file under `dir`, for finding the state a fire leaves.
     fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
         let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
@@ -1366,7 +1206,7 @@ mod tests {
     }
 
     /// A hook too near its deadline to show a way holds it: no fire is
-    /// recorded, its back-off count stays at 0, and the hold is logged as a suppression with reason
+    /// recorded, the way stays unshown, and the hold is logged as a suppression with reason
     /// `deadline`, so a gate-off session still shows it. The deadline is set
     /// once per process, so the test reruns itself in a child with homes of
     /// its own, and the child calls the same function a hook does.
@@ -1388,10 +1228,8 @@ mod tests {
             assert_eq!(held[0]["reason"], "deadline");
             assert!(!events.contains("\"way_fired\""), "{events}");
             let state = files_under(&base.join("run"));
-            assert!(!state.iter().any(|p| p.to_string_lossy().contains("way-engagement")), "no fire recorded: {state:?}");
-            // Nor does the hold count toward the way's back-off.
-            assert_eq!(crate::session::refire_count::fire_count_for("held-deadline", "main", "tdl/held"), 0, "the hold counted a fire");
-            assert_eq!(held[0]["refire_n"], "0", "{held:?}");
+            assert!(!state.iter().any(|p| p.to_string_lossy().contains(".marker.")), "no fire recorded: {state:?}");
+            assert_eq!(shown::thread_of("held-deadline", "main").showing("tdl/held"), None, "the hold was recorded as a showing");
             return;
         }
         let base = std::env::temp_dir().join(format!("ways-held-deadline-{}", std::process::id()));
@@ -1446,129 +1284,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    fn ctx_model(
-        tokens_total: u64,
-        window_source: WindowSource,
-        model: &str,
-    ) -> crate::cmd::context::ContextInfo {
-        let mut c = ctx(tokens_total, window_source);
-        c.model = model.to_string();
-        c
-    }
-
-    /// The pre-flag shape: no explicit transcript, the pinned lookup first.
-    fn window_of(
-        pinned: Option<crate::cmd::context::ContextInfo>,
-        fallback: impl FnOnce() -> Option<crate::cmd::context::ContextInfo>,
-    ) -> u64 {
-        resolve_firing_context(None, || pinned, fallback).window
-    }
-
+    /// The model comes from the agent's own transcript and nowhere else: a
+    /// session or project lookup could land on the parent's or a sibling's. A
+    /// transcript with no assistant turn yet (the launch race) names none.
     #[test]
-    fn firing_window_prefers_the_pinned_session() {
-        // The fix: the firing session's own window wins over whatever the
-        // project heuristic's newest-transcript scan happens to land on.
-        let got = window_of(Some(ctx(200_000, WindowSource::ModelTable)), || {
-            Some(ctx(1_000_000, WindowSource::ModelTable))
-        });
-        assert_eq!(got, 200_000);
-    }
-
-    #[test]
-    fn defaulted_pinned_window_yields_to_the_fallback() {
-        // The regression this guards: a subagent transcript exists but has no
-        // assistant turn yet, so the pinned lookup returns Ok carrying
-        // DEFAULT_WINDOW. Accepting it would latch a 200k curve on a 1M
-        // session; the project heuristic's real detection must win instead.
-        let got = window_of(Some(ctx(200_000, WindowSource::Default)), || {
-            Some(ctx(1_000_000, WindowSource::ModelTable))
-        });
-        assert_eq!(got, 1_000_000);
-    }
-
-    #[test]
-    fn env_override_counts_as_detected() {
-        // ADR-166 keeps CLAUDE_CONTEXT_WINDOW authoritative, so an override on
-        // the pinned lookup must not be treated as a miss.
-        let got = window_of(Some(ctx(500_000, WindowSource::EnvOverride)), || {
-            Some(ctx(1_000_000, WindowSource::ModelTable))
-        });
-        assert_eq!(got, 500_000);
-    }
-
-    #[test]
-    fn both_defaulted_falls_through_to_the_resolver() {
-        // Neither candidate detected anything: fall through to the single
-        // resolver rather than propagating either defaulted number.
-        let got = window_of(Some(ctx(123, WindowSource::Default)), || {
-            Some(ctx(456, WindowSource::Default))
-        });
-        assert_eq!(got, ways_core::context_window::resolve(None).tokens);
-    }
-
-    #[test]
-    fn fallback_is_not_evaluated_when_pinned_is_detected() {
-        // The heuristic scans every project dir and this runs on every fire,
-        // so a usable pinned answer must short-circuit it.
-        let mut called = false;
-        let got = window_of(Some(ctx(1_000_000, WindowSource::ModelTable)), || {
-            called = true;
-            None
-        });
-        assert_eq!(got, 1_000_000);
-        assert!(!called, "fallback ran despite a detected pinned window");
-    }
-
-    #[test]
-    fn explicit_transcript_short_circuits_both_lookups() {
-        // The hook's own transcript_path resolved a window and a model, so
-        // neither the projects-dir walk nor the project heuristic runs.
-        let mut pinned_called = false;
-        let mut fallback_called = false;
-        let got = resolve_firing_context(
-            Some(ctx_model(1_000_000, WindowSource::ModelTable, "claude-fable-5-1")),
-            || {
-                pinned_called = true;
-                None
-            },
-            || {
-                fallback_called = true;
-                None
-            },
-        );
-        assert_eq!(got.window, 1_000_000);
-        assert_eq!(got.model.as_deref(), Some("claude-fable-5-1"));
-        assert!(!pinned_called && !fallback_called);
-    }
-
-    #[test]
-    fn model_is_never_taken_from_a_lookup() {
-        // No --transcript (dry run, task lane, old hook). The pinned lookup
-        // resolves the parent's transcript for a subagent and the project
-        // heuristic may land on a sibling session, so both supply a window
-        // only; the model stays unknown rather than someone else's.
-        let got = resolve_firing_context(
-            None,
-            || Some(ctx_model(200_000, WindowSource::ModelTable, "claude-opus-5")),
-            || Some(ctx_model(1_000_000, WindowSource::ModelTable, "claude-fable-5-1")),
-        );
-        assert_eq!(got.window, 200_000);
-        assert_eq!(got.model, None);
-    }
-
-    #[test]
-    fn unknown_explicit_model_stays_unknown() {
-        // Launch race: the named (subagent) transcript has no assistant turn
-        // yet. The pinned lookup is still consulted for the window, but it is
-        // the parent's transcript, so its model must not be stamped on this
-        // agent's fire.
-        let got = resolve_firing_context(
-            Some(ctx_model(200_000, WindowSource::Default, "unknown")),
-            || Some(ctx_model(1_000_000, WindowSource::ModelTable, "claude-opus-5")),
-            || None,
-        );
-        assert_eq!(got.window, 1_000_000);
-        assert_eq!(got.model, None);
+    fn a_fire_names_no_model_its_own_transcript_does_not() {
+        assert_eq!(model_of(None), crate::cmd::context::UNKNOWN_MODEL);
+        let dir = crate::test_dir::TestDir::at(std::env::temp_dir().join(format!("ways-fire-model-{}", std::process::id())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let early = dir.join("early.jsonl");
+        std::fs::write(&early, "{\"type\":\"user\"}\n").unwrap();
+        assert_eq!(model_of(Some(&early)), crate::cmd::context::UNKNOWN_MODEL);
+        assert_eq!(model_of(Some(&dir.join("absent.jsonl"))), crate::cmd::context::UNKNOWN_MODEL);
     }
 
     #[test]
@@ -1688,10 +1415,10 @@ mod tests {
         assert!(!b.admit("x"));
     }
 
-    /// The hook names the parent's transcript, but a subagent's window and
-    /// model come from its own file, the one its token position is read from.
+    /// The hook names the parent's transcript, but a subagent's model comes
+    /// from its own file, the one its token position is read from.
     #[test]
-    fn a_subagent_fires_against_its_own_window_and_model() {
+    fn a_subagent_fires_under_its_own_model() {
         let root = std::env::temp_dir().join(format!("ways-firing-sub-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let claude = claude_sessions::ClaudeDir::at(root.join(".claude"));
@@ -1707,16 +1434,10 @@ mod tests {
 
         let own = session::transcript_in(&claude, parent.to_str(), "/srv/p", "sess", "asub");
         assert_eq!(own.as_deref(), Some(dir.join("sess/subagents/agent-asub.jsonl").as_path()));
-        let ctx = firing_context_from(own.as_deref(), false, "sess", "/srv/p");
-        assert_eq!((ctx.model.as_deref(), ctx.window), (Some("claude-haiku-4-5"), 200_000));
+        assert_eq!(model_of(own.as_deref()), "claude-haiku-4-5");
         // The main agent, given the same hook transcript, reads the parent's.
         let main = session::transcript_in(&claude, parent.to_str(), "/srv/p", "sess", session::MAIN_AGENT);
-        let ctx = firing_context_from(main.as_deref(), true, "sess", "/srv/p");
-        assert_eq!((ctx.model.as_deref(), ctx.window), (Some("claude-opus-4-8"), 1_000_000));
-        // A subagent with no transcript yet takes no session lookup: no model,
-        // and the resolver's default window.
-        let none = firing_context_from(None, false, "sess", "/srv/p");
-        assert_eq!((none.model, none.window), (None, ways_core::context_window::resolve(None).tokens));
+        assert_eq!(model_of(main.as_deref()), "claude-opus-4-8");
         std::fs::remove_dir_all(&root).ok();
     }
 }

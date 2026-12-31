@@ -256,8 +256,8 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Float { min: 0.0, max: 1.0 },
         default: DefaultValue::Yaml("0.1"),
         instances: &[],
-        doc: "The share of candidates the refire curve holds back that the judge scores off the hot path.",
-        long: "A held candidate is never injected and never waits on the judge. A sampled one is judged by a detached process and logged to the decision log as held_refire with its verdict and judge_ms, so the judge's accuracy on what refire holds can be measured. 0 samples none; 1 judges every held candidate.",
+        doc: "The share of candidates already shown to the agent that the judge scores off the hot path.",
+        long: "A held candidate is never injected and never waits on the judge. A sampled one is judged by a detached process and logged to the decision log as held_refire with its verdict and judge_ms, so the judge's accuracy on what is held back can be measured. 0 samples none; 1 judges every held candidate.",
         ..BASE
     },
 ];

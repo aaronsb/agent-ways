@@ -13,17 +13,21 @@
 //! does not repeat the way. Every pull the hook sees, stamped or refused, also
 //! writes a decision record that joins its turn's scan (ADR-701 §2).
 //!
-//! A pull needs no match, no judge and no scope, and the refire window
-//! (ADR-126) does not hold it back. The disable switches still apply, and an
+//! A pull needs no match, no judge and no scope, and the thread's record of
+//! shown ways does not hold it back. It is what lets a shown way return: the
+//! agent says by reading it that the text was lost and is needed. The disable switches still apply, and an
 //! id is validated and its file confined to the ways roots before anything is
 //! read or written.
+//!
+//! References:
+//! - ADR-715 item 3: a read opens a shown way to return.
 
 use anyhow::Result;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
 use super::{fireable_in_scope, render_way, stamp_disclosure, static_way_body, MacroRun};
-use crate::session;
+use crate::session::{self, shown, shown::Standing};
 
 /// What a read serves.
 #[derive(Debug)]
@@ -78,6 +82,7 @@ pub fn log_refused(id: &str, session_id: &str, reason: &str) {
         window: "none",
         out_of_band: false,
         epoch_distance: None,
+        record: None,
         stamped: false,
         reason: Some(reason),
     });
@@ -146,31 +151,26 @@ pub fn stamp(id: &str, session_id: &str) -> Result<()> {
     let scope = session::detect_scope(session_id);
 
     let Ok(Some(fireable)) = fireable_in_scope(id, session_id, false) else {
-        // A way with no resolvable `refire:` is never injected, so there is no
+        // A way with no `refire:` field is never injected, so there is no
         // repeat to prevent. The pull is still logged.
-        log_pulled(&Pulled { id, domain: &domain, session_id, project_dir: &project_dir, scope: &scope, tick: None, window: "none", out_of_band: false, epoch_distance: None, stamped: false, reason: Some("no refire curve") });
+        log_pulled(&Pulled { id, domain: &domain, session_id, project_dir: &project_dir, scope: &scope, tick: None, window: "none", out_of_band: false, epoch_distance: None, record: None, stamped: false, reason: Some("no refire curve") });
         return Ok(());
     };
 
-    let tick = session::get_token_position(session_id);
-    let decision = session::way_fire_outcome(id, session_id, &fireable.curve, tick);
-    let out_of_band = decision.outcome == session::FireOutcome::Suppressed;
-    let epoch_distance = out_of_band.then(|| session::get_epoch(session_id).saturating_sub(session::get_way_epoch(id, session_id)));
-    let window = match decision.outcome {
-        session::FireOutcome::FirstFire => "first_fire",
-        session::FireOutcome::ReFire => "refire",
-        session::FireOutcome::Suppressed => "suppressed",
-    };
+    let mut thread = shown::lock_thread(session_id);
+    let standing = thread.standing(id);
+    thread.read(id);
+    let record = Some((thread.showing(id).map_or(0, |s| s.reads), thread.epoch()));
+    drop(thread);
 
-    // A pull restarts the way's clock but does not count toward its n: the
-    // agent asked for the way, which says nothing about whether matching
-    // should bring it back.
-    //
-    // References:
-    // - ADR-711 §4: a pull does not count toward the refire back-off.
-    let lock = session::lock_engagement(id, session_id);
-    session::record_way_fire(id, session_id, &fireable.curve, tick);
-    drop(lock);
+    let out_of_band = !standing.may_fire();
+    let epoch_distance = out_of_band.then(|| session::get_epoch(session_id).saturating_sub(session::get_way_epoch(id, session_id)));
+    let window = match standing {
+        Standing::Unshown => "first_fire",
+        Standing::Open => "refire",
+        Standing::Shown | Standing::Waiting(_) => "suppressed",
+    };
+    let tick = session::get_token_position(session_id);
     stamp_disclosure(id, session_id, tick);
 
     log_pulled(&Pulled {
@@ -183,6 +183,7 @@ pub fn stamp(id: &str, session_id: &str) -> Result<()> {
         window,
         out_of_band,
         epoch_distance,
+        record,
         stamped: true,
         reason: None,
     });
@@ -191,8 +192,8 @@ pub fn stamp(id: &str, session_id: &str) -> Result<()> {
 
 /// A read refused because the way is switched off would have disclosed it:
 /// log it as a discarded fire. The read is the disclosure attempt; the hook's
-/// stamp never runs for a read that failed. A pull meets no refire window, so
-/// neither does its discard. A read with no session belongs to no session's
+/// stamp never runs for a read that failed. A pull is never held, so neither
+/// is its discard. A read with no session belongs to no session's
 /// fires and logs nothing.
 fn log_discarded(id: &str, session_id: Option<&str>, project_dir: &str, e: &anyhow::Error) {
     let Some(session) = session_id.filter(|s| !s.is_empty()) else { return };
@@ -223,11 +224,14 @@ struct Pulled<'a> {
     project_dir: &'a str,
     scope: &'a str,
     tick: Option<u64>,
-    /// `first_fire`, `refire` or `suppressed` as the firing engine classified the
-    /// pull, `none` when it was not consulted.
+    /// What a match would have done just before the pull: `first_fire`,
+    /// `refire` or `suppressed`; `none` when the record was not read.
     window: &'a str,
     out_of_band: bool,
     epoch_distance: Option<u64>,
+    /// The reads the thread's record holds once this one is in, and the
+    /// compaction epoch it was made in; `None` when nothing was recorded.
+    record: Option<(u64, u64)>,
     stamped: bool,
     /// Why nothing was stamped, when nothing was.
     reason: Option<&'a str>,
@@ -240,6 +244,7 @@ fn log_pulled(p: &Pulled) {
     let agent_id = session::current_agent();
     session::log_decision(&pull_record(p, &agent_id, &agent_fmt::when::now_utc_iso()));
     let tick = p.tick.map(|t| t.to_string());
+    let record = p.record.map(|(reads, epoch)| (reads.to_string(), epoch.to_string()));
     let mut fields = vec![
         ("event", "way_pulled"),
         ("way", p.id),
@@ -252,6 +257,9 @@ fn log_pulled(p: &Pulled) {
     ];
     if let Some(t) = tick.as_deref() {
         fields.push(("token_position", t));
+    }
+    if let Some((reads, epoch)) = &record {
+        fields.extend([("reads", reads.as_str()), ("compaction_epoch", epoch.as_str())]);
     }
     if let Some(r) = p.reason {
         fields.push(("reason", r));
