@@ -59,6 +59,8 @@ pub(crate) fn reconstruct_all(
     agents.dedup();
     let timelines: HashMap<String, Vec<(String, u64)>> = agents
         .into_iter()
+        // A harness that reports no position gives no agent a timeline.
+        .filter(|_| source.reports_position())
         .map(|agent| {
             let transcript = source.agent_transcript(project_name, session_id, &agent);
             let timeline = transcript.map(|t| cached_token_timeline(&t)).unwrap_or_default();
@@ -68,14 +70,18 @@ pub(crate) fn reconstruct_all(
     build_frames_by_agent(events, &timelines)
 }
 
-/// [`build_frames_by_agent`] with main's token timeline only.
+/// [`build_frames_by_agent`] for a harness that reports positions, with
+/// main's token timeline and no turn on record for any subagent.
 #[cfg(test)]
 pub(super) fn build_frames(events: &[WayEvent], token_timeline: &[(String, u64)]) -> Vec<Frame> {
-    build_frames_by_agent(events, &HashMap::from([(MAIN.to_string(), token_timeline.to_vec())]))
+    let mut timelines: HashMap<String, Vec<(String, u64)>> = events.iter().map(|e| (fired_by(e), Vec::new())).collect();
+    timelines.insert(MAIN.to_string(), token_timeline.to_vec());
+    build_frames_by_agent(events, &timelines)
 }
 
 /// The frames of `events`, each agent's token position read from its own
-/// timeline in `timelines`, keyed by agent id; an agent with none is at 0.
+/// timeline in `timelines`, keyed by agent id: 0 before its first turn, and
+/// unknown for an agent the map does not name.
 pub(super) fn build_frames_by_agent(
     events: &[WayEvent],
     timelines: &HashMap<String, Vec<(String, u64)>>,
@@ -143,7 +149,7 @@ pub(super) fn build_frames_by_agent(
         let clocks: HashMap<String, Clock> = epochs
             .iter()
             .map(|(agent, &epoch)| {
-                let tokens_k = timelines.get(agent).map_or(0, |t| find_token_position(t, &cluster_ts));
+                let tokens_k = timelines.get(agent).map(|t| find_token_position(t, &cluster_ts));
                 (agent.clone(), Clock { epoch, tokens_k })
             })
             .collect();
@@ -192,7 +198,7 @@ pub(super) fn build_frames_by_agent(
                             trigger: ev.trigger.clone(),
                             epoch_fired: at.epoch,
                             seq,
-                            token_pos: at.tokens_k * 1000,
+                            token_pos: at.tokens_k.map(|t| t * 1000),
                             check_fires: check_fires.get(&key).copied().unwrap_or(0),
                             is_new,
                             is_redisclosed: false,
@@ -237,7 +243,7 @@ pub(super) fn build_frames_by_agent(
                         .and_modify(|w| {
                             w.epoch_fired = at.epoch;
                             w.seq = seq;
-                            w.token_pos = at.tokens_k * 1000;
+                            w.token_pos = at.tokens_k.map(|t| t * 1000);
                             w.is_redisclosed = true;
                             w.by_redisclosure = true;
                             w.is_new = false;
@@ -252,7 +258,7 @@ pub(super) fn build_frames_by_agent(
                             trigger: ev.trigger.clone(),
                             epoch_fired: at.epoch,
                             seq,
-                            token_pos: at.tokens_k * 1000,
+                            token_pos: at.tokens_k.map(|t| t * 1000),
                             check_fires: checks,
                             is_new: false,
                             is_redisclosed: true,
@@ -318,7 +324,7 @@ pub(super) fn build_frames_by_agent(
                     trigger: "judge".into(),
                     epoch_fired: at.epoch,
                     seq,
-                    token_pos: at.tokens_k * 1000,
+                    token_pos: at.tokens_k.map(|t| t * 1000),
                     check_fires: 0,
                     is_new: false,
                     is_redisclosed: false,
@@ -346,7 +352,7 @@ pub(super) fn build_frames_by_agent(
                 trigger: ev.trigger.clone(),
                 epoch_fired: at.epoch,
                 seq,
-                token_pos: at.tokens_k * 1000,
+                token_pos: at.tokens_k.map(|t| t * 1000),
                 check_fires: 0,
                 is_new: false,
                 is_redisclosed: false,
@@ -833,8 +839,8 @@ mod tests {
         assert_eq!(last.epoch_of("a1"), 2, "the subagent's epoch");
 
         // Its token position is its transcript's, 5K at the fire, 50K now.
-        assert_eq!(row("d/sub-a").token_pos, 5_000);
-        assert_eq!((last.clocks["a1"].tokens_k, last.token_position_k), (50, 20));
+        assert_eq!(row("d/sub-a").token_pos, Some(5_000));
+        assert_eq!((last.clocks["a1"].tokens_k, last.token_position_k), (Some(50), Some(20)));
     }
 
     fn by(ts: &str, event: &str, way: &str, agent: &str) -> WayEvent {
@@ -865,7 +871,7 @@ mod tests {
         let frames = build_frames_by_agent(&events, &timelines);
         let last = frames.last().unwrap();
         assert_eq!(render::return_groups(&last.ways), vec![2]);
-        let text: Vec<String> = super::super::table::context(last, 200, 80)
+        let text: Vec<String> = super::super::table::context(last, Some(200), 80)
             .into_iter()
             .map(|(_, l)| l.spans.iter().map(|s| s.content.to_string()).collect())
             .collect();

@@ -200,9 +200,9 @@ fn model() -> SessionIntrospection {
     SessionIntrospection {
         id: SESSION.into(),
         project: PROJECT.into(),
-        window_k: 200,
+        window_k: Some(200),
         summary: IntrospectionSummary::default(),
-        turns: vec![Turn { epoch: 1, token_position: 0, ts: "2026-07-03T16:52:01Z".into(), transcript_uuid: None, join_confidence: JoinConfidence::Keyed, fired_ways: ways }],
+        turns: vec![Turn { epoch: 1, token_position: Some(0), ts: "2026-07-03T16:52:01Z".into(), transcript_uuid: None, join_confidence: JoinConfidence::Keyed, fired_ways: ways }],
     }
 }
 

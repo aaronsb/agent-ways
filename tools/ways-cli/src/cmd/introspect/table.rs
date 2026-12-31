@@ -218,10 +218,9 @@ pub(super) fn decay(fires: u64) -> f64 {
 
 /// The lines under the table, most useful first: the token gauge, what brings
 /// the ways back, and what changed in this frame. Each is `width` columns at most; the caller keeps as many as fit.
-pub(super) fn context(frame: &Frame, window_k: u64, width: usize) -> Vec<(u8, Line<'static>)> {
+pub(super) fn context(frame: &Frame, window_k: Option<u64>, width: usize) -> Vec<(u8, Line<'static>)> {
     let mut out: Vec<(u8, Line<'static>)> = Vec::new();
-    let tokens_k = frame.token_position_k;
-    if tokens_k > 0 {
+    if let (Some(tokens_k @ 1..), Some(window_k)) = (frame.token_position_k, window_k) {
         let pct = (tokens_k * 100).checked_div(window_k).unwrap_or(0).min(100);
         let label = format!(" {pct}% ({tokens_k}K / {window_k}K)");
         let bar = width.saturating_sub(label.chars().count()).max(1);

@@ -863,6 +863,18 @@ fn an_unknown_token_position_is_left_out_and_never_zero() {
         let row = &table["ways"][0];
         assert_eq!([&table["current_tokens_k"], &row["token_pos_k"], &row["token_distance_k"]], [&now, &now, &now], "{table}");
         assert_eq!(table["context_window_k"].is_null(), now.is_null(), "{table}");
+        // The recorded session says the same as the live one.
+        let recorded = |verb: &str, json: &[&str]| -> Value {
+            let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(["session", verb, "--session", session]).args(json).current_dir(&f.project).output().unwrap();
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{verb}: {e}: {}", String::from_utf8_lossy(&out.stderr)))
+        };
+        let replay = recorded("replay", &["--json"]);
+        let frame = &replay["frames"][0];
+        assert_eq!([&frame["token_position_k"], &frame["active_ways"][0]["token_pos_k"]], [&now, &now], "{replay}");
+        let dump = recorded("dump", &[]);
+        assert_eq!(dump["turns"][0]["token_position"], now, "{dump}");
+        let window = if now.is_null() { Value::Null } else { json!(200) };
+        assert_eq!([&replay["context_window_k"], &dump["window_k"]], [&window, &window]);
     }
 }
 

@@ -159,7 +159,8 @@ pub(crate) struct ActiveWay {
     /// The frame it fired at, counted across every agent within its
     /// compaction window; rows are in this order.
     pub(crate) seq: u64,
-    pub(crate) token_pos: u64,
+    /// `None` when unknown, as are the positions below.
+    pub(crate) token_pos: Option<u64>,
     pub(crate) check_fires: u64,
     pub(crate) is_new: bool,
     pub(crate) is_redisclosed: bool,
@@ -196,7 +197,7 @@ pub(crate) struct Frame {
     pub(crate) epoch: u64,
     pub(crate) timestamp: String,
     pub(crate) elapsed_secs: u64,
-    pub(crate) token_position_k: u64,
+    pub(crate) token_position_k: Option<u64>,
     /// The injected ways in (frame fired, id, agent) order, then the
     /// candidates the judge blocked or the record or context cap held
     /// back in this frame, by id. [`Frame::shown`] filters them.
@@ -219,7 +220,7 @@ pub(crate) struct Frame {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Clock {
     pub(crate) epoch: u64,
-    pub(crate) tokens_k: u64,
+    pub(crate) tokens_k: Option<u64>,
 }
 
 impl Frame {

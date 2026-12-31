@@ -146,6 +146,10 @@ A few readings that turn raw fields into judgement:
   fires, not relevance thresholds.
 - **`context_window_k`** anchors every token figure: a position of 150K is most of
   a 200K window and little of a 1M one.
+- **A null token figure is unknown, not zero.** Codex reports no token count to its
+  hooks, so `context_window_k`, `token_position_k` and `token_pos_k` are null in its
+  sessions. In a Claude Code session a position of 0 means no turn was on record yet.
+  `ways session dump` says the same in `window_k` and `token_position`.
 
 ## Where this fits
 

@@ -24,7 +24,8 @@ use super::{frames, scope, sessions, Frame};
 struct SessionDump {
     session: String,
     project: String,
-    context_window_k: u64,
+    /// Null when unknown, as is each token position below.
+    context_window_k: Option<u64>,
     transcript: bool,
     summary: Summary,
     frames: Vec<DumpFrame>,
@@ -89,7 +90,7 @@ struct DumpFrame {
     epoch: u64,
     timestamp: String,
     elapsed_secs: u64,
-    token_position_k: u64,
+    token_position_k: Option<u64>,
     active_ways: Vec<DumpWay>,
     new_events: Vec<String>,
     /// The suppressions in this frame (#786); left out when there are none.
@@ -105,7 +106,7 @@ struct DumpFrame {
 #[derive(Serialize)]
 struct DumpClock {
     epoch: u64,
-    token_position_k: u64,
+    token_position_k: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -115,7 +116,7 @@ struct DumpWay {
     epoch_fired: u64,
     /// Epochs since it fired, in its own agent's count.
     distance: u64,
-    token_pos_k: u64,
+    token_pos_k: Option<u64>,
     check_fires: u64,
     is_new: bool,
     is_redisclosed: bool,
@@ -253,7 +254,7 @@ fn build_dump(content: &str, session_id: &str, scope: Option<&str>, matched: boo
     Some(SessionDump {
         session: session_id.to_string(),
         project,
-        context_window_k: context_window / 1000,
+        context_window_k: context_window.map(|w| w / 1000),
         transcript: source.transcript.is_some(),
         summary,
         frames: dump_frames,
@@ -270,7 +271,7 @@ fn to_dump_frame(f: &Frame, agents: &Agents) -> DumpFrame {
             trigger: w.trigger.clone(),
             epoch_fired: w.epoch_fired,
             distance: f.epoch_of(&w.agent).saturating_sub(w.epoch_fired),
-            token_pos_k: w.token_pos / 1000,
+            token_pos_k: w.token_pos.map(|t| t / 1000),
             check_fires: w.check_fires,
             is_new: w.is_new,
             is_redisclosed: w.is_redisclosed,

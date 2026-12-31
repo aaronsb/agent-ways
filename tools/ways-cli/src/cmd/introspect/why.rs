@@ -218,7 +218,7 @@ mod tests {
             .into_iter()
             .map(|fired_ways| Turn {
                 epoch: 1,
-                token_position: 0,
+                token_position: Some(0),
                 ts: "2026-01-01T00:00:00Z".into(),
                 transcript_uuid: None,
                 join_confidence: JoinConfidence::Heuristic,
@@ -228,7 +228,7 @@ mod tests {
         SessionIntrospection {
             id: "s".into(),
             project: "/p".into(),
-            window_k: 200,
+            window_k: Some(200),
             summary: IntrospectionSummary::default(),
             turns,
         }
