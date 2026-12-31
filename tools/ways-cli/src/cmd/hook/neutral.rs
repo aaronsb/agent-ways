@@ -123,7 +123,11 @@ pub(super) fn reset(session: Option<&str>, source: &str, project: Option<&str>) 
             session::shown::bump_compaction_epoch(sid);
         } else {
             // A compaction keeps the task and so the request; any other
-            // start that resets has no request yet.
+            // start that resets has no request yet. This drops one kept
+            // under the same id only. Codex gives the thread a `/clear`
+            // opens a new id (0.180.0's source, `core/src/session/session.rs`),
+            // so there the old thread's text waits for `ways session reset
+            // --confirm` or the pruning below.
             session::request::clear(sid);
         }
     }
@@ -195,7 +199,12 @@ fn run_call(call: &Call) -> Reply {
     //
     // References:
     // - ADR-184 item 6: the project switch.
-    let enabled = crate::config::Config::load(&call.project).enabled;
+    let config = crate::config::Config::load(&call.project);
+    let enabled = config.enabled;
+    // A subagent's call, in a session or a project that gives subagents no
+    // ways, runs only the lanes that add no text: its reads still count.
+    let agent = call.agent_id.as_deref().filter(|a| !a.is_empty()).map(session::agent_key);
+    let withheld = agent.as_deref().and_then(|_| super::subagent_switch(config.subagents, Some(&call.session_id)));
 
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let run = format!("{}-{nanos}", std::process::id());
@@ -203,6 +212,15 @@ fn run_call(call: &Call) -> Reply {
     let mut text = String::new();
     for lane in &call.lanes {
         if !enabled && !lane.runs_switched_off() {
+            continue;
+        }
+        if let Some(switch) = withheld.filter(|_| lane.injects()) {
+            super::suppress_inside(&call.session_id, lane.name(), switch, agent.as_deref(), &call.project);
+            // No judge will read the prompt, so it is not kept, and it
+            // replaces one kept before the switch.
+            if matches!(lane, Lane::Prompt { .. }) {
+                session::request::forget(&call.session_id);
+            }
             continue;
         }
         let joint = if text.is_empty() { 0 } else { ways_hooks::SEPARATOR.len() };

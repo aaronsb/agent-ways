@@ -1186,6 +1186,57 @@ fn each_codex_subagent_keeps_its_own_record() {
     assert!(["main", "sub-1", "sub-2", "sub-read"].into_iter().all(record));
 }
 
+/// With ways switched off for subagents, by the setting or for the session, a
+/// subagent is given none in either host, and the log says so once for each
+/// agent. Its reads still count, and the main agent keeps its ways.
+#[test]
+fn a_subagent_switch_holds_in_both_hosts_and_spares_main() {
+    let f = Fixture::new();
+    for switch in ["config", "session"] {
+        let (c, x) = (session(&format!("off-{switch}-claude")), session(&format!("off-{switch}-codex")));
+        // Each session's first hook names its harness, so the command finds it.
+        assert_eq!(probe_both(&f, &c, &x), (1, 1));
+        if switch == "config" {
+            std::fs::write(f.project.join(".agents/ways.yaml"), "subagents: false\n").unwrap();
+        } else {
+            std::fs::write(f.project.join(".agents/ways.yaml"), "").unwrap();
+            for id in [&c, &x] {
+                let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(["session", "subagents", "off", "--session", id]).output().unwrap();
+                assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            }
+        }
+        let from = |mut v: Value, agent: Option<&str>| {
+            if let Some(agent) = agent {
+                v["agent_id"] = json!(agent);
+            }
+            v
+        };
+        let printenv = |agent: Option<&str>| {
+            let bash = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "printenv" } });
+            let claude = claude_hook(&f, "command", from(claude_payload(&f, &c, bash), agent));
+            let codex = serde_json::from_slice(&codex_payload(&f, "pre-exec-command", &x)).unwrap();
+            (claude, codex_context(&serde_json::to_vec(&from(codex, agent)).unwrap()))
+        };
+        for agent in ["sub-1", "sub-1", "sub-2"] {
+            assert_eq!(printenv(Some(agent)), (String::new(), String::new()), "{switch}: {agent}");
+        }
+        let (in_claude, in_codex) = printenv(None);
+        let main = marker("paired/printenv");
+        assert_eq!((count(&in_claude, &main), count(&in_codex, &main)), (1, 1), "{switch}: main");
+
+        let read = json!({ "hook_event_name": "PostToolUse", "tool_name": "mcp__agent-ways__ways_read", "tool_input": { "id": "paired/one" }, "tool_response": {} });
+        claude_hook(&f, "pull", from(claude_payload(&f, &c, read), Some("sub-1")));
+        codex(&serde_json::to_vec(&from(codex_read(&f, &x, "paired/one", false), Some("sub-1"))).unwrap());
+        for id in [&c, &x] {
+            let held: Vec<Value> = f.events("injection_suppressed", id).iter().map(|r| json!([r["agent"], r["lane"], r["switch"], r["reason"], r["scope"]])).collect();
+            let row = |agent: &str| json!([agent, "command", switch, "subagents_off", "subagent"]);
+            assert_eq!(held, [row("sub-1"), row("sub-2")], "{switch}");
+            let pulls = f.events("way_pulled", id);
+            assert_eq!((pulls.len(), &pulls[0]["agent_id"], &pulls[0]["stamped"]), (1, &json!("sub-1"), &json!(true)), "{switch}");
+        }
+    }
+}
+
 /// What the line after a compaction opens with.
 const LINE: &str = "Ways shown to you earlier, latest first: ";
 

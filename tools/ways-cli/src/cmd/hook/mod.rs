@@ -276,15 +276,21 @@ fn suppress(request: &Request, lane: &str, switch: &str, agent: Option<&str>, pr
         // so a later SubagentStart cannot inject it.
         Request::SubagentStart { session } => {
             subagent::discard(session);
-            return;
         }
-        Request::Task { .. } => {}
-        _ => {
-            if !session::first_suppression_for(session_id, agent.unwrap_or("unknown")) {
-                return;
-            }
-        }
+        Request::Task { .. } => log_suppressed(session_id, lane, switch, agent, project_dir),
+        _ => suppress_inside(session_id, lane, switch, agent, project_dir),
     }
+}
+
+/// Log that a hook from inside a subagent injected nothing, once for each
+/// agent, whichever of its hooks comes first and whatever the harness.
+fn suppress_inside(session_id: &str, lane: &str, switch: &str, agent: Option<&str>, project_dir: &str) {
+    if session::first_suppression_for(session_id, agent.unwrap_or("unknown")) {
+        log_suppressed(session_id, lane, switch, agent, project_dir);
+    }
+}
+
+fn log_suppressed(session_id: &str, lane: &str, switch: &str, agent: Option<&str>, project_dir: &str) {
     let mut fields = vec![
         ("event", "injection_suppressed"),
         ("reason", "subagents_off"),

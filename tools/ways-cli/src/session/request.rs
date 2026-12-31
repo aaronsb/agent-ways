@@ -20,7 +20,9 @@
 //! session's runtime folder, which a compaction clears: the task goes on
 //! after one, and no prompt event repeats it. So it also goes when that
 //! record goes, by `ways session reset --confirm` and by the pruning at
-//! SessionStart.
+//! SessionStart. A start under the same id that is no compaction drops it
+//! too; a harness that gives the session after a `/clear` a new id leaves the
+//! old session's file to those two.
 //!
 //! The file is the operator's text. Only its owner can read it, each prompt
 //! replaces the last, it holds at most [`CAP_BYTES`], and no log row carries

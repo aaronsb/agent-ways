@@ -878,8 +878,10 @@ fn a_codex_command_is_judged_against_the_prompt_before_it() {
 }
 
 /// The kept request is the operator's text: one file for each agent thread,
-/// its owner's alone, gone when the session starts afresh or is reset, and
-/// in no log.
+/// its owner's alone, gone when the session is reset, and in no log. A start
+/// under the same id drops it as well. The `clear` here reuses the id to show
+/// that; Codex gives the thread a `/clear` opens a new one, so there the old
+/// thread's text waits for the reset or the pruning.
 #[test]
 fn a_kept_request_is_one_private_file_and_reaches_no_log() {
     let c = Codex::new("codex-private", Some(ENFORCE));
@@ -903,7 +905,7 @@ fn a_kept_request_is_one_private_file_and_reaches_no_log() {
     assert!(c.kept().is_empty(), "a prompt with no text replaces it too");
     c.prompt(ASKED);
     c.start("clear");
-    assert!(c.kept().is_empty(), "a fresh start has no request");
+    assert!(c.kept().is_empty(), "a start under the same id has no request");
     c.prompt(ASKED);
     let out = output(c.sim.ways().args(["session", "reset", "--session", &c.sim.session, "--confirm"]));
     assert!(out.status.success() && c.kept().is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -925,6 +927,23 @@ fn a_codex_subagents_request_is_its_own() {
     let read = c.judged("git push", None);
     assert!(read.contains(ASKED) && !read.contains("Count the buoys"), "main keeps its own: {read}");
     assert_eq!(c.requests(), ["none", "found", "found"]);
+}
+
+/// A subagent that is given no ways has no judge to read its prompt, so the
+/// prompt is not kept, and one kept before the switch goes with the next.
+#[test]
+fn a_switched_off_subagents_request_is_not_kept() {
+    let c = Codex::new("codex-sub-off", Some(ENFORCE));
+    let ask = |text: &str| c.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": text, "agent_id": "sub-1"}));
+    let kept = || c.kept().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+    c.prompt(ASKED);
+    ask("Count the buoys");
+    assert_eq!(kept(), ["main", "sub-1"]);
+    std::fs::create_dir_all(c.sim.project.join(".agents")).unwrap();
+    std::fs::write(c.sim.project.join(".agents/ways.yaml"), "subagents: false\n").unwrap();
+    ask("Now count the lamps");
+    assert_eq!(kept(), ["main"]);
+    assert!(c.judged("git commit -m fix", None).contains(ASKED), "main's stands");
 }
 
 /// Nothing is kept with no judge to read it, nor where a transcript holds
