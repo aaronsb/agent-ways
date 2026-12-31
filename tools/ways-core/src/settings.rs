@@ -188,10 +188,14 @@ pub const ALIASES: &[agent_settings::Alias] =
 /// - ADR-520 item 4: `harnesses.claude-code.extensions.<name>` is
 ///   `mods.<name>`, and wins over it.
 pub const FORMER: &[agent_settings::Former] = &[
-    agent_settings::Former { path: &["harnesses", "claude-code", "extensions", "attend"], core: &["attend"], agent: "claude-code", every: EVERY_AGENT },
-    agent_settings::Former { path: &["harnesses", "codex", "extensions", "attend"], core: &["attend"], agent: "codex", every: &[] },
-    agent_settings::Former { path: &["mods", "attend"], core: &["attend"], agent: "claude-code", every: EVERY_AGENT },
+    agent_settings::Former { path: &["harnesses", "claude-code", "extensions", "attend"], core: &["attend"], agent: "claude-code", every: EVERY_AGENT, keys: &[] },
+    agent_settings::Former { path: &["harnesses", "codex", "extensions", "attend"], core: &["attend"], agent: "codex", every: &[], keys: CODEX_HAD },
+    agent_settings::Former { path: &["mods", "attend"], core: &["attend"], agent: "claude-code", every: EVERY_AGENT, keys: &[] },
 ];
+
+/// The options Codex had under its name. Another key there made its entry
+/// fall back, and does: read now, it could start a Codex that was dormant.
+const CODEX_HAD: &[&str] = &["listening", "poll_seconds", "slow_poll_seconds", "quiet_minutes"];
 
 const EVERY_AGENT: &[&str] = &["preamble_every_turns", "wake_on_cold"];
 
@@ -1320,6 +1324,67 @@ pub fn needs(name: &str) -> &'static [harness_api::Facility] {
     }
 }
 
+/// What writing a core option to a shared file does beyond the one value:
+/// the agents it reaches, and the values under former names it takes out.
+/// The settings screens and attend-chat show it before they write.
+///
+/// References:
+/// - ADR-521 item 1: a core option holds for every agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    /// The agents, as a person reads them: `Claude Code and Codex`.
+    pub agents: String,
+    /// Whether it reaches more than one.
+    pub several: bool,
+    /// Each former name the file holds the option under.
+    pub removes: Vec<Replaced>,
+}
+
+/// A value a file holds under a former name, which a write under the core
+/// name takes out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replaced {
+    pub name: String,
+    pub value: String,
+    /// The agent that had the name, as a person reads it.
+    pub agent: &'static str,
+}
+
+impl Reach {
+    /// The removed values with their names: `<name>: <value> (<agent>)`, by
+    /// commas; empty for none.
+    pub fn removes_text(&self) -> String {
+        self.removes.iter().map(|r| format!("{}: {} ({})", r.name, r.value, r.agent)).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// The [`Reach`] of a write of the option `name` to a file that holds `doc`,
+/// for the enabled homes of `targets`; `None` for a key no agent shares.
+pub fn reach(name: &str, targets: &[crate::config::Target], doc: &Value) -> Option<Reach> {
+    let spec = SCHEMA.keys.iter().find(|k| k.name == name && k.section == ATTEND_SECTION)?;
+    let mut kinds: Vec<harness_api::HarnessKind> = Vec::new();
+    for k in targets.iter().filter(|t| t.enabled).filter_map(|t| t.harness_kind()) {
+        if !kinds.contains(&k) && k.registered().unread(name).is_none() {
+            kinds.push(k);
+        }
+    }
+    let names: Vec<&str> = kinds.iter().map(|k| k.registered().name).collect();
+    let agents = match names.as_slice() {
+        [] => "no enrolled agent".to_string(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    let core: Vec<String> = spec.path.iter().map(|s| s.to_string()).collect();
+    let (_, olds) = SCHEMA.spellings(FILE, &core)?;
+    let held = olds.iter().filter_map(|p| {
+        let v = agent_settings::yaml_edit::value_at(doc, p)?;
+        let agent = FORMER.iter().find(|f| f.core_form(p).is_some())?.agent.parse::<harness_api::HarnessKind>().ok()?;
+        let v = v.as_str().map(str::to_string).unwrap_or_else(|| serde_yaml::to_string(v).unwrap_or_default().trim().replace('\n', " "));
+        Some(Replaced { name: p.join("."), value: v, agent: agent.registered().name })
+    });
+    Some(Reach { agents, several: names.len() > 1, removes: held.collect() })
+}
+
 /// The key that says whether the mod `name` is installed: the attend mod's
 /// is a core option, and each other mod's is under its own entry.
 ///
@@ -1617,10 +1682,11 @@ mod tests {
             assert_eq!(at(agent, "attend.preamble_every_turns"), Some(3.into()), "{agent}");
             assert_eq!(at(agent, "attend.wake_on_cold"), Some(true.into()), "{agent}");
         }
-        // An agent's own name wins over the one every agent reads.
-        let own = "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        wake_on_cold: true\n  codex:\n    extensions:\n      attend:\n        wake_on_cold: false\n";
-        assert_eq!(resolved_name("attend.wake_on_cold", &[read_by("codex", "user", LayerScope::User, own)]), Some(false.into()));
-        assert_eq!(resolved_name("attend.wake_on_cold", &[read_by("claude-code", "user", LayerScope::User, own)]), Some(true.into()));
+        // In the file of another agent's home, not even those two count.
+        let home = "mods:\n  attend:\n    wake_on_cold: true\n    listening: active\n";
+        let at = |agent, name| resolved_name(name, &[read_by(agent, "target", LayerScope::Target, home)]);
+        assert_eq!((at("claude-code", "attend.wake_on_cold"), at("codex", "attend.wake_on_cold")), (Some(true.into()), Some(false.into())));
+        assert_eq!((at("claude-code", "attend.listening"), at("codex", "attend.listening")), (Some("active".into()), Some("dormant".into())));
     }
 
     /// Within one file the core name wins, for every agent; across files the
@@ -1693,7 +1759,7 @@ mod tests {
     fn a_write_leaves_one_spelling() {
         let path = |s: &str| s.split('.').map(str::to_string).collect::<Vec<_>>();
         let v = Some(Value::Bool(false));
-        for given in ["attend.continuity.keepalive", "mods.attend.continuity.keepalive", "harnesses.codex.extensions.attend.continuity.keepalive"] {
+        for given in ["attend.continuity.keepalive", "mods.attend.continuity.keepalive", "harnesses.claude-code.extensions.attend.continuity.keepalive"] {
             let edits = SCHEMA.edits(FILE, &path(given), v.clone());
             assert_eq!(edits[0], (path("attend.continuity.keepalive"), v.clone()), "{given}");
             let cleared: Vec<String> = edits[1..].iter().map(|(p, v)| (p.join("."), v)).inspect(|(_, v)| assert!(v.is_none())).map(|(p, _)| p).collect();
@@ -1701,7 +1767,6 @@ mod tests {
                 cleared,
                 [
                     "harnesses.claude-code.extensions.attend.continuity.keepalive",
-                    "harnesses.codex.extensions.attend.continuity.keepalive",
                     "mods.attend.continuity.keepalive",
                     "mods.attend.keepalive.enabled",
                     "harnesses.claude-code.extensions.attend.keepalive.enabled",

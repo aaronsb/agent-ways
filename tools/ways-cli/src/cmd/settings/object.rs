@@ -75,8 +75,27 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
     }
     // Group the accepted keys by the file they are written to.
     let mut by_file: Vec<(PathBuf, LayerScope, Accepted)> = Vec::new();
+    // An option an object gives twice, by two of its names, has one value in
+    // one file, and neither is the one meant: both are refused.
+    let twice: Vec<(String, PathBuf)> = accepted
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (b, v, only))| accepted[..i].iter().map(move |o| (b, v, *only, o)))
+        .filter(|(b, v, _, (ob, ov, _))| b.name() == ob.name() && *v != ov)
+        .filter_map(|(b, _, only, (ob, _, o_only))| {
+            let at = |b: &Bound, only| destination(b, only, project).ok().map(|(p, _)| p);
+            at(b, only).filter(|p| at(ob, *o_only).as_ref() == Some(p)).map(|p| (b.name(), p))
+        })
+        .collect();
+    for (name, path) in &twice {
+        let message = format!("the object gives it two values for {}, by two of its names; neither is written", path.display());
+        findings.retain(|f| f["key"] != json!(name));
+        findings.push(json!({ "key": name, "ok": false, "message": message }));
+        rejected.push(json!({ "key": name, "message": message }));
+    }
     for (b, v, only) in accepted {
         match destination(&b, only, project) {
+            Ok((p, _)) if twice.iter().any(|(n, at)| *n == b.name() && *at == p) => {}
             Ok((p, scope)) => match by_file.iter_mut().find(|(f, _, _)| *f == p) {
                 Some((_, _, list)) => list.push((b, v, only)),
                 None => by_file.push((p, scope, vec![(b, v, only)])),

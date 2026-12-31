@@ -631,17 +631,25 @@ pub struct Former {
     pub agent: &'static str,
     /// Options directly under `path` that every agent read there.
     pub every: &'static [&'static str],
+    /// The options directly under `path` this name ever had; empty for
+    /// every one under `core`. Another key there is no option, as it was not.
+    pub keys: &'static [&'static str],
 }
 
 impl Former {
     /// `p` under `core` when it is under `path`.
     pub fn core_form(&self, p: &[String]) -> Option<Vec<String>> {
-        swap(p, self.path, self.core)
+        swap(p, self.path, self.core).filter(|_| self.has(p.get(self.path.len())))
     }
 
     /// `p` under `path` when it is under `core`.
     pub fn former_form(&self, p: &[String]) -> Option<Vec<String>> {
-        swap(p, self.core, self.path)
+        swap(p, self.core, self.path).filter(|_| self.has(p.get(self.core.len())))
+    }
+
+    /// Whether this name had `key` directly under it.
+    fn has(&self, key: Option<&String>) -> bool {
+        self.keys.is_empty() || key.is_none_or(|k| self.keys.contains(&k.as_str()))
     }
 
     /// The one agent that read the option at `core` under this name; `None`
@@ -659,20 +667,38 @@ impl Former {
     /// Move what `m`, a checked file, holds under former names to the core
     /// paths `agent` reads it at, and drop what only other agents read. A
     /// value at the core path stays, then one under the agent's own name,
-    /// row by row, then one every agent read under another's.
-    pub fn fold(table: &[Former], agent: &str, m: &mut Mapping) {
+    /// row by row, then one every agent read under another's. The file of one
+    /// agent's home (`scope`) is read for that agent alone, so a name another
+    /// agent had counts for nobody there.
+    ///
+    /// `set` names the options the file sets by their core names, valid or
+    /// not: a former name never stands in for one of those, so a core value
+    /// whose section fails is not replaced by the value it was to replace.
+    pub fn fold(table: &[Former], agent: &str, scope: LayerScope, set: &[Vec<String>], m: &mut Mapping) {
         let mut root = Value::Mapping(std::mem::take(m));
         let own = table.iter().filter(|f| f.agent == agent);
         for f in own.chain(table.iter().filter(|f| f.agent != agent)) {
             let at: Vec<String> = f.path.iter().map(|s| s.to_string()).collect();
             let Some(mut held) = yaml_edit::value_at(&root, &at).cloned() else { continue };
-            crate::load::remove_path(&mut root, &at);
-            if f.agent != agent {
-                let Some(h) = held.as_mapping_mut() else { continue };
-                h.retain(|k, _| k.as_str().is_some_and(|k| f.every.contains(&k)));
-                if h.is_empty() {
-                    continue;
+            match held.as_mapping_mut().filter(|_| !f.keys.is_empty()) {
+                // What is no option of this name stays where it is.
+                Some(h) => {
+                    h.retain(|k, _| k.as_str().is_some_and(|k| f.keys.contains(&k)));
+                    for k in h.keys().filter_map(Value::as_str) {
+                        crate::load::remove_path(&mut root, &[at.as_slice(), &[k.to_string()]].concat());
+                    }
                 }
+                None => crate::load::remove_path(&mut root, &at),
+            }
+            if f.agent != agent {
+                let Some(h) = held.as_mapping_mut().filter(|_| scope != LayerScope::Target) else { continue };
+                h.retain(|k, _| k.as_str().is_some_and(|k| f.every.contains(&k)));
+            }
+            for p in set.iter().filter(|p| p.len() > f.core.len() && f.core.iter().zip(p.iter()).all(|(a, b)| a == b)) {
+                crate::load::remove_path(&mut held, &p[f.core.len()..]);
+            }
+            if held.as_mapping().is_some_and(Mapping::is_empty) {
+                continue;
             }
             for seg in f.core.iter().rev() {
                 held = Value::Mapping(Mapping::from_iter([(Value::from(*seg), held)]));

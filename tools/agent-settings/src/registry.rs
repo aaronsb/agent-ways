@@ -279,8 +279,8 @@ mod tests {
                 explain: None,
                 aliases: &[],
                 former: &[
-                    Former { path: &["a"], core: &["core"], agent: "a", every: &["shared"] },
-                    Former { path: &["b", "x"], core: &["core"], agent: "b", every: &[] },
+                    Former { path: &["a"], core: &["core"], agent: "a", every: &["shared"], keys: &[] },
+                    Former { path: &["b", "x"], core: &["core"], agent: "b", every: &[], keys: &["prob"] },
                 ],
             }],
             sections: &[

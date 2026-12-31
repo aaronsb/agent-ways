@@ -394,7 +394,163 @@ fn agents_shows_each_agents_value_source_and_support() {
     assert_eq!(code, 2, "{err}");
     // `help` is the one place that lists each option's former names.
     let (out, _, _) = f.run(&["settings", "help", "attend.continuity.keepalive"]);
-    for was in ["harnesses.codex.extensions.attend.continuity.keepalive", "mods.attend.continuity.keepalive", "mods.attend.keepalive.enabled"] {
+    for was in ["harnesses.claude-code.extensions.attend.continuity.keepalive", "mods.attend.continuity.keepalive", "mods.attend.keepalive.enabled"] {
         assert!(out.contains(was), "{out}");
     }
+}
+
+/// An object that gives each agent its own value by the name it had gives
+/// each that value, in either order.
+#[test]
+fn apply_keeps_each_agents_value_apart() {
+    let claude = "mods: {attend: {listening: dormant}}\n";
+    let codex = "harnesses: {codex: {extensions: {attend: {listening: active}}}}\n";
+    for object in [format!("{claude}{codex}"), format!("{codex}{claude}")] {
+        let f = Fx::new();
+        two_homes(&f);
+        f.write(&f.root.join("o.yaml"), &object);
+        let o = f.root.join("o.yaml");
+        let (out, err, code) = f.run(&["settings", "apply", "--file", o.to_str().unwrap()]);
+        assert_eq!(code, 0, "{out}{err}");
+        assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("dormant", "active"), "{object}");
+        // A project's file has no value for one agent: refused, with both ways out.
+        let (out, _, code) = f.run(&["settings", "apply", "--file", o.to_str().unwrap(), "--project", "."]);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains("ways settings set attend.listening <value> --project ") && out.contains("--target <home>"), "{out}");
+        assert!(!f.overlay().exists());
+    }
+}
+
+/// An object that gives an option two values for the same agents in one file
+/// is refused for that option, and the rest of it is written.
+#[test]
+fn apply_refuses_two_values_for_one_option_in_one_file() {
+    for (object, option) in [
+        ("mods: {attend: {listening: active}}\nharnesses: {claude-code: {extensions: {attend: {listening: dormant}}}}\n", "attend.listening"),
+        ("mods: {attend: {wake_on_cold: true}}\nattend: {wake_on_cold: false}\n", "attend.wake_on_cold"),
+    ] {
+        let f = Fx::new();
+        two_homes(&f);
+        f.write(&f.root.join("o.yaml"), &format!("{object}matching: {{}}\nsubagents: false\n").replace("matching: {}\n", ""));
+        let (out, err, code) = f.run(&["settings", "apply", "--file", f.root.join("o.yaml").to_str().unwrap()]);
+        assert_eq!(code, 3, "{out}{err}");
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let rejected = v["rejected"].as_array().unwrap();
+        assert_eq!(rejected.len(), 1, "{out}");
+        assert_eq!(rejected[0]["key"], option);
+        assert!(rejected[0]["message"].as_str().unwrap().contains("two values"), "{out}");
+        assert_eq!(v["accepted"], serde_json::json!(["ways.subagents"]), "{out}");
+        for h in ["claude-code", "codex"] {
+            let layer = f.run(&["settings", "get", option, "--json", "--harness", h]).0;
+            assert!(layer.contains("\"layer\": \"default\""), "{option}: {layer}");
+        }
+    }
+    // The same value twice is one value.
+    let f = Fx::new();
+    two_homes(&f);
+    f.write(&f.root.join("o.yaml"), "mods: {attend: {listening: active}}\nharnesses: {claude-code: {extensions: {attend: {listening: active}}}}\n");
+    assert_eq!(f.run(&["settings", "apply", "--file", f.root.join("o.yaml").to_str().unwrap()]).2, 0);
+    assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("active", "dormant"));
+}
+
+/// Codex had four options under its own name. Any other key beside them
+/// makes its entry fall back, as it did, so no file that left Codex dormant
+/// starts it now.
+#[test]
+fn codexs_former_name_keeps_the_four_options_it_had() {
+    let f = Fx::new();
+    let held = |more: &str| format!("harnesses:\n  codex:\n    extensions:\n      attend:\n        listening: active\n{more}");
+    f.write(&f.user(), &held("        poll_seconds: 3\n        slow_poll_seconds: 4\n        quiet_minutes: 5\n"));
+    assert_eq!(listening(&f, "codex"), "active");
+    let options: serde_json::Value = serde_json::from_str(&f.run(&["settings", "list", "attend.session", "--json", "--effective"]).0).unwrap();
+    let options = options["keys"].as_object().unwrap();
+    let four = ["listening", "poll_seconds", "slow_poll_seconds", "quiet_minutes"];
+    let others: Vec<(&str, String)> = options.iter().map(|(k, v)| (k.strip_prefix("attend.").unwrap(), v["default"].to_string())).filter(|(o, _)| !four.contains(o) && *o != "install").collect();
+    assert_eq!(others.len(), 21);
+    for (o, default) in others {
+        // A value the option takes, so the name alone is what is refused.
+        f.write(&f.user(), &held(&match o.split_once('.') {
+            Some((outer, inner)) => format!("        {outer}:\n          {inner}: {default}\n"),
+            None => format!("        {o}: {default}\n"),
+        }));
+        assert_eq!(listening(&f, "codex"), "dormant", "{o}");
+        let name = format!("harnesses.codex.extensions.attend.{o}");
+        assert_eq!(f.run(&["settings", "get", &name]).2, 2, "{name} is no key");
+    }
+}
+
+/// A former name counts in the settings of its own agent's home, and in
+/// another agent's home it is read by nobody. lint names it there, with the
+/// commands that set it where it counts.
+#[test]
+fn a_former_name_in_another_agents_home_is_read_by_nobody() {
+    let f = Fx::new();
+    let homes = two_homes(&f);
+    // What the file of a home is called is the binary's to say.
+    let file = |home: &Path| {
+        let (_, err, _) = f.run(&["settings", "set", "attend.quiet_minutes", "9", "--target", home.to_str().unwrap()]);
+        PathBuf::from(err.lines().find_map(|l| l.strip_prefix("target: ")).unwrap())
+    };
+    let files = homes.each_ref().map(|h| file(h));
+    let codex = "harnesses:\n  codex:\n    extensions:\n      attend:\n        listening: active\n";
+    let claude = "mods:\n  attend:\n    listening: active\n    wake_on_cold: true\n";
+    f.write(&files[0], codex);
+    f.write(&files[1], claude);
+    assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("dormant", "dormant"));
+    for h in ["claude-code", "codex"] {
+        assert_eq!(f.run(&["settings", "get", "attend.wake_on_cold", "--harness", h]).0, "false\n");
+    }
+    let (out, _, code) = f.run(&["settings", "lint"]);
+    assert_eq!(code, 3, "{out}");
+    assert_eq!(out.lines().filter(|l| l.contains("nothing reads it here")).count(), 3, "{out}");
+    assert!(out.contains(&format!("{}:3: mods.attend.listening: ", files[1].display())), "{out}");
+    assert!(out.contains("`ways settings set mods.attend.listening active`") && out.contains(&format!("`ways settings set attend.listening active --target {}`", homes[1].display())), "{out}");
+    // Each in its own home counts, active included.
+    f.write(&files[0], claude);
+    f.write(&files[1], codex);
+    assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("active", "active"));
+    let (out, err, code) = f.run(&["settings", "lint"]);
+    assert_eq!(code, 0, "{out}{err}");
+}
+
+/// The project's file is above the agent home's, which is above the user's.
+#[test]
+fn the_projects_file_is_above_the_agent_homes() {
+    for (i, h) in ["claude-code", "codex"].iter().enumerate() {
+        let f = Fx::new();
+        let home = &two_homes(&f)[i];
+        let layer = || {
+            let v: serde_json::Value = serde_json::from_str(&f.run(&["settings", "get", "attend.listening", "--json", "--harness", h]).0).unwrap();
+            format!("{} {}", v["value"].as_str().unwrap(), v["layer"].as_str().unwrap())
+        };
+        assert_eq!(f.run(&["settings", "set", "attend.listening", "active"]).2, 0);
+        assert_eq!(layer(), "active user", "{h}");
+        assert_eq!(f.run(&["settings", "set", "attend.listening", "dormant", "--target", home.to_str().unwrap()]).2, 0);
+        assert_eq!(layer(), "dormant target", "{h}");
+        f.write(&f.overlay(), "attend:\n  listening: active\n");
+        assert_eq!(layer(), "active project", "{h}");
+    }
+}
+
+/// An option a file sets by its core name is never read from a former name
+/// beside it, also where the core section falls back, and what stderr says
+/// of the two is so.
+#[test]
+fn a_former_name_never_stands_in_for_a_core_value_that_failed() {
+    let f = Fx::new();
+    let get = |k: &str| {
+        let (out, err, _) = f.run(&["settings", "get", k]);
+        (out.trim().to_string(), err)
+    };
+    f.write(&f.user(), "mods:\n  attend:\n    keepalive:\n      enabled: true\n    continuity:\n      relay: 'on'\n      max_relays: 9\nattend:\n  continuity:\n    relay: 'off'\n    keepalive: false\n  listenning: active\n");
+    let (relay, err) = get("attend.continuity.relay");
+    assert_eq!(relay, "off", "{err}");
+    assert!(err.contains("mods.attend.continuity.relay: is 'on', and attend.continuity.relay in the same file is 'off'; neither is read"), "{err}");
+    assert!(!err.contains("which is the one read"), "{err}");
+    assert_eq!(get("attend.continuity.keepalive").0, "false", "nor from the name before the rename");
+    assert_eq!(get("attend.continuity.max_relays").0, "9", "an option the core section does not set is still read");
+    // A switch whose core value is the quiet one keeps it when its section fails.
+    f.write(&f.user(), "mods:\n  attend:\n    keepwarm: 'on'\nattend:\n  keepwarm: 'off'\n  typo: 1\n");
+    let (v, err) = get("attend.keepwarm");
+    assert!(v == "off" && err.contains("is 'off', which is the one read"), "{v}: {err}");
 }

@@ -144,6 +144,12 @@ pub fn lint(file: Option<&Path>, project: Option<&Path>) -> Out {
             println!("{line}");
         }
     }
+    for t in retired::targets().iter().filter(|t| file.is_none_or(|f| real(f) == real(&t.config_path()))) {
+        for line in misplaced(t) {
+            println!("{line}");
+            n += 1;
+        }
+    }
     for h in &held {
         println!("{}", h.line());
         // A warning leaves the exit alone: the old section still loads.
@@ -162,6 +168,44 @@ pub fn lint(file: Option<&Path>, project: Option<&Path>) -> Out {
         return Err(fail(exit::REJECTED, format!("{n} finding{s}; {how}")));
     }
     Ok(())
+}
+
+fn real(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// A line for each value the settings of the home `t` hold under a name that
+/// was another agent's: that file is read for this home alone, so nobody
+/// reads it there. The line has the commands that set it where it counts.
+///
+/// References:
+/// - ADR-521 item 1: a value for one agent goes in its home's settings file.
+fn misplaced(t: &ways_core::config::Target) -> Vec<String> {
+    use ways_core::settings::{ATTEND_SECTION, FORMER, SCHEMA};
+    let path = t.config_path();
+    let Ok(text) = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return Vec::new() };
+    let Ok(doc) = agent_settings::yaml_edit::Doc::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)) else { return Vec::new() };
+    let name = |kind: Option<HarnessKind>| kind.map_or("another agent", |h| h.registered().name);
+    let mut out = Vec::new();
+    for f in FORMER.iter().filter(|f| f.agent != t.harness_name()) {
+        for k in SCHEMA.keys_of_section(ATTEND_SECTION) {
+            let core: Vec<String> = k.path.iter().map(|s| s.to_string()).collect();
+            let Some((at, v)) = f.former_form(&core).and_then(|p| doc.get(&p).cloned().map(|v| (p, v))) else { continue };
+            let (key, v) = (at.join("."), crate::cmd::lifecycle::shell_word(&plain(Some(&v))));
+            let line = doc.line_of(&at).map(|l| format!(":{l}")).unwrap_or_default();
+            out.push(format!(
+                "{}{line}: {key}: nothing reads it here, since the name is {}'s and these are the settings of a {} home. \
+                 `ways settings set {key} {v}` sets it for {}, and `ways settings set {} {v} --target {}` for this home",
+                path.display(),
+                name(f.agent.parse().ok()),
+                name(t.harness_kind()),
+                name(f.agent.parse().ok()),
+                k.name,
+                word(&t.dir())
+            ));
+        }
+    }
+    out
 }
 
 /// The lines for the per-way toggles (ADR-131) in a project overlay, each as

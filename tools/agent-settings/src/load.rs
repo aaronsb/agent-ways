@@ -295,6 +295,7 @@ pub fn check(schema: &Schema, file: &str, scope: LayerScope, doc: &Value, only: 
     let mut out = Checked::default();
     let aliases = schema.file(file).map(|f| f.aliases).unwrap_or(&[]);
     let raw = doc;
+    let read_as = |p: &[String]| aliases.iter().find_map(|a| a.old_form(p)).unwrap_or_else(|| p.to_vec());
     let folded;
     let doc = if aliases.is_empty() {
         doc
@@ -469,18 +470,19 @@ pub fn check(schema: &Schema, file: &str, scope: LayerScope, doc: &Value, only: 
     for (k, c) in closed_tops {
         out.accepted.insert(k, c);
     }
-    disagreements(&keys, raw, only, &mut out);
+    disagreements(&keys, raw, only, read_as, &mut out);
     out
 }
 
 /// Report each value of `raw` under a former name of a core option that no
 /// agent reads there and that differs from the value read instead: the file
-/// holds the option twice, and only one of the two counts. The value loads
-/// as written, and nothing falls back.
+/// holds the option twice, and the higher name alone counts, also where its
+/// section failed and neither value is read. The finding itself drops
+/// nothing. `read_as` is the path the check accepted a path's value at.
 ///
 /// References:
 /// - ADR-521 item 1: former names are read as their core names.
-fn disagreements(keys: &Keys, raw: &Value, only: Option<&[&str]>, out: &mut Checked) {
+fn disagreements(keys: &Keys, raw: &Value, only: Option<&[&str]>, read_as: impl Fn(&[String]) -> Vec<String>, out: &mut Checked) {
     if keys.former.is_empty() {
         return;
     }
@@ -499,22 +501,36 @@ fn disagreements(keys: &Keys, raw: &Value, only: Option<&[&str]>, out: &mut Chec
                 held[..i].iter().find(|(above, _, _)| above.agent == f.agent).map(|(_, ap, av)| (ap, *av))
             });
             let Some((by, value)) = read.filter(|(_, value)| value != v) else { continue };
+            let is_read = yaml_edit::value_at(&Value::Mapping(out.accepted.clone()), &read_as(by)) == Some(value);
+            let which = match is_read {
+                true => ", which is the one read",
+                false => "; neither is read, since its section falls back in this file",
+            };
             out.failures.push(Failure {
                 section: Some(k.section),
-                repair: Some(k.name),
+                repair: is_read.then_some(k.name),
                 unit: None,
                 path: p.clone(),
-                message: format!(
-                    "is {}, and {} in the same file is {}, which is the one read",
-                    crate::schema::show(v),
-                    by.join("."),
-                    crate::schema::show(value)
-                ),
+                message: format!("is {}, and {} in the same file is {}{which}", crate::schema::show(v), by.join("."), crate::schema::show(value)),
                 closed: false,
                 twice: true,
             });
         }
     }
+}
+
+/// The options `doc` sets by their core names, each at its core path, and at
+/// the path its name before a rename folds to ([`KeySpec::was`]).
+fn core_set(schema: &Schema, file: &str, table: &[Former], doc: &Value) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    for k in schema.keys.iter().filter(|k| k.file == file && !k.is_pattern()) {
+        let core: Vec<String> = k.path.iter().map(|s| s.to_string()).collect();
+        if table.iter().any(|f| f.former_form(&core).is_some()) && yaml_edit::value_at(doc, &core).is_some() {
+            out.extend(k.was_path().and_then(|w| Former::core_of(table, &w)));
+            out.push(core);
+        }
+    }
+    out
 }
 
 /// `doc` with each alias's subtree folded into the subtree it is read as:
@@ -784,8 +800,13 @@ impl Layer {
 
     /// [`Layer::from_text`] for `agent`, as [`Layer::read_for`].
     pub fn from_text_for(schema: &Schema, name: &str, file: &'static str, scope: LayerScope, path: Option<&Path>, text: &str, agent: Option<&str>) -> Layer {
+        let table = schema.file(file).map(|f| f.former).unwrap_or(&[]);
+        let mut set = Vec::new();
         let (mut accepted, findings) = match parse_text(text, path) {
             Ok(doc) => {
+                if !table.is_empty() {
+                    set = core_set(schema, file, table, &doc);
+                }
                 let c = check(schema, file, scope, &doc, None);
                 let f = if c.is_clean() { Vec::new() } else { c.findings(None, path, text) };
                 (c.accepted, f)
@@ -793,9 +814,9 @@ impl Layer {
             Err(f) => (closed_file(schema, file, scope, None), vec![*f]),
         };
         let aliases = schema.file(file).map(|f| f.aliases).unwrap_or(&[]);
-        let former = schema.file(file).map(|f| f.former).unwrap_or(&[]);
+        let former = table;
         if let Some(first) = former.first() {
-            Former::fold(former, agent.unwrap_or(first.agent), &mut accepted);
+            Former::fold(former, agent.unwrap_or(first.agent), scope, &set, &mut accepted);
         }
         Layer { name: name.into(), file, scope, path: path.map(Path::to_path_buf), accepted, findings, present: true, aliases, former }
     }
