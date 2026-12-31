@@ -224,6 +224,43 @@ approval_mode = "approve"
         time.sleep(3)
         assert len(provider.inputs) == before + 1
         print("Codex answers for a wake by its id. attend.enabled false held a message until it was on again.", flush=True)
+        # The user interrupts a turn with Esc. A message then starts nothing,
+        # and goes with the end of the user's next turn.
+        def types(text):
+            for key in text:
+                os.write(fd, key.encode())
+                time.sleep(0.05)
+            time.sleep(0.5)
+            os.write(fd, b"\r")
+        provider.hold = threading.Event()
+        before = len(provider.inputs)
+        types("a turn to interrupt")
+        wait_for(lambda: len(provider.inputs) > before)
+        time.sleep(1)
+        os.write(fd, b"\x1b")
+        time.sleep(2)
+        provider.hold.set()
+        before = len(provider.inputs)
+        attend("message", "send", "--json", "--to", member, "--", "sent-after-esc")
+        time.sleep(12)
+        assert len(provider.inputs) == before, "a message started a turn after Esc"
+        provider.hold = threading.Event()
+        os.write(fd, b"\x15")
+        types("the next turn")
+        wait_for(lambda: len(provider.inputs) > before)
+        assert "sent-after-esc" not in json.dumps(provider.inputs[before])
+        assert "sent-after-esc" in hook("Stop", turn_id="after-esc", stop_hook_active=False)
+        provider.hold.set()
+        time.sleep(5)
+        assert all("sent-after-esc" not in json.dumps(items) for items in provider.inputs), "delivered twice"
+        before = len(provider.inputs)
+        attend("message", "send", "--json", "--to", member, "--", "after-the-hold")
+        wait_for(lambda: len(provider.inputs) > before)
+        assert "after-the-hold" in json.dumps(provider.inputs[before])
+        time.sleep(3)
+        notes = home / ".local/state/attend/state" / (member + ".wake-log")
+        print("Wake notes", notes.read_text() if notes.exists() else "none", flush=True)
+        print("After Esc a message waited for the end of the user's next turn. The next one woke the TUI.", flush=True)
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
         pid = None

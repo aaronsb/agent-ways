@@ -29,21 +29,24 @@ use std::time::{Duration, Instant};
 const THREAD: &str = "01a28fe8-550f-7ad1-8bef-60b072cd1f61";
 
 /// The adapter's stand-in. `state` is what the thread is doing (idle, busy,
-/// gone, down), and `answer` what becomes of a wake: `ok`, `refused`, `lost`
+/// interrupted, gone, down), and `answer` what becomes of a wake: `ok`, `refused`, `lost`
 /// (nothing arrived and no answer came) or `arrived` (Codex took it and the
-/// answer was lost). A turn it takes is a line of `turns`.
+/// answer was lost). A turn it takes is a line of `turns`, and `said` is what
+/// it writes to stderr.
 const ADAPTER: &str = r#"#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 req=$(cat)
 state=$(cat state)
 answer=$(cat answer)
 echo "$1 $req" >> requests
+cat said >&2
 [ "$state" = down ] && exit 1
 id=$(printf %s "$req" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
 case $req in
 *'"message":null'*)
     if [ -n "$id" ] && grep -qF "\"id\":\"$id\"" turns; then echo '"submitted"'; exit; fi ;;
 *)
+    [ "$state" = interrupted ] && { echo '{"interrupted":"1:1"}'; exit; }
     if [ "$state" = idle ]; then
         case $answer in
         ok) echo "$req" >> turns; echo '"submitted"'; exit ;;
@@ -53,6 +56,7 @@ case $req in
         esac
     fi ;;
 esac
+[ "$state" = interrupted ] && state=idle
 [ "$state" = gone ] && { echo '"gone"'; exit; }
 printf '{"%s":"1:1"}\n' "$state"
 "#;
@@ -85,7 +89,7 @@ impl Codex {
         std::fs::set_permissions(&adapter, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::create_dir_all(PathBuf::from(&f.origin).join(".agents")).unwrap();
         let mut c = Codex { f, app, member: String::new(), generation: 0, host: None };
-        for (name, text) in [("state", "idle"), ("answer", "ok"), ("turns", ""), ("requests", "")] {
+        for (name, text) in [("state", "idle"), ("answer", "ok"), ("turns", ""), ("requests", ""), ("said", "")] {
             c.set(name, text);
         }
         c.project(settings);
@@ -186,6 +190,11 @@ impl Codex {
         self.read("requests").lines().filter(|l| l.starts_with("wake ") && !l.contains("\"message\":null")).count()
     }
 
+    /// What attend noted of its wakes, a line each.
+    fn notes(&self) -> String {
+        std::fs::read_to_string(self.f.state_file(&self.member).with_extension("wake-log")).unwrap_or_default()
+    }
+
     fn checks(&self) -> usize {
         self.read("requests").lines().count()
     }
@@ -205,7 +214,7 @@ impl Codex {
     }
 }
 
-const ACTIVE: &str = "attend: {listening: active, poll_seconds: 1}\n";
+const ACTIVE: &str = "attend: {listening: active, poll_seconds: 1, slow_poll_seconds: 2}\n";
 
 #[test]
 fn an_idle_session_gets_two_quick_messages_in_one_turn_and_no_message_twice() {
@@ -324,8 +333,79 @@ fn an_absent_app_server_leaves_the_end_of_a_turn() {
     c.wait("the batch goes out", |c| c.tried() > 0);
     c.set("state", "down");
     c.host_ends("a host with no app server");
-    assert!(c.stop("t1").contains("no-server"));
+    let text = c.stop("t1");
+    assert!(text.contains("no-server") && text.contains("may have reached you before"), "{text}");
+    assert!(c.notes().contains("may be a repeat"), "{}", c.notes());
     assert_eq!(c.stop("t2"), "");
+}
+
+/// The user pressed Esc: a waiting message starts no turn, also after the
+/// host started anew, and goes with the end of the user's next turn, once.
+#[test]
+fn after_esc_a_message_waits_for_the_users_next_turn() {
+    let mut c = Codex::new("esc", ACTIVE);
+    c.set("state", "interrupted");
+    c.start_host();
+    c.send("after-esc");
+    c.wait("a wake is tried", |c| c.tried() > 0);
+    c.polls(5);
+    c.stop_host();
+    c.start_host();
+    let tried = c.tried();
+    c.wait("the new host tries too", |c| c.tried() > tried);
+    c.polls(3);
+    assert_eq!(c.turns(), Vec::<String>::new());
+    c.set("state", "busy");
+    let text = c.stop("t1");
+    assert!(text.contains("after-esc") && !text.contains("may have reached you before"), "{text}");
+    // The user's turn ended, so the hold did too.
+    c.set("state", "idle");
+    c.polls(3);
+    assert_eq!(c.turns().len(), 0, "{:?}", c.turns());
+    c.send("a-later-one");
+    c.wait("the next message wakes the session", |c| c.turns().len() == 1);
+    assert!(!c.turns()[0].contains("after-esc"));
+}
+
+/// A hold ends although no poll saw the turn that ended it.
+#[test]
+fn a_turn_no_poll_saw_still_ends_the_hold() {
+    let mut c = Codex::new("esc-short", ACTIVE);
+    c.set("state", "interrupted");
+    c.start_host();
+    c.send("held");
+    c.wait("a wake is tried", |c| c.tried() > 0);
+    c.set("state", "idle");
+    c.wait("the message arrives", |c| c.turns().len() == 1);
+}
+
+/// The user's turn began and ended between two looks: its end says so, and
+/// the next message does not wait for the hold to run out.
+#[test]
+fn the_end_of_the_users_turn_ends_the_hold() {
+    let mut c = Codex::new("esc-stop", "attend: {listening: active, poll_seconds: 1, slow_poll_seconds: 3600}\n");
+    c.set("state", "interrupted");
+    c.start_host();
+    c.send("held");
+    c.wait("a wake is tried", |c| c.tried() > 0);
+    c.polls(3);
+    assert_eq!(c.tried(), 1, "held, the thread is not read again at each look");
+    c.set("state", "idle");
+    assert!(c.stop("t1").contains("held"));
+    c.send("right-after");
+    c.wait("the next message wakes the session", |c| c.turns().len() == 1);
+}
+
+/// What the adapter could not know is kept beside the session's other state,
+/// one line for a thing it says again and again.
+#[test]
+fn what_the_adapter_could_not_know_is_noted_once() {
+    let mut c = Codex::new("notes", ACTIVE);
+    c.set("said", "wake: it cannot be known who ended the turn\n");
+    c.start_host();
+    c.polls(4);
+    let notes = c.notes();
+    assert_eq!(notes.matches("who ended the turn").count(), 1, "{notes}");
 }
 
 #[test]
@@ -381,13 +461,16 @@ fn a_running_host_follows_the_switch() {
     c.start_host();
     c.polls(1);
     c.project("attend: {enabled: false, listening: active, poll_seconds: 1}\n");
-    std::thread::sleep(Duration::from_secs(2));
+    c.polls(2);
     c.send("held-back");
-    let from = c.checks();
-    std::thread::sleep(Duration::from_secs(4));
-    assert_eq!(c.checks(), from, "off, the adapter is asked nothing");
+    c.polls(4);
+    assert_eq!((c.tried(), c.stop("t1").as_str()), (0, ""), "off, nothing goes out");
     c.project(ACTIVE);
     c.wait("on again, the message arrives", |c| c.turns().len() == 1);
+    // Off, the host still ends with its terminal.
+    c.project("attend: {enabled: false, listening: active, poll_seconds: 1}\n");
+    c.set("state", "gone");
+    c.host_ends("the host of a closed terminal");
 }
 
 /// A session that starts with attend off joins no roster and gets no host.

@@ -177,6 +177,38 @@ fn launch(session: &SessionRef, generation: u64, attachment: Option<String>) -> 
     Ok(())
 }
 
+/// The mark that the user interrupted the session's last turn. The host makes
+/// it, and the hook takes it away at the end of a turn, which can come and go
+/// between two looks.
+fn hold_mark(sid: &str) -> std::path::PathBuf {
+    attend_presence::cache::state_dir().join(format!("{sid}.held"))
+}
+
+/// A turn of `sid` ended, so nothing holds its messages back.
+pub(crate) fn release(sid: &str) {
+    let _ = std::fs::remove_file(hold_mark(sid));
+}
+
+/// How many lines a session's wake log keeps.
+const NOTES: usize = 100;
+
+/// Keep `line` in the session's wake log, `<member id>.wake-log` beside its
+/// seen-set: the host of a scheduled harness has no terminal to write to. A
+/// line said again right away is kept once.
+pub(crate) fn note(session: &SessionRef, line: &str) {
+    crate::emit::log(line);
+    let path = attend_presence::cache::state_dir().join(format!("{}.wake-log", session.member_id));
+    let held = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<&str> = held.lines().collect();
+    if line.trim().is_empty() || lines.last().is_some_and(|l| l.split_once(' ').is_some_and(|(_, said)| said == line)) {
+        return;
+    }
+    let new = format!("{} {line}", sensor_trait::epoch_secs());
+    lines.push(&new);
+    let kept = lines[lines.len().saturating_sub(NOTES)..].join("\n");
+    let _ = agent_settings::writer::write_atomic(&path, format!("{kept}\n"));
+}
+
 /// Whether the harness holds the batch that went out as `id`. An error means
 /// it could not be asked.
 ///
@@ -191,9 +223,12 @@ fn invoke(session: &SessionRef, attachment: Option<&str>, message: Option<&str>,
     let [attachment, message, id] = [attachment, message, id].map(|v| v.map(str::to_owned));
     let request = WakeRequest { session: session.clone(), attachment, message, id };
     let bytes = serde_json::to_vec(&request)?;
-    let mut child = Command::new(path).arg("wake").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let mut child = Command::new(path).arg("wake").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let sent = child.stdin.take().unwrap().write_all(&bytes);
     let output = child.wait_with_output()?;
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        note(session, line);
+    }
     sent?;
     if !output.status.success() {
         return Err(io::Error::other("wake transport unavailable").into());
@@ -209,6 +244,9 @@ pub(super) struct Driver {
     activity: Instant,
     next: Instant,
     batch: Option<Instant>,
+    /// The user interrupted the last turn: no message goes out until then,
+    /// or until a turn runs or has ended ([`hold_mark`]).
+    held: Option<Instant>,
     failures: u8,
 }
 
@@ -238,7 +276,7 @@ impl Driver {
             _ => return None,
         };
         let now = Instant::now();
-        Some(Self { session, generation, attachment, schedule, activity: now, next: now, batch: None, failures: 0 })
+        Some(Self { session, generation, attachment, schedule, activity: now, next: now, batch: None, held: None, failures: 0 })
     }
 
     pub(super) fn tick(&mut self, cue: bool) -> bool {
@@ -253,9 +291,6 @@ impl Driver {
             return true;
         }
         self.next = now + self.schedule.normal;
-        if !crate::util::enabled(Some(self.session.harness), Path::new(&self.session.origin)) {
-            return true;
-        }
         match self.check(now) {
             Ok(false) => {
                 let _ = registry.end(self.session.harness, self.session.native_id.as_str(), Some(self.generation));
@@ -287,10 +322,22 @@ impl Driver {
             WakeResult::Busy(_) => {
                 self.activity = now;
                 self.batch = None;
+                self.held = None;
                 return Ok(true);
             }
-            WakeResult::Idle(_) => {}
+            WakeResult::Idle(_) | WakeResult::Interrupted(_) => {}
             WakeResult::Submitted | WakeResult::Refused => return Err("unexpected submission".into()),
+        }
+        // Switched off, attend still looks whether the terminal is there, so
+        // its host ends with it, and sends nothing.
+        if !crate::util::enabled(Some(session.harness), Path::new(&session.origin)) {
+            self.batch = None;
+            return Ok(true);
+        }
+        // A hold is asked about again only so often, since the harness may
+        // read the whole thread for it. A turn that runs or ended ends it.
+        if self.held.is_some_and(|until| now < until) && hold_mark(session.member_id.as_str()).exists() {
+            return Ok(true);
         }
         // Give related signals two seconds to arrive as in the Claude mod.
         // Scan again under the lock at submission, with no reservation held
@@ -311,6 +358,11 @@ impl Driver {
                 }
                 WakeResult::Gone => {
                     live = false;
+                    Ok(false)
+                }
+                // The messages stay pending, for the end of the user's next turn.
+                WakeResult::Interrupted(_) => {
+                    self.held = std::fs::write(hold_mark(session.member_id.as_str()), "").is_ok().then(|| now + self.schedule.slow);
                     Ok(false)
                 }
                 WakeResult::Refused => {

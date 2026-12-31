@@ -61,6 +61,9 @@ pub enum WakeResult {
     Gone,
     Busy(String),
     Idle(String),
+    /// Idle, and the user interrupted its last turn. A request that carries a
+    /// message is answered so, and starts nothing; a look says `Idle`.
+    Interrupted(String),
     /// The harness accepted a new turn containing this batch.
     Submitted,
     /// The harness answered that it takes no turn, and holds none of the batch.

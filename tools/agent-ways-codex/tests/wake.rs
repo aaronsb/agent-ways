@@ -49,6 +49,10 @@ struct Server {
     start: Start,
     status: &'static str,
     source: &'static str,
+    /// The thread's first user message.
+    preview: &'static str,
+    /// The thread's last turn, before attend's own.
+    last: Value,
     /// A Codex from before `thread/turns/list`.
     old: bool,
     /// The client id and text of each user message in a turn.
@@ -115,6 +119,7 @@ fn serve(listener: UnixListener, server: Arc<Mutex<Server>>, project: String) {
                     "thread/read" => json!({"thread": {
                         "id": THREAD, "sessionId": THREAD, "originator": "codex-tui", "ephemeral": false,
                         "threadSource": s.source, "canAcceptDirectInput": true, "cwd": project, "status": {"type": s.status},
+                        "preview": s.preview,
                     }}),
                     "turn/start" => {
                         let text = params["input"][0]["text"].as_str().unwrap().to_string();
@@ -142,7 +147,8 @@ fn serve(listener: UnixListener, server: Arc<Mutex<Server>>, project: String) {
                         let summary = params["itemsView"] == "summary" && s.start == Start::Steers;
                         let items: Vec<Value> = s.taken.iter().filter(|_| !summary)
                             .map(|(id, text)| json!({"type": "userMessage", "clientId": id, "content": [{"type": "text", "text": text}]})).collect();
-                        json!({"data": [{"id": "turn-1", "items": items}], "nextCursor": null})
+                        let turns = if s.taken.is_empty() { s.last.clone() } else { json!([{"id": "turn-1", "status": "inProgress", "items": items}]) };
+                        json!({"data": if turns.is_null() { json!([]) } else { turns }, "nextCursor": null})
                     }
                     other => panic!("attend has no use for {other}"),
                 };
@@ -161,7 +167,7 @@ impl World {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&control).unwrap();
         let project = project.canonicalize().unwrap();
-        let server = Arc::new(Mutex::new(Server { start, status: "idle", source: "user", old: false, taken: Vec::new(), methods: Vec::new() }));
+        let server = Arc::new(Mutex::new(Server { start, status: "idle", source: "user", preview: "hello", last: Value::Null, old: false, taken: Vec::new(), methods: Vec::new() }));
         // A socket's path has room for about 100 bytes, so the folder is
         // named by its descriptor here, and from `home` for the adapter.
         let folder = std::fs::File::open(&control).unwrap();
@@ -181,6 +187,11 @@ impl World {
 
     /// The adapter's answer, or nothing when it could not tell.
     fn ask(&self, attachment: Option<&str>, message: Option<&str>, id: Option<&str>) -> Option<WakeResult> {
+        self.heard(attachment, message, id).0
+    }
+
+    /// [`World::ask`], with what the adapter wrote to stderr.
+    fn heard(&self, attachment: Option<&str>, message: Option<&str>, id: Option<&str>) -> (Option<WakeResult>, String) {
         let native_id = NativeId::new(THREAD).unwrap();
         let member_id = MemberId::derive(HarnessKind::Codex, &native_id);
         let session = SessionRef { harness: HarnessKind::Codex, native_id, member_id, origin: self.project.to_str().unwrap().into() };
@@ -188,10 +199,10 @@ impl World {
         let request = WakeRequest { session, attachment, message, id };
         let mut child = Command::new(env!("CARGO_BIN_EXE_agent-ways-codex"))
             .arg("wake").env_clear().env("HOME", &self.home).env("CODEX_HOME", "c").current_dir(&self.home)
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         child.stdin.take().unwrap().write_all(&serde_json::to_vec(&request).unwrap()).unwrap();
         let out = child.wait_with_output().unwrap();
-        out.status.success().then(|| serde_json::from_slice(&out.stdout).unwrap())
+        (out.status.success().then(|| serde_json::from_slice(&out.stdout).unwrap()), String::from_utf8(out.stderr).unwrap())
     }
 
     fn token(&self) -> String {
@@ -237,6 +248,42 @@ fn a_refusal_and_a_lost_request_are_told_apart() {
     assert_eq!(w.taken(), 0);
 }
 
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+/// The user ended the last turn: the adapter says so and starts none.
+#[test]
+fn a_turn_the_user_interrupted_is_told_and_starts_nothing() {
+    let w = World::new(Start::Answers);
+    w.server.lock().unwrap().last = json!([{"id": "t", "status": "interrupted", "error": null, "completedAt": now() + 1, "items": []}]);
+    let token = w.token();
+    assert_eq!(w.wake(), Some(WakeResult::Interrupted(token.clone())));
+    assert_eq!(w.taken(), 0);
+    assert_eq!(w.ask(Some(&token), None, None), Some(WakeResult::Idle(token)), "a look alone asks for no turns");
+}
+
+/// A turn that completed or failed, or that Codex ended itself, holds nothing
+/// back, and neither does one that ended before this terminal began, since
+/// nobody can say then who ended it.
+#[test]
+fn any_other_end_of_the_last_turn_holds_nothing_back() {
+    for (last, noted) in [
+        (json!({"status": "completed", "error": null, "completedAt": now() + 1}), false),
+        (json!({"status": "failed", "error": {"message": "usage limit"}, "completedAt": now() + 1}), false),
+        (json!({"status": "interrupted", "error": {"message": "stopped by a review"}, "completedAt": now() + 1}), false),
+        (json!({"status": "interrupted", "error": null, "completedAt": null}), false),
+        (json!({"status": "interrupted", "error": null, "completedAt": 1000}), true),
+    ] {
+        let w = World::new(Start::Answers);
+        w.server.lock().unwrap().last = json!([last]);
+        let token = w.token();
+        let (answer, said) = w.heard(Some(&token), Some("the batch"), Some(SENT));
+        assert_eq!(answer, Some(WakeResult::Submitted), "{last}");
+        assert_eq!(said.contains("cannot be known whether the user interrupted"), noted, "{last}: {said}");
+    }
+}
+
 /// A Codex that cannot be asked about a batch still wakes and still refuses;
 /// only a lost answer stays unknown.
 #[test]
@@ -247,6 +294,17 @@ fn an_older_codex_is_woken_as_before() {
         assert_eq!(w.wake(), want, "{start:?}");
         assert_eq!(w.ask(None, None, Some(SENT)), None, "{start:?}");
     }
+}
+
+/// Codex lists no turns of a thread that has none yet, which is nothing to
+/// remark on: the first message wakes it.
+#[test]
+fn a_thread_without_a_turn_is_woken_without_a_remark() {
+    let w = World::new(Start::Answers);
+    w.server.lock().unwrap().old = true;
+    w.server.lock().unwrap().preview = "";
+    let token = w.token();
+    assert_eq!(w.heard(Some(&token), Some("the batch"), Some(SENT)), (Some(WakeResult::Submitted), String::new()));
 }
 
 /// A thread that is busy, compacting or failed takes no turn from attend,

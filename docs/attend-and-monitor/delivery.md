@@ -47,20 +47,42 @@ An eligible message opens a two-second batch. The adapter checks that the origin
 
 For an explicit `codex resume <thread-uuid>`, discovery can reattach the existing member before the first turn. It checks the live terminal, loaded thread, original directory and reviewed hooks. The picker and `--last` supply no exact ID to discovery. An explicit opt-out survives resume.
 
-Each wake carries an id of attend's, `attend:<newest message id>`, which Codex keeps with the turn, and attend writes the id down before it sends. When the answer is lost, because the server was slow, the connection closed or attend itself ended, attend asks the app server whether a turn holds that id before anything goes out again: at the next look, or at the end of the turn. A batch that arrived is not sent twice, and one that did not is sent again. Where the end of a turn cannot ask, it delivers, since a message twice is better than one lost. After three failed looks in a row the scheduler ends, and Stop delivers until the session starts again.
+Each wake carries an id of attend's, `attend:<newest message id>`, which Codex keeps with the turn, and attend writes the id down before it sends. When the answer is lost, because the server was slow, the connection closed or attend itself ended, attend asks the app server whether a turn holds that id before anything goes out again: at the next look, or at the end of the turn. A batch that arrived is not sent twice, and one that did not is sent again. Where the end of a turn cannot ask, it delivers, since a message twice is better than one lost. It then says above the messages that some may be a repeat, and in the wake log which wake it was. After three failed looks in a row the scheduler ends, and Stop delivers until the session starts again.
 
 This path was tested with the standalone Codex 0.179.0 and 0.180.0 TUI and its default local socket. It needs one identifiable Codex terminal in the original directory at registration. An ambiguous terminal, a headless run or an unavailable socket leaves turn-boundary delivery in place. A fresh registration supersedes the old scheduler. Closing the terminal ends the attachment on the next check.
 
+### After Esc
+
+When you interrupt a Codex turn with Esc, a waiting message starts no turn. It stays in the inbox and goes with the end of your next turn, once. The hold lasts until a turn of yours runs, also when attend's host starts anew.
+
+attend reads it from Codex: the thread's last turn has the status `interrupted`. Codex gives the same status to a turn it ended itself, with an error that says why, or without an end time where the app server died under it. Those hold nothing back, nor does a turn that failed. An interrupted turn that ended before the present terminal or app server began could have been ended by either closing, and an older Codex may not list turns at all. Then attend cannot know, wakes the session as if nothing had been interrupted, and notes it in the wake log, `<member id>.wake-log` in `~/.local/state/attend/state/`. The app server's own orderly shutdown while the terminal stays open reads like Esc until that server is replaced.
+
+In Claude Code, Esc holds nothing back.
+
 ### Why Codex's own queue is not used
 
-Codex 0.180.0 can hold messages for a thread (`thread/queue/add`, marked experimental). attend keeps them in its inbox and wakes the thread instead, because the queue is no better where it matters:
+Codex can hold messages for a thread (`thread/queue/add`, marked experimental). attend keeps them in its own inbox and wakes the thread instead. The comparison is with Codex 0.180.0, from its source; the rows marked with a star were also run against that version in an offline container.
 
-- **Idle.** Both start the turn at once, over the same socket, for a terminal attend has to identify either way.
-- **Busy.** Stop hands over everything that has arrived by then in one continuation. A queued item keeps the text it was added with and runs as a turn of its own, and the terminal does not show it while it waits.
-- **After Esc.** Codex holds a queued item until your next turn ends, however long that is, while attend already counts it as delivered. The wake starts a turn within seconds.
-- **Closed.** An item waits in Codex's database and starts a turn at the next resume, also when the project has gone dormant since.
+| Case | attend's inbox with the wake and Stop | Codex's queue | The queue is |
+|---|---|---|---|
+| Idle * | A turn starts at once | The same, over the same socket, for a terminal attend has to identify either way | equal |
+| You start a turn just before the wake * | The batch joins your turn, for one more model request | The item waits, then runs as a turn of its own, for the same number of requests | equal |
+| Busy * | Stop hands over everything that has arrived by then in one continuation | The item keeps the text it was added with, and each item is a turn. Codex's terminal does not show one that waits | worse |
+| After Esc * | Held until your next turn, still unread in the inbox | Held until your next turn ends, already counted as delivered | equal |
+| Closed, then resumed * | Kept in the inbox, delivered under the settings of that moment | Starts a turn at the resume, also when the project has gone dormant since | worse |
+| Compacting | Waits for the end | Waits for the end | equal |
+| Two messages quickly | One batch | One batch only because attend waits first | equal |
+| More arrive while one waits | Nothing waits in Codex, so all go together | Needs a list and an update, which race with the start | worse |
+| App server absent | The wake fails and Stop delivers | Nothing can be added | equal |
+| App server restarted * | The inbox is unaffected | An item survives and starts at the resume | equal |
+| Older Codex | The wake | A refused call, then the wake | equal |
+| Dormant | Stop alone | Must stay unused, since an item starts a turn | equal |
+| Subagent thread | Refused | Refused | equal |
+| Answer lost * | Asked for by its id | The list shows only what still waits, so the turns have to be asked as well | equal |
 
-Codex does not recognise a repeated client id on either path. The points above were run against Codex 0.180.0 in the offline container, except the last clause of the one on closed threads, which follows from attend having no say once an item is queued.
+Codex recognises a repeated client id on neither path, and deletes an item only after its turn has started, so a crash between the two runs it twice.
+
+Three changes in Codex would reopen the question: an item that joins the running turn or the end of it, so it costs no turn of its own; items the terminal shows and lets you take out; and an id Codex refuses to run twice.
 
 ## Claude Code
 

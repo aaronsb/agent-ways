@@ -9,6 +9,7 @@ use harness_api::{HarnessKind, WakeRequest, WakeResult};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, Read};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -177,13 +178,63 @@ fn interactive(thread: &Value, id: &str, identified: bool) -> bool {
 // Codex allocates a UUIDv7 before SessionStart. Compare its millisecond
 // timestamp to this terminal's birth, since loaded IDs outlive their TUIs.
 fn started(token: &str) -> Option<u64> {
+    born(token).filter(|(_, age)| *age < 60000).map(|(at, _)| at)
+}
+
+/// When the process `token` names began, in Unix milliseconds, and its age.
+fn born(token: &str) -> Option<(u64, u64)> {
     let ticks = token.split_once(':')?.1.parse::<u64>().ok()?;
     // SAFETY: sysconf takes only the numeric selector and borrows no data.
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     let uptime: f64 = fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
     let age = ((uptime * 1000.) as u64).saturating_sub(ticks.checked_mul(1000)?.checked_div(hz.try_into().ok()?)?);
-    (age < 60000).then_some(now.saturating_sub(age))
+    Some((now.saturating_sub(age), age))
+}
+
+/// When the process at the other end of `socket` began.
+fn peer_born(socket: &UnixStream) -> Option<u64> {
+    // SAFETY: the kernel writes at most `len` bytes of a plain struct.
+    let peer = unsafe {
+        let mut peer: libc::ucred = std::mem::zeroed();
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let read = libc::getsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut peer).cast(), &mut len);
+        (read == 0).then_some(peer)
+    }?;
+    let stat = fs::read_to_string(format!("/proc/{}/stat", peer.pid)).ok()?;
+    let start = stat.rsplit_once(") ")?.1.split_whitespace().nth(19)?.to_owned();
+    Some(born(&format!("{}:{start}", peer.pid))?.0)
+}
+
+/// Whether the user interrupted the thread's last turn. Codex gives that turn
+/// the status `interrupted`, and gives the same to one it ended itself: with
+/// an error that says why, or with no end time where a server died under it.
+/// One that ended before this terminal or this app server began may have been
+/// ended by either closing, so it is not known, and counts as no.
+///
+/// References:
+/// - ADR-521 item 2: an adapter that cannot tell says so.
+fn user_interrupted(client: &mut Client, thread: &str, token: &str) -> Result<bool> {
+    let unknown = |why: &str| {
+        eprintln!("wake: it cannot be known whether the user interrupted the last turn ({why}); it holds no message back");
+        Ok(false)
+    };
+    let page = match client.rpc(4, "thread/turns/list", json!({"threadId":thread,"limit":1,"sortDirection":"desc","itemsView":"summary"})) {
+        Err(e) if e.is::<Declined>() => return unknown("this Codex does not list a thread's turns"),
+        page => page?,
+    };
+    let last = &page["data"][0];
+    if last["status"] != "interrupted" || !last["error"].is_null() {
+        return Ok(false);
+    }
+    let Some(ended) = last["completedAt"].as_u64() else { return Ok(false) };
+    let began = born(token).map(|(at, _)| at).zip(peer_born(client.ws.get_ref())).map(|(terminal, server)| terminal.max(server));
+    match began {
+        // The end is in whole seconds.
+        Some(began) if ended * 1000 + 999 >= began => Ok(true),
+        Some(_) => unknown("it ended before this terminal or its app server began"),
+        None => unknown("the start of its terminal or app server cannot be read"),
+    }
 }
 
 fn fresh(id: &str, start: u64) -> bool {
@@ -344,6 +395,11 @@ fn check(req: WakeRequest) -> Result<WakeResult> {
     let Some(message) = req.message else { return Ok(WakeResult::Idle(token)) };
     if req.attachment.is_none() || attachment(cwd, Some(&token)).is_none() {
         return Ok(WakeResult::Gone);
+    }
+    // Asked only with a message to send: Codex may read the whole thread. One
+    // that no user message opened has no turn to ask about.
+    if thread["preview"] != "" && user_interrupted(&mut client, id, &token)? {
+        return Ok(WakeResult::Interrupted(token));
     }
     let mut params = json!({"threadId":id, "input":[{"type":"text","text":message}]});
     if let Some(sent) = &req.id {

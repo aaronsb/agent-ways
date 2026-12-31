@@ -49,6 +49,10 @@ struct Unanswered {
 // conversation in the terminal. See also plugins/attend/hooks/lib.ts.
 const OPENER: &str = "\nIf this is your first turn, the message that woke you is likely the start of a conversation. A brief acknowledgment is useful. To reply, look up and call attend_reply on the agent-ways MCP server. The sender only sees replies sent through Attend.";
 
+/// Said above a batch of which some messages went out before, in a wake that
+/// got no answer and cannot be asked about.
+const REPEAT: &str = "Some of these messages may have reached you before. Act on each one once.\n";
+
 fn send(reason: Option<&str>) -> Result<bool> {
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{}", serde_json::to_string(&reason)?)?;
@@ -75,6 +79,7 @@ pub(crate) fn hook() -> Result<()> {
     let sid = id.as_str();
     let path = attend_presence::cache::state_dir().join(format!("{sid}.offers"));
     let _lock = Lock::acquire(&path)?;
+    crate::cmd::run::wake::release(sid);
     let native = event.session_id.as_str();
     let fresh = registry.read(sid).is_none();
     let (record, generation) = match event.kind {
@@ -173,10 +178,16 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
     // Ask what became of a wake that got no answer, before anything goes out
     // again. A harness that cannot be asked keeps the wake waiting, while the
     // end of a turn delivers: a message twice is better than one lost.
+    let mut repeat = Vec::new();
     if let Some(sent) = offers.unanswered.clone() {
         let arrived = match crate::cmd::run::wake::arrived(session, &sent.id) {
             Err(e) if idle => return Err(e),
-            r => r.unwrap_or(false),
+            Err(_) => {
+                crate::cmd::run::wake::note(session, &format!("{} may be a repeat: it cannot be known whether the wake that carried it arrived", sent.id));
+                repeat.clone_from(&sent.batch);
+                false
+            }
+            Ok(arrived) => arrived,
         };
         offers.unanswered = None;
         if arrived {
@@ -226,6 +237,9 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
     } else {
         (format!("{}\n{MOD_OPEN}\n", super::BRIEF), MOD_CLOSE.to_string())
     };
+    if scan.delivered.iter().any(|d| repeat.contains(&d.id)) {
+        text.insert_str(text.len() - MOD_OPEN.len() - 1, REPEAT);
+    }
     let mut remaining = budget.saturating_sub(text.len() + end.len());
     let mut selected = Vec::new();
     for (index, d) in candidates {
