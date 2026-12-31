@@ -116,6 +116,8 @@ impl std::error::Error for RenderError {}
 #[derive(Deserialize)]
 struct Payload {
     session_id: String,
+    #[serde(default)]
+    agent_id: Option<String>,
     cwd: String,
     hook_event_name: String,
     #[serde(default)]
@@ -136,7 +138,10 @@ struct Payload {
 /// into a harness-api event.
 ///
 /// Codex's `session_id` is the thread id and becomes the event's native
-/// id. `turn_id` is kept where Codex sends it, which is every event but
+/// id. A spawned subagent's tool and prompt events name the root thread
+/// there, and the subagent's own thread in `agent_id`, which becomes the
+/// event's agent (read in Codex 0.180.0's source, `core/src/hook_runtime.rs`,
+/// `subagent_hook_context`; no capture holds one). `turn_id` is kept where Codex sends it, which is every event but
 /// SessionStart. A Stop must say whether it re-enters: a Stop whose
 /// `stop_hook_active` is missing or null is refused, since reading it as a
 /// first Stop would let a drain deliver again on every re-entry.
@@ -166,7 +171,7 @@ pub fn decode(raw: &[u8]) -> Result<HookEvent, DecodeError> {
         "PreCompact" => HookEventKind::PreCompact,
         other => return Err(DecodeError::UnknownEvent(other.to_string())),
     };
-    Ok(HookEvent { session_id: NativeId::new(p.session_id).map_err(DecodeError::SessionId)?, cwd: p.cwd, turn_id: p.turn_id, kind })
+    Ok(HookEvent { session_id: NativeId::new(p.session_id).map_err(DecodeError::SessionId)?, agent_id: p.agent_id.filter(|a| !a.is_empty()), cwd: p.cwd, turn_id: p.turn_id, kind })
 }
 
 fn start_source(source: &str) -> Result<StartSource, DecodeError> {

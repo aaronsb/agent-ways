@@ -100,6 +100,7 @@ impl Fixture {
             protocol: ways_hooks::PROTOCOL,
             harness: HarnessKind::Codex,
             session_id: session.into(),
+            agent_id: None,
             project: self.project().to_str().unwrap().into(),
             lanes,
             budget_bytes: harness_codex::BUDGET_BYTES,

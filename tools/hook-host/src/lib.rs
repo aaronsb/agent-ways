@@ -306,7 +306,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn event() -> HookEvent {
-        HookEvent { session_id: NativeId::new("s").unwrap(), cwd: "/c".to_string(), turn_id: None, kind: HookEventKind::Stop { stop_hook_active: false } }
+        HookEvent { session_id: NativeId::new("s").unwrap(), agent_id: None, cwd: "/c".to_string(), turn_id: None, kind: HookEventKind::Stop { stop_hook_active: false } }
     }
 
     fn decode(raw: &[u8]) -> Result<HookEvent, String> {

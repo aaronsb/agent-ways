@@ -623,7 +623,7 @@ pub(crate) fn apply_disclosure(writes: &[deferred::Disclosure]) {
             continue;
         }
         match write {
-            Disclosure::Commit { session: session_id, id } => {
+            Disclosure::Commit { session: session_id, id, .. } => {
                 if !session::claim_commit(session_id, id) {
                     return;
                 }

@@ -115,6 +115,7 @@ mod tests {
     fn tool(name: &str, input: Value) -> HookEvent {
         HookEvent {
             session_id: NativeId::new("t").unwrap(),
+            agent_id: None,
             cwd: "/work".into(),
             turn_id: Some("turn".into()),
             kind: HookEventKind::PreTool { tool_name: name.into(), tool_input: input },

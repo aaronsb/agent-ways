@@ -34,8 +34,15 @@ use std::sync::Mutex;
 #[serde(tag = "write", rename_all = "kebab-case")]
 pub enum Disclosure {
     /// Names the run, so a commit applied twice records once. First in
-    /// every commit.
-    Commit { session: String, id: String },
+    /// every commit. `agent` is the subagent the run served, whose record,
+    /// stamps and counts its writes belong to; absent for the main agent. An
+    /// engine from before the field files them under the main agent.
+    Commit {
+        session: String,
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    },
     /// A way shown at token position `tick` in compaction epoch `epoch`: its
     /// record and its disclosure stamps. The engine that answered the call
     /// wrote this, and an update can put another one in its place before the
@@ -78,10 +85,11 @@ fn pending() -> std::sync::MutexGuard<'static, Option<Vec<Disclosure>>> {
     PENDING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Starts a deferred run for `session`, named `id`: from now on [`defer`]
-/// queues.
+/// Starts a deferred run for `session` and the agent this process serves,
+/// named `id`: from now on [`defer`] queues.
 pub fn begin(session: &str, id: &str) {
-    *pending() = Some(vec![Disclosure::Commit { session: session.to_string(), id: id.to_string() }]);
+    let agent = Some(super::current_agent()).filter(|a| a != super::MAIN_AGENT);
+    *pending() = Some(vec![Disclosure::Commit { session: session.to_string(), id: id.to_string(), agent }]);
 }
 
 /// Queues `write` when a deferred run is in progress and returns true;

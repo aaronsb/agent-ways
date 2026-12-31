@@ -987,6 +987,7 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
         protocol: ways_hooks::PROTOCOL,
         harness: harness_api::HarnessKind::Codex,
         session_id: x.clone(),
+        agent_id: None,
         project: f.project.to_str().unwrap().to_string(),
         lanes: vec![ways_hooks::Lane::File { path: f.project.join("a.chk").to_str().unwrap().to_string() }],
         budget_bytes: harness_codex::BUDGET_BYTES,

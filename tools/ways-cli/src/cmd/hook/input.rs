@@ -235,6 +235,7 @@ impl HookInput {
         };
         Some(harness_api::HookEvent {
             session_id: harness_api::NativeId::new(session).ok()?,
+            agent_id: self.text("/agent_id"),
             cwd: self.cwd().unwrap_or_default(),
             turn_id: None,
             kind,

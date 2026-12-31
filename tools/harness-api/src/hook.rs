@@ -27,6 +27,11 @@ pub struct HookEvent {
     /// The session the event belongs to, by the id its harness gave it: the
     /// hook payload's `session_id`.
     pub session_id: NativeId,
+    /// The subagent the event came from, by the id its harness gave it,
+    /// where the event names the parent's session. `None` is the session's
+    /// main agent, or a harness that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     /// The working directory the harness reported with the event.
     pub cwd: String,
     /// The turn the event belongs to, where the harness names one. Codex
@@ -156,6 +161,7 @@ mod tests {
     fn an_event_serializes_with_its_kind_tagged() {
         let event = HookEvent {
             session_id: NativeId::new("thread-1").unwrap(),
+            agent_id: None,
             cwd: "/src/p".to_string(),
             turn_id: Some("turn-1".to_string()),
             kind: HookEventKind::PreTool { tool_name: "apply_patch".to_string(), tool_input: serde_json::json!({ "input": "*** Begin Patch" }) },
@@ -197,7 +203,9 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(bare.turn_id, None);
-        assert!(serde_json::to_value(&bare).unwrap().get("turn_id").is_none());
+        assert_eq!(bare.agent_id, None);
+        let bare = serde_json::to_value(&bare).unwrap();
+        assert!(bare.get("turn_id").is_none() && bare.get("agent_id").is_none());
     }
 
     #[test]

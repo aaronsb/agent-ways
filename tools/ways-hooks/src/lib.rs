@@ -184,6 +184,16 @@ pub struct Call {
     pub harness: HarnessKind,
     /// The harness's native id for the session.
     pub session_id: String,
+    /// The subagent the event came from; absent for the session's main
+    /// agent. The engine keeps each agent thread's record, stamps and
+    /// request apart by it. An engine from before the field passes it over
+    /// and files the call under the main agent, as it filed every call, so
+    /// [`PROTOCOL`] does not move for it.
+    ///
+    /// References:
+    /// - ADR-715 item 1: main and each subagent keep separate records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     /// The project the ways run in: the directory the harness reported.
     pub project: String,
     pub lanes: Vec<Lane>,
@@ -248,7 +258,8 @@ pub fn inject(harness: HarnessKind, events: &[HookEvent], deadline: &Deadline, b
         refresh_corpus();
     }
     let lanes: Vec<Lane> = events.iter().flat_map(lanes).collect();
-    inject_lanes(harness, first.session_id.as_str(), &first.cwd, lanes, deadline, budget)
+    let thread = Thread { harness, session: first.session_id.as_str(), agent: first.agent_id.as_deref() };
+    inject_lanes(thread, &first.cwd, lanes, deadline, budget)
 }
 
 /// A Stop continuation does not raise PromptSubmit. The delivery driver
@@ -259,10 +270,19 @@ pub fn attend_stop(harness: HarnessKind, session: &str, cwd: &str, query: String
         return Part::new(harness_api::HookOutput::new(budget));
     }
     let deadline = Deadline::after(Duration::from_secs(7));
-    inject_lanes(harness, session, cwd, vec![Lane::Attend { query: query.to_lowercase() }], &deadline, budget)
+    let thread = Thread { harness, session, agent: None };
+    inject_lanes(thread, cwd, vec![Lane::Attend { query: query.to_lowercase() }], &deadline, budget)
 }
 
-fn inject_lanes(harness: HarnessKind, session: &str, cwd: &str, lanes: Vec<Lane>, deadline: &Deadline, budget: usize) -> Part {
+/// The agent thread a call is about.
+struct Thread<'a> {
+    harness: HarnessKind,
+    session: &'a str,
+    /// The subagent, `None` for the session's main agent.
+    agent: Option<&'a str>,
+}
+
+fn inject_lanes(thread: Thread<'_>, cwd: &str, lanes: Vec<Lane>, deadline: &Deadline, budget: usize) -> Part {
     let empty = || Part::new(harness_api::HookOutput::new(budget));
     if lanes.is_empty() || budget == 0 {
         return empty();
@@ -270,8 +290,9 @@ fn inject_lanes(harness: HarnessKind, session: &str, cwd: &str, lanes: Vec<Lane>
     let wait = deadline.within(deadline.remaining(), RESERVE + COMMIT_RESERVE);
     let call = Call {
         protocol: PROTOCOL,
-        harness,
-        session_id: session.to_string(),
+        harness: thread.harness,
+        session_id: thread.session.to_string(),
+        agent_id: thread.agent.map(str::to_string),
         project: cwd.to_string(),
         lanes,
         budget_bytes: budget,
@@ -416,7 +437,7 @@ mod tests {
     use serde_json::json;
 
     fn event(kind: HookEventKind) -> HookEvent {
-        HookEvent { session_id: NativeId::new("s").unwrap(), cwd: "/p".to_string(), turn_id: None, kind }
+        HookEvent { session_id: NativeId::new("s").unwrap(), agent_id: None, cwd: "/p".to_string(), turn_id: None, kind }
     }
 
     #[test]
@@ -524,10 +545,11 @@ mod tests {
 
     #[test]
     fn a_call_and_a_reply_keep_their_wire_shape() {
-        let call = Call { protocol: PROTOCOL, harness: HarnessKind::Codex, session_id: "s".into(), project: "/p".into(), lanes: vec![Lane::File { path: "/p/a".into() }], budget_bytes: 10, deadline_ms: 5 };
+        let call = Call { protocol: PROTOCOL, harness: HarnessKind::Codex, session_id: "s".into(), agent_id: None, project: "/p".into(), lanes: vec![Lane::File { path: "/p/a".into() }], budget_bytes: 10, deadline_ms: 5 };
         let wire = serde_json::to_value(&call).unwrap();
         assert_eq!(wire["lanes"][0], json!({"lane": "file", "path": "/p/a"}));
         assert_eq!(wire["harness"], "codex");
+        assert!(wire.get("agent_id").is_none(), "the main agent's call is the one an older engine reads");
         assert_eq!(serde_json::from_value::<Call>(wire.clone()).unwrap(), call);
         // A call that names no harness is not a call of this protocol.
         let mut bare = wire;

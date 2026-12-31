@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 pub mod deferred;
 pub mod judge_jobs;
 mod log;
+pub mod request;
 pub mod shown;
 
 pub use log::{harness_of_session, hook_harness, log_decision, log_event, log_event_with, record_hook_markers, recorded_harness, recorded_native, set_hook_harness};

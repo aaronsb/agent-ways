@@ -43,14 +43,43 @@ pub(super) fn run_lane(lane: &Lane, session: &str, project: &str, transcript: Op
             reset(Some(session), source, project);
             Ok(())
         }
-        Lane::State { hook_event, prompt } => scan::state(session, project, transcript, hook_event, prompt.as_deref()),
+        Lane::State { hook_event, prompt } => {
+            // A prompt's state lane is the one that carries its text as
+            // typed. It is kept first, so every judge from here on has it.
+            if let Some(prompt) = prompt {
+                keep_request(session, prompt);
+            }
+            scan::state(session, project, transcript, hook_event, prompt.as_deref())
+        }
         Lane::Prompt { query } => {
+            // A prompt with no text, such as an image alone, still replaces
+            // the request before it.
+            if query.is_empty() {
+                keep_request(session, query);
+            }
             let response = response::read(session);
             scan::prompt(query, session, project, response.as_deref(), transcript)
         }
         Lane::Attend { query } => scan::attend_stop(query, session, project),
         Lane::Command { command, description } => scan::command(command, description.as_deref(), session, project, transcript),
         Lane::File { path } => scan::file(path, session, project, transcript),
+    }
+}
+
+/// Keeps the prompt as the calling agent's request, where the engine reads
+/// no transcript that holds it ([`session::request`]). It is kept only for a
+/// judge: with the gate off, or for a prompt with no text, the last request
+/// is dropped and none takes its place. An envelope the harness or attend
+/// put in a prompt asks for nothing, so the request before it stands, as it
+/// does where the request is read from a transcript.
+fn keep_request(session: &str, prompt: &str) {
+    if session::request::in_transcript(session) || scan::is_system_envelope(prompt) {
+        return;
+    }
+    if prompt.trim().is_empty() || !scan::judge_configured() {
+        session::request::forget(session);
+    } else {
+        session::request::keep(session, prompt);
     }
 }
 
@@ -73,6 +102,10 @@ pub(super) fn reset(session: Option<&str>, source: &str, project: Option<&str>) 
         //   and a resume.
         if source == "compact" {
             session::shown::bump_compaction_epoch(sid);
+        } else {
+            // A compaction keeps the task and so the request; any other
+            // start that resets has no request yet.
+            session::request::clear(sid);
         }
     }
     session::prune_subagent_switches(super::SUBAGENT_SWITCH_MAX_AGE);
@@ -135,11 +168,10 @@ fn run_call(call: &Call) -> Reply {
     crate::hook_deadline::start(std::time::Duration::from_millis(call.deadline_ms));
     // The engine's readers take the project from `CLAUDE_PROJECT_DIR`, as
     // they do under Claude Code; the call carries the harness's own value.
-    // The caller is the session's main agent.
     std::env::set_var("CLAUDE_PROJECT_DIR", &call.project);
     // A neutral call already carries the hook event's cwd as its project.
     std::env::set_var("WAYS_START_DIR", &call.project);
-    std::env::remove_var("CLAUDE_AGENT_ID");
+    serve_agent(call.agent_id.as_deref());
     // A project with `enabled: false` injects nothing; the reset still runs.
     //
     // References:
@@ -192,7 +224,24 @@ pub(super) fn commit() -> Result<()> {
     let mut raw = String::new();
     std::io::stdin().read_to_string(&mut raw)?;
     let writes: Vec<deferred::Disclosure> = serde_json::from_str(&raw)?;
-    std::env::remove_var("CLAUDE_AGENT_ID");
+    serve_agent(writes.iter().find_map(|w| match w {
+        deferred::Disclosure::Commit { agent, .. } => agent.as_deref(),
+        _ => None,
+    }));
     show::apply_disclosure(&writes);
     Ok(())
+}
+
+/// Names the agent this process serves, where [`session::current_agent`],
+/// the macros and the postchecks read it: the subagent the host reported,
+/// else the session's main agent, whatever the host's own environment says.
+///
+/// References:
+/// - ADR-715 item 1: main and each subagent keep separate records.
+fn serve_agent(agent: Option<&str>) {
+    const AGENT: &str = "CLAUDE_AGENT_ID";
+    match agent.filter(|a| !a.is_empty()) {
+        Some(agent) => std::env::set_var(AGENT, session::agent_key(agent)),
+        None => std::env::remove_var(AGENT),
+    }
 }
