@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use agent_settings::load::{is_higher, overridden, resolve, Layer, Overridden};
 use agent_settings::schema::{KeySpec, Kind, LayerScope, Scope};
 use agent_settings::writer::edit_file_within;
+use agent_settings::yaml_edit::{Doc, EditError};
 
 use crate::settings::{plain, LOCK_WAIT};
 
@@ -186,6 +187,30 @@ impl Key {
         }
     }
 
+    /// `raw` as the schema reads it. `""` typed in an entry dialog is the
+    /// empty text itself; `[]` already reads as the empty list.
+    fn parse(&self, raw: &str, place: &Place) -> Result<serde_yaml::Value, String> {
+        match (self.spec().kind, raw.trim()) {
+            (Kind::Text | Kind::Path, "\"\"") => Ok(serde_yaml::Value::String(String::new())),
+            _ => self.spec().parse_cli(raw, &self.layers(place), &[]).map_err(|m| format!("{}: {m}", self.spec().name)),
+        }
+    }
+
+    /// Set the key in `d` under its core name, or with no value remove it,
+    /// and clear it under every other name the file may hold.
+    ///
+    /// References:
+    /// - ADR-521 item 1: new writes use the core name.
+    fn edit(&self, d: &mut Doc, value: Option<serde_yaml::Value>) -> Result<(), EditError> {
+        for (k, v) in ways_core::settings::SCHEMA.edits(self.spec().file, &self.path(), value) {
+            match v {
+                Some(v) => d.set(&k, &v)?,
+                None => d.unset(&k).map(|_| ())?,
+            }
+        }
+        Ok(())
+    }
+
     /// The value in effect at `place`, and the layer it comes from: the
     /// layer's name, or `default`.
     fn effect(&self, place: &Place) -> (String, String) {
@@ -282,10 +307,12 @@ pub fn projects(dir: &Path, roots: &[String]) -> Vec<PathBuf> {
 
 /// `reach` as the chat says it before a write, short for the bottom bar:
 /// whose value it replaces, without the name the file has it under.
-pub fn reach_text(reach: &ways_core::settings::Reach) -> String {
+/// `starts` says that the write starts an agent.
+pub fn reach_text(reach: &ways_core::settings::Reach, starts: bool) -> String {
     let removes: Vec<String> = reach.removes.iter().map(|r| format!("{}'s {}", r.agent, r.value)).collect();
     let removes = if removes.is_empty() { String::new() } else { format!(" · replaces {}", removes.join(", ")) };
-    format!("reaches {}{removes}", reach.agents)
+    let does = if starts { "may start turns in" } else { "reaches" };
+    format!("{does} {}{removes}", reach.agents)
 }
 
 /// What a write of `name` at `place` does beyond the value: the agents it
@@ -300,6 +327,27 @@ pub fn reach_of(name: &str, place: &Place) -> Option<ways_core::settings::Reach>
         .unwrap_or_else(|| ways_core::config::Config::default().targets());
     let text = std::fs::read(file).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
     ways_core::settings::reach(name, &targets, &agent_settings::load::parse_text(&text, None).unwrap_or_default())
+}
+
+/// What to ask before `name` is written at `place`, with `raw` as its value
+/// or `None` to remove it: the write starts an agent, reaches more than one,
+/// or replaces a value one had under a former name. `None` where nothing
+/// needs asking; an error for a value the schema refuses.
+pub fn to_ask(name: &str, raw: Option<&str>, place: &Place, dir: &Path) -> Result<Option<String>, String> {
+    let key = Key::of(name).ok_or_else(|| format!("{name} is not a setting the chat lists"))?;
+    let Some(reach) = reach_of(name, place) else { return Ok(None) };
+    let value = raw.map(|r| key.parse(r, place)).transpose()?;
+    let (file, _) = key.file(place)?;
+    let text = std::fs::read(&file).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+    // A file that does not parse takes no write, which says so.
+    let after = Doc::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)).and_then(|mut d| key.edit(&mut d, value).map(|()| d.text()));
+    let project = match read_at(place, dir) {
+        Place::Project(root) => Some(root),
+        Place::User => None,
+    };
+    let starts = after.is_ok_and(|t| !ways_core::settings::started_by(&[(file, t)], project.as_deref()).is_empty());
+    let ask = starts || reach.several || !reach.removes.is_empty();
+    Ok(ask.then(|| reach_text(&reach, starts)))
 }
 
 /// What a write says on the bottom bar, and whether the value written is
@@ -321,28 +369,9 @@ pub fn set_at(name: &str, raw: &str, place: &Place, dir: &Path) -> Result<Done, 
         return crate::settings::set(name, raw, &file, dir)
             .map(|said| Done { said: format!("{} · {}", said.replacen(short_name, name, 1), tilde(&file)), overridden: false });
     }
-    // `""` typed in an entry dialog is the empty text itself; `[]` already
-    // reads as the empty list.
-    let v = match (key.spec().kind, raw.trim()) {
-        (Kind::Text | Kind::Path, "\"\"") => serde_yaml::Value::String(String::new()),
-        _ => key.spec().parse_cli(raw, &key.layers(place), &[]).map_err(|m| format!("{name}: {m}"))?,
-    };
-    // Under the core name, cleared under every other the file may hold.
-    //
-    // References:
-    // - ADR-521 item 1: new writes use the core name.
+    let v = key.parse(raw, place)?;
     let gone = reach_of(name, place).map(|r| r.removes_text()).filter(|r| !r.is_empty());
-    let edits = ways_core::settings::SCHEMA.edits(ways_core::settings::FILE, &key.path(), Some(v.clone()));
-    let (_, changed) = edit_file_within(&file, header, Some(LOCK_WAIT), |d| {
-        for (k, val) in &edits {
-            match val {
-                Some(val) => d.set(k, val)?,
-                None => d.unset(k).map(|_| ())?,
-            }
-        }
-        Ok(())
-    })
-    .map_err(|e| format!("{e}; nothing written"))?;
+    let (_, changed) = edit_file_within(&file, header, Some(LOCK_WAIT), |d| key.edit(d, Some(v.clone()))).map_err(|e| format!("{e}; nothing written"))?;
     let set = if changed { "" } else { "already " };
     let gone = gone.map(|g| format!(" · removed {g}")).unwrap_or_default();
     let said = format!("{set}{name} = {} · {}{gone}", plain(&v), short(&file));
@@ -360,14 +389,7 @@ pub fn unset_at(name: &str, place: &Place, dir: &Path) -> Result<Done, String> {
     let key = Key::of(name).ok_or_else(|| format!("{name} is not a setting the chat lists"))?;
     let (file, _) = key.file(place)?;
     let removed = reach_of(name, place).map(|r| r.removes_text()).filter(|r| !r.is_empty()).map(|r| format!(" · removed {r}")).unwrap_or_default();
-    let gone: Vec<Vec<String>> = ways_core::settings::SCHEMA.edits(key.spec().file, &key.path(), None).into_iter().map(|(p, _)| p).collect();
-    edit_file_within(&file, None, Some(LOCK_WAIT), |d| {
-        for p in &gone {
-            d.unset(p)?;
-        }
-        Ok(())
-    })
-    .map_err(|e| format!("{e}; nothing written"))?;
+    edit_file_within(&file, None, Some(LOCK_WAIT), |d| key.edit(d, None)).map_err(|e| format!("{e}; nothing written"))?;
     let at = read_at(place, dir);
     let (value, from) = key.effect(&at);
     let said = format!("{name} unset in {}; {value} ({from}) in effect{removed}", short(&file));
@@ -596,7 +618,7 @@ mod tests {
         let file = proj.join(".agents/ways.yaml");
         let held = "mods:\n  attend:\n    listening: active\n    keepwarm: 'off'\nharnesses:\n  codex:\n    extensions:\n      attend:\n        listening: dormant\n";
         write(&file, held);
-        let note = |k: &str, p: &Place| reach_of(k, p).map(|r| reach_text(&r));
+        let note = |k: &str, p: &Place| reach_of(k, p).map(|r| reach_text(&r, false));
         let both = "harnesses.codex.extensions.attend.listening: dormant (Codex), mods.attend.listening: active (Claude Code)";
         assert_eq!(note("attend.listening", &here), Some("reaches Claude Code and Codex · replaces Codex's dormant, Claude Code's active".to_string()));
         assert_eq!(read(&file), held, "the note writes nothing");

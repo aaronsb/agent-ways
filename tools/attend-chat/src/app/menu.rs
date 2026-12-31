@@ -157,8 +157,9 @@ pub(super) enum Step {
     Delete(String),
     /// Take a member out of the channel (`/kick`).
     Remove(String, Member),
-    /// Write a setting ([`super::settings_view`]) that reaches more than one
-    /// agent, or takes out a value one of them had.
+    /// Write a setting ([`super::settings_view`]) that starts an agent,
+    /// reaches more than one, or takes out a value one of them had. Asked
+    /// also with `attend.chat.confirm` off.
     Setting { name: String, place: crate::settings_edit::Place, value: String, reach: String },
 }
 
@@ -968,16 +969,18 @@ impl ChatPane {
     /// answer comes back through [`ChatPane::answered`].
     /// Its id comes back, for work the question waits on.
     ///
-    /// With `attend.chat.confirm` off no question opens: the step runs as
-    /// a yes runs it, and a delete of read messages waits only for its
-    /// count, which the status line shows running ([`ChatPane::dry_ran`]).
+    /// With `attend.chat.confirm` off only a setting's question opens
+    /// ([`Step::Setting`]): any other step runs as a yes runs it, and a
+    /// delete of read messages waits only for its count, which the status
+    /// line shows running ([`ChatPane::dry_ran`]).
     /// A step that runs at once leaves a delete still counting in its
     /// place, so another pick made while the count runs does not drop it.
     pub(super) fn ask(&mut self, step: Step) -> String {
         self.asks += 1;
         let id = format!("{ASK}{}", self.asks);
         let counting = matches!(&step, Step::DeleteRead(d) if d.count == Count::Counting);
-        if !self.config.confirm && !counting {
+        let confirm = self.config.confirm || matches!(step, Step::Setting { .. });
+        if !confirm && !counting {
             let pending = self.asked.replace((id.clone(), step));
             self.answered(&id, true);
             self.asked = pending;
@@ -985,7 +988,7 @@ impl ChatPane {
         }
         let question = step.question(id.clone(), self.delete_question_life);
         self.asked = Some((id.clone(), step));
-        if self.config.confirm {
+        if confirm {
             self.to_open = Some(Open::Ask(question));
         }
         id
@@ -1021,7 +1024,11 @@ impl ChatPane {
             }
             Step::Tombstone(member, name) => self.tombstone(&member, &name),
             Step::TombstoneEnded(_) => self.tombstone_ended(),
-            Step::Setting { name, place, value, .. } => self.setting_write(&name, &place, &value),
+            Step::Setting { name, place, value, .. } => {
+                if let Err(e) = self.setting_write(&name, &place, &value) {
+                    self.say(e, true);
+                }
+            }
             Step::Delete(c) => {
                 self.run("dissolve", SlashOutcome::Dissolve(Some(c)));
             }

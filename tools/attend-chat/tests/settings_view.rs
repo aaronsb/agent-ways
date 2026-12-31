@@ -116,6 +116,10 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     assert!(shown(&mut c).contains("attend.listening · project proj · Claude Code"), "{}", shown(&mut c));
     click_on(&mut c, "active");
     let file = proj.join(".agents/ways.yaml");
+    // A write that starts an agent asks first.
+    assert!(shown(&mut c).contains("attend.listening = active? may start turns in Claude Code"), "{}", shown(&mut c));
+    assert!(!file.exists(), "asked before anything is written");
+    keys(&mut c, &[KeyCode::Char('y')]);
     assert_eq!(read(&file), format!("{}attend:\n  listening: active\n", ways_core::settings::PROJECT_HEADER));
     assert!(!ways_core::paths::user_config().exists(), "the user file is not touched");
     assert!(c.status() == "attend.listening = active · proj/.agents/ways.yaml", "{}", c.status());
@@ -134,6 +138,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     click_on(&mut c, "attend.listening =");
     click_on(&mut c, "project ~/work/other:");
     click_on(&mut c, "active");
+    keys(&mut c, &[KeyCode::Char('y')]);
     assert!(read(&other.join(".agents/ways.yaml")).contains("listening: active"), "{}", read(&other.join(".agents/ways.yaml")));
     open_settings(&mut c);
 
@@ -179,6 +184,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     click_on(&mut c, "attend.listening =");
     click_on(&mut c, "project ~/work/proj:");
     click_on(&mut c, "active");
+    keys(&mut c, &[KeyCode::Char('y')]);
     drop(held);
     assert!(c.status().contains("another writer holds it") && c.status().contains("nothing written"), "{}", c.status());
     assert!(!read(&file).contains("listening"), "{}", read(&file));
@@ -284,7 +290,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     };
     pick(&mut c);
     let s = shown(&mut c);
-    assert!(s.contains("attend.listening = active? reaches Claude Code and Codex · replaces Codex's dormant"), "{s}");
+    assert!(s.contains("attend.listening = active? may start turns in Claude Code and Codex · replaces Codex's dormant"), "{s}");
     assert_eq!(read(&file), held, "asked before anything is written");
     keys(&mut c, &[KeyCode::Char('n')]);
     assert_eq!(read(&file), held);
@@ -292,4 +298,38 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     keys(&mut c, &[KeyCode::Char('y')]);
     assert_eq!(read(&file), "attend:\n  listening: active\n");
     assert!(c.status().contains("removed harnesses.codex.extensions.attend.listening: dormant (Codex)"), "{}", c.status());
+
+    // With `attend.chat.confirm` off each of these still asks: a value typed
+    // over one that Claude Code had under a former name, a start, and an
+    // unset that uncovers the user's active.
+    let ways = ways_core::paths::user_config();
+    let claude = "targets:\n  - path: ~/.claude\n    harness: claude-code\n";
+    std::fs::write(attend_config::user_path(), "chat:\n  confirm: false\n").unwrap();
+    let mut c = Chat::new(None, Palette::default(), Shape::PLAIN).sidebar(true).heartbeat(false).enhanced(true).question_arm(std::time::Duration::ZERO).confirm(false);
+    let mut asks = |user: &str, project: &str, (key, place): (&str, &str), pick: &dyn Fn(&mut Chat), said: &str, after: &str| {
+        std::fs::write(&ways, format!("{claude}{user}")).unwrap();
+        std::fs::write(&file, project).unwrap();
+        for (answer, want) in [('n', project), ('y', after)] {
+            open_settings(&mut c);
+            click_on(&mut c, &format!("{key} ="));
+            click_on(&mut c, place);
+            pick(&mut c);
+            assert!(shown(&mut c).contains(said), "{}", shown(&mut c));
+            assert_eq!(read(&file), project, "asked before anything is written");
+            keys(&mut c, &[KeyCode::Char(answer)]);
+            assert_eq!(read(&file), want, "{key} {answer}: {}", c.status());
+        }
+    };
+    let here = "project ~/work/proj:";
+    let four = |c: &mut Chat| {
+        keys(c, &[KeyCode::Backspace; 4]);
+        typed(c, "4");
+        keys(c, &[KeyCode::Enter]);
+    };
+    let former = "mods:\n  attend:\n    continuity:\n      max_keepalives: 3\n";
+    asks("", former, ("attend.continuity.max_keepalives", here), &four, "max_keepalives = 4? reaches Claude Code · replaces Claude Code's 3", "attend:\n  continuity:\n    max_keepalives: 4\n");
+    let start = "attend.listening = active? may start turns in Claude Code";
+    asks("", "attend:\n  listening: dormant\n", ("attend.listening", here), &|c| click_on(c, "active"), start, "attend:\n  listening: active\n");
+    let uncover = "unset attend.listening? may start turns in Claude Code";
+    asks("attend:\n  listening: active\n", "attend:\n  listening: dormant\n", ("attend.listening", here), &|c| click_on(c, "Unset here"), uncover, "");
 }

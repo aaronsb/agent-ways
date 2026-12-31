@@ -19,9 +19,10 @@
 //! effect there, a list's entries separated by commas, and an empty entry
 //! removes the key from the place's file; `""` or `[]` writes an empty
 //! text or list, which overrides a lower layer. The picker and the dialog
-//! name the agents an option of attend's sessions reaches. A pick that
-//! reaches more than one, or replaces a value one of them had under a
-//! former name, asks first on the bottom bar. The pick is written
+//! name the agents an option of attend's sessions reaches. A value that
+//! starts an agent, reaches more than one, or replaces a value one of them
+//! had under a former name, asks first on the bottom bar, also with
+//! `attend.chat.confirm` off. The pick is written
 //! as `ways settings set` writes it, the bottom bar says where and names a
 //! layer that still overrides it, and the chat's own keys apply at once.
 
@@ -111,7 +112,7 @@ impl ChatPane {
         let title = format!("{name} · {}", place.name());
         // Text and lists can be empty on purpose: the dialog says how.
         // And, before anything is written, whom the write reaches.
-        let hints = [edit::empty_literal(name).map(|e| format!("empty unsets · {e} writes empty")), edit::reach_of(name, place).map(|r| edit::reach_text(&r))];
+        let hints = [edit::empty_literal(name).map(|e| format!("empty unsets · {e} writes empty")), edit::reach_of(name, place).map(|r| edit::reach_text(&r, false))];
         let hint = hints.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let error = error.or_else(|| (!hint.is_empty()).then_some(hint));
         self.to_open = Some(Open::Entry { id: format!("{TYPED}{name}{SEP}{at}"), title, value, error, anchor: Anchor::Center });
@@ -162,31 +163,20 @@ impl ChatPane {
             let typed = value.trim();
             if typed.is_empty() {
                 if edit::held(name, &place).is_some() {
-                    self.setting_chosen(name, &place, UNSET);
+                    self.chosen_or_said(name, &place, UNSET);
                 }
-                return true;
-            }
-            if self.dry_run {
-                self.say("dry run: nothing written", false);
                 return true;
             }
             // A value the schema refuses keeps the dialog open, with why.
-            let dir = std::env::current_dir().unwrap_or_default();
-            match edit::set_at(name, typed, &place, &dir) {
-                Ok(done) => {
-                    self.reload_settings();
-                    self.say(done.said, done.overridden);
-                }
-                // The dialog's title names the key already.
-                Err(e) => {
-                    let why = e.strip_prefix(&format!("{name}: ")).unwrap_or(&e).to_string();
-                    self.value_entry(name, at, typed.to_string(), Some(why))
-                }
+            // The dialog's title names the key already.
+            if let Err(e) = self.setting_chosen(name, &place, typed) {
+                let why = e.strip_prefix(&format!("{name}: ")).unwrap_or(&e).to_string();
+                self.value_entry(name, at, typed.to_string(), Some(why))
             }
         } else if let Some(rest) = id.strip_prefix(VALUE) {
             let place = rest.split_once(SEP).and_then(|(name, at)| Some((name, self.setting_places.get(at.parse::<usize>().ok()?)?.1.clone())));
             match place {
-                Some((name, place)) => self.setting_chosen(name, &place, value),
+                Some((name, place)) => self.chosen_or_said(name, &place, value),
                 None => self.say("the places offered changed; open Settings again", true),
             }
         } else {
@@ -195,33 +185,39 @@ impl ChatPane {
         true
     }
 
-    /// Write `value` (or remove the key, for [`UNSET`]) at `place`, say on
-    /// the bottom bar what changed and what still overrides it, and apply
-    /// the chat's own keys. The picker closes, as Theme ▸ and Keybinding
-    /// set ▸ do, so the bar is in sight.
-    fn setting_chosen(&mut self, name: &str, place: &Place, value: &str) {
-        if self.dry_run {
-            return self.say("dry run: nothing written", false);
+    /// [`ChatPane::setting_chosen`], with an error said on the bottom bar.
+    fn chosen_or_said(&mut self, name: &str, place: &Place, value: &str) {
+        if let Err(e) = self.setting_chosen(name, place, value) {
+            self.say(e, true);
         }
-        match edit::reach_of(name, place).filter(|r| r.several || !r.removes.is_empty()) {
-            Some(r) => {
-                self.ask(Step::Setting { name: name.into(), place: place.clone(), value: value.into(), reach: edit::reach_text(&r) });
+    }
+
+    /// Write `value` (or remove the key, for [`UNSET`]) at `place`, once
+    /// what it does beyond the value has been asked ([`edit::to_ask`]).
+    fn setting_chosen(&mut self, name: &str, place: &Place, value: &str) -> Result<(), String> {
+        if self.dry_run {
+            self.say("dry run: nothing written", false);
+            return Ok(());
+        }
+        let dir = std::env::current_dir().unwrap_or_default();
+        match edit::to_ask(name, (value != UNSET).then_some(value), place, &dir)? {
+            Some(reach) => {
+                self.ask(Step::Setting { name: name.into(), place: place.clone(), value: value.into(), reach });
+                Ok(())
             }
             None => self.setting_write(name, place, value),
         }
     }
 
-    /// [`ChatPane::setting_chosen`], once nothing is left to ask.
-    pub(super) fn setting_write(&mut self, name: &str, place: &Place, value: &str) {
+    /// Write it, say on the bottom bar what changed and what still
+    /// overrides it, and apply the chat's own keys. The picker closes, as
+    /// Theme ▸ and Keybinding set ▸ do, so the bar is in sight.
+    pub(super) fn setting_write(&mut self, name: &str, place: &Place, value: &str) -> Result<(), String> {
         let dir = std::env::current_dir().unwrap_or_default();
-        let done = if value == UNSET { edit::unset_at(name, place, &dir) } else { edit::set_at(name, value, place, &dir) };
-        match done {
-            Ok(done) => {
-                self.reload_settings();
-                let warn = if name == "attend.chat.tabs.jump" { self.jump_warning() } else { "" };
-                self.say(format!("{}{warn}", done.said), done.overridden);
-            }
-            Err(e) => self.say(e, true),
-        }
+        let done = if value == UNSET { edit::unset_at(name, place, &dir) } else { edit::set_at(name, value, place, &dir) }?;
+        self.reload_settings();
+        let warn = if name == "attend.chat.tabs.jump" { self.jump_warning() } else { "" };
+        self.say(format!("{}{warn}", done.said), done.overridden);
+        Ok(())
     }
 }
