@@ -40,7 +40,11 @@ observable:
 agent:
   name: Claude
   model: claude-opus-5-6
-status: proposed
+considered:
+  - operator: aaronsb
+    said: "the two adrs capture what I'm thinking. it's still a bit experimental but worth while to improve from what we have now"
+    via: the operator in chat with the Claude Code session that wrote this record, 2026-12-31, answering whether to accept both records so work can start
+status: accepted
 date: 2026-12-30
 deciders:
   - aaronsb
