@@ -203,7 +203,9 @@ attend:
 | `... --target <home>`, such as `~/.codex` | the settings file of that agent's home | that agent |
 | `... --project <dir>` | the project's `.agents/ways.yaml` | every agent in that project |
 
-A lower row wins over a higher one. A project has no file for one agent.
+A lower row wins over a higher one. A project has no file for one agent. A home whose settings file is the user file, or is another agent's too, has none either: `--target` refuses attend's options there until the home has a file of its own.
+
+`attend.listening: active` lets messages start turns, which are billed, so an agent starts only when you set that value. `ways settings set`, `unset` or `apply` of another option, an `unset` that would uncover an `active` in a file beneath, and `ways settings fix` write nothing where they would start an agent. They name the value that would take over and the command that takes it out.
 
 `ways settings agents [option]` shows, for each agent, the value in force, the file it came from, and whether that harness can honour it. Codex honours `listening`, `poll_seconds`, `slow_poll_seconds` and `quiet_minutes` on Linux, and `preamble_every_turns`. The other options have no effect in Codex, and setting one says so.
 
@@ -223,13 +225,23 @@ Every agent reads `preamble_every_turns` and `wake_on_cold` under Claude Code's 
 - Within one file, the core name wins over a former one, also where the core value is refused. Across files, the higher file wins, whichever name it uses.
 - In the settings of an agent's home, that agent's own former names count, and another agent's are read by nobody. `ways settings lint` names each of those, with the commands that set it where it counts.
 - `ways settings set` by the core name writes the user file, or with `--project` the project's, for every agent. It removes the former names from that file and says which went, since one of them could be another agent's value.
-- `ways settings set` by a former name reaches the one agent that had it. It writes the core name in the settings of that agent's home, as `--target` does, and names the command that sets every agent. Where that home is not a target, or with `--project`, it writes nothing and says what to run. The two names every agent read are written for every agent.
-- `ways settings apply` holds each key of its object to the same rules, and refuses an option the object gives two values for one file.
-- The settings screens and attend-chat know the core names alone, so they write for every agent. The review names the agents an option reaches and the former values the write removes. attend-chat names them on its bottom line and asks before it writes, where more than one agent is reached or a value is replaced. The home rows of the install tab set one home.
-- `ways settings unset` by the core name removes the option from the file under every name. By a former name it removes that agent's own value alone, from the user file and from its home's settings, or with `--project` from that file. A value for every agent stays, and exit 4 names the command that removes it.
+- `ways settings set` by a former name reaches the one agent that had it. It writes the core name in the settings of that agent's home, as `--target` does, and names the command that sets every agent. Where that home is not a target or its settings file is another agent's too, or with `--project`, it writes nothing and says what to run. The two names every agent read are written for every agent.
+- `ways settings apply` holds each key of its object to the same rules, and refuses an option the object gives two values for one file. Where one value of an option is refused, no value of it is written.
+- The settings screens and attend-chat know the core names alone, so they write for every agent. The review names the agents an option reaches and the former values the write removes. attend-chat names them on its bottom line and asks before it writes, where an agent would start, more than one is reached or a value is replaced, also with `attend.chat.confirm` off. The home rows of the install tab set one home.
+- `ways settings unset` by the core name removes the option from the file under every name. By a former name it removes that agent's own value alone, from the user file and from its home's settings, or with `--project` from that file. A value for every agent stays, and exit 4 says what is in force and names the command that removes it.
+- `ways settings fix` by a former name repairs that agent's own entry. `ways settings fix attend.session` covers the options under every name.
 - `ways settings lint` names each file that holds the `mods.attend.keepalive` section, and `ways settings fix attend.session`, with `--project <dir>` or `--target <home>` for another file than the user's, moves it. A value the file already holds stays, and fix says what it dropped.
 - Where one file holds two names with different values, `ways settings` and `ways settings lint` say which is read.
 - An attend or attend-chat that was running through an update knows the former names alone. Restart sessions after an update.
+
+#### Updating from 2.3.0
+
+2.3.0 ignored two places that count now. An `active` there starts turns, which are billed, once this release is installed:
+
+- `attend.listening` written by hand under `attend:` in the ways config or a project's `.agents/ways.yaml`. It holds for every agent.
+- `harnesses.codex.extensions.attend.listening` in the settings file of the Codex home itself. It holds for that home.
+
+Run `ways settings agents attend.listening` after the update. It shows the value each agent reads and the file it came from.
 
 #### Going back to an older version
 
