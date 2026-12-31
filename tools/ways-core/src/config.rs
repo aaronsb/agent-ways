@@ -345,10 +345,13 @@ pub struct Config {
     /// Turns the live decision log holds (ADR-701 §2); older turns move to
     /// its dated archives. Default 50,000.
     pub decision_retention_turns: u64,
-    /// Refire presets (ADR-126): the names a way's `refire: <name>` may use,
+    /// Refire presets: the names a way's `refire: <name>` may use,
     /// each for a fraction of the session context window. `ways author lint`
     /// and the corpus build check a name against them. The fraction decides
     /// nothing at fire time.
+    ///
+    /// References:
+    /// - ADR-126: the presets.
     pub refire_presets: HashMap<String, f64>,
     /// The refire back-off factor g. A way is shown once to each agent
     /// thread; after the agent's n-th read of it in a later context window it

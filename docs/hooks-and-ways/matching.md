@@ -79,7 +79,7 @@ flowchart TD
     F3 --> J
     J -- pass, prompt or queued --> IN[Inject]
     J -- pass, Task prompt --> ST[Subagent stash]
-    J -- block --> BL[Not shown, keeps its refire budget]
+    J -- block --> BL[Not shown, free to fire on its next match]
 ```
 
 **Channel 1 — keyword (explicit triggers).** `pattern:` (prompt text), `commands:` (bash commands), `files:` (file paths), `tool_name:` (tool names). The prompt `pattern:` lane is **floor-gated**: a regex hit fires only if the way's calibrated probability `g(s)` also clears the keyword floor `τ_k` on at least one model lane, so a keyword can't drag in an unrelated prompt *when calibration is loaded*. It **fails open** (fires unconditionally) when there is genuinely no calibrated signal either direction — the engine didn't run, the way isn't embeddable, or no calibration is loaded — so the author's explicit trigger stands. `pattern_strict: true` also forces the unconditional fire by design (and bypasses the URL / code-fence mask). The `commands:` and `files:` fields match against tool inputs on PreToolUse, and `tool_name:` matches the tool name on the hook events `tool_event:` lists. A regex match makes a way a candidate on the match itself, with no semantic floor; it is the author's "I know exactly when this should fire" surface. The relevance judge, when it is on, still decides whether the candidate is shown.
@@ -253,20 +253,24 @@ Unlike the other modes, state triggers don't match against content. They evaluat
 
 ### context-threshold
 
-Fires when the context in use reaches the way's `threshold` percentage. The percentage is the API-reported token count read from the transcript divided by the resolved model context window, the same figure `ways context` shows (ADR-166). A prompt that is a harness envelope (a task notification, a system reminder) does not count. Once shown, the way re-discloses on its own `refire:` cadence like any other.
+Fires when the context in use reaches the way's `threshold` percentage. The percentage is the API-reported token count read from the transcript divided by the resolved model context window, the same figure `ways context` shows. A prompt that is a harness envelope (a task notification, a system reminder) does not count. The way is shown once to each agent, like any other: a second window that crosses the threshold does not show it again.
 
 ### file-exists
 
-Checks for a glob pattern relative to the project directory. Fires when any matching file exists, then follows its `refire:` cadence. Useful for detecting project state - e.g., whether a lockfile or a generated client exists.
+Checks for a glob pattern relative to the project directory. Fires when any matching file exists, once to each agent. Useful for detecting project state - e.g., whether a lockfile or a generated client exists.
 
 ### session-start
 
-Fires once per session, on the first state scan after the session's markers were cleared (startup, compact, clear). The state hook also runs on every prompt for the two conditional triggers above, and a session-start way does not ride that cadence on its refire curve.
+Fires on the thread's first state scan. The state hook also runs on every prompt for the two conditional triggers above, and a session-start way is tried once per context window, not on each prompt. After a compaction it is tried again and held, since the agent was already shown it.
+
+A way of any trigger that was shown returns only after the agent reads it again. See [Disclosure Cadence](../hooks-and-ways.md#disclosure-cadence).
 
 ## References
 
 - ADR-108 and ADR-125: retrieval by sentence-embedding similarity, the only semantic tier.
 - ADR-155 and ADR-156: the keyword lane's floor gate and the calibrated probability `g(s)`.
 - ADR-160: the late-interaction matcher.
+- ADR-166: one resolver for the model's context window.
 - ADR-196 and ADR-712: the relevance judge, and its reach to every lane and every trigger kind.
 - ADR-704: `tool_name:` and `tool_event:`.
+- ADR-715: a way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.

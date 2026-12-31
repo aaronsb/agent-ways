@@ -132,7 +132,7 @@ flowchart LR
 | **Conditional on** | Directory tree (`paths:`) | Actions, commands, prompts, state | Semantic similarity to description |
 | **Cross-cutting** | Needs duplicate paths or broad globs | Single way, fires on semantic match | N/A (intent-based) |
 | **Dynamic content** | No | Yes (shell macros) | No |
-| **Session-gating** | No (always loaded when matched) | Yes (marker-gated, re-disclosed on a refire cadence, per agent) | No (always available) |
+| **Session-gating** | No (always loaded when matched) | Yes (shown once to each agent, back when the agent reads it again) | No (always available) |
 | **Scope filtering** | No | Yes (agent/teammate/subagent) | No |
 | **Compliance claims** | No | Yes (zero-token provenance.yaml sidecars) | No |
 | **Tool restrictions** | No | No | Yes (`allowed-tools`) |
@@ -153,7 +153,7 @@ flowchart LR
 They layer naturally:
 
 1. **Rules** set baseline preferences (loaded at startup or on file access)
-2. **Ways** inject governance at tool boundaries (fired by events, re-disclosed as the session grows)
+2. **Ways** inject governance at tool boundaries (fired by events, once to each agent)
 3. **Skills** provide specific workflows (pulled by intent when needed)
 
 A skill for rotating an AWS key works better when the security way has already established "never commit secrets, always verify credentials," and a rule has already set "all infrastructure code must pass `tfsec`." Each layer adds a different kind of value.

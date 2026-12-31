@@ -14,7 +14,7 @@ The authoritative statement of how the ways matching engine decides a fire: conf
 | `admission` | `share` (or `chunk_top`; see the late-interaction step 4) |
 | `body_rank` | `scaled-single` (or `off`, `on`, `scaled`). `scaled-single`, the default, ranks one-sentence prompts on `(alias + 0.25 × best body section) / 1.25` and leaves late interaction on alias cosines. `scaled` applies that blend on both paths; `on` is the literal `alias + 0.25 × best section` on both, which runs above the scale the calibration was fitted on. `off` is alias cosines alone. Only while the body sidecar is complete. Under `on` and `scaled`, late-interaction confirmation uses a section other than the one that contributed (ADR-701 §6; results in `experiments/content-corpus/results-body-rank.md`) |
 | `refire_presets` | `once` 1.0, `rare` 0.4, `normal` 0.15, `frequent` 0.05 |
-| `refire_backoff` (g) | **2**; 1 keeps every refire at the way's half-life |
+| `refire_backoff` (g) | **2**; 1 keeps every wait at one compaction |
 
 Retired keys warn and are ignored (`tools/ways-core/src/settings.rs` `RETIRED`): `default_embed_threshold` and `default_multi_embed_threshold` (use `semantic_fire_probability`), `keyword_gate_fraction` (use `keyword_floor_probability`). There is no `embed_threshold` frontmatter field and no per-way threshold.
 
@@ -79,18 +79,20 @@ Parent-boost changes τ_s, so it applies where τ_s decides: the single-vector f
 
 ## From fire to injection
 
-After matching, every lane orders its hits (`scan/order.rs` `order_hits`) and shows them through `show::way_scored`, which checks the domain and per-way switches (already applied once in `collect_candidates`), the way's refire window (ADR-126), and, on the matching and post-tool lanes, the hook's 10,000-character budget (`HOOK_CONTEXT_CAP`). The state lane runs without a budget (`scan::state`). On the prompt and queued surfaces the relevance gate sits between ordering and showing.
+After matching, every lane orders its hits (`scan/order.rs` `order_hits`) and shows them through `show::way_scored`, which checks the domain and per-way switches (already applied once in `collect_candidates`), the thread's record of shown ways, and, on the matching and post-tool lanes, the hook's 10,000-character budget (`HOOK_CONTEXT_CAP`). The state lane runs without a budget (`scan::state`). On the prompt and queued surfaces the relevance gate sits between ordering and showing.
 
 ## Relevance gate — `scan/gate.rs` `apply`
 
-On the prompt and queued surfaces, `scan_prompt_surface` sends the hits that `show::would_fire` says would reach the agent to the ways agent in one request (ADR-196, ADR-502). In `enforce` mode a blocked way is skipped before its fire is recorded, so it leaves no marker and keeps its refire budget. The task, Bash, file, state and post-tool lanes are not judged. The settings are `gate.mode` (`enforce`, `shadow`, `off`) and `gate.engine`, and only a key file turns the gate on.
+On the prompt and queued surfaces, `scan_prompt_surface` sends the hits that `show::would_fire` says would reach the agent to the ways agent in one request. In `enforce` mode a blocked way is skipped before its fire is recorded, so it leaves no marker and is not recorded as shown. The task, Bash, file, state and post-tool lanes are not judged. The settings are `gate.mode` (`enforce`, `shadow`, `off`) and `gate.engine`, and only a key file turns the gate on.
 
 What the judge sees, its threshold, candidate cap, timeout, failure behaviour and cost are explained in [the relevance judge](../explanation/relevance-judge/relevance-judge-the-model.md), which this page does not restate.
 
 ## Related mechanisms
 
 - `ways tune locale`: locale alias audit (fidelity and discrimination against the English root), ADR-139 and ADR-125. Never writes relevance thresholds.
-- Re-disclosure cadence: `refire` as a fraction of the context window, kept per agent (`session::agent_state_dir`). After n fires of a way in one agent thread, the next refire waits H × g^(n-1), where H is the half-life and g is `refire_backoff`. The count is kept per (session, agent) under `$XDG_STATE_HOME/agent-ways/refire-counts/` (`session::refire_count`), so it survives the compaction reset; a pull does not add to it. The old `curve:` block is gone.
+- Shown once: `session::shown` keeps, per (session, agent) under `$XDG_STATE_HOME/agent-ways/refire-counts/{member_id}/{agent_id}.json`, an entry for each way the thread was shown: `reads`, the times the agent read it after that, and `epoch`, the compaction epoch of the last showing or read. `Standing::of` decides from the entry, the session's epoch and g alone: no entry, a match fires; no reads, held (`shown`); n reads, held until g^n compactions past `epoch` (`waiting`), then free to fire. A thread's file lock covers the re-check and the write, so parallel hooks deliver a way once. A file from before this record holds fire counts, and a count of 1 or more reads as shown and never read. Switched-off ways keep their discarded fires by the same rule under `discarded/`.
+- Parent boost across windows: `effective_thresholds` counts a parent shown in any window of the thread.
+- `refire:` is parsed and required on a way that fires, and `refire_presets` names its presets. Neither decides when a way returns. The old `curve:` block is gone.
 - Way roots: project, user, core, with id shadowing (ADR-143, `collect_candidates`).
 - Input reduction by sentence salience (ADR-130), and the authored disclosure graph with no BM25 (ADR-125).
 
@@ -101,6 +103,9 @@ What the judge sees, its threshold, candidate cap, timeout, failure behaviour an
 
 ## References
 
-- ADR-126: `refire` as a fraction of the context window.
+- ADR-126: the `refire` field and its presets.
 - ADR-159: the removal of the `curve:` block, ADR-123's per-way curve field.
-- ADR-711: the `refire_backoff` factor and the per-thread fire count.
+- ADR-196: the relevance gate judges only what would be shown.
+- ADR-502: the ways agent, which makes the judge call.
+- ADR-711: the `refire_backoff` factor and the record per agent thread.
+- ADR-715: a way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.

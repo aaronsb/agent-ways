@@ -81,7 +81,7 @@ The full report also has "Top ways by model", the top ten ways with one column p
 
 ### How to read it
 
-**Discarded** in the header counts discarded fires: ways switched off by a disabled domain, a project toggle or `enabled: false` that would have fired, refire window included. None of them was shown. **Discarded fires** lists them by way, with what switched each off, and **Discarded check fires** does the same for checks. Every other count in the report is of delivered fires only.
+**Discarded** in the header counts discarded fires: ways switched off by a disabled domain, a project toggle or `enabled: false` that would have been shown, once to each agent as a delivered way is. None of them was shown. **Discarded fires** lists them by way, with what switched each off, and **Discarded check fires** does the same for checks. Every other count in the report is of delivered fires only.
 
 **Top ways** shows which guidance is active. A domain way that never appears either does not match your workflow or sits in a disabled domain; a way in a disabled domain shows under Discarded fires when it would have fired.
 
@@ -91,7 +91,7 @@ The full report also has "Top ways by model", the top ten ways with one column p
 
 **Ways per hook invocation** shows how many ways one hook call fired, per channel. A long `4+` tail on one channel means a single command or prompt is pulling in many ways at once, which costs context.
 
-**Re-disclosures** in the header count ways shown again after their `refire:` cadence let them. A high ratio of re-disclosures to fires on one way suggests its `refire:` is short for how often its trigger recurs.
+**Re-disclosures** in the header count ways shown again after the agent read them and their wait ended. A way with many is one agents keep losing to compaction and needing again. Rows from before a way was shown once count returns on a token cadence and after each compaction, so a report over those days shows far more.
 
 **Check fires** counts checks shown, by parent way.
 
@@ -120,10 +120,10 @@ Pulls: 5  |  recall misses 2  |  out-of-band 1  |  already delivered 1  |  null 
 ```
 
 - **Turns** counts prompt scans that started a turn, per session and agent. The epoch is not a turn index. A task scan from inside a subagent, which has no turn of its own, is counted with the session's most recently active turn. A scan by main or a teammate, which open turns of their own, never joins another agent's turn: when its own turn is not open (idle a day, or begun before the window) it is counted outside any turn. Days with no turn count as zero; with `--days N` the window and the calendar are the last N calendar days, today included, otherwise the calendar runs from the first to the last day with a turn. A turn whose record carries no date is counted but has no day.
-- **Outcomes by way** counts what each scan decided per way: fired, re-disclosed, held by the refire window or the context cap, gated by the keyword floor, a near miss, blocked by the judge or by an ancestor's block, withheld for a parent, or stashed for a subagent.
+- **Outcomes by way** counts what each scan decided per way: fired, re-disclosed, held as already shown (the `refire` column) or by the context cap, gated by the keyword floor, a near miss, blocked by the judge or by an ancestor's block, withheld for a parent, or stashed for a subagent.
 - **Judge** rates are over the verdicts on ways the judge saw: a pass or a shadow `would_block` rides on the fire, an enforced block is a `judge_block` outcome. A tool lane's semantic candidate the judge gave no verdict is an `unjudged_block` outcome (`ublock`), and every tool-lane outcome without a verdict names why in `unjudged`; a command-lane outcome also carries the call's first 80 characters as `command`. Fallback and capped count scans. A shadow tool lane's scan whose detached judge was skipped under the Claude Code internal engine, judge status `detach_skipped`, counts as neither a judged scan nor a fallback.
 - **Near-miss leaders** are the ways that most often scored just under their threshold, with the mean shortfall. Repeated near misses are the vocabulary-change signal of ADR-701 §8.
-- **Pulls** joins each `ways_read` to the scan its `scan_id` names, whether or not that scan's turn has since closed, so a background subagent's late pull still joins its dispatch. The pull is judged against what its own context had been given. A pull by the agent that wrote the scan is **already delivered** when that agent's own turn, before the pull, fired or re-disclosed the way, or, for a scan outside such a turn, when that scan did. A pull by a subagent, naming the task scan that dispatched it, is already delivered when that scan stashed the way for it. Anything else is a **recall miss**: a subagent pulling a way only main was shown, or main pulling a way stashed only for a subagent. An **out-of-band** pull came inside the way's refire window, evidence that its `refire:` is longer than the work needs; the two can overlap. A pull with a null `scan_id` is counted as such, and one naming a scan outside the window as **unjoined**. Refused pulls served nothing and are counted apart.
+- **Pulls** joins each `ways_read` to the scan its `scan_id` names, whether or not that scan's turn has since closed, so a background subagent's late pull still joins its dispatch. The pull is judged against what its own context had been given. A pull by the agent that wrote the scan is **already delivered** when that agent's own turn, before the pull, fired or re-disclosed the way, or, for a scan outside such a turn, when that scan did. A pull by a subagent, naming the task scan that dispatched it, is already delivered when that scan stashed the way for it. Anything else is a **recall miss**: a subagent pulling a way only main was shown, or main pulling a way stashed only for a subagent. An **out-of-band** pull came while the way was held as already shown: the agent had lost it and needed it; the two can overlap. A pull with a null `scan_id` is counted as such, and one naming a scan outside the window as **unjoined**. Refused pulls served nothing and are counted apart.
 
 A project filter keeps the turns whose opening scan ran in the project, and the pulls whose named scan did; a pull that names no scan in the window has no project and is left out.
 
@@ -141,7 +141,7 @@ ways tune precision
 
 `ways session` opens the session screen, with tabs for fires, judge spend, stats and precision. `ways agent cost` sums the judge's provider calls.
 
-Cadence is authored directly as `refire:`. No command tunes it from telemetry yet; that is the deferred part of ADR-134.
+No command tunes how soon a way returns. It follows from the agent's own reads.
 
 The near-miss band is set by `near_miss_margin` (default 0.05) in the ways config, beside the fire thresholds `semantic_fire_probability` (default 0.5) and `keyword_floor_probability` (default 0.15). It only changes what is logged, never what fires.
 

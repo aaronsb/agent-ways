@@ -34,6 +34,11 @@ turns the record logged roughly **1,700 events** — 861 times surfacing a premi
 the threshold's edge. The help is as much in what it held back as in what it
 surfaced.
 
+The session was recorded while a way still returned by itself, after a share of
+the context window and once after each compaction. A way is now shown once to
+each agent, so the same work today would log far fewer
+re-disclosures. The other three behaviours are as they were.
+
 ## Turn one: orientation before a word is typed
 
 The very first event, at token position zero, is `softwaredev/freshness` firing
@@ -113,13 +118,12 @@ That drop from 549K back to 180K is a **compaction**. Over 97 hours the context
 window filled and was distilled many times; each time, the token counter fell,
 and the branching premise — having survived in the ledger and the matcher's
 bookkeeping but faded from the working window — re-surfaced fresh on the far
-side. This is the single clearest picture of why long sessions need
-re-disclosure at all: without it, the premise Claude saw at hour two would be
-gone by hour twenty, buried or compacted away, and nothing would bring it back.
-The `delivery/github` way tells the same story (17 re-disclosures), as do
+side. It is also the clearest picture of the cost: the same premise arrived 20
+times, and nothing in the record says whether Claude had lost it. Today the way
+fires once, and Claude brings it back by reading it when a compaction took text
+the work still needs. The `delivery/github` way tells the same story (17 re-disclosures), as do
 `freshness`, `meta/memory`, and `compaction-checkpoint` (13–15 each) — the
-session's standing concerns, refreshed on a cadence the cheap substrate manages
-so Claude doesn't have to.
+session's standing concerns, repeated on a cadence the cheap substrate kept.
 
 By the final turn, all 78 distinct ways had been disclosed at least once. (In the
 record, a frame's active set is *cumulative* — every way that has ever fired
@@ -177,3 +181,7 @@ began, meeting Claude's intent through meaning 221 times, refreshing the
 half-dozen standing concerns across every compaction, going deep into code
 specifics 95 times only when the work asked, and staying silent 821 times when
 it didn't. To pull this same record for a session of your own, see [[01.019.E]].
+
+## References
+
+- ADR-715: a way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.

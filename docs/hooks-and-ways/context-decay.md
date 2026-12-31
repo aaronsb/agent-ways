@@ -1,6 +1,6 @@
 # The Context Decay Model: Why Timed Injection Beats Front-Loading
 
-Ways are a progressive disclosure system for LLM context. The phenomenon this document models is the forgetting curve applied to injected guidance: instructions lose effective influence as context accumulates past them. The system's answer is re-disclosure on a spaced schedule — spaced repetition for a model that cannot internalize, with token distance playing the role time plays in human memory. This document explains why timed injection outperforms monolithic system prompts by modeling the *presentation economics* of long-context inference: how guidance retains or loses its effective influence on generation as context accumulates. A companion document, [Formal Foundations](context-decay-formal-foundations.md), grounds each claim here in published transformer research, control theory, and human operator modeling. The architectural decisions that operationalize this model for firing dynamics live in [ADR-123: Firing dynamics — progression-axis unification for attend and ways](../architecture/ways/ADR-123-firing-dynamics-progression-axis-unification.md).
+Ways are a progressive disclosure system for LLM context. The phenomenon this document models is the forgetting curve applied to injected guidance: instructions lose effective influence as context accumulates past them. The system's answer is to inject guidance at the moment it applies, once to each agent, and to show it again only when the agent has read it again. This document explains why timed injection outperforms monolithic system prompts by modeling the *presentation economics* of long-context inference: how guidance retains or loses its effective influence on generation as context accumulates. A companion document, [Formal Foundations](context-decay-formal-foundations.md), grounds each claim here in published transformer research, control theory, and human operator modeling.
 
 ## What this model captures — and what it doesn't
 
@@ -109,30 +109,34 @@ Reading this formula:
 
 The denominator $1 + k \cdot N_\mathrm{concurrent}$ grows linearly with the number of injections, so effective adherence drops hyperbolically. One injection gets nearly full strength. Two split the budget. Five are each fighting for scraps. The "+1" in the denominator ensures that a single injection ($N_\mathrm{concurrent} = 0$ additional competitors) gets the full $A_\mathrm{inject}$.
 
-This is why ways are designed to be small (20-60 lines each), re-disclose on a spaced cadence (marker-gated, per-way `refire:` — see below), and trigger selectively (embedding-based semantic scoring, not blanket activation). The goal is high signal-to-noise at the cursor position, not maximum information delivered. Three precisely timed injections outperform twenty simultaneous ones.
+This is why ways are designed to be small (20-60 lines each), are shown once to each agent thread (see below), and trigger selectively (embedding-based semantic scoring, not blanket activation). The goal is high signal-to-noise at the cursor position, not maximum information delivered. Three precisely timed injections outperform twenty simultaneous ones.
 
 <img src="../images/context-decay-saturation.png" alt="Saturation curve: effective adherence per injection drops sharply as concurrent injections increase" width="100%" />
 
 ## Steady-State Adherence
 
-The combination of these mechanisms — timed injection, curve-driven re-fire, selective triggering — produces a system that maintains consistent instruction adherence regardless of conversation length:
+The combination of these mechanisms — timed injection, one showing per agent thread, selective triggering — keeps guidance near the work it applies to without repeating it:
 
 | Mechanism | What It Controls |
 |---|---|
 | Timed injection | Resets positional decay ($t_\mathrm{since}$) |
 | Selective triggering | Maintains signal-to-noise ratio |
-| Per-way refire | Each way declares its own re-fire cadence as a fraction of the session's context window; the engine suppresses re-injection until salience drops below the floor |
+| One showing per thread | A way is not repeated to an agent that was shown it; the agent's own read brings it back |
 | Small injection size | Maximizes per-injection salience |
 
-The "per-way refire" row is how the firing engine replaces the pre-unification "once-per-session gating" heuristic. Each way declares a `refire:` field in its frontmatter — either a numeric fraction (e.g. `refire: 0.15` for ~15% of session window) or a preset name (`rare`, `normal`, `frequent`) that resolves to a fraction via config. At fire time the engine multiplies by the model's actual context window to produce a concrete half-life, consults `current_salience(current_tick) < REFIRE_FLOOR`, and decides whether to re-inject. Way files stop encoding host-specific token counts — the same `refire: 0.15` keeps the same cadence on a 200k Sonnet window *and* on a 1M Opus window, because the fraction scales. The engine backs the cadence off within each agent thread: after n fires of a way the next refire waits H × g^(n-1), with g the `refire_backoff` config value (default 2). Compaction keeps the count and grants one fire in the new window, since it removed the way's text. `refire: once` (fraction 1.0, half-life = window) fires once per context window. The legacy `curve:` block was removed; `refire:` is the only cadence field, and the firing gate refuses a way without it.
+The model above says that the influence of an injected way fades as context accumulates past it, and that a compaction removes its text. The engine once answered both by injecting again: after a share of the context window, and once in every window. The log showed what that did in long sessions. Nearly every repeat followed a compaction, so a way that kept matching came back in every window, and an agent reported the instructions it had already taken in as noise. Losing the text is not the same as losing the lesson, and the engine cannot tell the two apart.
 
-The system prompt provides the baseline. Ways provide the reinforcement signal that prevents that baseline from decaying. Together, they produce what a monolithic prompt cannot: stable adherence across arbitrarily long conversations.
+So the agent says which it lost. A way is shown once to each agent thread, across compactions and resumes. An agent that finds it needs a way whose text is gone reads it with `ways_read`, which delivers it at once. That read also opens the way to return by itself: on a match, g^n compactions after the n-th read, with g the `refire_backoff` config value (2, then 4, then 8 at the default). The wait is counted in compactions because every harness that compacts can report one, and not every harness gives its hooks a token position. The trade is that an agent that forgot a lesson and does not notice gets no reminder.
+
+A way that fires must still declare `refire:`, a fraction of the window or a preset name, and the firing gate refuses one without it. The value no longer sets when the way returns.
+
+The system prompt provides the baseline. Ways provide fresh guidance at the point where it applies.
 
 ## Relationship to Other Documentation
 
 This document describes the presentation-economics model — the *how* of context decay and injection topology, framed as useful approximation rather than claims about attention internals.
 
-For the architecture that operationalizes this model for firing dynamics across ways and attend — including the progression-axis framing, curve-as-first-class-parameter, and why ways' tick is token position while attend's is wall-clock — see [ADR-123: Firing dynamics — progression-axis unification](../architecture/ways/ADR-123-firing-dynamics-progression-axis-unification.md). That ADR is the canonical source for how this model gets converted into actual firing decisions.
+For how attend's signals turn this model into firing decisions, with the progression axis and the curve as parameters, see the record on firing dynamics in the references. Ways once followed the same curves and no longer consult one.
 
 For the formal mathematical grounding — RoPE decay derivations, multi-layer amplification, cascade control theory, McRuer's crossover model applied to human-LLM steering, and steady-state adherence conditions — see [context-decay-formal-foundations.md](context-decay-formal-foundations.md). Note that the RoPE section there should be read alongside the "What this model captures" section above: RoPE gives the baseline positional prior, but trained attention heads can override it for salient retrieval.
 
@@ -142,7 +146,7 @@ For the cognitive science foundations — active inference, predictive processin
 
 ## References
 
-- ADR-123: the firing engine that decides each way's re-injection from its salience curve.
-- ADR-126: `refire:` as a fraction of the context window, resolved at fire time.
-- ADR-159: the removal of the `curve:` frontmatter field.
-- ADR-711: the per-thread back-off of refires and the one fire granted after compaction.
+- [ADR-123](../architecture/ways/ADR-123-firing-dynamics-progression-axis-unification.md): firing dynamics on a progression axis, and the salience curve that attend's signals fire on, as ways once did.
+- ADR-126: the `refire:` field, a fraction of the context window.
+- ADR-711: the record per agent thread and the back-off factor.
+- ADR-715: a way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.

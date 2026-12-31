@@ -18,7 +18,7 @@ The relevance judge ([the model](relevance-judge-the-model.md)) is the one part 
 
 A request goes out only when all of these hold:
 
-- a lane produced candidates that the refire curve lets through, or `gate.held_sample` picked a candidate the curve holds;
+- a lane produced candidates that the agent was not already shown, or `gate.held_sample` picked one that it was;
 - `gate.mode` is `enforce` or `shadow`;
 - the engine's provider has a key that passed its last check.
 

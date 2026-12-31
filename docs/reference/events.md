@@ -38,16 +38,19 @@ A write that finds the file past 32 MiB compacts it to its most recent 24 MiB, c
 
 ### `session_start`
 
-The SessionStart hook ran. Fields: `project`, `session`.
+The SessionStart hook ran. Fields: `project`, `session`, `source` (`startup`, `resume`, `clear`, `compact`), and `compaction_epoch`, the number of compactions the session has had.
 
 ### `way_fired`
 
-A way was shown to the agent for the first time in its session.
+A way was shown to an agent thread for the first time.
 
 | Field | Meaning |
 |-------|---------|
 | `way`, `domain`, `trigger`, `scope`, `project`, `session` | Common fields |
 | `token_position` | Session token count at the fire |
+| `compaction_epoch` | The number of compactions the session has had, which tells a thread's context windows apart |
+| `reads` | How many times the agent has read the way since its showing, one per context window. 0 on a first fire |
+| `compactions_left` | On a `way_redisclosed` row: the compactions before the way may return again |
 | `model`, `agent_id` | Common fields |
 | `fire_score` | Semantic fires only: the score that decided the fire (the share for a late-interaction fire, the calibrated `g(s)` for a single-vector one; see [hooks-and-ways.md](../hooks-and-ways.md#telemetry)) |
 | `surface` | Semantic fires only: a snippet of the text that was matched |
@@ -60,11 +63,11 @@ A way was shown to the agent for the first time in its session.
 
 A way delivered to a subagent at dispatch logs `way_fired` with `way`, `domain`, `trigger`, `scope`, `project`, `session` and `team`, with no position or model.
 
-A `way_fired` event with a `discarded` object is a discarded fire: a switched-off way that would have fired on this surface, refire window included. It was not shown to the agent and recorded no refire state. `ways tune stats` and the session summaries count discarded fires apart from delivered ones, and every reader of delivered fires leaves them out. A discarded check logs `check_fired` with the same `discarded` object and `lane: check`.
+A `way_fired` event with a `discarded` object is a discarded fire: a switched-off way that would have been shown on this surface. Like a delivered fire it comes once per agent thread. It was not shown to the agent and is not recorded as shown. `ways tune stats` and the session summaries count discarded fires apart from delivered ones, and every reader of delivered fires leaves them out. A discarded check logs `check_fired` with the same `discarded` object and `lane: check`.
 
 ### `way_redisclosed`
 
-A way fired again after its `refire:` cadence let it. Same fields as `way_fired`, except `matched_span`, which is only on first fires.
+A way was shown again: the agent had read it since its showing, and the wait after that read had ended. Same fields as `way_fired`, except `matched_span`, which is only on first fires.
 
 ### `way_suppressed`
 
@@ -73,8 +76,21 @@ A way or check matched and was not shown.
 | Field | Meaning |
 |-------|---------|
 | `kind` | `way` or `check` |
-| `reason` | `refire`: the cadence is still holding it back (logged once per way per fire window). `context_cap`: the per-invocation context budget was full. `deadline`: the hook was too near its deadline to show the way, so no fire was recorded. |
+| `reason` | `shown`: the thread was shown the way and has not read it in a later window, so no match brings it back. `waiting`: the agent read it, and `compactions_left` more compactions must pass. Both are logged once per way, agent and context window. `context_cap`: the per-invocation context budget was full. `deadline`: the hook was too near its deadline to show the way, so no fire was recorded. Rows from before a way was shown once say `refire`, with a token wait in `refire_threshold` and a fire count in `refire_n`. |
+| `token_position`, `compaction_epoch`, `reads`, `compactions_left` | On a way's row, as on `way_fired`. `compactions_left` is on `waiting` rows and counts from now |
 | `way`, `domain`, `trigger`, `scope`, `project`, `session`, `agent_id` | Common fields |
+
+### `way_pulled`
+
+The agent read a way with `ways_read`.
+
+| Field | Meaning |
+|-------|---------|
+| `window` | What a match would have done just before the read: `first_fire`, `refire` (it could return) or `suppressed` (it was held). `none` when the read was refused |
+| `out_of_band` | `true` when `window` is `suppressed` |
+| `reads`, `compaction_epoch` | The thread's record once the read is counted, and the window it was made in |
+| `stamped`, `reason` | Whether the read was recorded, and why not |
+| `way`, `domain`, `scope`, `project`, `session`, `agent_id`, `token_position` | Common fields |
 
 ### `way_nearmiss`
 
@@ -276,6 +292,7 @@ A Rust tool reads them with `ways_agent_core::briefs`: `Store::continuance().rec
 
 ## References
 
+- ADR-715 item 5: what the fire and suppression rows carry. A way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.
 - ADR-418 §10: the work-boundary judge reads the handoff, the focus and the measured conditions, and gives a verdict.
 - ADR-712: every candidate in every lane and agent thread is judged, after the refire check and before the fire is recorded. It retired `gate_capped`.
 - ADR-519 item 4: each line of the event log and the decision log carries `harness` and `member_id`, and the readers skip a line without them.

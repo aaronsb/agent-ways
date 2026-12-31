@@ -393,7 +393,7 @@ const KEYS: &[KeySpec] = &[
         default: DefaultValue::Fn(refire_default),
         instances: &["once", "rare", "normal", "frequent"],
         doc: "A refire preset: a name a way's refire: may use, for a fraction of the context window.",
-        long: "`ways author lint` checks a way's `refire: <name>` against these names (ADR-126). The fraction no longer decides when a way returns: a way is shown once to each agent, and comes back only after the agent reads it (matching.refire_backoff). New names may be added.",
+        long: "`ways author lint` checks a way's `refire: <name>` against these names. The fraction no longer decides when a way returns: a way is shown once to each agent, and comes back only after the agent reads it (matching.refire_backoff). New names may be added.",
         ..BASE
     },
     KeySpec {

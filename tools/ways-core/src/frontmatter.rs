@@ -83,8 +83,11 @@ pub struct Frontmatter {
     #[serde(default)]
     #[allow(dead_code)] // parsed for serde compat, accessed via scan's own scope field
     pub scope: Option<String>,
-    /// ADR-126 `refire:`, as the author wrote it. A way without one is
-    /// refused at the firing gate.
+    /// `refire:`, as the author wrote it. A way without one is refused at
+    /// the firing gate.
+    ///
+    /// References:
+    /// - ADR-126: the field and its two forms.
     #[serde(default)]
     pub refire: Option<RefireSpec>,
 }
@@ -530,8 +533,11 @@ mod tests {
         }
     }
 
-    /// A `curve:` block, retired by ADR-159, beside `refire:` changes nothing
-    /// that is read.
+    /// A retired `curve:` block beside `refire:` changes nothing that is
+    /// read.
+    ///
+    /// References:
+    /// - ADR-159: the removal of `curve:`.
     #[test]
     fn refire_is_read_beside_a_retired_curve_block() {
         let fm = parse_yaml(

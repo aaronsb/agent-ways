@@ -37,7 +37,7 @@ Before any injecting lane runs, `ways hook` checks the switches described in [Sw
 
 ### Session lifecycle
 
-- **`ways hook session-start`** - Clears this session's state under `{SESSIONS_ROOT}/{member_id}/`. On a compaction (`source: compact`) it adds one to the session's compaction epoch. It keeps the session's refire back-off counts under `$XDG_STATE_HOME/agent-ways/refire-counts/{member_id}/`, so a way's waits keep growing across compactions. It prunes subagent switches and back-off counts untouched for 30 days, and logs `session_start` with the payload's `source` and the compaction epoch. A resume clears the session directory the same way, keeps the counts and leaves the epoch where it was. An id that is not a plain session id clears nothing. `ways session reset --session <id> --confirm`, given either id of the session, clears the same session directory and also removes the session's back-off counts and compaction epoch.
+- **`ways hook session-start`** - Clears this session's state under `{SESSIONS_ROOT}/{member_id}/`. On a compaction (`source: compact`) it adds one to the session's compaction epoch. It keeps the record of the ways each agent was shown under `$XDG_STATE_HOME/agent-ways/refire-counts/{member_id}/`, so neither a compaction nor a resume brings a way back. It prunes subagent switches untouched for 30 days, and the records of other sessions untouched for as long, and logs `session_start` with the payload's `source` and the compaction epoch. A resume clears the session directory the same way, keeps the record and leaves the epoch where it was. An id that is not a plain session id clears nothing. `ways session reset --session <id> --confirm`, given either id of the session, clears the same session directory and also removes the session's record and compaction epoch.
 - **`check-setup.sh`** - Prints a setup notice when `$XDG_DATA_HOME/agent-ways/bin/ways` is missing. Without it every `ways hook` command exits 127, and Claude Code reports a hook error on each event.
 - **`ways init`** - If the project has a `.agents/` or `.git` directory, writes `$PROJECT/.agents/ways.yaml`, `$PROJECT/.agents/.gitignore` and `$PROJECT/.agents/ways/_template.md` when they are missing, then seeds `MEMORY.md`. It sets up nothing in the home directory. A fresh repo therefore gets these files as untracked files. `.agents/.gitignore` is where developer-local files go, and it already ignores the shared handoff note `.agents/handoff.wrap.md`. `_template.md` is a starting point for writing a project way. Its empty frontmatter means it never fires. `ways init` does not overwrite any of these files.
 - **`ways corpus --if-stale --quiet`** - Regenerates the embedding corpus if way files have changed since the last build.
@@ -57,13 +57,13 @@ All lanes respect the `scope:` field and the `when:` preconditions.
 
 ### Post-tool lanes
 
-- **`ways hook post-tool`** - Runs on PostToolUse and PostToolUseFailure. Each way's `postcheck.sh` is fed the hook payload, and a way whose postcheck exits 0 is shown through the same refire check and context budget as a predictive fire. A project-local postcheck runs only in a trusted project.
+- **`ways hook post-tool`** - Runs on PostToolUse and PostToolUseFailure. Each way's `postcheck.sh` is fed the hook payload, and a way whose postcheck exits 0 is shown through the same record check and context budget as a predictive fire. A project-local postcheck runs only in a trusted project.
 - **`ways hook queued`** - Messages the operator types while Claude is working are queued and never reach UserPromptSubmit. This lane gathers the queued messages newer than the session's scan mark into one surface, matches it like a prompt (relevance gate included, epoch not bumped), and advances the mark. It runs for the main agent only, since queued messages go to it.
 
 ### Subagent injection
 
 - **`ways hook task`** - Phase 1. Matches the Task tool's `prompt` against ways with `subagent` scope (and `teammate` scope too when the Task names a team) and writes the matched ids to `{SESSIONS_ROOT}/{session_id}/subagent-stash/{ts}.json`. A Task naming an agent with its own definition (project, user or plugin `agents/*.md`) is skipped. Never blocks Task creation.
-- **`ways hook subagent-start`** - Phase 2. Claims the oldest stash and emits its ways as `hookSpecificOutput.additionalContext`, whatever the parent has been shown. Each fire is recorded under the subagent's own id, so the subagent's later hooks follow their own refire windows. A macro rendered here runs with `WAYS_SCOPE=subagent` (see [Macros](hooks-and-ways/macros.md)).
+- **`ways hook subagent-start`** - Phase 2. Claims the oldest stash and emits its ways as `hookSpecificOutput.additionalContext`, whatever the parent has been shown. Each fire is recorded under the subagent's own id, so the subagent's later hooks do not show those ways again. A macro rendered here runs with `WAYS_SCOPE=subagent` (see [Macros](hooks-and-ways/macros.md)).
 
 ### State management
 
@@ -257,7 +257,7 @@ The model, `ways-corpus.jsonl`, `ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl
 
 ## Relevance Gate and the Ways Agent
 
-Every lane that injects ways, in the main agent and in every subagent, sends the ways about to be shown to a hosted yes/no judge before their fire is recorded. That covers the prompt, queued-message, command, file, tool, state, post-tool and task lanes, and every trigger kind, `pattern_strict` ways included. The prompt lane sends the last turn. A tool lane sends the agent's last human turn, or a subagent's brief, and the call in hand. In `enforce` mode a blocked way is not shown, leaves no marker, and keeps its refire budget. In `shadow` mode every verdict is logged and nothing is blocked; on the tool lanes the ways are shown at once and a detached process judges them. A failure fails open.
+Every lane that injects ways, in the main agent and in every subagent, sends the ways about to be shown to a hosted yes/no judge before their fire is recorded. That covers the prompt, queued-message, command, file, tool, state, post-tool and task lanes, and every trigger kind, `pattern_strict` ways included. The prompt lane sends the last turn. A tool lane sends the agent's last human turn, or a subagent's brief, and the call in hand. In `enforce` mode a blocked way is not shown, leaves no marker, and is not recorded as shown. In `shadow` mode every verdict is logged and nothing is blocked; on the tool lanes the ways are shown at once and a detached process judges them. A failure fails open.
 
 The judge runs in the **ways agent**, one resident daemon per user on a Unix socket (ADR-502). Hooks start it on demand, and it exits when idle or when its binary is replaced. It holds the provider key and does judging and key custody only. Matching stays in the hook's `ways` process.
 
@@ -282,7 +282,7 @@ trigger: context-threshold
 threshold: 75
 ```
 
-Fires when the context in use reaches `threshold` percent. The percentage is the API-reported token count from the transcript divided by the resolved model context window, the same figure `ways context` shows (ADR-166). A prompt that is a harness envelope does not count as a turn here. The way is shown through the usual marker and re-discloses on its own `refire:` cadence.
+Fires when the context in use reaches `threshold` percent. The percentage is the API-reported token count from the transcript divided by the resolved model context window, the same figure `ways context` shows. A prompt that is a harness envelope does not count as a turn here. The way is shown once to each agent, like any other.
 
 ### file-exists
 
@@ -291,7 +291,7 @@ trigger: file-exists
 path: .agents/ways/*.md
 ```
 
-Fires when the glob matches any file relative to the project directory, then follows its `refire:` cadence.
+Fires when the glob matches any file relative to the project directory. The way is shown once to each agent.
 
 ### session-start
 
@@ -299,13 +299,19 @@ Fires when the glob matches any file relative to the project directory, then fol
 trigger: session-start
 ```
 
-Fires once per marker reset: on the first state scan after the session's markers were cleared (startup, compact, clear). It does not ride the refire cadence on later prompts.
+Fires on the first state scan of the thread. The scan after a compaction finds the way in the agent's record and holds it, with one `way_suppressed` row for the window.
 
 ## Disclosure Cadence
 
-A way that fires stamps a marker at `{SESSIONS_ROOT}/{session_id}/ways/{way_id}/.marker.{agent_id}` holding the agent's token position. A later match is withheld until the agent has consumed the way's `refire:` fraction of its context window since that stamp, and is then re-disclosed. Each refire in the same agent thread waits `refire_backoff` times longer than the one before. A withheld match is logged as `way_suppressed` with reason `refire`, the token position, the thread's fire count `refire_n` and the wait in force `refire_threshold`. A way that does not fit in the hook's 10,000-character budget is logged with reason `context_cap` and is not recorded as fired. Markers are cleared on SessionStart startup, compact and clear. The fire counts are not: after a compaction the first match fires once, and later refires keep the longer wait. Fire rows carry `compaction_epoch`, the number of compactions the session has had.
+A way is shown once to each agent thread, main and every subagent apart, whatever triggered it. The showing is recorded in `$XDG_STATE_HOME/agent-ways/refire-counts/{member_id}/{agent_id}.json`, which a compaction and a resume leave in place, so a later match is withheld in the same context window and in every later one. No number of tokens brings a way back.
 
-State is kept per agent. A subagent's fires, token position and window come from its own transcript, so its cadence does not move the main agent's. The state machine is drawn in [architecture.md](architecture.md#disclosure-cadence).
+The agent brings a way back by reading it with `ways_read`. A read in a later window than the way's last showing or read counts one, and the way may fire on a match once `refire_backoff`^n compactions have passed since: 2 after the first read, then 4, then 8 at the default. A fire that ends the wait keeps the count, so the way then waits as long again. A read in the same window changes nothing. A read of a way not yet shown records it as shown. At `refire_backoff: 1` every wait is one compaction.
+
+A withheld match is logged as `way_suppressed`, once per way, agent and context window. Its reason is `shown` for a way not read since its showing, or `waiting`, with `compactions_left`. A way that does not fit in the hook's 10,000-character budget is logged with reason `context_cap` and is not recorded as shown. Fire and suppression rows carry `reads` and `compaction_epoch`, the number of compactions the session has had.
+
+A way that fires also stamps a marker at `{SESSIONS_ROOT}/{member_id}/ways/{way_id}/.marker.{agent_id}` holding the agent's token position. It says the way was shown in this window, which checks read, and is cleared on SessionStart.
+
+State is kept per agent. What a subagent was shown does not hold a way back from the main agent, or the reverse. The state machine is drawn in [architecture.md](architecture.md#disclosure-cadence).
 
 ## Full Data Flow
 
@@ -331,7 +337,7 @@ sequenceDiagram
             CP->>CP: match prompt + last response (scope: agent)
             CP->>WA: Judge(candidates)
             WA-->>CP: verdicts
-            CP->>Ctx: ways that passed, outside their refire window
+            CP->>Ctx: ways that passed, not shown before
         and State triggers
             CC->>CS: UserPromptSubmit
             CS->>Ctx: core.md if unshown, state ways that fire
@@ -375,8 +381,8 @@ Firing activity is logged to `$XDG_STATE_HOME/agent-ways/events.jsonl`, one JSON
 | Event | Emitted when |
 |---|---|
 | `session_start` | `ways hook session-start` runs |
-| `way_fired`, `way_redisclosed` | a way is shown for the first time, or again after its refire window |
-| `way_suppressed` | a way or check matched but was held back (`refire` or `context_cap`) |
+| `way_fired`, `way_redisclosed` | a way is shown for the first time, or again after the agent read it and its wait ended |
+| `way_suppressed` | a way or check matched but was held back (`shown`, `waiting`, `context_cap` or `deadline`) |
 | `way_nearmiss` | a way's single-vector probability landed within `near_miss_margin` below `τ_s` and it did not fire |
 | `way_keyword_gated` | a `pattern:` hit was vetoed by the keyword floor `τ_k` |
 | `way_judged`, `judge_call`, `gate_fallback` | the relevance gate's verdicts, provider calls and fallbacks, each naming its `lane` and `agent_id` |
@@ -397,7 +403,7 @@ ways tune precision   # flag ways landing in off-domain sessions
 
 `ways tune precision` is a report-only relevance audit (ADR-134 Decision 3). For each way it estimates how often its fires landed off-class, in sessions whose activity (judged by the parent family of the ways that co-fired) never touched the way's own domain, and reports an irrelevance rate and a flag. **mis-targeted** is a narrow way repeatedly firing into the same wrong kind of session: narrow its vocabulary, tighten its `pattern:`, or change the trigger channel, then re-measure. There is no per-way threshold to move. **cross-cutting** is a way that fires broadly by design, such as `meta/todos`: scope it by trigger, and never auto-narrow its vocabulary. Flags: `--min-sessions` (default 5), `--flag-threshold` (default 0.5), `--project`, `--way`, `--json`.
 
-Cadence has no tuning command. `refire:` is authored on each way (ADR-126). The threshold auto-tune of ADR-134 is deferred until enough `fire_score` data accumulates (issue #123), and that data now mixes two scales.
+How often a way returns has no tuning command: it follows from the agent's reads. A way that fires still declares `refire:`, whose value no longer decides anything. The threshold auto-tune is deferred until enough `fire_score` data accumulates (issue #123), and that data now mixes two scales.
 
 ## Macros
 
@@ -474,9 +480,12 @@ The `/ways-tests` skill provides ad-hoc scoring for vocabulary tuning:
 ## References
 
 - ADR-172: `attend-drain-stop.sh` delivers pending peer messages at the end of a turn.
-- ADR-126: a way's `refire:` value is a fraction of the context window, which sets the wait before it re-discloses.
+- ADR-126: the `refire:` field, a fraction of the context window, which every way that fires declares.
 - ADR-196: the yes/no relevance gate on way injection, judged by a hosted model.
-- ADR-711: each refire in an agent thread waits `refire_backoff` times longer than the one before, the count survives compaction, and fire rows carry the compaction epoch.
+- ADR-134: the tuning loop, whose threshold auto-tune is deferred.
+- ADR-166: one resolver for the model's context window.
+- ADR-711: a record per agent thread that survives compaction, the `refire_backoff` factor, and the compaction epoch on fire rows.
+- ADR-715: a way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.
 - ADR-712: the gate's reach to every lane, agent thread and trigger kind, and what a tool lane sends.
 - ADR-128: `ways init` seeds the project's `MEMORY.md` with routing guidance and keeps a dated diff when the text drifts.
 - ADR-143: ways load from three roots, project, user and shipped, and a higher root shadows the same id below it.
@@ -486,6 +495,6 @@ The `/ways-tests` skill provides ad-hoc scoring for vocabulary tuning:
 - ADR-184 (targets): the repair merges the hooks block into the `settings.json` of each target, `~/.claude` by default.
 - ADR-504 §11: a hook is a transport adapter over `ways hook <event>`, which makes every decision.
 - ADR-704: the tool lane reaches only the tools the settings matcher names.
-- ADR-123 Decision 5: a way whose postcheck exits 0 fires through the same refire check and budget as a predictive fire.
+- ADR-123 Decision 5: a way whose postcheck exits 0 fires through the same record check and budget as a predictive fire.
 - ADR-161: operator messages queued mid-turn are matched as one surface by the queued lane.
 - ADR-155 §3: the next prompt scan embeds Claude's recorded last response with the prompt.

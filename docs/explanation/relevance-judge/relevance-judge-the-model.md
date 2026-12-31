@@ -43,7 +43,7 @@ sequenceDiagram
     CC->>H: UserPromptSubmit via ways hook prompt
     H->>M: prompt, plus Claude's last reply for the embed lane
     M-->>H: hits in matcher order
-    H->>G: hits the refire curve lets through
+    H->>G: hits this agent was not already shown
     Note over G: read agent.yaml; one request per scan, of up to tool_candidates or max_candidates
     alt agent.yaml fails to load, or the agent cannot be started or trusted
         G->>L: gate_fallback with a reason
@@ -78,14 +78,14 @@ Step by step:
 
 1. On each prompt, Claude Code runs `ways hook prompt`. The hook reads the reply that the Stop hook recorded for the previous turn and passes it to the matcher with the prompt.
 2. The matcher's keyword and embedding lanes produce hits, and they are ordered: explicit triggers first, parents before children, siblings by score.
-3. Hits that the refire curve would hold back are set aside before the gate, because they would not be shown either way. A share of them, `gate.held_sample` (0.1 by default), goes to a detached judge for the record. That judge runs in a process of its own that nothing waits on, and it logs each sampled way as `held_refire` with its verdict. Nothing from the sample is shown. The sample needs a key engine: under the Claude Code internal engine no detached judge starts, since its host claims jobs only while a hook runs, and the session logs `judge_detach_skipped` once.
+3. Hits that the agent was already shown are set aside before the gate, because they would not be shown either way. A share of them, `gate.held_sample` (0.1 by default), goes to a detached judge for the record. That judge runs in a process of its own that nothing waits on, and it logs each sampled way as `held_refire` with its verdict. Nothing from the sample is shown. The sample needs a key engine: under the Claude Code internal engine no detached judge starts, since its host claims jobs only while a hook runs, and the session logs `judge_detach_skipped` once.
 4. The gate reads `agent.yaml`. With no engine named and no key file for any provider, or with `gate.mode: off`, it stops here and logs nothing.
 5. Every candidate is judged, whatever trigger fired it, `pattern_strict` ways included. They are taken in matcher order. A tool lane sends one request of up to the profile's `tool_candidates` (16 shipped) within `tool_timeout_ms` (3,000 ms). The prompt and state lanes send one request of up to `max_candidates` (14) within `timeout_ms` (2,800 ms).
 6. The hook sends the request to the ways agent over a Unix socket, starting the agent if none is listening. A request carries the conversation turns and, for each candidate, the way's path and description.
 7. The agent re-reads its settings, confirms the key passed its last check, waits for a free provider slot, and renders the prompt.
 8. The agent makes one call to the provider, Anthropic or OpenRouter. On Anthropic it asks for the answer through structured output: the API holds the reply to one fixed JSON schema, a `judgements` list of `{id, relevant, confidence}`, and the agent reads the reply's text and checks each id against the candidates. The shipped profile sends effort `low`, which keeps Claude Haiku 5.5's thinking short but does not switch it off. Measured on recorded judge requests at effort `low`, none of 120 replies thought when the request used structured output, and about a quarter did when the JSON was asked for in the prompt instead, as the Claude Code internal engine still asks. The output cap leaves room for a reply that thinks. A model that does not take an effort, such as Haiku 4.5, is sent none. A model the API does not document structured output for is asked for a `record_judgements` tool call instead. OpenRouter is always asked for that tool call. Models that accept sampling run at temperature 0; Haiku 5.5 rejects sampling parameters, so it runs at its default. Each candidate gets `relevant` and `confidence`, which become P(yes): the confidence of a yes, or one minus the confidence of a no.
 9. The hook logs the call as `judge_call` and each verdict as `way_judged`. In enforce mode, a way with P(yes) below the threshold is blocked.
-10. Blocked ways are skipped before their fire is recorded, so no `way_fired` line is written and the way keeps its refire budget. The rest are injected as `additionalContext`.
+10. Blocked ways are skipped before their fire is recorded, so no `way_fired` line is written and the way is not recorded as shown. The rest are injected as `additionalContext`.
 
 ## What it judges
 

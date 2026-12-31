@@ -491,7 +491,7 @@ fn fireable_in_scope(id: &str, session_id: &str, enforce_scope: bool) -> Result<
     }
 
     if frontmatter::parse(&way_file)?.refire.is_none() {
-        anyhow::bail!("way {id} is missing a `refire:` field in its frontmatter (ADR-126)");
+        anyhow::bail!("way {id} is missing the `refire:` field that a way needs to fire");
     }
     Ok(Some(Fireable { project_dir, domain, scope, way_file, is_project_local, content }))
 }

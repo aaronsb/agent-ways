@@ -14,7 +14,7 @@ One sentence, no invented words: *procedural memory for coding agents, maintaine
 |---|---|---|
 | Ways (the corpus and its delivery) | **Organizational socialization**, delivered as **situated learning** | Van Maanen & Schein 1979; Lave & Wenger 1991 |
 | Ways as agent memory | **Procedural memory** retrieved into working memory | CoALA (Sumers et al. 2023); ACT-R |
-| Salience decay + re-disclosure at a floor | **Forgetting curve** and **spaced repetition** | Ebbinghaus; SuperMemo/Anki lineage |
+| Salience decay + re-disclosure at a floor (attend's signals) | **Forgetting curve** and **spaced repetition** | Ebbinghaus; SuperMemo/Anki lineage |
 | Refractory gates, habituation, burst detection | **Base-level activation decay** | ACT-R |
 | Attend's emission governor, quiet footnotes | **Calm technology**; **interruption cost**; **alarm management** | Weiser & Brown; Mark; ISA-18.2 |
 | Peer presence, heartbeats, instance identity | **Workspace awareness** | CSCW (Dourish & Bellotti 1992) |

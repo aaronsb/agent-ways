@@ -40,7 +40,7 @@ These event types are the ones that make a kind of help visible:
 | Event | What it means | What it tells you |
 |-------|---------------|-------------------|
 | `way_fired` | A premise matched and was injected | The system decided this guidance was relevant *here* |
-| `way_redisclosed` | An already-seen way surfaced again after its cooldown | The premise had faded from attention and was refreshed |
+| `way_redisclosed` | An already-seen way surfaced again, after the agent read it and its wait ended | The premise had been lost once and was needed again |
 | `check_fired` | A depth-on-demand sub-way pulled in under a fired way | Claude got *more* detail because the situation warranted it |
 | `way_nearmiss` | A way scored close to the fire bar but did **not** fire | The boundary: what the system *almost* surfaced, and held back |
 | `way_judged` | The relevance gate asked a judge model whether a matched way is relevant | Whether a match reached Claude, or was blocked as irrelevant |
@@ -68,7 +68,7 @@ flowchart TB
         Near["<b>near-miss</b><br/>close but under<br/>→ way_nearmiss"]
         Gate{"<b>relevance gate</b><br/>prompt lane<br/>→ way_judged"}
         Fire["<b>first-fire</b><br/>→ way_fired"]
-        Re["<b>re-disclosure</b><br/>seen before, cooled down<br/>→ way_redisclosed"]
+        Re["<b>re-disclosure</b><br/>read again, wait ended<br/>→ way_redisclosed"]
         Chk["<b>check</b><br/>depth pulled on demand<br/>→ check_fired"]
         Block["<b>blocked</b><br/>judged irrelevant"]
     end
@@ -117,16 +117,14 @@ reaching Claude — a session dominated by `semantic` fires is being steered by
 meaning; one dominated by `bash` and `file` is being steered by what Claude is
 physically doing.
 
-**Re-disclosure — habituation.** Once a way has fired, it is marked disclosed
-and won't fire again until its cooldown — measured in *tokens of context
-consumed*, not turns or wall-clock — expires ([[ADR-123]], [[ADR-126]]). When the trigger
-recurs after the cooldown, the way re-surfaces fresh as a `way_redisclosed`
-event. This is the mechanism that keeps a long session from either drowning in
-repeated guidance or silently losing premises it surfaced eighty turns ago. The
-ratio of re-disclosures to first-fires is the signature of session *length*: a
-short session is almost all first-fires; a multi-day session re-discloses its
-core premises many times over. The cadence of that re-disclosure is itself
-tunable from this data ([[ADR-123]]).
+**Shown once — habituation.** Once a way has been shown to an agent, it won't
+fire again in that agent's thread, whatever tokens pass and however often the
+context is compacted. What brings it back is the agent: when Claude
+reads the way again with `ways_read`, because its text is gone and the work needs
+it, the way may fire on a match 2 compactions later, then 4 after a second read,
+then 8. That fire is the `way_redisclosed` event. This keeps a long session from
+drowning in repeated guidance. Its price is that an agent that forgot a premise
+and does not notice gets no reminder.
 
 **Near-miss — the threshold boundary.** When a way scores within a small margin
 of its effective semantic threshold but doesn't clear it, the matcher records the
@@ -186,8 +184,8 @@ sequenceDiagram
     M->>R: check_fired — depth pulled under a fired way
     M->>C: inject sub-premise on demand
 
-    M->>R: way_redisclosed — seen before, cooled down
-    M->>C: refresh the faded premise
+    M->>R: way_redisclosed — read again, wait ended
+    M->>C: show the premise again
 
     M-->>R: way_nearmiss — close, but under threshold
     Note right of M: recorded, never injected — the boundary of false silence
@@ -213,11 +211,10 @@ the bar; the near-miss probabilities are the exact values that didn't; the judge
 `p_yes` is the exact probability it returned. This is persistence of a decision already made, not new computation
 ([[ADR-134]]). What you read back is what actually happened.
 
-The one caveat worth holding: re-disclosure cooldowns shown in a *replay*
-reflect each way's `refire:` as it stands *today*, because the cadence lives in
-the way's frontmatter, not in the event line. If you've retuned a way's `refire:`
-since the session ran, the replay shows the new value. Everything else — what fired, when,
-at what score, against what threshold — is frozen at the moment it happened.
+What a *replay* shows as bringing a way back is recorded too: each fire row
+carries the reads its wait was counted from and the compactions left. Rows from
+before a way was shown once carry a token wait instead, which the replay does
+not show.
 
 ## Where this sits
 
@@ -230,4 +227,5 @@ at what score, against what threshold — is frozen at the moment it happened.
 
 ## References
 
+- ADR-715: a way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.
 - ADR-712: every candidate in every lane and agent thread is judged, after the refire check and before the fire is recorded.
