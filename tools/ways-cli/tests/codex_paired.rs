@@ -1240,6 +1240,41 @@ fn a_compaction_adds_the_line_in_both_hosts() {
     assert!(claude.contains(&latest) && codex == claude, "a read makes its way the latest: {claude}");
 }
 
+/// A handler the agent asked for by its attend signal was read, so the line
+/// names it as it names any other, and asking again makes it the latest.
+#[test]
+fn an_attend_handler_the_agent_asked_for_is_in_the_line() {
+    let f = Fixture::new();
+    f.offer_the_tools();
+    let handler = f.base.join("home/.local/share/agent-ways/hooks/ways/paired/handler");
+    std::fs::create_dir_all(&handler).unwrap();
+    let text = format!("---\ndescription: handler\ntrigger:\n  type: attend\n  signals:\n    - pressure\nscope: agent\nrefire: 0.15\n---\n{}\n", marker("paired/handler"));
+    std::fs::write(handler.join("handler.md"), text).unwrap();
+    let (c, x) = (session("signal-claude"), session("signal-codex"));
+    let ask = || {
+        for id in [&c, &x] {
+            let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(["show", "attend", "pressure", "--session", id]).current_dir(&f.project).output().unwrap();
+            assert!(String::from_utf8_lossy(&out.stdout).contains(&marker("paired/handler")), "{out:?}");
+        }
+    };
+    // Each session's first hook names its harness, as in a real one.
+    probe_both(&f, &c, &x);
+    ask();
+    let (claude, codex) = compact_both(&f, &c, &x);
+    assert!(claude.contains(&format!("{LINE}paired/handler, paired/probe. If")), "{claude}");
+    assert_eq!(codex, claude);
+    claude_read(&f, &c, "paired/probe");
+    read_in_codex(&f, &x, "paired/probe");
+    ask();
+    let (claude, codex) = compact_both(&f, &c, &x);
+    assert!(claude.contains(&format!("{LINE}paired/handler, paired/probe. If")), "{claude}");
+    assert_eq!(codex, claude);
+    for session in [&c, &x] {
+        let rows: Vec<Value> = f.events("way_pulled", session).iter().map(|r| json!([r["trigger"], r["listed"], r["reads"]])).collect();
+        assert_eq!(rows, [json!(["attend:pressure", null, "0"]), json!([null, true, "1"]), json!(["attend:pressure", true, "1"])]);
+    }
+}
+
 /// The line names only ways a read would serve, and only where the harness
 /// is known to offer the tool that reads them.
 #[test]

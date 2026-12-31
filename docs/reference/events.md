@@ -112,7 +112,7 @@ The agent read a way with `ways_read`, or asked for a signal's handler with `way
 | `trigger` | `attend:<signal>` for a handler the agent asked for by its signal. Absent for a `ways_read`. A row with it has no pull record in the decision log, which measures what the scans missed |
 | `out_of_band` | `true` when `window` is `suppressed` |
 | `reads`, `compaction_epoch` | The thread's record once the read is counted, and the window it was made in |
-| `listed` | In a window that had a line (`ways_listed`): `true` when the line named the way, so the read followed it, and `false` when it did not. Absent in a window with no line |
+| `listed` | In a window that had a line (`ways_listed`): `true` when the line named the way, so the read followed it, and `false` when it did not. On a row with a `trigger` the agent was answering the signal, whatever the line named. Absent in a window with no line |
 | `stamped`, `reason` | Whether the read was recorded, and why not |
 | `way`, `domain`, `scope`, `project`, `session`, `agent_id`, `token_position` | Common fields |
 
