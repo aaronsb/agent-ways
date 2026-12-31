@@ -427,14 +427,42 @@ pub(super) fn agent_named(reg: &Registry, typed: &str) -> Option<HarnessKind> {
     f.only(&core)?.parse().ok()
 }
 
+/// Why the settings of a home are no place for a value of one agent.
+pub(super) enum NoHome {
+    /// It is not a target, so it has none.
+    Unlisted(String),
+    /// Another agent reads the same file.
+    Shared(String),
+}
+
+/// Who else reads the settings file of the target `t`: every agent, where it
+/// is the user file, or another harness whose target names the same one.
+pub(super) fn shared_with(t: &ways_core::config::Target) -> Option<String> {
+    use ways_core::settings::resolved_file;
+    let file = resolved_file(&t.config_path());
+    let read_by = |whom: String| Some(format!("{} is also read by {whom}", t.config_path().display()));
+    if file == resolved_file(&ways_core::paths::user_config()) {
+        return read_by("every agent, as the user file".to_string());
+    }
+    let others: Vec<HarnessKind> = retired::targets().iter().filter(|o| o.harness_name() != t.harness_name() && resolved_file(&o.config_path()) == file).filter_map(|o| o.harness_kind()).collect();
+    if others.is_empty() {
+        return None;
+    }
+    read_by(ways_core::settings::harness_list(others))
+}
+
 /// The home of `harness` that this command's environment names, when it is
-/// a target: its directory and the target.
-pub(super) fn own_home(harness: HarnessKind) -> Result<(PathBuf, ways_core::config::Target), String> {
+/// a target whose settings no other agent reads: its directory and the
+/// target.
+pub(super) fn own_home(harness: HarnessKind) -> Result<(PathBuf, ways_core::config::Target), NoHome> {
     let name = harness.registered().name;
-    let dir = ways_core::config::current_home(harness).ok_or_else(|| format!("{name} has no home here"))?;
+    let dir = ways_core::config::current_home(harness).ok_or_else(|| NoHome::Unlisted(format!("{name} has no home here")))?;
     match retired::targets().into_iter().find(|t| t.harness_kind() == Some(harness) && t.matches_dir(&dir)) {
-        Some(t) => Ok((dir, t)),
-        None => Err(format!("{} is not a target; `ways manage target add {} --harness {harness} --commit` enrolls it", dir.display(), word(&dir))),
+        Some(t) => match shared_with(&t) {
+            Some(why) => Err(NoHome::Shared(why)),
+            None => Ok((dir, t)),
+        },
+        None => Err(NoHome::Unlisted(format!("{} is not a target; `ways manage target add {} --harness {harness} --commit` enrolls it", dir.display(), word(&dir)))),
     }
 }
 
@@ -465,7 +493,7 @@ pub(super) fn destination(b: &Bound, only: Option<HarnessKind>, project: Option<
     }
     match own_home(harness) {
         Ok((_, t)) => Ok((t.config_path(), LayerScope::Target)),
-        Err(why) => Err(fail(exit::USAGE, format!("that name is {name}'s, and {why}; nothing written. `ways settings set {key} <value>` sets it for every agent"))),
+        Err(NoHome::Unlisted(why) | NoHome::Shared(why)) => Err(fail(exit::USAGE, format!("that name is {name}'s, and {why}; nothing written. `ways settings set {key} <value>` sets it for every agent"))),
     }
 }
 

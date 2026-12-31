@@ -1368,12 +1368,8 @@ pub fn reach(name: &str, targets: &[crate::config::Target], doc: &Value) -> Opti
             kinds.push(k);
         }
     }
-    let names: Vec<&str> = kinds.iter().map(|k| k.registered().name).collect();
-    let agents = match names.as_slice() {
-        [] => "no enrolled agent".to_string(),
-        [one] => one.to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
+    let several = kinds.len() > 1;
+    let agents = harness_list(kinds);
     let core: Vec<String> = spec.path.iter().map(|s| s.to_string()).collect();
     let (_, olds) = SCHEMA.spellings(FILE, &core)?;
     let held = olds.iter().filter_map(|p| {
@@ -1382,7 +1378,17 @@ pub fn reach(name: &str, targets: &[crate::config::Target], doc: &Value) -> Opti
         let v = v.as_str().map(str::to_string).unwrap_or_else(|| serde_yaml::to_string(v).unwrap_or_default().trim().replace('\n', " "));
         Some(Replaced { name: p.join("."), value: v, agent: agent.registered().name })
     });
-    Some(Reach { agents, several: names.len() > 1, removes: held.collect() })
+    Some(Reach { agents, several, removes: held.collect() })
+}
+
+/// The names of `harnesses`, as a person reads a list.
+pub fn harness_list(harnesses: impl IntoIterator<Item = harness_api::HarnessKind>) -> String {
+    let names: Vec<&str> = harnesses.into_iter().map(|k| k.registered().name).collect();
+    match names.as_slice() {
+        [] => "no enrolled agent".to_string(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// The key that says whether the mod `name` is installed: the attend mod's
@@ -1561,6 +1567,15 @@ pub fn layers(project_dir: &Path) -> Vec<Layer> {
 pub fn layers_for(harness: harness_api::HarnessKind, project_dir: &Path) -> Vec<Layer> {
     let home = crate::config::current_home(harness);
     layers_in(harness, home.as_deref(), project_dir)
+}
+
+/// A settings file's path with links resolved, also where the file is not
+/// there yet, so two paths to one file compare equal.
+pub fn resolved_file(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| match (path.parent().and_then(|p| std::fs::canonicalize(p).ok()), path.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => path.to_path_buf(),
+    })
 }
 
 /// [`layers_for`] an agent whose home is `home`.

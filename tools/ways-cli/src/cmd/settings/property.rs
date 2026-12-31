@@ -79,6 +79,11 @@ fn agent_file(b: &Bound, dir: &Path) -> Result<PathBuf, Failure> {
     if b.spec.file != ways_core::settings::FILE || is_sensor_key(b) || !matches!(b.spec.scope, Scope::Both | Scope::Machine) {
         return Err(fail(exit::USAGE, format!("{} is not set per agent home; drop --target", b.name())));
     }
+    // An option of attend's is written there to reach that home alone.
+    let shared = super::retired::targets().iter().find(|t| t.matches_dir(dir)).and_then(shared_with).filter(|_| b.spec.section == ways_core::settings::ATTEND_SECTION);
+    if let Some(why) = shared {
+        return Err(fail(exit::USAGE, format!("{}: {why}, so no value there is for one home; nothing written. Give the home a settings file of its own, or drop --target to set it for every agent", b.name())));
+    }
     Ok(path)
 }
 
@@ -102,12 +107,8 @@ pub fn set(key: &str, value: &str, project: Option<&Path>, target: Option<&Path>
         .parse_cli(value, &layers, &b.bound)
         .map_err(|m| fail(exit::REJECTED, format!("{key}: {m}; `ways settings help {key}`")))?;
     let only = agent_named(&reg, key);
-    if b.name() == "gate.engine" {
-        // The engine and the judge mod's wanted state, in their order
-        // (ADR-512 item 4).
-        super::engine::report(&super::write_engine(Some(value))?);
-        return report_override(&b, key, &target_file(&b, project)?.0, project, ways_core::config::current_harness());
-    }
+    // Where it goes, before anything is written: a key no home or project
+    // keeps is refused for one here, whatever writes it.
     let (path, scope) = match target {
         Some(dir) => {
             refuse_other_agent(&b, key, only, dir)?;
@@ -115,6 +116,12 @@ pub fn set(key: &str, value: &str, project: Option<&Path>, target: Option<&Path>
         }
         None => destination(&b, only, project).map_err(|f| fail(f.code, format!("{key}: {}", f.message.replace("<value>", &crate::cmd::lifecycle::shell_word(value)))))?,
     };
+    if b.name() == "gate.engine" {
+        // The engine and the judge mod's wanted state, in their order
+        // (ADR-512 item 4).
+        super::engine::report(&super::write_engine(Some(value))?);
+        return report_override(&b, key, &path, project, ways_core::config::current_harness());
+    }
     let gone = held_elsewhere(&b, &path);
     write_file(&path, is_sensor_key(&b), &[(file_key(&b), v)]).map_err(|f| fail(f.code, format!("{key}: {}", f.message)))?;
     touched(scope, &path, false);
@@ -240,8 +247,15 @@ fn unset_for(b: &Bound, key: &str, harness: HarnessKind, project: Option<&Path>)
         None => (ways_core::paths::user_config(), LayerScope::User),
     };
     let mut files = vec![(shared, scope, own)];
-    if let (None, Ok((_, t))) = (project, own_home(harness)) {
-        files.push((t.config_path(), LayerScope::Target, std::iter::once(core).chain(olds).collect()));
+    match own_home(harness) {
+        Ok((_, t)) if project.is_none() => files.push((t.config_path(), LayerScope::Target, std::iter::once(core).chain(olds).collect())),
+        Err(NoHome::Shared(why)) if project.is_none() => {
+            return Err(fail(
+                exit::USAGE,
+                format!("{key}: that name is {}'s, and {why}; nothing written. `ways settings unset {}` removes it for every agent", harness.registered().name, b.name()),
+            ))
+        }
+        _ => {}
     }
     for (path, scope, names) in &files {
         // A missing file has nothing to take out, and is not made.

@@ -554,3 +554,91 @@ fn a_former_name_never_stands_in_for_a_core_value_that_failed() {
     let (v, err) = get("attend.keepwarm");
     assert!(v == "off" && err.contains("is 'off', which is the one read"), "{v}: {err}");
 }
+
+const CODEX_ENTRY: &str = "harnesses:\n  codex:\n    extensions:\n      attend:\n";
+
+/// nothing there.
+#[test]
+fn a_former_name_writes_nothing_to_a_file_another_agent_reads() {
+    let targets = |claude: &str, codex: &str| format!("targets:\n  - path: {}\n    harness: claude-code\n{claude}  - path: {}\n    harness: codex\n{codex}", "~/.claude", "~/.codex");
+    type Config = fn(&Fx) -> String;
+    let cases: [(&str, Config); 4] = [
+        ("one file for both", |f| format!("    config: {}\n", f.root.join("shared.yaml").display())),
+        ("one file by two paths", |f| {
+            std::os::unix::fs::symlink(f.root.join("shared.yaml"), f.root.join("link.yaml")).unwrap();
+            format!("    config: {}\n", f.root.join("shared.yaml").display())
+        }),
+        ("the user file", |f| format!("    config: {}\n", f.user().display())),
+        ("one directory for both", |_| String::new()),
+    ];
+    for (case, config) in cases {
+        for (by, own) in [(CLAUDE, "claude-code"), (CODEX, "codex")] {
+            let f = Fx::new();
+            std::fs::create_dir_all(f.root.join("home/.codex")).unwrap();
+            f.write(&f.root.join("shared.yaml"), "attend:\n  listening: dormant\n");
+            let c = config(&f);
+            let mut list = targets(&c, &c);
+            if case == "one file by two paths" {
+                list = targets(&c, &c.replace("shared.yaml", "link.yaml"));
+            }
+            if case == "one directory for both" {
+                std::fs::remove_dir(f.root.join("home/.codex")).unwrap();
+                std::os::unix::fs::symlink(f.root.join("home/.claude"), f.root.join("home/.codex")).unwrap();
+            }
+            f.write(&f.user(), &list);
+            let all = |f: &Fx| [f.user(), f.root.join("shared.yaml")].map(|p| std::fs::read_to_string(p).unwrap());
+            let before = all(&f);
+            f.write(&f.root.join("o.yaml"), &match own {
+                "codex" => format!("{CODEX_ENTRY}        listening: active\n"),
+                _ => "mods: {attend: {listening: active}}\n".to_string(),
+            });
+            let o = f.root.join("o.yaml");
+            for args in [vec!["settings", "set", by, "active"], vec!["settings", "unset", by], vec!["settings", "apply", "--file", o.to_str().unwrap()]] {
+                let (out, err, code) = f.run(&args);
+                assert_eq!(code, if args[1] == "apply" { 3 } else { 2 }, "{case}: {args:?}: {out}{err}");
+                assert!(format!("{out}{err}").contains("also read by"), "{case}: {args:?}: {out}{err}");
+                assert_eq!(all(&f), before, "{case}: {args:?}");
+                for h in ["claude-code", "codex"] {
+                    assert_eq!(listening(&f, h), "dormant", "{case}: {args:?}");
+                }
+            }
+        }
+    }
+}
+
+/// is refused whole: a shared value beside it would reach that agent.
+#[test]
+fn apply_refuses_an_option_whole() {
+    let f = Fx::new();
+    // Codex has no home among the targets.
+    f.write(&f.user(), "targets:\n  - path: ~/.claude\n    harness: claude-code\n");
+    let before = std::fs::read_to_string(f.user()).unwrap();
+    let o = f.root.join("o.yaml");
+    f.write(&o, &format!("attend: {{listening: active, quiet_minutes: 4}}\n{CODEX_ENTRY}        listening: dormant\n"));
+    let (out, err, code) = f.run(&["settings", "apply", "--file", o.to_str().unwrap()]);
+    assert_eq!(code, 3, "{out}{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["accepted"], serde_json::json!(["attend.quiet_minutes"]), "{out}");
+    assert!(v["rejected"].as_array().unwrap().iter().all(|r| r["key"] == "attend.listening"), "{out}");
+    assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("dormant", "dormant"));
+    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), format!("{before}attend:\n  quiet_minutes: 4\n"));
+}
+
+/// A key no home or project keeps is refused for one, and changes nothing.
+#[test]
+fn a_key_of_the_machine_is_refused_for_one_home() {
+    let f = Fx::new();
+    let homes = two_homes(&f);
+    let before = std::fs::read_to_string(f.user()).unwrap();
+    let config = f.root.join("xdg/config/agent-ways");
+    for (key, value) in [("gate.engine", "claude-code"), ("gate.engine", "anthropic"), ("mods.ways-judge.install", "true"), ("attend.chat.mouse", "false"), ("ways.event_retention_days", "9"), ("install.manage_mode", "commit")] {
+        for at in [["--target", homes[1].to_str().unwrap()], ["--project", "."]] {
+            let (_, err, code) = f.run(&[&["settings", "set", key, value][..], &at].concat());
+            assert!(code == 2 || code == 3 && key == "mods.ways-judge.install", "set {key} {at:?}: {code} {err}");
+            let (_, err, code) = f.run(&[&["settings", "unset", key][..], &at].concat());
+            assert!(code == 2 || code == 3 && key == "mods.ways-judge.install", "unset {key} {at:?}: {code} {err}");
+            assert_eq!(std::fs::read_to_string(f.user()).unwrap(), before, "{key} {at:?}");
+            assert_eq!(std::fs::read_dir(&config).unwrap().count(), 1, "{key} {at:?} wrote another file");
+        }
+    }
+}

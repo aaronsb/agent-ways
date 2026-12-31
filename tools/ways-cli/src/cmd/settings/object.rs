@@ -93,9 +93,21 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
         findings.push(json!({ "key": name, "ok": false, "message": message }));
         rejected.push(json!({ "key": name, "message": message }));
     }
+    // An option one of whose values is refused is refused whole: another
+    // value the object gives it may be for every agent, the one refused
+    // among them.
+    let refused: Vec<String> = rejected.iter().filter_map(|r| r["key"].as_str().map(str::to_string)).collect();
     for (b, v, only) in accepted {
+        if refused.contains(&b.name()) {
+            if !twice.iter().any(|(n, _)| *n == b.name()) {
+                let message = "the object gives it another value, which was refused, so none is written";
+                findings.retain(|f| f["key"] != json!(b.name()) || f["ok"] == json!(false));
+                findings.push(json!({ "key": b.name(), "ok": false, "message": message }));
+                rejected.push(json!({ "key": b.name(), "message": message }));
+            }
+            continue;
+        }
         match destination(&b, only, project) {
-            Ok((p, _)) if twice.iter().any(|(n, at)| *n == b.name() && *at == p) => {}
             Ok((p, scope)) => match by_file.iter_mut().find(|(f, _, _)| *f == p) {
                 Some((_, _, list)) => list.push((b, v, only)),
                 None => by_file.push((p, scope, vec![(b, v, only)])),
@@ -119,7 +131,7 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
             match edit_checked(path, list.iter().any(|(b, _, _)| is_sensor_key(b)), &edits, None, |_| Ok(())) {
                 Ok(Ok(_)) => {}
                 Ok(Err(e)) => {
-                    error = Some(format!("{e}; nothing written to {}", path.display()));
+                    error = Some(format!("{}; nothing written to {}", e.trim_end_matches("; nothing written"), path.display()));
                     break;
                 }
                 Err(f) => {
