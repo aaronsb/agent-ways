@@ -1296,6 +1296,27 @@ pub fn continuity_findings(layers: &[Layer]) -> Vec<String> {
     vec![format!("{file}: [attend.session] {}: warning: {h} is not above relay_at_pct ({r}), so the hard line is the drain point and no drain runs", hard.name)]
 }
 
+/// What the harness has to offer for the option `name` to do anything
+/// there. Empty for an option the engine decides by itself.
+///
+/// References:
+/// - ADR-521 item 1: `ways settings` shows whether a harness can honour an
+///   option.
+pub fn needs(name: &str) -> &'static [harness_api::Facility] {
+    use harness_api::Facility::{CompactionControl, HookStop, IdleWake, Mod, PromptCache};
+    match name.strip_prefix("attend.") {
+        Some("listening" | "poll_seconds" | "slow_poll_seconds" | "quiet_minutes") => &[IdleWake],
+        Some("wake_on_cold") => &[IdleWake, PromptCache],
+        Some("keepwarm") => &[PromptCache],
+        Some("preamble_every_turns") => &[HookStop],
+        Some("headless_poll" | "install") => &[Mod],
+        Some(k) if k.starts_with("continuity.relay") || k.starts_with("continuity.after_wrap") => &[PromptCache, CompactionControl],
+        Some("continuity.hard_at_pct" | "continuity.max_relays") => &[PromptCache, CompactionControl],
+        Some(k) if k.starts_with("continuity.") => &[PromptCache],
+        _ => &[],
+    }
+}
+
 /// The key that says whether the mod `name` is installed: the attend mod's
 /// is a core option, and each other mod's is under its own entry.
 ///
@@ -1682,13 +1703,15 @@ mod tests {
         assert_eq!(SCHEMA.edits(FILE, &path("mods.images.scale"), None)[0].0, path("harnesses.claude-code.extensions.images.scale"));
     }
 
-    /// Every row of the table leads to options.
+    /// Every row of the table leads to options, and every option of the
+    /// section says what it needs of a harness.
     #[test]
     fn the_table_of_former_names_covers_attend_s_section() {
         let names: Vec<&str> = SCHEMA.keys_of_section("attend.session").map(|k| k.name).collect();
         assert_eq!(names.len(), 26);
         for n in &names {
             assert_eq!(n.split('.').collect::<Vec<_>>(), SCHEMA.keys.iter().find(|k| k.name == *n).unwrap().path, "a core option is named by its path");
+            assert!(!needs(n).is_empty(), "{n}");
         }
         assert!(FORMER.iter().all(|f| f.core == ["attend"] && HARNESSES.contains(&f.agent)));
         assert!(EVERY_AGENT.iter().all(|e| names.contains(&format!("attend.{e}").as_str())));

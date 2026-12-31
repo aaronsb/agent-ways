@@ -106,6 +106,7 @@ pub fn set(key: &str, value: &str, project: Option<&Path>, target: Option<&Path>
         write_file(&path, false, &[(file_key(&b), v)]).map_err(|f| fail(f.code, format!("{key}: {}", f.message)))?;
         touched(LayerScope::Target, &path, false);
         renamed(&reg, key, &b, &gone, LayerScope::Target);
+        super::agents::unavailable(&b.name(), Some(dir));
         return Ok(());
     }
     let (path, scope) = target_file(&b, project)?;
@@ -118,6 +119,7 @@ pub fn set(key: &str, value: &str, project: Option<&Path>, target: Option<&Path>
         write_file(&path, is_sensor_key(&b), &[(file_key(&b), v)]).map_err(|f| fail(f.code, format!("{key}: {}", f.message)))?;
         touched(scope, &path, false);
         renamed(&reg, key, &b, &gone, scope);
+        super::agents::unavailable(&b.name(), None);
     }
     if let Some(why) = overridden(&b, &path, project) {
         return Err(fail(exit::OVERRIDDEN, format!("{key} written to {}, but {why}", path.display())));

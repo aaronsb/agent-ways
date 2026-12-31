@@ -20,6 +20,7 @@
 pub mod approvals;
 pub mod statusline;
 pub mod engine;
+mod agents;
 mod help;
 pub mod items;
 mod maintain;
@@ -29,6 +30,7 @@ pub mod retired;
 pub mod themes;
 pub mod tui;
 
+pub use agents::agents;
 pub use help::{help, help_text};
 pub use maintain::{emit, fix, lint};
 pub use object::apply;

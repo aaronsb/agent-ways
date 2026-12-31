@@ -1046,6 +1046,16 @@ enum SettingsCommand {
         #[arg(long)]
         harness: Option<harness_api::HarnessKind>,
     },
+    /// The options every agent shares: each agent's value, its source, and whether that harness can honour it
+    Agents {
+        /// An option, a section or a prefix, such as attend.listening
+        prefix: Option<String>,
+        #[arg(long)]
+        json: bool,
+        /// The project whose .agents/ways.yaml is layered (default: CLAUDE_PROJECT_DIR, else the working directory)
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
     /// What a key or a section does
     Help { topic: Option<String> },
     /// Print the canonical fragment under a section or prefix, shaped like its file
@@ -1790,6 +1800,7 @@ fn run() -> Result<()> {
                 Some(SettingsCommand::Get { key, json, file, project, harness }) => st::get(&key, json, file.as_deref(), project.as_deref(), harness),
                 Some(SettingsCommand::Set { key, value, project, target }) => st::set(&key, &value, project.as_deref(), target.as_deref()),
                 Some(SettingsCommand::Unset { key, project, target }) => st::unset(&key, project.as_deref(), target.as_deref()),
+                Some(SettingsCommand::Agents { prefix, json, project }) => st::agents(prefix.as_deref(), json, project.as_deref()),
                 Some(SettingsCommand::List { prefix, json, effective, file, project, harness }) => {
                     st::list(prefix.as_deref(), json, effective, file.as_deref(), project.as_deref(), harness)
                 }

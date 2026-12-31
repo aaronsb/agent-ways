@@ -37,6 +37,7 @@ pub fn help_text(topic: Option<&str>) -> Result<String, Failure> {
         let _ = writeln!(out, "  apply                write a settings object from stdin or --file; answers in JSON");
         let _ = writeln!(out, "  lint                 check the files; exit 3 with findings");
         let _ = writeln!(out, "  fix <section>        repair what the section's findings point at; a switch stays off");
+        let _ = writeln!(out, "  agents [prefix]      the options every agent shares: each agent's value, its source, and whether it can honour it");
         let _ = writeln!(out, "  items [family]       every theme, mod, sensor, way and judge profile: origin, kind, state, path");
         let _ = writeln!(out, "  theme list|copy|rename|delete   theme files: copy any theme, rename or delete a user one");
         let _ = writeln!(out, "  help <key|section>   what a key or section does\n");
@@ -68,6 +69,11 @@ pub fn help_text(topic: Option<&str>) -> Result<String, Failure> {
         if let Some((_, olds)) = ways_core::settings::SCHEMA.spellings(s.file, &b.path()).filter(|_| s.file == ways_core::settings::FILE) {
             let olds: Vec<String> = olds.iter().map(|o| o.join(".")).collect();
             let _ = writeln!(out, "  was:     {}", olds.join("\n           "));
+            for d in harness_api::REGISTRY {
+                let h = super::agents::honours(d.harness, &b.name());
+                let why = h.why.map(|w| format!(": {w}")).unwrap_or_default();
+                let _ = writeln!(out, "{}", wrap_at(&format!("{} {}{why}", d.name, h.answer), 65, "  honours: ", "           "));
+            }
         }
         if s.computed.is_none() {
             let _ = writeln!(out, "  file:    {} key {}", s.file, s.path.join("."));

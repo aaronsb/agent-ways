@@ -214,3 +214,39 @@ fn a_value_for_one_home_reaches_that_agent_alone() {
     f.run(&["settings", "set", "attend.listening", "active", "--target", homes[0].to_str().unwrap()]);
     assert_eq!((get("claude-code").as_str(), get("codex").as_str()), ("active\n", "dormant\n"));
 }
+
+/// The agents view: for each agent the value in force, where it came
+/// from, and whether that harness can honour it.
+#[test]
+fn agents_shows_each_agents_value_source_and_support() {
+    let f = Fx::new();
+    let homes = two_homes(&f);
+    let user = std::fs::read_to_string(f.user()).unwrap();
+    f.write(&f.user(), &format!("{user}mods:\n  attend:\n    listening: active\n    keepwarm: 'off'\n"));
+    let (_, err, code) = f.run(&["settings", "set", "attend.keepwarm", "on", "--target", homes[1].to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("attend.keepwarm is not available in Codex: nobody has checked Codex for a prompt cache"), "{err}");
+    let (out, err, code) = f.run(&["settings", "agents", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let row = |k: &str, i: usize| {
+        let r = &v["options"][k][i];
+        [&r["harness"], &r["value"], &r["layer"], &r["honours"]].map(|x| x.as_str().map_or(x.to_string(), str::to_string)).join(" ")
+    };
+    assert_eq!(row("attend.listening", 0), "claude-code active user yes");
+    assert_eq!(row("attend.listening", 1), "codex dormant default partly");
+    assert_eq!(row("attend.keepwarm", 0), "claude-code off user yes");
+    assert_eq!(row("attend.keepwarm", 1), "codex on target unknown");
+    assert_eq!(row("ways.enabled", 1), "codex true default yes", "the ways switch is apart from attend's");
+    // The text form, by a former name too, and nothing for a key no agent shares.
+    let (out, _, code) = f.run(&["settings", "agents", "mods.attend.listening"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("attend.listening\n  Claude Code (") && out.contains("    value    active\n    from     user ") && out.contains("    honours  partly: "), "{out}");
+    let (_, err, code) = f.run(&["settings", "agents", "mods.images"]);
+    assert_eq!(code, 2, "{err}");
+    // `help` is the one place that lists each option's former names.
+    let (out, _, _) = f.run(&["settings", "help", "attend.continuity.keepalive"]);
+    for was in ["harnesses.codex.extensions.attend.continuity.keepalive", "mods.attend.continuity.keepalive", "mods.attend.keepalive.enabled"] {
+        assert!(out.contains(was), "{out}");
+    }
+}
