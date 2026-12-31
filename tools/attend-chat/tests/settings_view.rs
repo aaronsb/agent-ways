@@ -72,7 +72,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     std::fs::create_dir_all(other.join("deep")).unwrap();
     std::env::set_current_dir(proj.join("src")).unwrap();
 
-    let mut c = Chat::new(None, Palette::default(), Shape::PLAIN).sidebar(true).heartbeat(false).enhanced(true);
+    let mut c = Chat::new(None, Palette::default(), Shape::PLAIN).sidebar(true).heartbeat(false).enhanced(true).question_arm(std::time::Duration::ZERO);
     // A live agent working in the other project.
     c.push(Signal {
         id: "s-1".into(),
@@ -112,6 +112,8 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     let marked = lines_with(&mut c, "● ");
     let marked: Vec<String> = marked.into_iter().filter(|r| r.contains("current")).collect();
     assert!(marked.len() == 1 && marked[0].contains("dormant"), "the value in effect is marked: {marked:#?}");
+    // The picker names the agents it reaches.
+    assert!(shown(&mut c).contains("attend.listening · project proj · Claude Code"), "{}", shown(&mut c));
     click_on(&mut c, "active");
     let file = proj.join(".agents/ways.yaml");
     assert_eq!(read(&file), format!("{}attend:\n  listening: active\n", ways_core::settings::PROJECT_HEADER));
@@ -266,4 +268,28 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     typed(&mut c, "\"\"");
     keys(&mut c, &[KeyCode::Enter]);
     assert!(read(&file).contains("timezone: \"\""), "{}", read(&file));
+
+    // With Codex enrolled too, a pick that reaches both agents and replaces
+    // the value one of them had asks first, and writes on yes alone.
+    let user = "targets:\n  - path: ~/.claude\n    harness: claude-code\n  - path: ~/.codex\n    harness: codex\n";
+    std::fs::write(ways_core::paths::user_config(), user).unwrap();
+    let held = "harnesses:\n  codex:\n    extensions:\n      attend:\n        listening: dormant\n";
+    std::fs::write(&file, held).unwrap();
+    let pick = |c: &mut Chat| {
+        open_settings(c);
+        click_on(c, "attend.listening =");
+        click_on(c, "project ~/work/proj:");
+        assert!(shown(c).contains("project proj · Claude Code and Codex"), "{}", shown(c));
+        click_on(c, "active");
+    };
+    pick(&mut c);
+    let s = shown(&mut c);
+    assert!(s.contains("attend.listening = active? reaches Claude Code and Codex · replaces Codex's dormant"), "{s}");
+    assert_eq!(read(&file), held, "asked before anything is written");
+    keys(&mut c, &[KeyCode::Char('n')]);
+    assert_eq!(read(&file), held);
+    pick(&mut c);
+    keys(&mut c, &[KeyCode::Char('y')]);
+    assert_eq!(read(&file), "attend:\n  listening: active\n");
+    assert!(c.status().contains("removed harnesses.codex.extensions.attend.listening: dormant (Codex)"), "{}", c.status());
 }

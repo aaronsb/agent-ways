@@ -18,12 +18,16 @@
 //! list key has no values to pick: an entry dialog holds the value in
 //! effect there, a list's entries separated by commas, and an empty entry
 //! removes the key from the place's file; `""` or `[]` writes an empty
-//! text or list, which overrides a lower layer. The pick is written
+//! text or list, which overrides a lower layer. The picker and the dialog
+//! name the agents an option of attend's sessions reaches. A pick that
+//! reaches more than one, or replaces a value one of them had under a
+//! former name, asks first on the bottom bar. The pick is written
 //! as `ways settings set` writes it, the bottom bar says where and names a
 //! layer that still overrides it, and the chat's own keys apply at once.
 
 use agent_tui::{Anchor, Item, Open};
 
+use super::menu::Step;
 use super::ChatPane;
 use crate::settings_edit::{self as edit, Place};
 
@@ -96,7 +100,8 @@ impl ChatPane {
             items.push(Item::new(UNSET));
         }
         let id = format!("{VALUE}{name}{SEP}{at}");
-        self.to_open = Some(Open::Pick { id, title: format!("{name} · {}", place.name()), items, multi: false, anchor });
+        let agents = edit::reach_of(name, &place).map(|r| format!(" · {}", r.agents)).unwrap_or_default();
+        self.to_open = Some(Open::Pick { id, title: format!("{name} · {}{agents}", place.name()), items, multi: false, anchor });
     }
 
     /// The entry dialog for a typed key at the place kept at index `at`,
@@ -105,7 +110,10 @@ impl ChatPane {
         let Some((_, place)) = self.setting_places.get(at) else { return };
         let title = format!("{name} · {}", place.name());
         // Text and lists can be empty on purpose: the dialog says how.
-        let error = error.or_else(|| edit::empty_literal(name).map(|e| format!("empty unsets · {e} writes empty")));
+        // And, before anything is written, whom the write reaches.
+        let hints = [edit::empty_literal(name).map(|e| format!("empty unsets · {e} writes empty")), edit::reach_of(name, place).map(|r| edit::reach_text(&r))];
+        let hint = hints.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let error = error.or_else(|| (!hint.is_empty()).then_some(hint));
         self.to_open = Some(Open::Entry { id: format!("{TYPED}{name}{SEP}{at}"), title, value, error, anchor: Anchor::Center });
     }
 
@@ -195,6 +203,16 @@ impl ChatPane {
         if self.dry_run {
             return self.say("dry run: nothing written", false);
         }
+        match edit::reach_of(name, place).filter(|r| r.several || !r.removes.is_empty()) {
+            Some(r) => {
+                self.ask(Step::Setting { name: name.into(), place: place.clone(), value: value.into(), reach: edit::reach_text(&r) });
+            }
+            None => self.setting_write(name, place, value),
+        }
+    }
+
+    /// [`ChatPane::setting_chosen`], once nothing is left to ask.
+    pub(super) fn setting_write(&mut self, name: &str, place: &Place, value: &str) {
         let dir = std::env::current_dir().unwrap_or_default();
         let done = if value == UNSET { edit::unset_at(name, place, &dir) } else { edit::set_at(name, value, place, &dir) };
         match done {

@@ -1031,6 +1031,45 @@ fn the_attend_tab_writes_how_this_project_starts_to_its_own_file() {
     let _ = std::fs::remove_dir_all(in_fixture("child_writes_how_this_project_starts"));
 }
 
+// The home row's L action reads the settings of the home itself above the
+// user file, as the agent there does, and writes that home alone.
+#[test]
+#[ignore = "run by the_home_rows_listening_is_the_homes_own"]
+fn child_reads_a_homes_own_listening() {
+    let Some((_, user)) = child() else { return };
+    let home = claude_sessions::home_dir();
+    for d in [".claude", ".codex"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    let own = |d: &str| home.join(format!("{d}.yaml"));
+    let mut text = "mods:\n  attend:\n    listening: active\ntargets:\n".to_string();
+    for (d, h) in [(".claude", "claude-code"), (".codex", "codex")] {
+        text.push_str(&format!("  - path: ~/{d}\n    harness: {h}\n    config: {}\n", own(d).display()));
+    }
+    std::fs::write(&user, text).unwrap();
+    let says = |dir: &str| {
+        let ways = Ways::new(Ctx::from_env(None));
+        let tabs = ways.build(&ways.layers());
+        let all: Vec<&Node> = tabs.iter().flat_map(|t| nodes(t)).collect();
+        let row = all.iter().find(|n| n.name.contains(dir) && n.actions.iter().any(|a| a.command.contains("attend.listening"))).unwrap_or_else(|| panic!("{dir}"));
+        let action = row.actions.iter().find(|a| a.command.contains("attend.listening")).unwrap();
+        (row.doc.split("Attend · ").nth(1).unwrap().split(' ').next().unwrap().to_string(), action.command.clone())
+    };
+    // The user file's former name is Claude Code's alone.
+    assert_eq!(says(".claude"), ("active".into(), "ways settings set attend.listening dormant --target ~/.claude".into()));
+    assert_eq!(says(".codex"), ("dormant".into(), "ways settings set attend.listening active --target ~/.codex".into()));
+    // Each home's own file is above it.
+    std::fs::write(own(".claude"), "attend:\n  listening: dormant\n").unwrap();
+    std::fs::write(own(".codex"), "attend:\n  listening: active\n").unwrap();
+    assert_eq!(says(".claude").0, "dormant");
+    assert_eq!(says(".codex").0, "active");
+}
+
+#[test]
+fn the_home_rows_listening_is_the_homes_own() {
+    let _ = std::fs::remove_dir_all(in_fixture("child_reads_a_homes_own_listening"));
+}
+
 // The title names the layers each tab writes, so a write to the user file
 // shows as one before it is made.
 #[test]

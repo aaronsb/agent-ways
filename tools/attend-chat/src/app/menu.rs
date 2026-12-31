@@ -157,6 +157,9 @@ pub(super) enum Step {
     Delete(String),
     /// Take a member out of the channel (`/kick`).
     Remove(String, Member),
+    /// Write a setting ([`super::settings_view`]) that reaches more than one
+    /// agent, or takes out a value one of them had.
+    Setting { name: String, place: crate::settings_edit::Place, value: String, reach: String },
 }
 
 impl Step {
@@ -172,6 +175,8 @@ impl Step {
             Step::TombstoneEnded(n) => (format!("tombstone {}? their messages and their Agents rows go away", sessions_word(*n)), "tombstone", "keep"),
             Step::Delete(c) => (format!("delete #{c} and its history for everyone?"), "delete", "keep"),
             Step::Remove(c, m) => (format!("remove @{} from #{c}?", m.label), "remove", "keep"),
+            Step::Setting { name, value, reach, .. } if value == super::settings_view::UNSET => (format!("unset {name}? {reach}"), "unset", "keep"),
+            Step::Setting { name, value, reach, .. } => (format!("{name} = {value}? {reach}"), "write", "keep"),
         };
         let q = Question::new(id, text, yes, no);
         match self {
@@ -189,7 +194,7 @@ impl Step {
             Step::TombstoneEnded(_) => "tombstone ended sessions".to_string(),
             Step::Delete(c) => format!("delete #{c}"),
             Step::Remove(c, m) => format!("remove @{} from #{c}", m.label),
-            Step::HideHere(..) | Step::Leave(_) => return None,
+            Step::HideHere(..) | Step::Leave(_) | Step::Setting { .. } => return None,
         };
         Some(format!("{action} cancelled: no answer in {} s", life.as_secs()))
     }
@@ -1016,6 +1021,7 @@ impl ChatPane {
             }
             Step::Tombstone(member, name) => self.tombstone(&member, &name),
             Step::TombstoneEnded(_) => self.tombstone_ended(),
+            Step::Setting { name, place, value, .. } => self.setting_write(&name, &place, &value),
             Step::Delete(c) => {
                 self.run("dissolve", SlashOutcome::Dissolve(Some(c)));
             }

@@ -1017,6 +1017,30 @@ fn the_help_overlay_shows_the_text_settings_help_prints() {
     }
 }
 
+/// The review names, before anything is written, the agents an option of
+/// attend reaches and the values under former names the write takes out: one
+/// of them can be another agent's, and listening can start billed turns.
+#[test]
+fn the_review_names_the_agents_a_write_reaches_and_what_it_removes() {
+    let fx = Fx::new();
+    let targets = "targets:\n  - path: ~/.claude\n    harness: claude-code\n  - path: ~/.codex\n    harness: codex\n";
+    let held = "harnesses:\n  codex:\n    extensions:\n      attend:\n        listening: dormant\n";
+    fx.file(".config/agent-ways/config.yaml", targets);
+    fx.file("proj/.agents/ways.yaml", held);
+    let words = |s: String| s.split(['│', '\n']).map(str::trim).collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+    // The cursor opens on the group, and then on the option itself.
+    for keys in ["down enter up enter w", "down enter up enter w down down"] {
+        let f = words(glyphs(&fx.snap("attend", keys, "160x40", "16")));
+        assert!(f.contains("dormant → active"), "{keys}: {f}");
+        assert!(f.contains("reaches Claude Code and Codex"), "{keys}: {f}");
+        assert!(f.contains("removes harnesses.codex.extensions.attend.listening: dormant (Codex)"), "{keys}: {f}");
+    }
+    assert_eq!(fx.read("proj/.agents/ways.yaml").as_deref(), Some(held), "a review writes nothing");
+    // An option only one agent acts on says so.
+    let f = words(glyphs(&fx.snap("attend", "down down down enter down enter w", "160x40", "16")));
+    assert!(f.contains("reaches Claude Code ") && !f.contains("and Codex") && !f.contains("removes"), "{f}");
+}
+
 // ── rows keep their place; commands report what they printed ──
 
 /// The tree pane of a frame: the left half of each row, values included.

@@ -375,6 +375,15 @@ fn head_groups(g: &mut Node, name: &str) {
     }
 }
 
+/// The targets the user file among `layers` lists, or the default ones.
+fn targets_of(layers: &[Layer]) -> Vec<ways_core::config::Target> {
+    layers
+        .iter()
+        .find(|l| l.file == ways_core::settings::FILE && l.scope == agent_settings::LayerScope::User)
+        .and_then(|l| l.get(&["targets".into()]).and_then(|v| serde_yaml::from_value(v.clone()).ok()))
+        .unwrap_or_else(|| ways_core::config::Config::default().targets())
+}
+
 /// The user file and the settings file of the home `dir`, as the agent
 /// `kind` there reads them.
 ///
@@ -509,6 +518,8 @@ impl Ways {
             })
             .collect();
         let mut statusline = Vec::new();
+        let targets = targets_of(layers);
+        let mut docs_read: BTreeMap<PathBuf, Value> = BTreeMap::new();
         for b in self.keys_of(tab, layers, &scopes) {
             files.insert(b.spec.file);
             let segs = segments(&b);
@@ -574,6 +585,16 @@ impl Ways {
                         ));
                     }
                     let shown = tilde(&path, home);
+                    if b.spec.section == ways_core::settings::ATTEND_SECTION {
+                        let doc = docs_read.entry(path.clone()).or_insert_with(|| {
+                            let text = std::fs::read(&path).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+                            agent_settings::load::parse_text(&text, None).unwrap_or_default()
+                        });
+                        if let Some(r) = ways_core::settings::reach(&b.name(), &targets, doc) {
+                            let removes = Some(("removes", r.removes_text())).filter(|(_, r)| !r.is_empty());
+                            s = s.effects(std::iter::once(("reaches", r.agents)).chain(removes).collect());
+                        }
+                    }
                     s = s.store(layer, path, b.name()).shown_as(shown);
                 }
             }

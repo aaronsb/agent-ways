@@ -280,6 +280,28 @@ pub fn projects(dir: &Path, roots: &[String]) -> Vec<PathBuf> {
     out
 }
 
+/// `reach` as the chat says it before a write, short for the bottom bar:
+/// whose value it replaces, without the name the file has it under.
+pub fn reach_text(reach: &ways_core::settings::Reach) -> String {
+    let removes: Vec<String> = reach.removes.iter().map(|r| format!("{}'s {}", r.agent, r.value)).collect();
+    let removes = if removes.is_empty() { String::new() } else { format!(" · replaces {}", removes.join(", ")) };
+    format!("reaches {}{removes}", reach.agents)
+}
+
+/// What a write of `name` at `place` does beyond the value: the agents it
+/// reaches and the values under former names it takes out, one of which can
+/// be another agent's. `None` for the chat's own keys.
+pub fn reach_of(name: &str, place: &Place) -> Option<ways_core::settings::Reach> {
+    let (file, _) = Key::of(name)?.file(place).ok()?;
+    let user = Layer::read(&ways_core::settings::SCHEMA, "user", ways_core::settings::FILE, LayerScope::User, &ways_core::paths::user_config());
+    let targets = user
+        .get(&["targets".into()])
+        .and_then(|v| serde_yaml::from_value(v.clone()).ok())
+        .unwrap_or_else(|| ways_core::config::Config::default().targets());
+    let text = std::fs::read(file).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+    ways_core::settings::reach(name, &targets, &agent_settings::load::parse_text(&text, None).unwrap_or_default())
+}
+
 /// What a write says on the bottom bar, and whether the value written is
 /// not the one in effect, which the bar shows as a warning.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,6 +331,7 @@ pub fn set_at(name: &str, raw: &str, place: &Place, dir: &Path) -> Result<Done, 
     //
     // References:
     // - ADR-521 item 1: new writes use the core name.
+    let gone = reach_of(name, place).map(|r| r.removes_text()).filter(|r| !r.is_empty());
     let edits = ways_core::settings::SCHEMA.edits(ways_core::settings::FILE, &key.path(), Some(v.clone()));
     let (_, changed) = edit_file_within(&file, header, Some(LOCK_WAIT), |d| {
         for (k, val) in &edits {
@@ -321,7 +344,8 @@ pub fn set_at(name: &str, raw: &str, place: &Place, dir: &Path) -> Result<Done, 
     })
     .map_err(|e| format!("{e}; nothing written"))?;
     let set = if changed { "" } else { "already " };
-    let said = format!("{set}{name} = {} · {}", plain(&v), short(&file));
+    let gone = gone.map(|g| format!(" · removed {g}")).unwrap_or_default();
+    let said = format!("{set}{name} = {} · {}{gone}", plain(&v), short(&file));
     Ok(with_override(said, &key, &read_at(place, dir), &file, false))
 }
 
@@ -335,6 +359,7 @@ pub fn set_at(name: &str, raw: &str, place: &Place, dir: &Path) -> Result<Done, 
 pub fn unset_at(name: &str, place: &Place, dir: &Path) -> Result<Done, String> {
     let key = Key::of(name).ok_or_else(|| format!("{name} is not a setting the chat lists"))?;
     let (file, _) = key.file(place)?;
+    let removed = reach_of(name, place).map(|r| r.removes_text()).filter(|r| !r.is_empty()).map(|r| format!(" · removed {r}")).unwrap_or_default();
     let gone: Vec<Vec<String>> = ways_core::settings::SCHEMA.edits(key.spec().file, &key.path(), None).into_iter().map(|(p, _)| p).collect();
     edit_file_within(&file, None, Some(LOCK_WAIT), |d| {
         for p in &gone {
@@ -345,7 +370,7 @@ pub fn unset_at(name: &str, place: &Place, dir: &Path) -> Result<Done, String> {
     .map_err(|e| format!("{e}; nothing written"))?;
     let at = read_at(place, dir);
     let (value, from) = key.effect(&at);
-    let said = format!("{name} unset in {}; {value} ({from}) in effect", short(&file));
+    let said = format!("{name} unset in {}; {value} ({from}) in effect{removed}", short(&file));
     Ok(with_override(said, &key, &at, &file, true))
 }
 
@@ -557,6 +582,33 @@ mod tests {
         assert_eq!(choices("attend.listening"), ["active", "dormant"]);
         assert_eq!(choices("attend.chat.mouse"), ["true", "false"]);
         assert!(per_project("attend.keepwarm") && !per_project("attend.chat.mouse"));
+    }
+
+    /// A write takes out every former name the file holds the option under,
+    /// and the bar says which before and after it.
+    #[test]
+    fn a_write_leaves_no_former_name_and_says_what_it_replaces() {
+        let _env = crate::test_dir::env_lock();
+        let home = home();
+        let proj = home.proj().to_path_buf();
+        let here = Place::Project(proj.clone());
+        write(&ways_core::paths::user_config(), "targets:\n  - path: ~/.claude\n    harness: claude-code\n  - path: ~/.codex\n    harness: codex\n");
+        let file = proj.join(".agents/ways.yaml");
+        let held = "mods:\n  attend:\n    listening: active\n    keepwarm: 'off'\nharnesses:\n  codex:\n    extensions:\n      attend:\n        listening: dormant\n";
+        write(&file, held);
+        let note = |k: &str, p: &Place| reach_of(k, p).map(|r| reach_text(&r));
+        let both = "harnesses.codex.extensions.attend.listening: dormant (Codex), mods.attend.listening: active (Claude Code)";
+        assert_eq!(note("attend.listening", &here), Some("reaches Claude Code and Codex · replaces Codex's dormant, Claude Code's active".to_string()));
+        assert_eq!(read(&file), held, "the note writes nothing");
+        let done = set_at("attend.listening", "active", &here, &proj).unwrap();
+        assert!(done.said.contains(&format!("removed {both}")), "{}", done.said);
+        assert_eq!(read(&file), "mods:\n  attend:\n    keepwarm: 'off'\nattend:\n  listening: active\n");
+        // An option one agent acts on, and a key of the chat's own.
+        assert_eq!(note("attend.keepwarm", &Place::User).as_deref(), Some("reaches Claude Code"));
+        assert_eq!(note("attend.chat.mouse", &Place::User), None);
+        write(&file, held);
+        assert!(unset_at("attend.listening", &here, &proj).unwrap().said.contains(&format!("removed {both}")));
+        assert_eq!(read(&file), "mods:\n  attend:\n    keepwarm: 'off'\n");
     }
 
     /// A section that fails the schema in the file written falls back to

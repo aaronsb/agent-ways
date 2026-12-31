@@ -62,12 +62,15 @@ pub struct Setting {
     /// What a value is called, as (value, name): the detail pane shows the
     /// name beside the value, and the picker beside each choice.
     pub labels: Vec<(String, String)>,
+    /// What a write of it does beyond the value, as (label, text): the
+    /// review shows it with the change, before anything is written.
+    pub effects: Vec<(&'static str, String)>,
 }
 
 impl Setting {
     pub fn new(kind: Kind, value: impl Into<String>, source: impl Into<String>) -> Self {
         let value = value.into();
-        Setting { kind, loaded: value.clone(), value, default: None, source: source.into(), store: None, locked: None, labels: Vec::new() }
+        Setting { kind, loaded: value.clone(), value, default: None, source: source.into(), store: None, locked: None, labels: Vec::new(), effects: Vec::new() }
     }
     /// Name the values in `labels`, as (value, name).
     pub fn labels(mut self, labels: Vec<(String, String)>) -> Self {
@@ -85,6 +88,11 @@ impl Setting {
     pub fn store(mut self, layer: impl Into<String>, file: PathBuf, key: impl Into<String>) -> Self {
         let shown = file.display().to_string();
         self.store = Some(Store { layer: layer.into(), file, key: key.into(), shown });
+        self
+    }
+    /// Say in the review what a write of it does beyond the value.
+    pub fn effects(mut self, effects: Vec<(&'static str, String)>) -> Self {
+        self.effects = effects;
         self
     }
     /// Show the store's file as `label`.
