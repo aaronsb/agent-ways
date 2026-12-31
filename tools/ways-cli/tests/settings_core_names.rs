@@ -866,7 +866,8 @@ fn installing_the_mod_starts_no_agent() {
     assert_eq!(listening(&f, "codex"), "dormant");
 }
 
-/// Adding a home whose settings already let attend start turns says so.
+/// Adding or enabling a home whose settings already let attend start turns
+/// says so.
 #[test]
 fn adding_a_home_says_what_starts_turns_there() {
     let f = Fx::new();
@@ -878,6 +879,11 @@ fn adding_a_home_says_what_starts_turns_there() {
     f.write(&home_file(&f, &other), "attend:\n  listening: active\n");
     f.write(&f.user(), &list);
     let (out, err, _) = f.run(&["manage", "target", "add", other.to_str().unwrap(), "--harness", "claude-code", "--commit"]);
-    let said: Vec<&str> = err.lines().filter(|l| l.contains("attend can start turns in ")).collect();
-    assert!(said.len() == 1 && said[0].contains("attend.listening: active in "), "{out}{err}");
+    let said = |err: &str| err.lines().filter(|l| l.contains("attend can start turns in ") && l.contains("attend.listening: active in ")).count();
+    assert_eq!(said(&err), 1, "{out}{err}");
+    // So does enabling it, and disabling it does not.
+    for (verb, times) in [("disable", 0), ("enable", 1)] {
+        let (out, err, _) = f.run(&["manage", "target", verb, other.to_str().unwrap(), "--commit"]);
+        assert_eq!(said(&err), times, "{verb}: {out}{err}");
+    }
 }

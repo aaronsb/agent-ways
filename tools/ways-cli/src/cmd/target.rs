@@ -490,7 +490,12 @@ fn set_enabled(dir: &str, enabled: bool, mode: Mode) -> Result<()> {
     if enabled && !target.dir().is_dir() {
         bail!("{} does not exist; a target must be a directory to enable", target.dir().display());
     }
-    reconcile::run_for_targets(&[target], Run::default())
+    let (kind, home) = (target.harness_kind(), target.dir());
+    let reconciled = reconcile::run_for_targets(&[target], Run::default());
+    if let Some(kind) = kind.filter(|_| enabled) {
+        say_starts(kind, &home);
+    }
+    reconciled
 }
 
 pub fn enable(dir: &str, mode: Mode) -> Result<()> {
