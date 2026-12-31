@@ -140,7 +140,7 @@ for r in rows:
     if r["session"] == sid:
         r["ts"] = (dt.datetime.strptime(r["ts"], fmt) + shift).strftime(fmt)
 with open(path, "w") as out:
-    out.writelines(json.dumps(r) + "\n" for r in rows)
+    out.writelines(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)
 EOF
   theme agent-ways; launch lv ways session live --project $P --session $A; shot lv "$OUT/session-live.png"
 fi

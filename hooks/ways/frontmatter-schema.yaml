@@ -31,7 +31,7 @@
 #
 # Fields that are NOT firing paths — modifiers consumed by other subsystems:
 #   scope, when.*   preconditions/gates (scan)
-#   refire          re-fire cadence (ADR-126 marker subsystem, not candidate parsing)
+#   refire          read by the firing gate, which refuses a way without it (not candidate parsing)
 #   macro           runs macro.sh (shell hook), not read by the Rust fire path
 #   requires        ADR-116 permission audit only (ways author lint / permissions), not fire-time
 #   pattern_keep    pattern-hygiene lint directive only (ADR-155 §5), not fire-time
@@ -51,22 +51,19 @@ way:
       type: scalar
       required: conditional  # required on every fire-bearing way
       role: |
-        ADR-126 refire specification. Half-life as a fraction of the session
-        context window, resolved against model_to_window() at fire time so
-        way files stay portable across agent frameworks and model
-        generations. Accepts either a numeric fraction (e.g., 0.2) to pin
-        the cadence to today's model, or a preset name (once, rare, normal,
-        frequent, or any custom name defined in config.refire_presets) that
-        tracks the project's current tuning. Fire-bearing ways must carry
-        this field: the firing gate refuses a way without it, so the way never
+        A fraction of the session context window (e.g., 0.2) or a preset name
+        (once, rare, normal, frequent, or any custom name defined in
+        config.refire_presets). The value no longer decides when a way
+        returns: a way is shown once to each agent thread, across compactions
+        and resumes, and comes back only after the agent reads it again with
+        ways_read, 2 compactions after the first read, then 4, then 8
+        (config.refire_backoff). Fire-bearing ways must still carry this
+        field: the firing gate refuses a way without it, so the way never
         reaches the agent (only a Task dispatch to a subagent bypasses the
         gate), and lint reports its absence as an error.
 
         The legacy `curve:` block (ADR-123) is no longer recognized by the
-        schema — lint flags it as unknown/foreign, and existing ways were
-        migrated to `refire:` in PR #71. Non-Exponential shapes (Flat,
-        ActionPotential, ProgressiveStaircase) are not currently in use and
-        would need schema re-addition to author again.
+        schema — lint flags it as unknown/foreign.
     pattern:
       type: regex
       required: optional

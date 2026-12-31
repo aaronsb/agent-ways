@@ -62,7 +62,7 @@ A session is a sequence of **turns**. Each turn has:
 2. **Check firings** — which check IDs appeared (compare against `expect_checks`)
 3. **Epoch counter** — read `/tmp/.claude-epoch-{session}`, compare against `expect_epoch`
 4. **Session markers** — verify markers exist for fired ways, don't exist for unfired
-5. **Idempotency** — ways listed in `expect_ways` should NOT appear again in later turns unless token distance triggers re-disclosure
+5. **Idempotency** — ways listed in `expect_ways` should NOT appear again in later turns, however many tokens pass
 6. **No false positives** — ways NOT in `expect_ways` should not appear
 
 ## Session Scenarios
@@ -115,11 +115,11 @@ Turn 2: PreToolUse ExitPlanMode → nothing (tool_event: [PostToolUse])
 Turn 3: PostToolUse Workflow → nothing (tool_name: names ExitPlanMode only)
 Turn 4: PostToolUseFailure ExitPlanMode → nothing (the event is not listed)
 Turn 5: PostToolUse ExitPlanMode → testdomain/tool-trigger, PostToolUse envelope
-Turn 6: same, inside the refire window → nothing
-Turn 7: same, far past the window → fires again
+Turn 6: same → nothing (shown once to its thread)
+Turn 7: same, 900K tokens on → nothing
 ```
 
-Tests: `tool_name:` regex on the tool name, `tool_event:`, `when:` file_exists, refire across rounds. Test: `scenario_tool_triggers`.
+Tests: `tool_name:` regex on the tool name, `tool_event:`, `when:` file_exists, shown once across rounds. Test: `scenario_tool_triggers`.
 
 ### Scenario 4: Check Scoring Curve
 
@@ -171,15 +171,17 @@ Turn 4 (project without Makefile): same bash → check does NOT fire
 
 Tests: `when:` project gate, `when:` file_exists gate.
 
-### Scenario 8: Token-Gated Re-Disclosure (ADR-123, ADR-126)
+### Scenario 8: Shown Once
 
 ```
-Turn 1: prompt → way fires, token position stamped
-... simulate 250K tokens of conversation ...
-Turn N: prompt → same way fires AGAIN (re-disclosure)
+Turn 1: prompt → way fires
+... any number of tokens, a compaction, a resume ...
+Turn N: prompt → nothing; one way_suppressed row a window (shown)
+... the agent reads the way, two compactions pass ...
+Turn M: prompt → same way fires AGAIN (re-disclosure)
 ```
 
-Tests: token position tracking, context window detection, re-disclosure threshold.
+Tests: the record of shown ways, the compaction epoch, the back-off by reads. Test file: `refire_backoff.rs`.
 
 ## Implementation Design
 
@@ -302,4 +304,4 @@ After all scenarios run, report:
 5. Scenario 5 (progressive disclosure)
 6. Scenario 4 (check scoring)
 7. Scenarios 6-7 (scope + preconditions)
-8. Scenario 8 (re-disclosure) — requires fake transcript for token position
+8. Scenario 8 (shown once) — requires compactions between turns

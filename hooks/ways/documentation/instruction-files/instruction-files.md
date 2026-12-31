@@ -10,7 +10,7 @@ scope: agent, subagent
 
 An agent reads the applicable `AGENTS.md` or `CLAUDE.md` when it starts work in a directory. A repository can have several, each covering a different part of the tree. For example, `web/AGENTS.md` can give the test command for the web client.
 
-Ways surface guidance during the conversation. A question about releasing the client, a build command or an edit to a package manifest can each trigger a way. It can fire again later when the same work comes up.
+Ways surface guidance during the conversation. A question about releasing the client, a build command or an edit to a package manifest can each trigger a way. Each agent is shown it once, when the work first comes up.
 
 Keep existing instruction files in place without asking about migration. If the user asks to move a rule into a way, preserve its directory scope and check what will trigger it.
 

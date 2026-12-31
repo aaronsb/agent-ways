@@ -5,7 +5,7 @@ Diagrams of the ways trigger system: what runs on each hook event, how a way is 
 Two names recur below:
 
 - `{SESSIONS_ROOT}` is `$XDG_RUNTIME_DIR/agent-ways/sessions`, or `/tmp/agent-ways-sessions-{uid}` where that variable is unset (`%LOCALAPPDATA%/agent-ways/sessions` on Windows). `ways` creates the `/tmp` folder mode 0700, and refuses to run on one that is a symlink, belongs to another user, or lets other users in. `{SESSIONS_ROOT}/{member_id}/` holds one session's state, named by attend's member id: a Claude Code session's own id, and an id derived from another harness's native id, which the folder's `native` file records. gen1's `claude-sessions` folder is neither read nor removed.
-- Firing state is kept **per agent**. The main agent's engagement, way tokens, way epochs, epoch counter and check fires sit at the session root. A subagent's sit under `{SESSIONS_ROOT}/{member_id}/agents/{agent_id}/`, and its token position, context window and model are read from its own transcript. Way markers are per agent too: `ways/{way_id}/.marker.{agent_id}`, with `main` for the main agent. A way shown to a subagent therefore does not silence it for the main agent, or the reverse.
+- Firing state is kept **per agent**. The record of the ways each agent was shown is one file per agent under the state root, and outlives a compaction. The state of the current context window, which is the main agent's way tokens, way epochs, epoch counter and check fires, sits at the session root. A subagent's sits under `{SESSIONS_ROOT}/{member_id}/agents/{agent_id}/`, and its token position and model are read from its own transcript. Way markers are per agent too: `ways/{way_id}/.marker.{agent_id}`, with `main` for the main agent. A way shown to a subagent therefore does not silence it for the main agent, or the reverse.
 
 ## Where the runtime lives
 
@@ -14,7 +14,7 @@ Two names recur below:
 | App | `$XDG_DATA_HOME/agent-ways` | The source checkout, the built binaries, and the shipped ways under `hooks/ways/`. Replaced on update. |
 | Projection | `~/.claude` (and each extra target) | `skills`, `agents` and `commands` are linked from the app. `ways manage repair` three-way merges the repo's `settings.json` hooks block into the target's `settings.json`, each command naming the app's `bin/ways` or a script in the app by its absolute path. |
 | User config | `$XDG_CONFIG_HOME/agent-ways` | `config.yaml`, your own ways under `ways/`, the judge settings in `agent.yaml`, and per-target `targets/<key>/config.yaml`. Survives updates. |
-| State | `$XDG_STATE_HOME/agent-ways` | `events.jsonl`, the work-boundary judge's records under `briefs/`, and per session, each named by its member id: the subagent switch under `subagent-switch/`, the refire counts under `refire-counts/`, and the judge state under `judge/`. |
+| State | `$XDG_STATE_HOME/agent-ways` | `events.jsonl`, the work-boundary judge's records under `briefs/`, and per session, each named by its member id: the subagent switch under `subagent-switch/`, the record of the ways each agent was shown under `refire-counts/` (with each agent's last request, where the harness has no transcript agent-ways can read), and the judge state under `judge/`. |
 | Cache | `$XDG_CACHE_HOME/agent-ways/user` | The embedding corpora (`ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl`), `embed-manifest.json` with the calibration, and the GGUF models. Regenerable. |
 | Session | `{SESSIONS_ROOT}/{member_id}` | Markers, per-agent firing state, the subagent stash, the last response. Cleared on SessionStart startup, compact and clear. |
 
@@ -40,7 +40,7 @@ sequenceDiagram
         W->>G: judge the candidates (at most 8, with the last turn)
         G-->>W: P(yes) per way
         W-->>C: inject ways with P(yes) ≥ 0.3
-        Note right of W: a blocked way leaves no marker and keeps its refire budget
+        Note right of W: a blocked way is not recorded as shown
     end
 
     rect rgba(106, 27, 154, 0.15)
@@ -64,23 +64,22 @@ sequenceDiagram
         C->>W: PreToolUse:Task → ways hook task (match, write stash)
         C->>S: subagent starts
         W-->>S: SubagentStart → ways hook subagent-start injects the stashed ways
-        Note right of S: the subagent keeps its own markers and refire state
+        Note right of S: the subagent keeps its own record of the ways it was shown
         S-->>C: findings
     end
 
     rect rgba(21, 101, 192, 0.15)
         Note over U,W: A later prompt on the same topic
         U->>C: "Now check the tests again"
-        Note right of W: testing way inside its refire window → way_suppressed (refire)
-        Note right of W: re-disclosed once its refire fraction of the window has passed
+        Note right of W: testing way was shown once already → way_suppressed (shown)
     end
 
     rect rgba(198, 40, 40, 0.15)
         Note over U,S: Auto-compact
         C->>W: SessionStart:compact → ways hook session-start
-        W->>W: clear {SESSIONS_ROOT}/{member_id}/
-        W-->>C: core.md again from the state scan
-        Note right of C: every way can fire again on its next match
+        W->>W: clear {SESSIONS_ROOT}/{member_id}/, keep the record of shown ways
+        W-->>C: core.md again from the state scan, with a line naming the ways shown
+        Note right of C: a way already shown stays quiet until the agent reads it (ways_read)
     end
 ```
 
@@ -155,14 +154,14 @@ flowchart LR
     On -->|subagent-start| Claim["claim the oldest stash"]:::gate
 
     Match -->|prompt, queued| Judge{"Relevance judge<br/>ways agent socket"}:::gate
-    Match -->|command, file| Refire
-    Judge -->|pass| Refire
+    Match -->|command, file| Held
+    Judge -->|pass| Held
     Judge -->|block| Blocked["not shown, no marker"]:::other
-    State --> Refire
-    Post --> Refire
-    Refire{"Inside the refire window,<br/>or over the 10,000-char budget?<br/>(no budget on the state lane)"}:::gate
-    Refire -->|no| Out["inject, stamp the per-agent marker"]:::output
-    Refire -->|yes| Supp["way_suppressed"]:::other
+    State --> Held
+    Post --> Held
+    Held{"Already shown to this agent,<br/>or over the 10,000-char budget?<br/>(no budget on the state lane)"}:::gate
+    Held -->|no| Out["inject, stamp the per-agent marker"]:::output
+    Held -->|yes| Supp["way_suppressed"]:::other
 
     TaskM --> Stash[("{SESSIONS_ROOT}/{sid}/subagent-stash/")]:::output
     Stash -.-> Claim
@@ -226,7 +225,7 @@ sequenceDiagram
     end
 ```
 
-The stashed ways are emitted whatever the parent has already been shown. Each fire is then recorded under the subagent's own id, so the subagent's later hooks follow their own refire windows.
+The stashed ways are emitted whatever the parent has already been shown. Each fire is then recorded under the subagent's own id, so its later hooks do not show those ways again.
 
 ### Scope Filtering
 
@@ -275,35 +274,39 @@ sequenceDiagram
 
 ## Disclosure Cadence
 
-Each (way, agent) pair in a session moves through these states. A way's `refire:` value is a fraction of the agent's context window (ADR-126): `once` 1.0, `rare` 0.4, `normal` 0.15, `frequent` 0.05, or a number.
+Each (way, agent) pair in a session moves through these states. A way is shown once to each agent thread: main and every subagent apart, across compactions and resumes. It comes back only after the agent reads it again with `ways_read`.
 
 ```mermaid
 stateDiagram-v2
     classDef notShown fill:#C62828,stroke:#B71C1C,color:#fff,font-weight:bold
     classDef shown fill:#2E7D32,stroke:#1B5E20,color:#fff,font-weight:bold
+    classDef waiting fill:#6A1B9A,stroke:#4A148C,color:#fff,font-weight:bold
     classDef eligible fill:#E65100,stroke:#BF360C,color:#fff,font-weight:bold
 
-    state "NotShown (no marker)" as NotShown
-    state "Shown (marker holds token_pos)" as Shown
-    state "Eligible again" as Eligible
+    state "Not shown" as NotShown
+    state "Shown" as Shown
+    state "Waiting" as Waiting
+    state "May return" as Eligible
 
     [*] --> NotShown
-    NotShown --> Shown: match, judge pass, fits the budget
-    NotShown --> NotShown: judge block (way_judged), no marker
-    NotShown --> NotShown: no room (way_suppressed context_cap)
-    Shown --> Shown: match inside the window (way_suppressed refire)
-    Shown --> Eligible: refire × window tokens consumed
-    Eligible --> Shown: match, judge pass, fits (way_redisclosed)
-    Eligible --> Eligible: judge block or no room
-    Shown --> NotShown: SessionStart compact or clear
-    Eligible --> NotShown: SessionStart compact or clear
+    NotShown --> Shown: match, judge pass, fits the budget (way_fired)
+    NotShown --> Shown: the agent reads it (way_pulled)
+    NotShown --> NotShown: judge block (way_judged) or no room (way_suppressed context_cap)
+    Shown --> Shown: match in any window (way_suppressed shown)
+    Shown --> Waiting: read in a later window
+    Waiting --> Waiting: match (way_suppressed waiting), or another read
+    Waiting --> Eligible: g^n compactions since the last showing or read
+    Eligible --> Waiting: match, judge pass, fits (way_redisclosed)
 
     class NotShown notShown
     class Shown shown
+    class Waiting waiting
     class Eligible eligible
 ```
 
-The marker is `{SESSIONS_ROOT}/{member_id}/ways/{way_id}/.marker.{agent_id}`. The judge runs on the prompt and queued lanes only, so the judge-block edges apply there. A `session-start` state way shows once per marker reset rather than on a refire window.
+n counts the reads after the showing, one per context window, and g is `refire_backoff`: 2 compactions after the first read, then 4, then 8 at the default. A read in the window the way was shown in changes nothing, since its text is still in context. `ways session reset --confirm` returns every way to Not shown.
+
+The record is `$XDG_STATE_HOME/agent-ways/refire-counts/{member_id}/{agent_id}.json`, outside the session folder that a compaction clears. It rules every trigger, `session-start` and the other state triggers included. The session folder also holds a marker for each way shown in the current window, `ways/{way_id}/.marker.{agent_id}`, which checks read.
 
 ## Trigger Matching
 
@@ -354,7 +357,7 @@ flowchart LR
     Hits -->|command, file| Show
     Judge -->|pass| Show
     Judge -->|block| JB["way_judged block"]:::silent
-    Show{"disabled? refire window?<br/>context budget?"}:::gate
+    Show{"disabled? already shown?<br/>context budget?"}:::gate
     Show -->|admitted| Out["additionalContext"]:::output
     Show -->|held| WS["way_suppressed"]:::silent
 ```
@@ -450,9 +453,9 @@ sequenceDiagram
     Lane->>Show: way id, session, trigger, budget
 
     rect rgba(198, 40, 40, 0.12)
-        Show->>Show: refire check for this agent
-        alt inside the refire window
-            Show-->>Lane: nothing (way_suppressed refire)
+        Show->>Show: read this agent's record
+        alt already shown
+            Show-->>Lane: nothing (way_suppressed shown or waiting)
         else static body does not fit the budget
             Show-->>Lane: nothing (way_suppressed context_cap)
         end
@@ -473,9 +476,9 @@ sequenceDiagram
     end
 
     rect rgba(46, 125, 50, 0.15)
-        Show->>Show: lock, re-check refire, admit to the budget
-        Show->>Show: record the fire, stamp the marker and token position
-        Note right of Show: eligible again after the refire fraction of the window
+        Show->>Show: lock, re-check the record, admit to the budget
+        Show->>Show: record the way as shown, stamp the marker and token position
+        Note right of Show: quiet from here on, until the agent reads the way again
     end
 ```
 
@@ -561,14 +564,14 @@ flowchart TB
 
     ORD --> J{"relevance judge<br/>one request, at most 8"}:::gate
     J -->|block| B["way_judged block"]:::silent
-    J -->|pass| R{"per way: inside the refire window?"}:::gate
-    R -->|yes| S["way_suppressed refire"]:::silent
+    J -->|pass| R{"per way: already shown to this agent?"}:::gate
+    R -->|yes| S["way_suppressed shown"]:::silent
     R -->|no| C{"fits the 10,000-char budget?"}:::gate
     C -->|no| S2["way_suppressed context_cap"]:::silent
     C -->|yes| O["shown"]:::output
 ```
 
-Each way keeps its own marker, so several ways can fire from one prompt and each re-discloses on its own `refire:` cadence. A child that fired only because its parent fired earlier in the same scan is withheld when that parent is not shown.
+Each way has its own entry in the agent's record, so several ways can fire from one prompt, each of them once. A child that fired only because its parent fired earlier in the same scan is withheld when that parent is not shown.
 
 ## Project-Local Override
 
@@ -601,4 +604,5 @@ The first root that has the id shadows it in every root below (ADR-143), for mat
 - ADR-142: the app is an XDG application, and `~/.claude` links into it.
 - ADR-184: each Claude Code config directory agent-ways is active in is a target, and the repair merges the hooks block into each one.
 - ADR-504 §11: a hook is a transport adapter over `ways hook <event>`, which makes every decision.
+- ADR-715: a way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.
 - ADR-519: `~/.claude` holds only what Claude Code reads, so the shipped ways, the hook scripts and the binaries stay in the app.

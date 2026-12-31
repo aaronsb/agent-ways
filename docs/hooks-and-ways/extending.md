@@ -35,9 +35,9 @@ A way is a directory holding `{wayname}.md`: YAML frontmatter, then the guidance
 
 ### `refire:` is required
 
-Every way that fires on something needs a `refire:` field. That covers any way with `description:` and `vocabulary:`, `pattern:`, `commands:`, `files:`, `tool_name:` or `trigger:`. The firing gate resolves the way's cadence before its first fire and refuses a way without one, so a way with no `refire:` never reaches the agent, not even once. The one exception is the Task lane: a way that matches a Task prompt is stashed for the subagent without passing the gate. `ways author lint` reports a missing `refire:` as an error. The scaffolder writes `refire: 0.15`.
+Every way that fires on something needs a `refire:` field. That covers any way with `description:` and `vocabulary:`, `pattern:`, `commands:`, `files:`, `tool_name:` or `trigger:`. The firing gate reads the field before the way's first fire and refuses a way without one, so a way with no `refire:` never reaches the agent, not even once. The one exception is the Task lane: a way that matches a Task prompt is stashed for the subagent without passing the gate. `ways author lint` reports a missing `refire:` as an error. The scaffolder writes `refire: 0.15`.
 
-`refire:` takes a fraction of the context window (`0.15`) or a preset name (`once`, `rare`, `normal`, `frequent`). It sets how long a way stays quiet after it fires before it may disclose again. See [context-decay.md](context-decay.md) for the model behind it. Check files and attend handlers are exempt; they ride on their parent way or on a signal.
+`refire:` takes a fraction of the context window (`0.15`) or a preset name (`once`, `rare`, `normal`, `frequent`). The value no longer decides when a way returns: a way is shown once to each agent, and comes back only after the agent reads it again. Write the body so that one reading is enough. See [context-decay.md](context-decay.md) for the reasons. An attend handler needs no `refire:`. The agent asks for it with `ways show attend`, which prints it every time, and records the showing as a read when the handler has the field. Check files need none either; they ride on their parent way.
 
 ### Choosing a matching mode
 

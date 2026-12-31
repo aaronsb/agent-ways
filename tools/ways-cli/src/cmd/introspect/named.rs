@@ -57,7 +57,7 @@ fn expand(short: &str) -> Vec<String> {
 /// The native id of the session `id` names, which the event log and the
 /// transcripts are read by. `id` is a native id or a member id; the two
 /// differ on every harness but Claude Code. A session is known by its state,
-/// a refire count, a Claude Code transcript or an event on record. The event
+/// a record of shown ways, a Claude Code transcript or an event on record. The event
 /// log is read only when no file gives the native id, since it is slow.
 fn native(id: &str) -> Option<String> {
     let plain = session::is_plain_session_id(id);
@@ -69,7 +69,7 @@ fn native(id: &str) -> Option<String> {
             return Some(id.to_string());
         }
     }
-    let has_state = || plain && (session::session_dir(id).is_dir() || session::refire_count::files(id).is_some());
+    let has_state = || plain && (session::session_dir(id).is_dir() || session::shown::files(id).is_some());
     logged(id).or_else(|| has_state().then(|| id.to_string()))
 }
 

@@ -30,7 +30,7 @@
 //!    native id, and the member id is derived from it.
 //! 4. A tool shell whose harness variable names the id, such as Codex's
 //!    `CODEX_THREAD_ID`: that harness, and the derived member id.
-//! 5. A store under the state root (the refire counts, the judge state or
+//! 5. A store under the state root (the record of shown ways, the judge state or
 //!    the subagent switch) that holds an entry named by the member id a
 //!    harness other than Claude Code derives from the id: that harness,
 //!    and that member id. It finds a session whose runtime folder is gone,
@@ -267,11 +267,11 @@ pub fn recorded_native(id: &str) -> Option<String> {
 }
 
 /// Whether a store under the state root that is keyed by member id holds
-/// an entry named `member`: the refire counts, the judge state or the
+/// an entry named `member`: the record of shown ways, the judge state or the
 /// subagent switch.
 fn stored(member: &str) -> bool {
     [
-        crate::session::refire_count::root(),
+        crate::session::shown::root(),
         ways_agent_core::engine::judge_state_root(),
         crate::session::subagent_switch_root(),
     ]

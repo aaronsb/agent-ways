@@ -3,11 +3,11 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 //! Reset session state — clear markers, epochs, check fire counts, and the
-//! refire back-off counts.
+//! record of which ways each agent thread was shown.
 //!
 //! Unjams stale session state without restarting Claude Code. A session's
-//! clocks and markers live under `sessions_root()/{member_id}/`, and its
-//! per-thread fire counts and compaction epoch under the state root's
+//! markers and counters live under `sessions_root()/{member_id}/`, and its
+//! per-thread record and compaction epoch under the state root's
 //! `refire-counts/{member_id}/`. `--session` takes either id of the
 //! session, its native id or its member id; with the runtime folder gone,
 //! a native id other than Claude Code's resolves through the stores its
@@ -18,7 +18,7 @@
 //! counts survive a compaction or a resume.
 //!
 //! References:
-//! - ADR-711 §1: the fire count lives outside the session directory so the
+//! - ADR-711 item 1: the record lives outside the session directory so the
 //!   compaction reset does not erase it.
 //! - ADR-519 item 4: each session's state is keyed by member id.
 
@@ -99,18 +99,18 @@ pub fn run(session: Option<&str>, all: bool, confirm: bool) -> Result<()> {
     for sid in &sessions {
         let short_id = &sid[..sid.len().min(12)];
         if dry_run {
-            // The counts outlive the runtime folder, as after a reboot, and
+            // The record outlives the runtime folder, as after a reboot, and
             // a confirmed reset removes them, so they are reported without
             // it too.
             let dir = session_state(sid);
-            let counts = session::refire_count::files(sid);
-            if dir.is_none() && counts.is_none() {
+            let record = session::shown::files(sid);
+            if dir.is_none() && record.is_none() {
                 continue;
             }
-            let files = dir.as_deref().map_or(0, count_files) + counts.unwrap_or(0);
+            let files = dir.as_deref().map_or(0, count_files) + record.unwrap_or(0);
             say!(out, "Session {short_id}... ({files} state files)");
-            if let Some(n) = counts {
-                say!(out, "  refire counts: {n} files");
+            if let Some(n) = record {
+                say!(out, "  record of shown ways: {n} files");
             }
             let ways = session::list_fired_ways(sid);
             if !ways.is_empty() {
@@ -120,12 +120,12 @@ pub fn run(session: Option<&str>, all: bool, confirm: bool) -> Result<()> {
             if epoch > 0 {
                 say!(out, "  epoch: {epoch}");
             }
-            let compactions = session::refire_count::compaction_epoch(sid);
+            let compactions = session::shown::compaction_epoch(sid);
             if compactions > 0 {
                 say!(out, "  compactions: {compactions}");
             }
         } else {
-            let count = clear_session(sid).unwrap_or(0) + session::refire_count::clear(sid).unwrap_or(0);
+            let count = clear_session(sid).unwrap_or(0) + session::shown::clear(sid).unwrap_or(0);
             if count > 0 {
                 say!(out, "Session {short_id}...: cleared ({count} state files)");
                 total += count;
@@ -145,7 +145,7 @@ pub fn run(session: Option<&str>, all: bool, confirm: bool) -> Result<()> {
         for line in [
             "Note: resetting mid-session causes all ways to re-fire on the next",
             "hook invocation. Core guidance, checks, progressive disclosure state",
-            "and each way's refire back-off count restart from scratch. This is",
+            "and the record of which ways were shown restart from scratch. This is",
             "safe but noisy — best used when the session feels jammed or after",
             "significant context shifts.",
         ] {

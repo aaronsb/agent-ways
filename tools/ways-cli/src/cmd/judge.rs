@@ -382,7 +382,7 @@ fn mod_host() -> Result<(), String> {
 
 /// Writes one gate setting in the user layer, as `ways settings set` does.
 fn set(key: &str, value: &str) -> Result<()> {
-    super::settings::set(key, value, None).map_err(|f| anyhow!("{}", f.message))
+    super::settings::set(key, value, None, None).map_err(|f| anyhow!("{}", f.message))
 }
 
 /// The choice the operator picks; None on skip, end of input, or a second

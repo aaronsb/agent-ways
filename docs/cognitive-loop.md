@@ -44,7 +44,7 @@ flowchart LR
         Sensors["sensors<br/>(file, git, context, peers)"]:::cheap
         Attend["attend<br/>(salience, insistence, state)"]:::cheap
         Matcher["ways matcher<br/>(embedding)"]:::cheap
-        Gate["refire gate<br/>(ADR-126)"]:::cheap
+        Gate["shown once"]:::cheap
         Log["event log<br/>(events.jsonl)"]:::cheap
     end
 
@@ -105,7 +105,7 @@ scope: agent, subagent
 ...
 ```
 
-This is the frontmatter of the shipped `softwaredev/delivery/commits` way. `description` and `vocabulary` drive semantic matching, `pattern` matches prompt text, `commands` matches the Bash command, `refire` sets how much of the context window must pass before it can re-disclose, and `scope` says which agents get it.
+This is the frontmatter of the shipped `softwaredev/delivery/commits` way. `description` and `vocabulary` drive semantic matching, `pattern` matches prompt text, `commands` matches the Bash command, `refire` is a field every way that fires declares, and `scope` says which agents get it.
 
 When Claude is about to run `git commit`, the `PreToolUse` hook fires, the matcher finds this way, and the body is injected into Claude's context right before the tool call. Claude reads the premises, writes a good message, runs the commit. No one had to encode rules; the way provided the reasoning.
 
@@ -119,21 +119,21 @@ The naive approach would be: at session start, inject every way that's possibly 
 2. **Attention dilution.** Claude reads what's nearest the current conversation most carefully. Guidance injected at startup becomes guidance buried under forty turns of later content. See [hooks-and-ways/context-decay.md](hooks-and-ways/context-decay.md) for the formal model.
 3. **Habituation.** If every way fires on every possible trigger, Claude's context becomes a soup of guidance that doesn't map to what's happening right now.
 
-**Progressive disclosure** ([ADR-105](architecture/ways/ADR-105-progressive-disclosure-for-way-trees.md)) and **window-relative re-disclosure** ([ADR-126](architecture/ways/ADR-126-window-relative-refire.md)) address this together. The rules:
+**Progressive disclosure** and **showing a way once** address this together. The rules:
 
 - Ways only fire when their triggers match the current situation, never speculatively
-- Once a way has fired, it is marked as "disclosed" and will not fire again until its re-disclosure cooldown expires
-- The cooldown is measured in *tokens of context consumed since the disclosure*, as a fraction of the model's context window — not wall-clock, not turns, tokens
-- Each agent keeps its own cooldowns: a subagent's disclosures do not silence the main agent's, or the reverse
-- When the cooldown has passed and the trigger fires again, the way re-surfaces fresh
+- Once a way has been shown to an agent, it does not fire again in that agent's thread, in this context window or a later one
+- Each agent keeps its own record: what a subagent was shown does not silence the main agent, or the reverse
+- After a compaction one line names the ways the agent was shown, and an agent that needs one whose text is gone reads it with `ways_read`, which delivers it at once
+- That read opens the way to return on a match, after 2 compactions, then 4, then 8 as the agent reads it again
 
-This is *habituation* in the biological sense. The first mention of something is fully attended to. Repeated mentions become background. If the signal disappears for long enough and returns, it becomes fresh again. Claude's attention budget is managed by the cheap substrate (the refire gate) so that Claude's reasoning gets each signal at the right level of prominence.
+This is *habituation* in the biological sense. The first mention of something is fully attended to, and repeated mentions become background. The cheap substrate cannot tell whether Claude has taken a premise in or lost it, so it does not guess: Claude says so by reading the way again.
 
-The mental model: **ways are a rate-limited stream of premises**. Claude does not read them all at once; Claude reads them as the situation calls for them, with the understanding that anything already disclosed is still in context unless compaction has happened.
+The mental model: **ways are premises delivered once, at the moment they apply**. Claude does not read them all at once; Claude reads them as the situation calls for them. A compaction removes their text, and `ways_read` brings back the ones that are still needed.
 
 ## Empirical tuning: letting telemetry revise the thresholds
 
-The thresholds, refire fractions and vocabularies above were set by authorial judgment. [ADR-134](architecture/ways/ADR-134-empirical-auto-tuning-from-fire-and-near-miss-telemetry.md) feeds the matcher's own record back into them: fires, near-misses and the judge's verdicts accumulate in `$XDG_STATE/agent-ways/events.jsonl`, and `ways tune precision` reports which ways keep firing into the wrong kind of session. Vocabulary is never auto-applied, and the threshold auto-tune is deferred. The loop is described in [hooks-and-ways.md](hooks-and-ways.md#telemetry) and the fire rule in [engine-reference.md](hooks-and-ways/engine-reference.md).
+The thresholds and vocabularies above were set by authorial judgment. The matcher's own record feeds back into them: fires, near-misses and the judge's verdicts accumulate in `$XDG_STATE/agent-ways/events.jsonl`, and `ways tune precision` reports which ways keep firing into the wrong kind of session. Vocabulary is never auto-applied, and the threshold auto-tune is deferred. The loop is described in [hooks-and-ways.md](hooks-and-ways.md#telemetry) and the fire rule in [engine-reference.md](hooks-and-ways/engine-reference.md).
 
 ## Memory across sessions: the event log and repo artifacts
 
@@ -143,7 +143,7 @@ The **event log** (`$XDG_STATE/agent-ways/events.jsonl`) is the durable record o
 
 **What was understood** persists in the repository, not in a session-side store. Decisions go into ADRs, working knowledge into ways, open work into GitHub issues, and change history into commit messages and PR descriptions. Claude Code's auto-memory (`MEMORY.md`) loads at every session start, so `ways init` seeds it with routing guidance that sends project knowledge to those artifacts and keeps memory for short cross-project facts about the user ([ADR-128](architecture/practice/ADR-128-memory-as-repo-portable-ways-seed-routing-over-accumulated-snapshots.md)). Those artifacts travel with the repository, pass review and lint, and are read by teammates and CI as well as by later sessions.
 
-Before compaction, the awareness layer prompts the capture. At 90% context, attend's context sensor points Claude at `ways show attend context-pressure`, which lists four steps for before the window closes: capture decisions and the approaches tried, update tasks, save to memory anything useful across conversations, and commit work. Memory there is read through the routing above: project knowledge goes to repo artifacts.
+Before compaction, the awareness layer prompts the capture. At 85% context and again at 90%, attend's context sensor points Claude at `ways show attend context-pressure`, in every context window that fills that far. The command prints its guidance each time it is run. It lists four steps for before the window closes: capture decisions and the approaches tried, update tasks, save to memory anything useful across conversations, and commit work. Memory there is read through the routing above: project knowledge goes to repo artifacts.
 
 The **forgetting principle** is the counterpart. Most of what passes through a session is not worth keeping. What Claude writes into a repo artifact persists; everything else ends with the session. The event log keeps only the record of what fired, not the reasoning around it.
 
@@ -206,7 +206,7 @@ sequenceDiagram
         M-->>C: delivered at the turn's end or the next turn
         C->>C: read, recognize stakes, decide to engage
         C->>W: ways show attend/<signal>
-        W->>W: render the way, record the fire
+        W->>W: render the way, record the read
         W-->>C: way body injected
         C->>C: integrate guidance, act
     end
@@ -229,7 +229,7 @@ flowchart TB
     W["<b>Wake</b><br/>core ways injected<br/>memory seed checked<br/>sensor host started"]:::cheap
     P["<b>Perception</b><br/>sensors observe<br/>environment + self"]:::cheap
     D["<b>Delivery</b><br/>attend mod delivers<br/>reports and messages<br/>hooks deliver<br/>sync injections"]:::cheap
-    At["<b>Attention</b><br/>relevance judge<br/>refire gate<br/>salience scoring"]:::mixed
+    At["<b>Attention</b><br/>relevance judge<br/>shown-once gate<br/>salience scoring"]:::mixed
     R["<b>Reasoning</b><br/>Claude integrates<br/>observations +<br/>guidance"]:::expensive
     Ac["<b>Action</b><br/>tools, edits,<br/>responses"]:::expensive
     Ca["<b>Capture</b><br/>fires logged<br/>decisions recorded<br/>in repo artifacts"]:::cheap
@@ -255,7 +255,7 @@ Stage by stage:
 - **Wake.** A new session begins. SessionStart hooks inject the core ways, and `ways init` checks the memory seed. In a project set to listen, the attend mod starts listening and starts the sensor host; any other session listens once the agent calls `attend_listen`. Claude reads the orientation context and begins working.
 - **Perception.** The sensor host runs its sensors in the background, watching Claude's context state, workspace files, peer sessions, and approaching consequences. Most observations are silent; only state transitions worth surfacing are written to the signal store.
 - **Delivery.** The attend mod wakes an idle session for a peer message, and a Stop hook drains pending messages and sensor reports at the turn boundary. Hooks deliver synchronous way injections at event boundaries (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, etc.). All of them land on Claude's attention surface.
-- **Attention.** On the prompt lanes the relevance judge drops candidates that do not fit the turn. The refire gate ([ADR-126](architecture/ways/ADR-126-window-relative-refire.md)) holds back ways disclosed too recently for this agent. Fresh signals get full weight. Deterministic code and one bounded judge call decide what reaches Claude's reasoning.
+- **Attention.** On the prompt lanes the relevance judge drops candidates that do not fit the turn. The gate holds back ways this agent was already shown. Fresh signals get full weight. Deterministic code and one bounded judge call decide what reaches Claude's reasoning.
 - **Reasoning.** Claude integrates observations and guidance into its working model and decides what to do.
 - **Action.** Claude acts — edits files, runs tools, responds to the user.
 - **Capture.** Every fire and near-miss this turn is logged to the event log. As context fills, the context-pressure guidance prompts Claude to commit work and record decisions in repo artifacts. The event log is cheap telemetry; offline, that record drives the empirical tuning of thresholds (ADR-134) without touching the loop.
@@ -289,7 +289,6 @@ Ordered roughly by how specific the topic is to your interest:
 - [hooks-and-ways/context-decay.md](hooks-and-ways/context-decay.md) — the attention-decay model underlying progressive disclosure
 
 **If you want to understand specific decisions:**
-- [ADR-126](architecture/ways/ADR-126-window-relative-refire.md) — re-disclosure as a fraction of the context window
 - [ADR-160](architecture/ways/ADR-160-chunked-late-interaction-matching-with-softmax-share-gating-for-way-selection.md) — late-interaction matching
 - [ADR-196](architecture/ways/ADR-196-a-yes-no-relevance-gate-on-way-injection-judged-by-a-hosted-model.md) and [ADR-502](architecture/platform/ADR-502-the-ways-agent-one-resident-daemon-per-user-for-search-judging-and-key-custody.md) — the relevance judge and the ways agent that runs it
 - [ADR-105](architecture/ways/ADR-105-progressive-disclosure-for-way-trees.md) — progressive disclosure for way trees
@@ -327,3 +326,6 @@ Everything else is there when you need it.
 - [ADR-172](architecture/attend/ADR-172-turn-boundary-inbound-delivery-via-a-cli-owned-drain-checkpoint.md): the Stop-hook drain at the end of each turn.
 - [ADR-406](architecture/attend/ADR-406-attend-reaches-agents-through-a-claude-code-mod-that-agent-ways-installs-dormant-by-default-one-status-row-transport-stays-the-signal-store.md): the attend mod.
 - [ADR-416](architecture/attend/ADR-416-awareness-reaches-claude-code-only-through-the-attend-mod-whose-sensor-host-writes-system-signals-to-the-store.md): the mod as the only path, and the sensor host it starts.
+- ADR-105: progressive disclosure for way trees.
+- ADR-134: the tuning loop from fires and near misses.
+- ADR-715: a way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.

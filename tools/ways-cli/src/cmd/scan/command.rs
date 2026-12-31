@@ -19,7 +19,7 @@ use super::order::{order_hits, Hit};
 use super::scoring::{batch_embed_score, capture_show_check, capture_show_way, EmbedScores};
 use super::{
     capped_span, check_semantic_score, compile_trigger, discard, effective_thresholds, effective_thresholds_in_scan,
-    emit_hook_context, has_shown_ancestor, lookbehind, reduce, regex_span, WayCandidate, BUDGET_COMMAND,
+    emit_hook_context, has_shown_ancestor, lookbehind, reduce, regex_span, ShownBefore, WayCandidate, BUDGET_COMMAND,
 };
 
 // ── Command scan ────────────────────────────────────────────────
@@ -52,7 +52,8 @@ pub fn command(
     let reduced_for_embed = reduce::reduce_for_embed(&command.embed_surface(description), BUDGET_COMMAND);
     let embed_matches = batch_embed_score(&reduced_for_embed);
 
-    let surface = CommandSurface { command: &command, description, session_id, scope: &scope, project_dir: &project_dir };
+    let before = ShownBefore::load(session_id);
+    let surface = CommandSurface { command: &command, description, session_id, before: &before, scope: &scope, project_dir: &project_dir };
     let hits = command_hits(&surface, &candidates, &embed_matches, &HashSet::new());
     let checks = collect_checks(&project_dir);
     // A check's semantic score keeps the lookbehind: the assistant's prose
@@ -72,7 +73,7 @@ pub fn command(
             batch_embed_score(&reduce::reduce_for_embed(&query, BUDGET_COMMAND))
         })
     };
-    let matched_checks = check_hits(&checks, &command, session_id, &scope, &project_dir, &check_embed);
+    let matched_checks = check_hits(&checks, &command, &before, &scope, &project_dir, &check_embed);
 
     // The matcher's hits, then the checks, each marked by the read-only
     // refire check, go to the judge (scan/judged.rs) before any fire is
@@ -158,7 +159,7 @@ fn way_trigger(way: &WayCandidate, command: &ShellCommand, regex: bool) -> Trigg
 fn check_hits<'c, 'e>(
     checks: &'c [WayCandidate],
     command: &ShellCommand,
-    session_id: &str,
+    before: &ShownBefore,
     scope: &str,
     project_dir: &str,
     embed_matches: &dyn Fn() -> &'e EmbedScores,
@@ -175,7 +176,7 @@ fn check_hits<'c, 'e>(
             }
         }
         if match_score == 0.0 && !check.description.is_empty() && !check.vocabulary.is_empty() {
-            match_score = check_semantic_score(check, session_id, embed_matches());
+            match_score = check_semantic_score(check, before, embed_matches());
         }
         if match_score > 0.0 {
             out.push((check, match_score));
@@ -242,6 +243,8 @@ pub(super) struct CommandSurface<'a> {
     pub(super) command: &'a ShellCommand,
     pub(super) description: Option<&'a str>,
     pub(super) session_id: &'a str,
+    /// What the agent's thread was shown before the scan.
+    pub(super) before: &'a ShownBefore,
     pub(super) scope: &'a str,
     pub(super) project_dir: &'a str,
 }
@@ -260,7 +263,7 @@ pub(super) fn command_hits(
     embed_matches: &EmbedScores,
     fired_in_scan: &HashSet<String>,
 ) -> Vec<BashHit> {
-    let CommandSurface { command, description, session_id, scope, project_dir } = *surface;
+    let CommandSurface { command, description, before, scope, project_dir, .. } = *surface;
     // Way matching: commands regex + pattern regex + semantic (ADR-155 §4).
     // Hits are collected, then admitted in a fixed order (scan/order.rs).
     // Payload: (channel, matched span, fired only on this scan's parent boost).
@@ -305,7 +308,7 @@ pub(super) fn command_hits(
         if way.trigger.is_some() {
             continue;
         }
-        let (t, scan_boost) = effective_thresholds_in_scan(way, session_id, &fired_ids);
+        let (t, scan_boost) = effective_thresholds_in_scan(way, before, &fired_ids);
         let prob_en = embed_matches.prob_en(&way.corpus_id, way.embeddable());
         let prob_multi = embed_matches.prob_multi(&way.corpus_id, way.embeddable());
         // `semantic:` prefix keeps every consumer that special-cases semantic
@@ -320,7 +323,7 @@ pub(super) fn command_hits(
         };
         if let Some((channel, score)) = fired {
             // Fired only on this scan's parent boost: shown only with that parent.
-            let base = effective_thresholds(way, session_id).semantic;
+            let base = effective_thresholds(way, before).semantic;
             let needs_parent = scan_boost && !score.is_some_and(|p| p >= base);
             fired_ids.insert(way.id.clone());
             hits.push(Hit::scored(&way.id, score, (channel, None, needs_parent)));
@@ -539,6 +542,7 @@ mod judge_trigger_tests {
             command: &command,
             description: Some("fix the parser"),
             session_id: "judge-trigger-test",
+            before: &ShownBefore::load("judge-trigger-test"),
             scope: "agent",
             project_dir: "/p",
         };

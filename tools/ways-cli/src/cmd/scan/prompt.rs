@@ -21,7 +21,7 @@ use super::order::{order_hits, Hit};
 use super::scoring::{batch_embed_score, capture_show_way, EmbedScores};
 use super::{
     body_map, decision, effective_thresholds, effective_thresholds_in_scan, eligible, emit_hook_context,
-    has_shown_ancestor, late_interaction, mask_nonlinguistic, prompt_competitors, reduce, Lane, WayCandidate,
+    has_shown_ancestor, late_interaction, mask_nonlinguistic, prompt_competitors, reduce, Lane, ShownBefore, WayCandidate,
     BUDGET_PROMPT,
 };
 
@@ -48,7 +48,7 @@ pub fn prompt(
     transcript: Option<&str>,
 ) -> Result<()> {
     // The hook's transcript_path names the invoking agent's transcript; the
-    // firing path reads the model id (and the refire window) from it.
+    // firing path reads the model id and the token position from it.
     crate::cmd::show::set_firing_transcript(transcript);
     // The last-scan marker belongs to the turn before; the scan below writes
     // this turn's, and a turn with no scan is left with none.
@@ -205,7 +205,7 @@ fn collect_queued(content: &str, mark: Option<&str>) -> QueuedScan {
 /// should not be matched as intent. Covers the harness's own tags and the
 /// openings of attend's deliveries: the drain's header (ADR-172) and the
 /// silence line every delivery now leads with (ADR-406 item 4).
-pub(super) fn is_system_envelope(s: &str) -> bool {
+pub(crate) fn is_system_envelope(s: &str) -> bool {
     // The prompt lane hands over lowercased text and the queued lane raw
     // content; fold case here so neither caller carries the dependency.
     let t = s.trim_start().to_ascii_lowercase();
@@ -307,6 +307,7 @@ fn scan_prompt_surface(
     // parent is decided before its children and can boost them (see
     // `effective_thresholds_in_scan`).
     let mut fired_ids: HashSet<String> = HashSet::new();
+    let before = ShownBefore::load(session_id);
 
     for way in &candidates {
         if !eligible(way, lane, &project_dir) {
@@ -315,7 +316,7 @@ fn scan_prompt_surface(
 
         let (outcome, needs_parent) = prompt_outcome(
             way,
-            &PromptSurface { body_rank, bodies: &bodies, query, masked: &masked, session_id, response_context, embed_matches: &embed_matches, verdicts: verdicts.as_ref() },
+            &PromptSurface { body_rank, bodies: &bodies, query, masked: &masked, before: &before, response_context, embed_matches: &embed_matches, verdicts: verdicts.as_ref() },
             &fired_ids,
             &mut prompt_only_scores,
         );
@@ -346,18 +347,17 @@ fn scan_prompt_surface(
     order_hits(&mut hits);
 
     // ADR-196: the relevance gate judges the hits that would reach the agent
-    // (those the refire curve still holds back are not sent) and returns the
-    // ones it blocks. A blocked way is skipped before its fire is recorded, so
-    // it keeps its refire budget.
+    // (those the thread's record holds back are not sent) and returns the ones
+    // it blocks. A blocked way is skipped before its fire is recorded, so it
+    // is still unshown.
     let by_id: std::collections::HashMap<&str, &WayCandidate> =
         candidates.iter().map(|w| (w.id.as_str(), w)).collect();
     // The read-only refire check splits the hits: the open ones go to the
     // judge now, a sample of the held ones to the detached judge after.
-    let tick = session::get_token_position(session_id);
     let (open, held): (Vec<_>, Vec<_>) = hits
         .iter()
         .filter_map(|hit| by_id.get(hit.id.as_str()).map(|way| (hit, *way)))
-        .partition(|(_, way)| gate::refire_open(&way.id, session_id, tick));
+        .partition(|(_, way)| gate::refire_open(&way.id, session_id));
     let pending: Vec<gate::Pending<'_>> = open
         .iter()
         .map(|(hit, way)| gate::Pending { id: &way.id, description: &way.description, trigger: judged::matched_trigger(&hit.payload.0, way.pattern_strict) })
@@ -422,7 +422,7 @@ fn scan_prompt_surface(
         &discard::PromptShadow {
             query,
             masked: &masked,
-            session: session_id,
+            before: &before,
             scores: &embed_matches,
             recheck: prompt_only_scores.as_ref(),
             verdicts: verdicts.as_ref(),
@@ -448,7 +448,8 @@ pub(super) struct PromptSurface<'a> {
     pub(super) bodies: &'a std::collections::HashMap<String, PathBuf>,
     pub(super) query: &'a str,
     pub(super) masked: &'a str,
-    pub(super) session_id: &'a str,
+    /// What the agent's thread was shown before the scan.
+    pub(super) before: &'a ShownBefore,
     pub(super) response_context: Option<&'a str>,
     pub(super) embed_matches: &'a EmbedScores,
     pub(super) verdicts: Option<&'a late_interaction::Verdicts>,
@@ -464,7 +465,7 @@ pub(super) fn prompt_outcome(
     fired_ids: &HashSet<String>,
     prompt_only_scores: &mut Option<EmbedScores>,
 ) -> (PromptMatch, bool) {
-    let PromptSurface { body_rank, bodies, query, masked, session_id, response_context, embed_matches, verdicts } = *surface;
+    let PromptSurface { body_rank, bodies, query, masked, before, response_context, embed_matches, verdicts } = *surface;
     let near_miss_margin = crate::config::global().near_miss_margin;
     let keyword_floor = crate::config::global().keyword_floor_probability;
     let response_contributed = response_context.is_some_and(|rc| !rc.trim().is_empty());
@@ -473,7 +474,7 @@ pub(super) fn prompt_outcome(
     // mask as well as the gate, so a strict pattern can target URL or
     // code-fence content the mask would otherwise hide (ADR-155 §2).
     let regex_text: &str = if way.pattern_strict { query } else { masked };
-    let (thresholds, scan_boost) = effective_thresholds_in_scan(way, session_id, fired_ids);
+    let (thresholds, scan_boost) = effective_thresholds_in_scan(way, before, fired_ids);
 
     // Additive matching: pattern OR semantic
     let mut outcome = match_prompt(
@@ -529,7 +530,7 @@ pub(super) fn prompt_outcome(
                 way.pattern_strict,
                 way.embeddable(),
                 &way.corpus_id,
-                effective_thresholds(way, session_id),
+                effective_thresholds(way, before),
                 match (used_prompt_only, prompt_only_scores.as_ref()) {
                     (true, Some(scores)) => scores,
                     _ => embed_matches,

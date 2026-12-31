@@ -163,8 +163,8 @@ pub fn run(event: HookEvent) -> Result<()> {
         Request::Tool { session, tool, hook_event } => scan::tool(&tool, &hook_event, &session, project, transcript),
         Request::Task { session, query, team, .. } => scan::task(&query, &session, project, team.as_deref()),
         Request::PostTool { session, hook_event } => {
-            // As in the scan lanes: fired ways read the model and the refire
-            // window from the invoking agent's transcript.
+            // As in the scan lanes: fired ways read the model and the token
+            // position from the invoking agent's transcript.
             crate::cmd::show::set_firing_transcript(transcript);
             emit(&hook_event, &post_tool::scan(&raw, &session, &project_dir));
             Ok(())
@@ -172,17 +172,7 @@ pub fn run(event: HookEvent) -> Result<()> {
         Request::Pull { session, id, failed } => {
             // The calling agent is the payload's `agent_id`, set in the
             // environment above, so the stamp lands on it and not on main.
-            crate::cmd::show::set_firing_transcript(transcript);
-            use crate::cmd::show::pull;
-            // A read that failed disclosed nothing, so it must not hold back
-            // injection. A refused id stamps nothing. Either is logged, and the
-            // hook prints nothing.
-            if failed {
-                pull::log_refused(&id, &session, "read failed");
-            } else if let Err(e) = pull::stamp(&id, &session) {
-                pull::log_refused(&id, &session, pull::reason_of(&e));
-            }
-            Ok(())
+            neutral::run_lane(&ways_hooks::Lane::Read { way: id, failed }, &session, &project_dir, transcript)
         }
         Request::Queued { session, transcript } => {
             // Operator messages are queued to the main agent, and a subagent's
@@ -286,15 +276,21 @@ fn suppress(request: &Request, lane: &str, switch: &str, agent: Option<&str>, pr
         // so a later SubagentStart cannot inject it.
         Request::SubagentStart { session } => {
             subagent::discard(session);
-            return;
         }
-        Request::Task { .. } => {}
-        _ => {
-            if !session::first_suppression_for(session_id, agent.unwrap_or("unknown")) {
-                return;
-            }
-        }
+        Request::Task { .. } => log_suppressed(session_id, lane, switch, agent, project_dir),
+        _ => suppress_inside(session_id, lane, switch, agent, project_dir),
     }
+}
+
+/// Log that a hook from inside a subagent injected nothing, once for each
+/// agent, whichever of its hooks comes first and whatever the harness.
+fn suppress_inside(session_id: &str, lane: &str, switch: &str, agent: Option<&str>, project_dir: &str) {
+    if session::first_suppression_for(session_id, agent.unwrap_or("unknown")) {
+        log_suppressed(session_id, lane, switch, agent, project_dir);
+    }
+}
+
+fn log_suppressed(session_id: &str, lane: &str, switch: &str, agent: Option<&str>, project_dir: &str) {
     let mut fields = vec![
         ("event", "injection_suppressed"),
         ("reason", "subagents_off"),

@@ -18,7 +18,7 @@ The relevance judge ([the model](relevance-judge-the-model.md)) is the one part 
 
 A request goes out only when all of these hold:
 
-- a lane produced candidates that the refire curve lets through, or `gate.held_sample` picked a candidate the curve holds;
+- a lane produced candidates that the agent was not already shown, or `gate.held_sample` picked one that it was;
 - `gate.mode` is `enforce` or `shadow`;
 - the engine's provider has a key that passed its last check.
 
@@ -31,6 +31,8 @@ Then the agent makes one HTTPS request per scan, to `api.anthropic.com/v1/messag
 On the prompt lane the hook offers the agent at most two turns: Claude's last reply and the prompt. The reply is the text blocks of Claude's last message, the first 2,000 bytes, as the Stop hook recorded it; tool calls and their results are not part of it. The prompt is sent lowercased, as the matcher sees it. The shipped profiles set `turns: 1`, so by default only the prompt is sent. Setting `turns` to 2 or more adds Claude's reply, and no setting sends more than these two. On the queued-message lane the turn is the queued messages joined together, with no reply.
 
 A tool lane offers two turns whatever the profile's `turns`: the agent's last human turn, or a subagent's brief, and then the call in hand. A Bash call reads as `About to run: <description>`, then one line per unit of the call with each segment's program, subcommand and tldr summary, then the command, cut to 400 characters, a file edit as `About to edit: <path>`, another tool as `About to use the <tool> tool.`, and a call that has run, on the post-tool lane, as `Used the <tool> tool.` The agent's narration between those turns, its tool results and file contents are not sent. A subagent dispatch sends the subagent's brief alone, and the state lane the prompt in hand, else the last human turn.
+
+The last human turn is read from the session's transcript. A harness whose transcripts agent-ways cannot read, such as Codex, has none to read, so the engine keeps the text of each agent's last prompt event while a judge is set up: the last 8 KiB, in `$XDG_STATE_HOME/agent-ways/refire-counts/{member_id}/request/{agent_id}`, a file only you can read. The next prompt replaces it, a prompt attend or the harness wrote leaves it, and a compaction keeps it. `ways session reset --confirm` removes it, and so does the pruning of records unused for 30 days, which runs when a session starts. A `/clear` in Codex opens a thread with an id of its own, so the text of the thread before it stays until one of those two. A subagent that is given no ways has no prompt kept. No log row carries it.
 
 The session id, project path, file contents and the rest of the transcript are not sent. OpenRouter requests carry an `X-Title: agent-ways` header.
 

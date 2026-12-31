@@ -79,6 +79,14 @@ pub fn state(
             context.push_str(&out);
             context.push_str("\n\n");
             budget.charge("\n\n");
+            // After a compaction the posture ends in one line that names the
+            // ways the thread was shown, in the room the posture left.
+            if let Some(line) = crate::cmd::show::recall_line(session_id, &project_dir, &scope, |text| budget.fits(text)) {
+                budget.admit(&line);
+                context.push_str(&line);
+                context.push_str("\n\n");
+                budget.charge("\n\n");
+            }
         }
     }
 
@@ -86,11 +94,8 @@ pub fn state(
     let state = StateSurface { session_id, scope: &scope, project_dir: &project_dir, transcript, envelope_turn };
     // The triggered ways go through the judge before any fire is recorded
     // (scan/judged.rs), judged against the agent's request: the prompt in
-    // hand, else its last human turn. Refire cadence follows each way's own
-    // `refire:` curve, read by the refire check and again by show.
-    //
-    // References:
-    // - ADR-126: each way's own refire curve.
+    // hand, else its last human turn. The thread's record holds a way it was
+    // shown, whatever its trigger.
     let scan = judged::Scan::begin(session_id);
     let judge_candidates: Vec<judged::Candidate> =
         candidates.iter().filter(|w| state.triggers(w)).map(|w| judged::declared(w, "state", &scan)).collect();
@@ -116,12 +121,10 @@ pub fn state(
         shown.outcome.as_str()
     });
 
-    // A switched-off way's refire window is read before its trigger, which can
-    // mean reading the transcript.
+    // A switched-off way's record is read before its trigger, which can mean
+    // reading the transcript.
     let at = discard::LaneLog { lane: "state", scope: &scope, session: session_id, project: &project_dir };
-    let off_state: Vec<_> = off.ways.iter().filter(|w| w.trigger.is_some()).collect();
-    let tick = if off_state.is_empty() { 0 } else { session::get_token_position(session_id) };
-    for way in off_state.into_iter().filter(|w| discard::refire_open(w, &at, tick).is_some()) {
+    for way in off.ways.iter().filter(|w| w.trigger.is_some() && discard::refire_open(w, session_id)) {
         if state.triggers(way) {
             discard::log(&off, &at, &discard::Hit { way: &way.id, trigger: "state", span: None, scores: None });
         }
@@ -159,15 +162,17 @@ impl StateSurface<'_> {
                 !self.envelope_turn && evaluate_context_threshold(way.threshold as u64, self.transcript)
             }
             "file-exists" => way.trigger_path.as_deref().is_some_and(|p| exists_in_project(p, self.project_dir)),
-            // Once per session: the state hook also runs on every prompt for
-            // the two conditional triggers above, and a session-start way
-            // must not ride that cadence on its refire curve. The marker is
-            // cleared on startup, compact, and clear, so the way still shows
-            // again after a compaction. Gated here on the marker rather than
-            // on the SessionStart event because the teammate scope marker is
+            // Once per context window: the state hook also runs on every
+            // prompt for the two conditional triggers above, and a
+            // session-start way must not ride that cadence. The window has
+            // had its match once the way was shown in it, or was held in it
+            // by the thread's record. Gated here rather than on the
+            // SessionStart event because the teammate scope marker is
             // written after session start, and the teams way must still
             // reach a teammate on its first prompt.
-            "session-start" => !session::way_is_shown(&way.id, self.session_id),
+            "session-start" => {
+                !session::way_is_shown(&way.id, self.session_id) && !session::shown::thread(self.session_id).held_here(&way.id)
+            }
             _ => false,
         }
     }

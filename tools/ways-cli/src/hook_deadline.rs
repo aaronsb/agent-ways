@@ -6,7 +6,7 @@
 //!
 //! Claude Code kills a hook at its `timeout` and drops its output. A hook
 //! killed after it recorded a fire leaves the fire with no text shown, so the
-//! way waits out its refire window unseen. A hook therefore takes one
+//! way counts as shown and is held unseen. A hook therefore takes one
 //! deadline when it starts, a little inside its bound, and every slow step
 //! (postchecks, the judge, each macro) takes only what is left before it.
 //! Outside a hook there is no deadline and each step keeps its own limit.

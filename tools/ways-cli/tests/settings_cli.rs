@@ -170,6 +170,46 @@ fn parsed(text: &str) -> serde_yaml::Value {
     }
 }
 
+// ── one agent's settings ───────────────────────────────────
+
+#[test]
+fn a_key_is_set_for_one_agent_home_and_no_other() {
+    let f = Fx::new();
+    f.write(&f.user(), "enabled: true\ntargets:\n  - path: ~/.claude\n  - path: ~/.codex\n    harness: codex\n    enabled: false\n");
+    std::fs::create_dir_all(f.root.join("home/.codex")).unwrap();
+    let user = std::fs::read_to_string(f.user()).unwrap();
+    let codex = f.root.join("home/.codex").display().to_string();
+
+    let (out, err, code) = f.run(&["settings", "set", "ways.enabled", "false", "--target", &codex]);
+    assert_eq!((out.as_str(), code), ("", 0), "{err}");
+    let path = err.trim().strip_prefix("target: ").unwrap_or_else(|| panic!("{err}")).replace("<ROOT>", &f.root.display().to_string());
+    assert_eq!(parsed(&std::fs::read_to_string(&path).unwrap()), parsed("enabled: false"));
+    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), user, "the user file is as it was");
+    assert_eq!(f.run(&["settings", "get", "ways.enabled"]).0.trim(), "true", "Claude Code keeps its value");
+
+    let (_, err, code) = f.run(&["settings", "unset", "ways.enabled", "--target", &codex]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(parsed(&std::fs::read_to_string(&path).unwrap()), parsed(""));
+}
+
+#[test]
+fn an_agent_home_takes_only_keys_and_homes_it_can_hold() {
+    let f = Fx::new();
+    f.write(&f.user(), "targets:\n  - path: ~/.claude\n");
+    let claude = f.root.join("home/.claude").display().to_string();
+    let other = f.root.join("proj").display().to_string();
+    for (args, says) in [
+        (vec!["ways.enabled", "false", "--target", other.as_str()], "not a target"),
+        (vec!["install.manage_mode", "commit", "--target", claude.as_str()], "not set per agent home"),
+        (vec!["attend.sensors.git.enabled", "false", "--target", claude.as_str()], "not set per agent home"),
+        (vec!["ways.enabled", "false", "--target", claude.as_str(), "--project", other.as_str()], "cannot be used with"),
+    ] {
+        let (_, err, code) = f.run(&[&["settings", "set"], args.as_slice()].concat());
+        assert_eq!(code, 2, "{args:?}: {err}");
+        assert!(err.contains(says), "{args:?}: {err}");
+    }
+}
+
 // ── per-project way switches ───────────────────────────────
 
 #[test]

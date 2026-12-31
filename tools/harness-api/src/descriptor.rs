@@ -100,7 +100,9 @@ pub enum ToolRegistration {
 /// The shape of an individual user permission in the harness's document.
 #[derive(Clone, Copy, Debug)]
 pub enum ToolStorage {
-    Fields { tools: &'static str, field: &'static str },
+    /// `server` is the MCP server's own table, whose `enabled`,
+    /// `enabled_tools` and `disabled_tools` decide which tools it offers.
+    Fields { server: &'static str, tools: &'static str, field: &'static str },
     Rules { prefix: &'static str, allow: &'static str, ask: &'static str, deny: &'static str },
 }
 
@@ -255,6 +257,7 @@ const CODEX: Descriptor = Descriptor {
         format: crate::activation::Format::Toml,
         registration: ToolRegistration::Enabled("/plugins/agent-ways@agent-ways/enabled"),
         storage: ToolStorage::Fields {
+            server: "/plugins/agent-ways@agent-ways/mcp_servers/agent-ways",
             tools: "/plugins/agent-ways@agent-ways/mcp_servers/agent-ways/tools",
             field: "approval_mode",
         },

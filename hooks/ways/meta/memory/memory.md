@@ -47,7 +47,7 @@ Before saving, route the fact to its most authoritative home. Memory loads autom
 | Durable preference validated across multiple exchanges | **Feedback** memory |
 | External resource pointer (dashboard, inbox, URL) | **Reference** memory |
 
-For project guidance, ask when the agent needs it. Directory instructions apply throughout work in that directory. A way can match a prompt, command or file edit and fire again later.
+For project guidance, ask when the agent needs it. Directory instructions apply throughout work in that directory. A way reaches each agent once, when a prompt, command or file edit matches it.
 
 ## Common rationalizations
 

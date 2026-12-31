@@ -1,48 +1,40 @@
 ---
-description: setting a way's firing cadence with the refire field — how soon a way re-discloses after it fires, as a fraction of the context window or a named preset
-vocabulary: refire cadence redisclose re-disclosure half-life preset once rare normal frequent refire_presets window fraction fire-bearing fire-time exempt refusal portability
+description: the refire field of a way and when a way already shown fires again — once to each agent, then only after a ways_read and a number of compactions
+vocabulary: refire refire_backoff refire_presets re-disclosure redisclose re-injected ways_read compactions preset once rare normal frequent fraction frontmatter fire-bearing exempt missing refusal
 scope: agent, subagent
 refire: 0.15
 ---
 <!-- epistemic: convention -->
-# Firing Cadence (`refire:`)
+# The `refire:` Field
 
-Fire-bearing ways (ways with description + vocabulary that participate in semantic matching) should carry a `refire:` field. This controls re-disclosure — how quickly the way becomes eligible to fire again after a fire. Per ADR-126 the value is a fraction of the session's context window, resolved at fire time against the model's actual window (so way files stay portable across model generations and frameworks).
+## When a way returns
 
-Two forms are accepted:
+A way is shown once to each agent thread: main and every subagent apart, in this context window and every later one. No amount of tokens brings it back, and a resume does not either. This holds for every trigger, `session-start` and `context-threshold` included.
+
+It returns when the agent asks for it. An agent that needs a way whose text a compaction took reads it with `ways_read`. A read in a later window than the way's last showing or read counts one, and the way may then fire on a match once g^n compactions have passed, n being the reads so far. g is `refire_backoff` in the ways config, default 2: 2 compactions after the first read, then 4, then 8. A value of 1 keeps every wait at one compaction.
+
+A way injected at SubagentStart is that subagent's one showing.
+
+So write the body for a single reading, and do not count on a reminder. A lesson that must reach the agent at a second moment needs a second way with a trigger of its own.
+
+## The field
+
+Every way that fires declares `refire:`, as a fraction of the context window or a preset name:
 
 ```yaml
-refire: 0.15         # direct: half-life = 15% of session window
+refire: 0.15
 ```
 ```yaml
-refire: normal       # preset: resolved via config.refire_presets
+refire: normal
 ```
 
-- **Numeric form** (`0.0 – 1.0+`) pins the cadence to today's model. Use when you want precise control or when the intent is model-specific.
-- **Preset form** (string name) looks up the project's `refire_presets` config section. Built-in defaults: `once` (1.0), `rare` (0.4), `normal` (0.15), `frequent` (0.05). Use for portability — re-tuning happens globally via one config edit.
-
-Common choices (numeric ↔ preset, matching the built-in defaults):
-
-| Intent | Numeric | Preset |
-|---|---|---|
-| Static-heavy payloads (heuristic tables, long checklists) | `0.4` | `rare` |
-| Load-bearing guidance (typical case) | `0.15` | `normal` |
-| Procedural event handlers (fires often relative to the window) | `0.05` | `frequent` |
-| Disclose once per context window | `1.0` | `once` |
-
-Numeric values between these presets are fine — for example, the 14 ways migrated from the PR #70 1M-Opus narrow-tune (ADR-126) sit at `refire: 0.2` (between `normal` and `rare`), deliberately pinned to today's model.
-
-## Back-off
-
-The fraction sets the half-life H of the first refire only. Each agent thread (main and every subagent) counts how many times a way has fired in it, and after n fires the next refire waits H × g^(n-1). g is `refire_backoff` in the ways config, default 2: the second refire waits 2H, the third 4H. A value of 1 keeps every wait at H. A `ways_read` pull restarts the clock without adding to the count. A way injected at SubagentStart is that subagent's first fire.
-
-Compaction removes a way's text from the context. The count survives it, the clock does not, so the first match in the new window fires once and the refires after it keep the longer wait. `once` therefore means once per context window. No preset gives a fixed number of fires per session.
+The built-in presets are `once` (1.0), `rare` (0.4), `normal` (0.15) and `frequent` (0.05), and `refire_presets` in the ways config may add names. The value no longer decides when the way returns, so any valid one will do. `0.15` is what the scaffolder writes.
 
 ## Missing `refire:`
 
-Missing `refire:` on a fire-bearing way means the firing gate refuses it, so it never reaches the agent; only a Task dispatch to a subagent bypasses the gate. `ways author lint` reports it as an error. Use `refire: once` for a way that should fire once per context window. Check files and `trigger: attend` handlers are exempt (checks ride on parent way firing; attend handlers are signal-triggered).
+Missing `refire:` on a way that fires means the firing gate refuses it, so it never reaches the agent; only a Task dispatch to a subagent bypasses the gate. `ways author lint` reports it as an error, and rejects a preset name the config does not define. A `trigger: attend` handler needs none: `ways show attend` is the agent asking, so it prints the handler every time. With the field, each showing also counts as a read. Check files need none either; they ride on their parent way.
 
-The legacy `curve:` block (ADR-123) is no longer part of the schema. Writing `curve:` in new ways will trigger a lint UNKNOWN/foreign-field warning.
+The legacy `curve:` block is no longer part of the schema. Writing `curve:` in new ways will trigger a lint UNKNOWN/foreign-field warning.
 
 ## See Also
 

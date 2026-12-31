@@ -119,7 +119,10 @@ struct DumpWay {
     check_fires: u64,
     is_new: bool,
     is_redisclosed: bool,
-    refire_threshold_k: u64,
+    /// The compactions before a match may show it, 0 when the next match may;
+    /// left out when only a read brings it back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compactions_left: Option<u64>,
     /// `injected`, `blocked` (the judge kept it out) or `would_block`
     /// (shadow: injected, the judge would have kept it out).
     outcome: &'static str,
@@ -240,7 +243,7 @@ fn build_dump(content: &str, session_id: &str, scope: Option<&str>, matched: boo
 
     let source = super::source::Source::for_session(content, session_id);
     let context_window = source.window();
-    let frames = frames::reconstruct_frames(&events, &project, session_id, context_window, &source, matched);
+    let frames = frames::reconstruct_frames(&events, &project, session_id, &source, matched);
 
     let near_misses = build_near_misses(content, session_id, &frames);
     let summary = build_summary(content, session_id, &frames, near_misses.len());
@@ -271,7 +274,7 @@ fn to_dump_frame(f: &Frame, agents: &Agents) -> DumpFrame {
             check_fires: w.check_fires,
             is_new: w.is_new,
             is_redisclosed: w.is_redisclosed,
-            refire_threshold_k: w.refire_threshold_k,
+            compactions_left: w.compactions_left,
             outcome: w.outcome.as_str(),
             p_yes: Some(w.p_yes.clone()).filter(|p| !p.is_empty()),
             ancestor: Some(w.ancestor.clone()).filter(|a| !a.is_empty()),
@@ -317,7 +320,7 @@ fn build_summary(
             continue;
         }
         // A detached judge runs after the hook, on candidates the lane
-        // showed or the refire curve held. A verdict on a held one judged
+        // showed or the thread's record held. A verdict on a held one judged
         // nothing that was shown, so it is left out. A verdict on a shown one
         // is a shadow tool lane's only verdict, so it counts, but its time
         // and its fallbacks are not the hook's.
@@ -496,7 +499,7 @@ mod tests {
             .collect()
     }
 
-    /// A detached judge's verdict on a candidate the refire curve held is no
+    /// A detached judge's verdict on a candidate the record held is no
     /// block in the summary, and its fallback is not the hook's (#1287).
     #[test]
     fn the_summary_leaves_out_a_detached_judges_verdicts() {

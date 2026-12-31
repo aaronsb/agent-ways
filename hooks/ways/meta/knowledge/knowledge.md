@@ -21,7 +21,7 @@ An agent gets the instructions for its working directory from files such as `AGE
 |---------------|--------------|
 | Semantic discovery ("explain code") | Tool-triggered (`git commit` → format reminder) |
 | Tool restrictions (`allowed-tools`) | File-triggered (edit `.env` → config guidance) |
-| Multi-file reference docs | Refire-gated, re-injects after its `refire:` fraction |
+| Multi-file reference docs | Shown once to each agent |
 | | Dynamic context (macro queries API) |
 
 The two complement each other: a skill cannot detect that a tool ran, and a way can. Ways match by regex and by meaning.
@@ -37,11 +37,12 @@ Ways are contextual guidance that discloses when triggered by:
 
 ```
 (not_shown)-[:TRIGGER {keyword|command|file|state|embed}]->(shown)  // output + stamp epoch
-(shown)-[:TRIGGER, suppressed]->(shown)                             // hold — re-disclosure threshold not met
-(shown)-[:TRIGGER, threshold met]->(shown)                          // re-inject to course-correct
+(shown)-[:TRIGGER, suppressed]->(shown)                             // hold — in this context window and later ones
+(shown)-[:READ, in a later window]->(waiting)                       // the agent lost the text and needs it
+(waiting)-[:TRIGGER, compactions passed]->(shown)                   // show it again
 ```
 
-A way can be shown more than once in a session. Each agent keeps its own record of when a way fired (main at the session root, each subagent under `agents/<id>/`); after a fire the way waits out its `refire:` fraction of the context window, then becomes eligible to re-inject when it matches again. Showing a way again corrects drift in a long session. Several ways can fire on one prompt. A project way overrides a global way with the same name.
+A way is shown once to each agent. Main and each subagent keep separate records, which a compaction and a resume leave in place. After a compaction, read a way you still need and no longer see with `ways_read`. That read also lets the way return on a match, 2 compactions later, then 4, then 8. Several ways can fire on one prompt. A project way overrides a global way with the same name.
 
 ## Locations
 

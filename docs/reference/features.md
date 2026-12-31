@@ -46,7 +46,7 @@ Each row's Relies on column names facilities from this list. The Features column
 | `hook:session-start` | A hook that runs when a session starts, resumes, clears or compacts, and can add context to the session | 8 |
 | `hook:prompt` | A hook that runs when the operator submits a prompt, and can add context to the turn | 9 |
 | `hook:pre-tool` | A hook that runs before a tool call, can add context, and can deny the call | 12 |
-| `hook:post-tool` | A hook that runs after a tool call succeeds or fails, and can add context | 7 |
+| `hook:post-tool` | A hook that runs after a tool call succeeds or fails, and can add context | 8 |
 | `hook:stop` | A hook that runs when the agent ends its turn, and can continue the turn with more input | 2 |
 | `hook:pre-compact` | A hook that runs before a compaction, and can supply the compaction instructions | 1 |
 | `hook:subagent-start` | A hook that runs when a subagent starts, and can add context to its first turn | 2 |
@@ -57,7 +57,7 @@ Each row's Relies on column names facilities from this list. The Features column
 | `mcp` | The harness runs an MCP server and offers its tools to the model | 2 |
 | `mcp-register` | agent-ways registers its MCP server in the harness's configuration | 5 |
 | `mcp-channel` | The harness delivers an MCP server's events into the turn and wakes an idle session | 1 |
-| `transcript` | The session transcript files the harness writes, which agent-ways reads for messages, token counts and history | 15 |
+| `transcript` | The session transcript files the harness writes, which agent-ways reads for messages, token counts and history | 14 |
 | `session-registry` | The harness's record of running sessions, which maps a process to its session id | 4 |
 | `prompt-cache` | The model provider's prompt cache that the harness's requests use, and how long an entry lives | 3 |
 | `compaction-control` | A mod or tool can start a compaction with its own instructions and then submit the next turn | 2 |
@@ -91,7 +91,7 @@ The hooks and the `ways` binary that match ways to prompts and tool calls, injec
 | State triggers and the context nudge<br>`state-triggers` | Fires ways on session start, on a file's presence and on context use read from the transcript; creating a task marks the task list active and quiets the context nudge. | disclosure | 103, 166 | `hook:session-start`, `hook:prompt`, `hook:pre-tool`, `transcript` | shipped | yes | unknown |
 | Way macros<br>`way-macros` | Runs a way's macro.sh when the way fires and adds its output to the way, so the guidance can reflect the repository, the context use and the enabled plugins. | disclosure | 4, 606 | `hook:session-start`, `hook:prompt`, `hook:pre-tool`, `transcript`, `settings-merge` | shipped | yes | unknown |
 | Progressive disclosure of way trees<br>`progressive-disclosure` | Shows a parent way first and lets its child ways fire on a weaker match once the parent has fired. | disclosure | 105, 125, 701 | `hook:prompt`, `hook:pre-tool` | shipped | yes | unknown |
-| Re-disclosure and the reset after compaction<br>`refire` | Shows a way again after a wait that grows with each fire and scales with the context window, per agent, and allows one more fire after each compaction. | disclosure | 126, 166, 711 | `hook:session-start`, `transcript` | shipped | yes | unknown |
+| Shown once to each agent<br>`refire` | Shows a way once to each agent thread, across compactions and resumes, and lets it return after the agent reads it again, on a back-off counted in compactions. After a compaction one line in the core posture names the ways the thread was shown. | disclosure | 711, 715 | `hook:session-start`, `hook:post-tool` | shipped | yes | unknown |
 | Compaction steered by the handoff<br>`pre-compact-handoff` | Supplies the session's fresh wrap handoff as the compaction instructions when a compaction starts without instructions of its own, or the wrap outline when the handoff is stale. | loop | 417, 418 | `hook:pre-compact` | shipped | yes | unknown |
 | Core, user and project ways<br>`three-root-ways` | Loads ways from the shipped corpus, the user's config folder and the project's .agents/ways folder, and matches them in one scan, a project way overriding a core way of the same name. | authoring | 143 | `none` | shipped | yes | unknown |
 | Ways switched off per project<br>`project-toggles` | Switches ways or whole domains off by id pattern from a project's .agents/ways.yaml, and logs each way it drops. | config | 115, 131, 710 | `none` | shipped | yes | unknown |

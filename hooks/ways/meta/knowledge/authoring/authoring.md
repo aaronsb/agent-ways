@@ -103,7 +103,7 @@ Each line is `{"kind":"direct","prompt":"..."}`; a way that fires on a tool call
 
 - knowledge/authoring/frontmatter(meta) — every frontmatter field and what it does
 - knowledge/authoring/keyword-lane(meta) — the `pattern:` lane, its floor gate, and pattern hygiene
-- knowledge/authoring/refire(meta) — firing cadence forms and presets
+- knowledge/authoring/refire(meta) — when a shown way returns, and the field every firing way declares
 - knowledge/authoring/trees(meta) — progressive disclosure trees and anti-rationalization tables
 - knowledge/authoring/locale-stubs(meta) — per-language matching aliases
 - knowledge/authoring/tool-agnostic(meta) — ways describe intent, not tool calls

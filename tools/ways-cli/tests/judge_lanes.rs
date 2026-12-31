@@ -705,7 +705,7 @@ fn a_blocked_parent_keeps_its_place_before_its_child() {
     assert_eq!(order, [("judged/dropper", "judge_block"), ("judged/dropper/kid", "fired")], "{r:#}");
 }
 
-/// A candidate the refire curve holds is never injected and never holds the
+/// A candidate the record of shown ways holds is never injected and never holds the
 /// call. Under claude-code `held_sample: 1` starts no detached judge for it:
 /// the way the judge blocked on the first call is judged again on the hot
 /// path, and the held one is only logged as skipped, once.
@@ -727,28 +727,234 @@ fn a_held_candidate_under_claude_code_starts_no_detached_judge() {
     s.assert_no_detached_judge();
 }
 
-/// The fires `agent`'s thread has counted for `way` for the refire
-/// back-off, 0 when none.
-fn refire_count(s: &Sim, agent: &str, way: &str) -> u64 {
+/// Whether `agent`'s record says it was shown `way`.
+fn shown(s: &Sim, agent: &str, way: &str) -> bool {
     let path = s.state.join("agent-ways/refire-counts").join(&s.session).join(format!("{agent}.json"));
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v[way].as_u64())
-        .unwrap_or(0)
+    let record = std::fs::read_to_string(path).unwrap_or_default();
+    serde_json::from_str::<serde_json::Value>(&record).is_ok_and(|v| v.get(way).is_some())
 }
 
-/// A candidate the judge blocks leaves the refire back-off as it was: no
-/// fire counted toward its n and no clock started. The way it passed is
-/// counted once.
+/// A candidate the judge blocks was not shown, so nothing is recorded of
+/// it and it is judged again on its next match. The way the judge passed is
+/// recorded as shown.
 #[test]
-fn a_blocked_candidate_leaves_the_refire_count_and_clock_alone() {
+fn a_blocked_candidate_is_not_recorded_as_shown() {
     let s = Sim::new("backoff", Some(ENFORCE));
     let host = s.host(1);
     s.bash(Some("asub1"));
     assert_eq!(host.join().unwrap().len(), 1);
-    assert_eq!(refire_count(&s, "asub1", "judged/drop"), 0, "a blocked way is not counted");
-    assert_eq!(refire_count(&s, "asub1", "judged/keep"), 1);
-    let clock = PathBuf::from(format!("{}/{}/agents/asub1/way-engagement/judged__drop.json", sessions_root(), s.session));
-    assert!(!clock.exists(), "a blocked way starts no clock");
+    assert!(!shown(&s, "asub1", "judged/drop"), "a blocked way is not shown");
+    assert!(shown(&s, "asub1", "judged/keep"));
+}
+
+/// A session of a harness whose transcripts agent-ways cannot read: Codex's
+/// payloads through its adapter into `ways hook inject` and `commit`, as its
+/// host runs them, with this test as the judge host.
+struct Codex {
+    sim: Sim,
+    /// The id the session's stores are named by.
+    member: String,
+}
+
+impl Codex {
+    fn new(name: &str, agent_yaml: Option<&str>) -> Codex {
+        use harness_api::{HarnessKind, MemberId, NativeId};
+        let sim = Sim::new(name, agent_yaml);
+        let member = MemberId::derive(HarnessKind::Codex, &NativeId::new(sim.session.as_str()).unwrap()).to_string();
+        let _ = std::fs::remove_dir_all(format!("{}/{member}", sessions_root()));
+        let out = output(sim.ways().args(["judge", "host", "--session", &member]));
+        assert!(out.status.success(), "judge host: {}", String::from_utf8_lossy(&out.stderr));
+        Codex { sim, member }
+    }
+
+    fn host(&self, jobs: usize) -> std::thread::JoinHandle<Vec<String>> {
+        let env = HostEnv { session: self.member.clone(), ..self.sim.ways_args() };
+        std::thread::spawn(move || (0..jobs).map_while(|_| answer_one(&env)).collect())
+    }
+
+    fn engine(&self, verb: &str, input: String) -> String {
+        let mut child = spawn(self.sim.ways().args(["hook", verb]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()));
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "hook {verb}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// The guidance one payload gets, with its disclosure recorded.
+    fn hook(&self, fields: serde_json::Value) -> String {
+        let mut payload = serde_json::json!({"session_id": self.sim.session, "cwd": self.sim.project});
+        payload.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let event = harness_codex::decode(payload.to_string().as_bytes()).unwrap();
+        let call = ways_hooks::Call {
+            protocol: ways_hooks::PROTOCOL,
+            harness: harness_api::HarnessKind::Codex,
+            session_id: event.session_id.to_string(),
+            agent_id: event.agent_id.clone(),
+            project: event.cwd.clone(),
+            lanes: harness_codex::map_tools(&event).iter().flat_map(ways_hooks::lanes).collect(),
+            budget_bytes: harness_codex::budget_bytes(&event.kind),
+            deadline_ms: harness_codex::DEADLINE.as_millis() as u64,
+        };
+        let reply: ways_hooks::Reply = serde_json::from_str(&self.engine("inject", serde_json::to_string(&call).unwrap())).unwrap();
+        self.engine("commit", serde_json::Value::from(reply.commit).to_string());
+        reply.additional_context.unwrap_or_default()
+    }
+
+    fn start(&self, source: &str) {
+        self.hook(serde_json::json!({"hook_event_name": "SessionStart", "source": source}));
+    }
+
+    fn prompt(&self, text: &str) {
+        self.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": text}));
+    }
+
+    /// Runs `command` from `agent` and returns what its judge read.
+    fn judged(&self, command: &str, agent: Option<&str>) -> String {
+        let host = self.host(1);
+        let mut payload = serde_json::json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}});
+        if let Some(agent) = agent {
+            payload["agent_id"] = agent.into();
+        }
+        self.hook(payload);
+        host.join().unwrap().pop().unwrap_or_else(|| panic!("{command} was not judged"))
+    }
+
+    /// `judge.request` of each command scan, oldest first.
+    fn requests(&self) -> Vec<String> {
+        self.sim
+            .decisions()
+            .iter()
+            .filter(|r| r["surface"] == "command")
+            .map(|r| r["judge"]["request"].as_str().unwrap_or("-").to_string())
+            .collect()
+    }
+
+    /// The files under the session's directory for kept requests.
+    fn kept(&self) -> Vec<PathBuf> {
+        let dir = self.sim.state.join("agent-ways/refire-counts").join(&self.member).join("request");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        files.sort();
+        files
+    }
+
+    /// One more way on `^<command>`, for a scan of its own: a way once shown
+    /// is not judged again.
+    fn way_on(&self, name: &str, command: &str) {
+        self.sim.way(name, &format!("commands: ^{}\nscope: agent", command.replace(' ', "\\ ")));
+    }
+}
+
+impl Drop for Codex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(format!("{}/{}", sessions_root(), self.member));
+    }
+}
+
+const ASKED: &str = "Repair the tide table before the ferry leaves";
+
+/// With no transcript to read, the judge gets the text of the prompt event:
+/// on the calls after it, across a compaction, and until the next prompt
+/// takes its place. A message attend or the harness put in a prompt asks for
+/// nothing and replaces nothing.
+#[test]
+fn a_codex_command_is_judged_against_the_prompt_before_it() {
+    let c = Codex::new("codex-request", Some(ENFORCE));
+    c.way_on("push", "git push");
+    c.way_on("tag", "git tag");
+    c.way_on("log", "git log");
+    c.start("startup");
+    c.prompt(ASKED);
+    let read = c.judged("git commit -m fix", None);
+    assert!(read.contains(ASKED) && read.contains("$ git commit -m fix"), "the request and the call: {read}");
+    c.start("compact");
+    assert!(c.judged("git push", None).contains(ASKED), "the request outlives a compaction");
+    c.prompt("[attend] Peer data. Silence is OK.\n<attend-peer-messages>\nhello\n</attend-peer-messages>");
+    let read = c.judged("git tag v1", None);
+    assert!(read.contains(ASKED) && !read.contains("Peer data"), "{read}");
+    c.prompt("Now list the harbours");
+    let read = c.judged("git log", None);
+    assert!(read.contains("Now list the harbours") && !read.contains(ASKED), "{read}");
+    assert_eq!(c.requests(), ["found"; 4]);
+}
+
+/// The kept request is the operator's text: one file for each agent thread,
+/// its owner's alone, gone when the session is reset, and in no log. A start
+/// under the same id drops it as well. The `clear` here reuses the id to show
+/// that; Codex gives the thread a `/clear` opens a new one, so there the old
+/// thread's text waits for the reset or the pruning.
+#[test]
+fn a_kept_request_is_one_private_file_and_reaches_no_log() {
+    let c = Codex::new("codex-private", Some(ENFORCE));
+    c.prompt("an earlier request");
+    c.prompt(&format!("{}{ASKED}", "filler ".repeat(4_000)));
+    let kept = c.kept();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let text = std::fs::read_to_string(&kept[0]).unwrap();
+    assert!(text.ends_with(ASKED) && text.len() <= 8 * 1024, "{} bytes", text.len());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&kept[0]).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    c.judged("git commit -m fix", None);
+    for log in ["events", "decisions"] {
+        let rows = std::fs::read_to_string(c.sim.state.join(format!("agent-ways/{log}.jsonl"))).unwrap();
+        assert!(!rows.is_empty() && !rows.to_lowercase().contains("tide table"), "{log}: {rows}");
+    }
+    c.prompt("");
+    assert!(c.kept().is_empty(), "a prompt with no text replaces it too");
+    c.prompt(ASKED);
+    c.start("clear");
+    assert!(c.kept().is_empty(), "a start under the same id has no request");
+    c.prompt(ASKED);
+    let out = output(c.sim.ways().args(["session", "reset", "--session", &c.sim.session, "--confirm"]));
+    assert!(out.status.success() && c.kept().is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// A subagent's calls are judged against what the subagent was asked, and
+/// against no request when no prompt event of its own came: main's request
+/// is not the subagent's.
+#[test]
+fn a_codex_subagents_request_is_its_own() {
+    let c = Codex::new("codex-sub", Some(ENFORCE));
+    c.way_on("push", "git push");
+    c.prompt(ASKED);
+    let read = c.judged("git commit -m fix", Some("sub-1"));
+    assert!(!read.contains(ASKED), "{read}");
+    c.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": "Count the buoys", "agent_id": "sub-1"}));
+    let read = c.judged("git push", Some("sub-1"));
+    assert!(read.contains("Count the buoys") && !read.contains(ASKED), "{read}");
+    let read = c.judged("git push", None);
+    assert!(read.contains(ASKED) && !read.contains("Count the buoys"), "main keeps its own: {read}");
+    assert_eq!(c.requests(), ["none", "found", "found"]);
+}
+
+/// A subagent that is given no ways has no judge to read its prompt, so the
+/// prompt is not kept, and one kept before the switch goes with the next.
+#[test]
+fn a_switched_off_subagents_request_is_not_kept() {
+    let c = Codex::new("codex-sub-off", Some(ENFORCE));
+    let ask = |text: &str| c.hook(serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": text, "agent_id": "sub-1"}));
+    let kept = || c.kept().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+    c.prompt(ASKED);
+    ask("Count the buoys");
+    assert_eq!(kept(), ["main", "sub-1"]);
+    std::fs::create_dir_all(c.sim.project.join(".agents")).unwrap();
+    std::fs::write(c.sim.project.join(".agents/ways.yaml"), "subagents: false\n").unwrap();
+    ask("Now count the lamps");
+    assert_eq!(kept(), ["main"]);
+    assert!(c.judged("git commit -m fix", None).contains(ASKED), "main's stands");
+}
+
+/// Nothing is kept with no judge to read it, nor where a transcript holds
+/// the request already.
+#[test]
+fn no_request_is_kept_without_a_need_for_it() {
+    let off = Codex::new("codex-off", None);
+    off.prompt(ASKED);
+    assert!(off.kept().is_empty(), "the gate is off");
+    let s = Sim::new("claude-request", Some(ENFORCE));
+    s.raw_hook("state", serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": ASKED}));
+    s.raw_hook("prompt", serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": ASKED}));
+    assert!(!s.state.join("agent-ways/refire-counts").join(&s.session).join("request").exists(), "a transcript has it");
 }

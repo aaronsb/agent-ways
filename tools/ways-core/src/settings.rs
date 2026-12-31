@@ -392,8 +392,8 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Float { min: 0.0, max: 10.0 },
         default: DefaultValue::Fn(refire_default),
         instances: &["once", "rare", "normal", "frequent"],
-        doc: "A refire preset: the fraction of the context window before a way may fire again.",
-        long: "A way's `refire: <name>` looks the preset up here and multiplies by the session's context window (ADR-126). New names may be added.",
+        doc: "A refire preset: a name a way's refire: may use, for a fraction of the context window.",
+        long: "`ways author lint` checks a way's `refire: <name>` against these names. The fraction no longer decides when a way returns: a way is shown once to each agent, and comes back only after the agent reads it (matching.refire_backoff). New names may be added.",
         ..BASE
     },
     KeySpec {
@@ -402,8 +402,8 @@ const KEYS: &[KeySpec] = &[
         path: &["refire_backoff"],
         kind: Kind::Float { min: 1.0, max: 10.0 },
         default: DefaultValue::Yaml("2"),
-        doc: "How much longer each refire waits than the one before it, in one agent thread.",
-        long: "After n fires of a way in an agent thread, its next refire waits H × g^(n-1) tokens, where H is the half-life its refire: value resolves to and g is this factor. Main and each subagent count apart, and the count survives compaction, which still grants one fire in the new window. 1 keeps every wait at H, the schedule before back-off.",
+        doc: "How much longer a way waits to return after each time an agent reads it again.",
+        long: "A way is shown once to each agent: main and each subagent apart, across compactions and resumes. When the agent reads a way it was shown (ways_read) in a later context window, the way may fire again on a match once g^n compactions have passed since, where n counts its reads and g is this factor: 2, then 4, then 8 at the default. 1 keeps every wait at one compaction.",
         ..BASE
     },
     KeySpec {

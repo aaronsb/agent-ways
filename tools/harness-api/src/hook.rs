@@ -27,6 +27,11 @@ pub struct HookEvent {
     /// The session the event belongs to, by the id its harness gave it: the
     /// hook payload's `session_id`.
     pub session_id: NativeId,
+    /// The subagent the event came from, by the id its harness gave it,
+    /// where the event names the parent's session. `None` is the session's
+    /// main agent, or a harness that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     /// The working directory the harness reported with the event.
     pub cwd: String,
     /// The turn the event belongs to, where the harness names one. Codex
@@ -75,7 +80,15 @@ pub enum HookEventKind {
     ///
     /// References:
     /// - ADR-415: tool output is never copied into a session record.
-    PostTool { tool_name: String, tool_input: serde_json::Value },
+    PostTool {
+        tool_name: String,
+        tool_input: serde_json::Value,
+        /// Whether the payload says the call failed, as
+        /// [`tool_result_failed`] reads it. False where the harness reports
+        /// no failure, or does not say.
+        #[serde(default)]
+        failed: bool,
+    },
     /// The agent is about to end its turn.
     Stop {
         /// Whether this stop follows a turn that an earlier Stop hook
@@ -88,6 +101,15 @@ pub enum HookEventKind {
     },
     /// The harness is about to compact the session's context.
     PreCompact,
+}
+
+/// Whether a tool's result, as a hook payload carries it, reports a failure
+/// the way an MCP result does: `isError: true`, or an `error` at the top or
+/// in the structured content. An adapter reads this one fact from the result
+/// and leaves the rest of it out of the event.
+pub fn tool_result_failed(result: &serde_json::Value) -> bool {
+    result.get("isError").and_then(serde_json::Value::as_bool) == Some(true)
+        || ["/error", "/structuredContent/error"].iter().any(|p| result.pointer(p).is_some())
 }
 
 /// Why a session started, as the harness's SessionStart hook reports it.
@@ -156,6 +178,7 @@ mod tests {
     fn an_event_serializes_with_its_kind_tagged() {
         let event = HookEvent {
             session_id: NativeId::new("thread-1").unwrap(),
+            agent_id: None,
             cwd: "/src/p".to_string(),
             turn_id: Some("turn-1".to_string()),
             kind: HookEventKind::PreTool { tool_name: "apply_patch".to_string(), tool_input: serde_json::json!({ "input": "*** Begin Patch" }) },
@@ -197,7 +220,20 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(bare.turn_id, None);
-        assert!(serde_json::to_value(&bare).unwrap().get("turn_id").is_none());
+        assert_eq!(bare.agent_id, None);
+        let bare = serde_json::to_value(&bare).unwrap();
+        assert!(bare.get("turn_id").is_none() && bare.get("agent_id").is_none());
+    }
+
+    #[test]
+    fn a_result_fails_by_its_flag_or_its_error() {
+        use serde_json::json;
+        for failed in [json!({"isError": true}), json!({"error": "x"}), json!({"structuredContent": {"error": "x"}})] {
+            assert!(tool_result_failed(&failed), "{failed}");
+        }
+        for fine in [json!({"isError": false, "content": [{"type": "text", "text": "error"}]}), json!("error"), json!(null), json!([])] {
+            assert!(!tool_result_failed(&fine), "{fine}");
+        }
     }
 
     #[test]

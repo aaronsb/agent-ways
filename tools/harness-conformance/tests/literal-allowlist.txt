@@ -29,7 +29,7 @@ ways-cli/src/cmd/context.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Clau
 ways-cli/src/cmd/corpus.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/handoff.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/hook/mod.rs | CLAUDE_ | 2 | #1497 | Claude Code's hook host reads CLAUDE_ variables; its decoding moves into harness-claude in a later card
-ways-cli/src/cmd/hook/neutral.rs | CLAUDE_ | 3 | #1497 | Claude Code's hook host reads CLAUDE_ variables; its decoding moves into harness-claude in a later card
+ways-cli/src/cmd/hook/neutral.rs | CLAUDE_ | 2 | #1497 | Claude Code's hook host reads CLAUDE_ variables; its decoding moves into harness-claude in a later card
 ways-cli/src/cmd/hook/post_tool.rs | CLAUDE_ | 2 | #1497 | Claude Code's hook host reads CLAUDE_ variables; its decoding moves into harness-claude in a later card
 ways-cli/src/cmd/hook/pre_compact.rs | .claude | 2 | #1497 | Claude Code's hook host reads its home and CLAUDE_ variables; its decoding moves into harness-claude in a later card
 ways-cli/src/cmd/hook/pre_compact.rs | CLAUDE_ | 1 | #1497 | Claude Code's hook host reads its home and CLAUDE_ variables; its decoding moves into harness-claude in a later card

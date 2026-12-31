@@ -13,7 +13,7 @@ use super::candidates::{check_when, collect_checks, collect_with_off};
 use super::decision::Surface;
 use super::order::{order_hits, Hit};
 use super::scoring::{batch_embed_score, capture_show_check, capture_show_way};
-use super::{check_semantic_score, discard, emit_hook_context, gate, judged, reduce, regex_matches, regex_span, WayCandidate, BUDGET_FILE};
+use super::{check_semantic_score, discard, emit_hook_context, gate, judged, reduce, regex_matches, regex_span, ShownBefore, WayCandidate, BUDGET_FILE};
 
 // ── File scan ───────────────────────────────────────────────────
 
@@ -44,6 +44,7 @@ pub fn file(
     let reduced = reduce::reduce_for_embed(filepath, BUDGET_FILE);
     let embed_matches = batch_embed_score(&reduced);
     let mut matched_checks: Vec<(&WayCandidate, f64)> = Vec::new();
+    let before = ShownBefore::load(session_id);
     for check in &checks {
         if !session::scope_matches(&check.scope, &scope) || !check_when(&check.when_project, &check.when_file_exists, &project_dir) {
             continue;
@@ -55,7 +56,7 @@ pub fn file(
             }
         }
         if match_score == 0.0 && !check.description.is_empty() && !check.vocabulary.is_empty() {
-            match_score = check_semantic_score(check, session_id, &embed_matches);
+            match_score = check_semantic_score(check, &before, &embed_matches);
         }
         if match_score > 0.0 {
             matched_checks.push((check, match_score));

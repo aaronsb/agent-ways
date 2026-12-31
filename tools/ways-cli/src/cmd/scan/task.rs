@@ -16,7 +16,7 @@ use super::matching::{
 };
 use super::order::{order_hits, Hit};
 use super::{
-    body_map, decision, effective_thresholds, eligible, gate, judged, late_interaction, mask_nonlinguistic, reduce, Lane,
+    body_map, decision, effective_thresholds, eligible, gate, judged, late_interaction, mask_nonlinguistic, reduce, Lane, ShownBefore,
     BUDGET_TASK,
 };
 
@@ -75,6 +75,7 @@ pub fn task(
 
     // Payload: channel. Ordered like the other lanes before the stash is written.
     let mut hits: Vec<Hit<String>> = Vec::new();
+    let before = ShownBefore::load(session_id);
 
     for way in &candidates {
         if !eligible(way, lane, &project_dir) {
@@ -89,7 +90,7 @@ pub fn task(
             way.pattern_strict,
             way.embeddable(),
             &way.corpus_id,
-            effective_thresholds(way, session_id),
+            effective_thresholds(way, &before),
             &embed_matches,
             near_miss_margin,
             keyword_floor,
@@ -122,7 +123,7 @@ pub fn task(
         &discard::PromptShadow {
             query,
             masked: &masked,
-            session: session_id,
+            before: &before,
             scores: &embed_matches,
             recheck: None,
             verdicts: verdicts.as_ref(),
@@ -135,8 +136,8 @@ pub fn task(
     order_hits(&mut hits);
 
     // The judge reads the dispatch against the brief the subagent will get,
-    // the subagent's request. The subagent starts with no fires, so nothing
-    // is held by refire; a blocked way is not stashed.
+    // the subagent's request. The subagent starts with no record, so nothing
+    // is held; a blocked way is not stashed.
     let by_id: std::collections::HashMap<&str, &super::WayCandidate> = candidates.iter().map(|w| (w.id.as_str(), w)).collect();
     let judge_candidates: Vec<judged::Candidate> = hits
         .iter()

@@ -53,7 +53,8 @@ flowchart TB
 
 **`ways session ways` — what fired this session, right now.** Run after a turn to see the
 table of ways that have fired so far: epoch, match distance, trigger type,
-re-disclosure eligibility, and which agent received each. This is the live view —
+what brings each back (a read, or the compactions left), and which agent received
+each, then the ways shown in earlier context windows. This is the live view —
 the immediate "did the way I expected actually fire?" check. Add `--json` for the
 machine-readable form.
 
@@ -85,7 +86,7 @@ The output is one JSON object with four parts:
 |-------|----------|
 | top-level | `session`, `project`, `context_window_k` |
 | `summary` | epoch count, duration, distinct ways, total fires, re-disclosures, checks, near-misses, the trigger breakdown, the top ways by fire count, `gate` (the relevance gate's work: judged, passed, blocked, would-block, unjudged, fallbacks by reason, gate latency, and the blocked ways) and `suppressed` (ways withheld from subagents, by switch) |
-| `frames` | the turn-by-turn timeline — each frame has main's epoch and token position, its timestamp, the cumulative set of active ways (with per-way trigger, fire epoch, `distance`, check count, and new / re-disclosed flags), and a `new_events` list of what changed that turn. Each agent counts its own epochs and tokens: a subagent row's fire epoch and `distance` are in its agent's count, and the frame's `clocks` give each subagent's epoch and token position by agent id. With `--matched`, the ways the judge blocked appear here too. |
+| `frames` | the turn-by-turn timeline — each frame has main's epoch and token position, its timestamp, the cumulative set of active ways (with per-way trigger, fire epoch, `distance`, check count, `compactions_left` when the agent has read the way since, and new / re-disclosed flags), and a `new_events` list of what changed that turn. Each agent counts its own epochs and tokens: a subagent row's fire epoch and `distance` are in its agent's count, and the frame's `clocks` give each subagent's epoch and token position by agent id. With `--matched`, the ways the judge blocked appear here too. |
 | `near_misses` | every way that scored close but didn't fire — with its English and multilingual relevance probabilities (`prob_en` / `prob_multi`), the semantic threshold `τ_s` it fell short of, the margin, and the epoch it occurred in, in its agent's count (`agent_id` names a subagent) |
 
 The `summary` is the at-a-glance shape of the session — the five numbers that open
@@ -126,9 +127,10 @@ ways session replay --session <id> --json \
 
 A few readings that turn raw fields into judgement:
 
-- **Re-disclosures ≫ first-fires** is the signature of a *long* session — premises
-  refreshed across context pressure and compaction, exactly as
-  [[ADR-123]] and [[ADR-126]] intend. A session that's nearly all first-fires was short.
+- **Re-disclosures** are ways that came back because the agent read them again,
+  so many of them on one way mean the work keeps losing it to
+  compaction and needing it. In a session recorded before a way was shown once,
+  re-disclosures far above first-fires only mean the session was long.
 - **A trigger mix dominated by `semantic`** means the session was steered by
   *meaning* — Claude's intent matched ways without anyone having anticipated the
   keyword. A mix dominated by `bash`/`file` means it was steered by what Claude
@@ -142,9 +144,8 @@ A few readings that turn raw fields into judgement:
   is to strengthen the way's vocabulary or pattern and re-measure. `ways tune precision`
   (a precision flag, [[ADR-134]]) reads the event log to audit *where* a way
   fires, not relevance thresholds.
-- **`context_window_k`** anchors every token figure. The same way re-discloses far
-  more often in a 200K window than a 1M one, because the token-gated cooldown is a
-  fraction of the window — so always read fire counts against the window size.
+- **`context_window_k`** anchors every token figure: a position of 150K is most of
+  a 200K window and little of a 1M one.
 
 ## Where this fits
 
@@ -157,3 +158,7 @@ joins the event log to the session transcripts to show which ways fired on which
 turn ([[ADR-153]], [[ADR-154]]). This cluster is about the event log — for the
 repo artifacts and the rest of the architecture, read
 [the cognitive loop](../../cognitive-loop.md).
+
+## References
+
+- ADR-715: a way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.

@@ -19,7 +19,7 @@
 //!   the lanes in the ways engine and returns a [`Part`] whose commit records
 //!   the disclosure.
 //!
-//! The engine itself, the matching, the refire curves and the disclosure
+//! The engine itself, the matching, the firing gate and the disclosure
 //! state, lives in the `ways` binary and does not change. [`inject`] reaches
 //! it through `ways hook inject`, which reads a [`Call`] and writes a
 //! [`Reply`], and records the disclosure through `ways hook commit` only
@@ -60,13 +60,18 @@ pub const COMMAND_TOOLS: [&str; 1] = ["Bash"];
 /// these, one event per path.
 pub const FILE_TOOLS: [&str; 2] = ["Edit", "Write"];
 
+/// The tool that reads one way, whose id is in `tool_input.id`. A harness's
+/// tool mapping turns the name it gives the MCP tool into this one.
+pub const READ_TOOL: &str = "ways_read";
+
 /// One of the ways engine's lanes, with the values it reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "lane", rename_all = "kebab-case")]
 pub enum Lane {
-    /// The session-start upkeep: clear the session's disclosure state, so
-    /// the new context window gets its guidance again. `source` is the
-    /// harness's SessionStart source as text.
+    /// The session-start upkeep: clear the session's window state, so the
+    /// core posture is shown again, and count a compaction. The record of
+    /// the ways each thread was shown stays. `source` is the harness's
+    /// SessionStart source as text.
     Reset { source: String },
     /// The state triggers and the core posture.
     State { hook_event: String, prompt: Option<String> },
@@ -78,6 +83,17 @@ pub enum Lane {
     Command { command: String, description: Option<String> },
     /// The file lane, on one path.
     File { path: String },
+    /// The agent read a way with [`READ_TOOL`]. The engine records it for
+    /// the call's agent thread and adds no text. `failed` marks a read that
+    /// delivered nothing: it is logged and does not count.
+    ///
+    /// References:
+    /// - ADR-715 item 3: a read opens a shown way to return.
+    Read {
+        way: String,
+        #[serde(default)]
+        failed: bool,
+    },
 }
 
 impl Lane {
@@ -90,13 +106,19 @@ impl Lane {
             Lane::Attend { .. } => "attend",
             Lane::Command { .. } => "command",
             Lane::File { .. } => "file",
+            Lane::Read { .. } => "read",
         }
     }
 
-    /// Whether the lane adds text. The reset only clears state, so it runs
-    /// in a project that switched ways off.
+    /// Whether the lane can add text, and so needs room in the output.
     pub fn injects(&self) -> bool {
-        !matches!(self, Lane::Reset { .. })
+        !matches!(self, Lane::Reset { .. } | Lane::Read { .. })
+    }
+
+    /// Whether the lane runs in a project that switched ways off: only the
+    /// reset, which clears state.
+    pub fn runs_switched_off(&self) -> bool {
+        matches!(self, Lane::Reset { .. })
     }
 }
 
@@ -113,7 +135,7 @@ pub fn source_name(source: StartSource) -> &'static str {
 
 /// The lanes `event` runs, in order.
 ///
-/// - A SessionStart resets the session's disclosure state, except on a
+/// - A SessionStart resets the session's window state, except on a
 ///   resume, which keeps the context window it had, and then runs the state
 ///   triggers. Claude Code registers the reset on startup, compact and
 ///   clear; a fork starts a session of its own id, so it resets as a
@@ -125,8 +147,9 @@ pub fn source_name(source: StartSource) -> &'static str {
 ///   file lane for one file path. Tool names are the engine's
 ///   ([`COMMAND_TOOLS`], [`FILE_TOOLS`]); the harness's tool mapping turns
 ///   its own names into these before this rule runs.
-/// - Every other event runs no lane: a tool that has run, a Stop, a Stop
-///   that re-enters a continued turn, and a compaction about to start.
+/// - A [`READ_TOOL`] that has run runs the read lane.
+/// - Every other event runs no lane: any other tool that has run, a Stop, a
+///   Stop that re-enters a continued turn, and a compaction about to start.
 ///
 /// References:
 /// - ADR-420 item 2, Inject: tool payloads are mapped through the harness's
@@ -156,6 +179,10 @@ pub fn lanes(event: &HookEvent) -> Vec<Lane> {
                 Vec::new()
             }
         }
+        HookEventKind::PostTool { tool_name, tool_input, failed } if tool_name == READ_TOOL => {
+            let id = tool_input.get("id").and_then(Value::as_str).filter(|id| !id.is_empty());
+            id.map(|id| Lane::Read { way: id.to_string(), failed: *failed }).into_iter().collect()
+        }
         HookEventKind::PostTool { .. } | HookEventKind::Stop { .. } | HookEventKind::PreCompact => Vec::new(),
     }
 }
@@ -166,6 +193,14 @@ pub fn lanes(event: &HookEvent) -> Vec<Lane> {
 ///
 /// Version 2 makes [`Call::harness`] required: a host of version 1 sends
 /// no harness, and its rows would carry no field a reader takes.
+///
+/// A new lane does not move it where the lane travels alone. An engine from
+/// before [`Lane::Read`] cannot parse a call that holds one: `ways hook
+/// inject` fails, and the host logs that and adds nothing. A finished tool
+/// call sends no other lane, so that one read goes uncounted, as every read
+/// did before, and nothing else is lost. A new version would instead have
+/// the pair refuse every call, and all guidance with it, until both were
+/// updated.
 pub const PROTOCOL: u32 = 2;
 
 /// What `ways hook inject` reads: one hook event's lanes for one session.
@@ -183,6 +218,16 @@ pub struct Call {
     pub harness: HarnessKind,
     /// The harness's native id for the session.
     pub session_id: String,
+    /// The subagent the event came from; absent for the session's main
+    /// agent. The engine keeps each agent thread's record, stamps and
+    /// request apart by it. An engine from before the field passes it over
+    /// and files the call under the main agent, as it filed every call, so
+    /// [`PROTOCOL`] does not move for it.
+    ///
+    /// References:
+    /// - ADR-715 item 1: main and each subagent keep separate records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     /// The project the ways run in: the directory the harness reported.
     pub project: String,
     pub lanes: Vec<Lane>,
@@ -247,7 +292,8 @@ pub fn inject(harness: HarnessKind, events: &[HookEvent], deadline: &Deadline, b
         refresh_corpus();
     }
     let lanes: Vec<Lane> = events.iter().flat_map(lanes).collect();
-    inject_lanes(harness, first.session_id.as_str(), &first.cwd, lanes, deadline, budget)
+    let thread = Thread { harness, session: first.session_id.as_str(), agent: first.agent_id.as_deref() };
+    inject_lanes(thread, &first.cwd, lanes, deadline, budget)
 }
 
 /// A Stop continuation does not raise PromptSubmit. The delivery driver
@@ -258,10 +304,19 @@ pub fn attend_stop(harness: HarnessKind, session: &str, cwd: &str, query: String
         return Part::new(harness_api::HookOutput::new(budget));
     }
     let deadline = Deadline::after(Duration::from_secs(7));
-    inject_lanes(harness, session, cwd, vec![Lane::Attend { query: query.to_lowercase() }], &deadline, budget)
+    let thread = Thread { harness, session, agent: None };
+    inject_lanes(thread, cwd, vec![Lane::Attend { query: query.to_lowercase() }], &deadline, budget)
 }
 
-fn inject_lanes(harness: HarnessKind, session: &str, cwd: &str, lanes: Vec<Lane>, deadline: &Deadline, budget: usize) -> Part {
+/// The agent thread a call is about.
+struct Thread<'a> {
+    harness: HarnessKind,
+    session: &'a str,
+    /// The subagent, `None` for the session's main agent.
+    agent: Option<&'a str>,
+}
+
+fn inject_lanes(thread: Thread<'_>, cwd: &str, lanes: Vec<Lane>, deadline: &Deadline, budget: usize) -> Part {
     let empty = || Part::new(harness_api::HookOutput::new(budget));
     if lanes.is_empty() || budget == 0 {
         return empty();
@@ -269,8 +324,9 @@ fn inject_lanes(harness: HarnessKind, session: &str, cwd: &str, lanes: Vec<Lane>
     let wait = deadline.within(deadline.remaining(), RESERVE + COMMIT_RESERVE);
     let call = Call {
         protocol: PROTOCOL,
-        harness,
-        session_id: session.to_string(),
+        harness: thread.harness,
+        session_id: thread.session.to_string(),
+        agent_id: thread.agent.map(str::to_string),
         project: cwd.to_string(),
         lanes,
         budget_bytes: budget,
@@ -415,7 +471,7 @@ mod tests {
     use serde_json::json;
 
     fn event(kind: HookEventKind) -> HookEvent {
-        HookEvent { session_id: NativeId::new("s").unwrap(), cwd: "/p".to_string(), turn_id: None, kind }
+        HookEvent { session_id: NativeId::new("s").unwrap(), agent_id: None, cwd: "/p".to_string(), turn_id: None, kind }
     }
 
     #[test]
@@ -447,9 +503,21 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_read_runs_the_read_lane_alone() {
+        for failed in [false, true] {
+            let read = event(HookEventKind::PostTool { tool_name: READ_TOOL.into(), tool_input: json!({"id": "d/w"}), failed });
+            let got = lanes(&read);
+            assert_eq!(got, [Lane::Read { way: "d/w".into(), failed }]);
+            assert!(!got[0].injects() && !got[0].runs_switched_off());
+        }
+    }
+
+    #[test]
     fn events_after_the_turn_run_nothing() {
         for kind in [
-            HookEventKind::PostTool { tool_name: "Bash".into(), tool_input: json!({"command": "ls"}) },
+            HookEventKind::PostTool { tool_name: "Bash".into(), tool_input: json!({"command": "ls"}), failed: false },
+            HookEventKind::PostTool { tool_name: READ_TOOL.into(), tool_input: json!({}), failed: false },
+            HookEventKind::PreTool { tool_name: READ_TOOL.into(), tool_input: json!({"id": "d/w"}) },
             HookEventKind::Stop { stop_hook_active: false },
             HookEventKind::Stop { stop_hook_active: true },
             HookEventKind::PreCompact,
@@ -523,10 +591,11 @@ mod tests {
 
     #[test]
     fn a_call_and_a_reply_keep_their_wire_shape() {
-        let call = Call { protocol: PROTOCOL, harness: HarnessKind::Codex, session_id: "s".into(), project: "/p".into(), lanes: vec![Lane::File { path: "/p/a".into() }], budget_bytes: 10, deadline_ms: 5 };
+        let call = Call { protocol: PROTOCOL, harness: HarnessKind::Codex, session_id: "s".into(), agent_id: None, project: "/p".into(), lanes: vec![Lane::File { path: "/p/a".into() }], budget_bytes: 10, deadline_ms: 5 };
         let wire = serde_json::to_value(&call).unwrap();
         assert_eq!(wire["lanes"][0], json!({"lane": "file", "path": "/p/a"}));
         assert_eq!(wire["harness"], "codex");
+        assert!(wire.get("agent_id").is_none(), "the main agent's call is the one an older engine reads");
         assert_eq!(serde_json::from_value::<Call>(wire.clone()).unwrap(), call);
         // A call that names no harness is not a call of this protocol.
         let mut bare = wire;

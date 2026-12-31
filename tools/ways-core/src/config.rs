@@ -345,18 +345,23 @@ pub struct Config {
     /// Turns the live decision log holds (ADR-701 §2); older turns move to
     /// its dated archives. Default 50,000.
     pub decision_retention_turns: u64,
-    /// Refire presets (ADR-126). Each value is a fraction of the session
-    /// context window. At fire evaluation time, a way's `refire: <name>`
-    /// resolves by looking up the preset here and multiplying by the
-    /// operator's current context window.
-    pub refire_presets: HashMap<String, f64>,
-    /// The refire back-off factor g. After n fires of a way in one agent
-    /// thread, its next refire waits H × g^(n-1), where H is the half-life
-    /// its `refire:` resolves to. Default 2; 1 turns back-off off. Read
-    /// through [`Config::refire_backoff`], which keeps it at 1 or more.
+    /// Refire presets: the names a way's `refire: <name>` may use,
+    /// each for a fraction of the session context window. `ways author lint`
+    /// and the corpus build check a name against them. The fraction decides
+    /// nothing at fire time.
     ///
     /// References:
-    /// - ADR-711 §2: g sits beside the presets and defaults to 2.
+    /// - ADR-126: the presets.
+    pub refire_presets: HashMap<String, f64>,
+    /// The refire back-off factor g. A way is shown once to each agent
+    /// thread; after the agent's n-th read of it in a later context window it
+    /// may return once g^n compactions have passed. Default 2; 1 keeps every
+    /// wait at one compaction. Read through [`Config::refire_backoff`], which
+    /// keeps it at 1 or more.
+    ///
+    /// References:
+    /// - ADR-711 item 2: g sits beside the presets and defaults to 2.
+    /// - ADR-715 item 3: the wait is counted in compactions, and n in reads.
     pub refire_backoff: f64,
     /// Whether `ways manage repair` projects the framework's secret-path
     /// `permissions.deny` baseline into `settings.json` (ADR-152). Default
@@ -372,7 +377,7 @@ pub const DEFAULT_REFIRE_BACKOFF: f64 = 2.0;
 
 impl Config {
     /// The refire back-off factor g: the configured value, raised to 1 when
-    /// it is below 1, as the back-off itself clamps it; a value that is not
+    /// it is below 1; a value that is not
     /// finite reads as the default. A value below 1 would shorten each
     /// wait, which no setting asks for, so the nearest it reads as is no
     /// back-off.

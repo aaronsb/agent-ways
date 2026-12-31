@@ -5,7 +5,7 @@
 //! Probe scans (ADR-701): what the prompt and Bash lanes decide for one piece of
 //! text, with nothing carried between calls.
 //!
-//! A probe is a fresh session. It reads no refire stamps and no parent markers
+//! A probe is a fresh session. It reads no record of shown ways and no parent markers
 //! (the session id names no state), runs no relevance judge, and shows no body,
 //! so it writes no marker, log or decision record. Every decision comes from the
 //! scan's own functions: candidate collection, eligibility, the late-interaction
@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use super::order::{order_hits, Hit};
 use super::scoring::{batch_embed_score, EmbedScores};
 use super::{
-    body_map, collect_candidates, command_hits, eligible, has_shown_ancestor, late_interaction, mask_nonlinguistic,
+    body_map, collect_candidates, command_hits, eligible, has_shown_ancestor, late_interaction, mask_nonlinguistic, ShownBefore,
     prompt_competitors, prompt_outcome, reduce, CommandSurface, Lane, ShellCommand, PromptMatch, PromptSurface, WayCandidate,
     BUDGET_COMMAND, BUDGET_PROMPT,
 };
@@ -72,12 +72,13 @@ pub(crate) fn prompt(query: &str, project_dir: &str, admission: Admission, body_
     let mut hits: Vec<Hit<(String, bool)>> = Vec::new();
     let mut fired_ids: HashSet<String> = HashSet::new();
     let mut prompt_only: Option<EmbedScores> = None;
+    let before = ShownBefore::load(PROBE_SESSION);
     let surface = PromptSurface {
         body_rank,
         bodies: &bodies,
         query,
         masked: &masked,
-        session_id: PROBE_SESSION,
+        before: &before,
         response_context: None,
         embed_matches: &embed_matches,
         verdicts: verdicts.as_ref(),
@@ -156,6 +157,7 @@ pub(crate) fn bash(text: &str, project_dir: &str) -> ProbeScan {
             command: &command,
             description: Some(text),
             session_id: PROBE_SESSION,
+            before: &ShownBefore::load(PROBE_SESSION),
             scope,
             project_dir,
         },

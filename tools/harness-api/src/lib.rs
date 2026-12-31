@@ -70,7 +70,7 @@ pub use delivery::{Candidate, DeliveryState, Discovery, TerminalProcess, WakeReq
 pub use descriptor::{Descriptor, Home, HookReview, McpBinding, ReviewerPolicy, ToolPolicy, ToolRegistration, ToolStorage, StatusLine, StatusLinePolicy, DESCRIPTORS, MCP_TOOLS, REGISTRY};
 pub use discover::{hold_to_nearest, resolve_first, Discover};
 pub use harness::{HarnessKind, UnknownHarness};
-pub use hook::{HookEvent, HookEventKind, HookOutput, StartSource};
+pub use hook::{tool_result_failed, HookEvent, HookEventKind, HookOutput, StartSource};
 pub use id::{is_member_id_shape, IdError, MemberId, NativeId, NAMESPACE};
 pub use lifecycle::{Evidence, Lifecycle, Presence, Sighting};
 pub use session::{Resolution, SessionRef};

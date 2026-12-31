@@ -54,7 +54,8 @@ pub const MAX_INPUT_BYTES: usize = 8 * 1024 * 1024;
 /// - ADR-420 item 7: the Codex activation plan registers the host's hooks.
 pub const DEADLINE: Duration = Duration::from_secs(9);
 
-/// The most bytes of text the Codex host puts in one hook output.
+/// The most bytes of text the Codex host puts in one hook output, on every
+/// event but SessionStart ([`START_BUDGET_BYTES`]).
 ///
 /// This is a conservative policy, not a proven limit. Codex's hooks
 /// documentation says Codex "limits each model-visible hook-output message
@@ -64,6 +65,22 @@ pub const DEADLINE: Duration = Duration::from_secs(9);
 /// SessionStart, UserPromptSubmit and PostToolUse and as a Stop reason,
 /// while of a 16 KiB message only about 4,920 bytes at each end survived.
 pub const BUDGET_BYTES: usize = 7_500;
+
+/// The most bytes of text the Codex host puts in one SessionStart output,
+/// which carries the core posture and, after a compaction, the line that
+/// names the ways the thread was shown. The other events keep the smaller
+/// [`BUDGET_BYTES`]: there, more room would only let more guidance through
+/// at once.
+///
+/// Codex cuts a hook's text where `ceil(bytes / 4)` passes 2,500, so 10,000
+/// bytes arrive whole. That is read in Codex 0.180.0's source
+/// (`hooks/src/output_spill.rs`, `maybe_spill_text_with_limit`, and
+/// `utils/string/src/truncate.rs`, `approx_token_count`), and agrees with
+/// the cut measured on 0.177.4. No live session was measured at 9,500. Codex
+/// counts each hook's `additionalContext` on its own, without the JSON
+/// around it, and the host adds nothing to the text it budgets, so 500 bytes
+/// stay free.
+pub const START_BUDGET_BYTES: usize = 9_500;
 
 /// Why a Codex hook payload could not be decoded.
 #[derive(Debug)]
@@ -111,11 +128,13 @@ impl std::fmt::Display for RenderError {
 impl std::error::Error for RenderError {}
 
 /// The fields of a Codex hook payload that the neutral event takes. serde
-/// skips every other field, `tool_response` among them, so a tool's output
-/// never reaches the event.
+/// skips every other field. `tool_response` is read for whether the call
+/// failed and goes no further, so a tool's output never reaches the event.
 #[derive(Deserialize)]
 struct Payload {
     session_id: String,
+    #[serde(default)]
+    agent_id: Option<String>,
     cwd: String,
     hook_event_name: String,
     #[serde(default)]
@@ -129,6 +148,8 @@ struct Payload {
     #[serde(default)]
     tool_input: Option<Value>,
     #[serde(default)]
+    tool_response: Value,
+    #[serde(default)]
     stop_hook_active: Option<bool>,
 }
 
@@ -136,10 +157,19 @@ struct Payload {
 /// into a harness-api event.
 ///
 /// Codex's `session_id` is the thread id and becomes the event's native
-/// id. `turn_id` is kept where Codex sends it, which is every event but
+/// id. A spawned subagent's tool and prompt events name the root thread
+/// there, and the subagent's own thread in `agent_id`, which becomes the
+/// event's agent (read in Codex 0.180.0's source, `core/src/hook_runtime.rs`,
+/// `subagent_hook_context`; no capture holds one). `turn_id` is kept where Codex sends it, which is every event but
 /// SessionStart. A Stop must say whether it re-enters: a Stop whose
 /// `stop_hook_active` is missing or null is refused, since reading it as a
 /// first Stop would let a drain deliver again on every re-entry.
+///
+/// Codex runs no SessionStart hook for a subagent's own compaction or resume
+/// (0.180.0's source, `run_pending_session_start_hooks` in
+/// `core/src/hook_runtime.rs`). A subagent that compacts is therefore not
+/// known to have, and its thread is sent neither the core posture nor the
+/// line that names the ways it was shown.
 ///
 /// References:
 /// - ADR-420 item 5: the adapter reports `stop_hook_active` and the core's
@@ -159,14 +189,18 @@ pub fn decode(raw: &[u8]) -> Result<HookEvent, DecodeError> {
             if p.hook_event_name == "PreToolUse" {
                 HookEventKind::PreTool { tool_name, tool_input }
             } else {
-                HookEventKind::PostTool { tool_name, tool_input }
+                // Codex 0.180.0 runs this hook only for a call that
+                // succeeded (`core/src/tools/registry.rs`, `if success`),
+                // and hands an MCP tool's result on as it was. The result is
+                // read all the same, for a version that runs it for others.
+                HookEventKind::PostTool { tool_name, tool_input, failed: harness_api::tool_result_failed(&p.tool_response) }
             }
         }
         "Stop" => HookEventKind::Stop { stop_hook_active: p.stop_hook_active.ok_or_else(|| missing("stop_hook_active"))? },
         "PreCompact" => HookEventKind::PreCompact,
         other => return Err(DecodeError::UnknownEvent(other.to_string())),
     };
-    Ok(HookEvent { session_id: NativeId::new(p.session_id).map_err(DecodeError::SessionId)?, cwd: p.cwd, turn_id: p.turn_id, kind })
+    Ok(HookEvent { session_id: NativeId::new(p.session_id).map_err(DecodeError::SessionId)?, agent_id: p.agent_id.filter(|a| !a.is_empty()), cwd: p.cwd, turn_id: p.turn_id, kind })
 }
 
 fn start_source(source: &str) -> Result<StartSource, DecodeError> {
@@ -199,6 +233,7 @@ pub fn native_event_name(kind: &HookEventKind) -> &'static str {
 pub fn budget_bytes(kind: &HookEventKind) -> usize {
     match kind {
         HookEventKind::PreCompact | HookEventKind::Stop { stop_hook_active: true } => 0,
+        HookEventKind::SessionStart { .. } => START_BUDGET_BYTES,
         _ => BUDGET_BYTES,
     }
 }
@@ -373,6 +408,19 @@ mod tests {
         assert_eq!(render(&reentry, &blocked), Ok(Some(json!({}))));
         assert_eq!(budget_bytes(&reentry), 0);
         assert_eq!(budget_bytes(&HookEventKind::Stop { stop_hook_active: false }), BUDGET_BYTES);
+    }
+
+    /// Codex 0.180.0's own rule for a hook text it keeps whole.
+    #[test]
+    fn a_session_start_alone_has_the_larger_budget_and_codex_keeps_it_whole() {
+        let kept = |bytes: usize| bytes.div_ceil(4) <= 2_500;
+        assert!(kept(START_BUDGET_BYTES) && kept(10_000) && !kept(10_001));
+        for source in [StartSource::Startup, StartSource::Resume, StartSource::Fork, StartSource::Compact, StartSource::Clear] {
+            assert_eq!(budget_bytes(&HookEventKind::SessionStart { source }), START_BUDGET_BYTES);
+        }
+        assert_eq!(budget_bytes(&HookEventKind::PromptSubmit { prompt: "p".into() }), BUDGET_BYTES);
+        let tool = |failed| HookEventKind::PostTool { tool_name: "Bash".into(), tool_input: json!({}), failed };
+        assert_eq!(budget_bytes(&tool(false)), BUDGET_BYTES);
     }
 
     #[test]

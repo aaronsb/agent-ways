@@ -41,7 +41,7 @@ Benchmarks from Anthropic's [Claude 4.6 model card](https://www-cdn.anthropic.co
 
 ### The Problem
 
-Ways originally disclosed once per session — a marker-file rule designed for 200K context windows where the entire conversation fit within a single effective attention span. That rule is retired: the engine now re-discloses on a token-distance axis (ADR-104 → ADR-123 → ADR-126). The motivating problem is unchanged — at 1M tokens: <!-- adr-cite-ignore -->
+Ways first disclosed once per session, a marker-file rule from the days of 200K windows. For a time the engine then showed a way again after a share of the window had passed. It now shows a way once to each agent, and the agent brings back the ones it needs. What the measurements say about a 1M window has not changed:
 
 - A way disclosed at token 50K has measurably degraded influence at token 500K
 - Retrieval accuracy for that disclosure drops ~15-20% (Opus) or ~30%+ (Sonnet)
@@ -61,30 +61,23 @@ Sonnet retrieval: ~91%          ~82%          ~73%          ~69%          ~65%
 Way influence:    STRONG ────── WARM ────────── COOL ──────── COLD ──────── FADED
 ```
 
-### Re-Disclosure Interval
+### What Brings a Way Back
 
-The interval is **window-relative and per-way**, not a single global threshold. Each way's `refire:` preset is a fraction of the session context window; at fire evaluation the preset is multiplied by the operator's current window, so intervals scale automatically to new context tiers with no code change (ADR-126). The shipped presets:
+A way is shown once to each agent thread, however many tokens pass and however often the context is compacted. The curves above say that its influence fades. They do not say that the agent needs it again, and an agent that was shown ways again in every window reported them as instructions it had already taken in.
 
-| Preset | Fraction of window | Cadence |
-|--------|-------------------|---------|
-| `once` | 1.0 | effectively once per session |
-| `rare` | 0.4 | ~2 re-fires across a full window |
-| `normal` | 0.15 | the standard load-bearing cadence |
-| `frequent` | 0.05 | re-fires on each fresh occurrence of its trigger |
-
-`refire:` is the only cadence field; the `curve:` block was removed in ADR-159. An early design proposed a flat 25%-of-window global constant (retired ADR-104); it was superseded by these per-way presets. See `docs/hooks-and-ways/engine-reference.md` and ADR-126. <!-- adr-cite-ignore -->
+So the agent decides. An agent that needs a way whose text is gone reads it with `ways_read`. That read also lets the way return on a match, 2 compactions later, then 4 after a second read, then 8. See [Disclosure Cadence](../../hooks-and-ways.md#disclosure-cadence).
 
 ### Token Budget Consideration
 
-Re-disclosure has a cost: each way injection is ~200-500 tokens. At the `normal` preset (~15% of the window), that's a handful of re-disclosures per way per session. For a session that triggers 5 ways, that's ~6-10K tokens total — well under 1% of even a 200K budget.
+Each way injection is about 200 to 500 tokens, and an agent pays for it once. A session that triggers 5 ways spends about 1K to 2.5K tokens on them.
 
 ## How This Connects to Epochs
 
-The epoch counter tracks **event distance** — turns / tool actions since a way fired. Token distance is a separate axis, and both are already live:
+The epoch counter tracks **event distance** — turns / tool actions since a way fired. It is one of two counts that decide something:
 
 | Metric | What it measures | Good for |
 |--------|-----------------|----------|
-| **Epoch distance** | How many tool actions since way fired | Check decay (is the model still thinking about this domain?) |
-| **Token distance** | How much context has accumulated since way fired | Re-disclosure (has the way faded from retrievable memory?) |
+| **Epoch distance** | How many tool actions since the way fired, or in a later context window since its check was last shown | Check decay (is the model still thinking about this domain?) |
+| **Compactions** | How many times the session's context was compacted since the agent last read the way | The way's return after a read |
 
-Both are useful. Epoch distance drives check scoring (ADR-103). Token distance drives way re-disclosure — the window-relative `refire:` mechanism (ADR-126; see `docs/hooks-and-ways/engine-reference.md`). They complement each other.
+Token distance, how much context has accumulated since a way fired, is what the curves on this page are drawn over. It is logged with every fire and decides nothing.

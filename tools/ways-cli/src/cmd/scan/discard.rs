@@ -23,7 +23,7 @@ use crate::session;
 use super::late_interaction::{Shadow, Verdicts};
 use super::matching::{match_prompt, PromptMatch};
 use super::scoring::EmbedScores;
-use super::{candidate_log, effective_thresholds, effective_thresholds_in_scan, has_shown_ancestor, WayCandidate};
+use super::{candidate_log, effective_thresholds, effective_thresholds_in_scan, has_shown_ancestor, ShownBefore, WayCandidate};
 
 /// What switched a way off.
 #[derive(Debug, Clone, PartialEq)]
@@ -106,49 +106,33 @@ pub(crate) struct Hit<'a> {
 }
 
 impl LaneLog<'_> {
-    /// Whether the lane's delivered fires meet a refire window. A task
-    /// dispatch stashes its ways whatever the window, and the subagent's
-    /// injection and a pull meet none either.
+    /// Whether the thread's record can hold the lane's delivered fires. A
+    /// task dispatch stashes its ways whatever main was shown, and the
+    /// subagent's injection and a pull are not held either.
     fn refire_gated(&self) -> bool {
         !matches!(self.lane, "task" | "subagent" | "pull")
     }
 }
 
-/// Log a discarded fire for a way of `off`. On a lane whose delivered fires
-/// meet a refire window, as `way_scored` gates them, it logs only when the
-/// way's refire curve lets it fire now; the way's discard record keeps that
-/// window, so its real engagement state is never written. As a delivered
-/// fire is, the claim is re-checked, recorded and written under a lock on the
-/// record, so parallel hooks claim it once.
+/// Log a discarded fire for a way of `off`. A discarded fire stands for one
+/// that would have been delivered, so on a lane whose fires the thread's
+/// record can hold it follows the same rule: once to each agent thread. The
+/// discards have a record of their own, so a way switched on again is still
+/// unshown. The claim is made under that record's lock, so parallel hooks
+/// claim it once.
 pub(crate) fn log(off: &Switched, at: &LaneLog<'_>, hit: &Hit<'_>) {
     let (Some(why), Some(way)) = (off.why(hit.way), off.ways.iter().find(|w| w.id == hit.way)) else { return };
-    let tick = session::get_token_position(at.session);
-    if !at.refire_gated() {
-        return write(hit, why, at, tick);
-    }
-    if refire_open(way, at, tick).is_none() {
+    if at.refire_gated() && !(refire_open(way, at.session) && session::shown::claim_discard(at.session, &way.id)) {
         return;
     }
-    let lock = session::lock_discarded_fire(&way.id, at.session);
-    let Some(curve) = refire_open(way, at, tick) else { return };
-    session::record_discarded_fire(&way.id, at.session, &curve, tick);
-    write(hit, why, at, tick);
-    drop(lock);
+    write(hit, why, at, session::get_token_position(at.session));
 }
 
-/// The way's refire curve when a discarded fire of it would clear the curve
-/// at `tick`, read from its discard record; `None` while the window holds, or
-/// for a way with no `refire:`, which never fires. A session-start way on the
-/// state lane is delivered once per session whatever its curve, so its
-/// discard opens only while the record is empty.
-pub(crate) fn refire_open(way: &WayCandidate, at: &LaneLog<'_>, tick: u64) -> Option<sensor_trait::Curve> {
-    let curve = crate::cmd::show::refire_curve(&way.path, at.session, at.project)?;
-    let open = if at.lane == "state" && way.trigger.as_deref() == Some("session-start") {
-        !session::discarded_fire_recorded(&way.id, at.session)
-    } else {
-        session::discarded_fire_outcome(&way.id, at.session, &curve, tick).is_allowed()
-    };
-    open.then_some(curve)
+/// Whether a discarded fire of the way would be logged now: its thread was
+/// not shown it, delivered or discarded. A way with no `refire:` never
+/// fires, so nothing of it is discarded.
+pub(crate) fn refire_open(way: &WayCandidate, session_id: &str) -> bool {
+    session::shown::discard_open(session_id, &way.id) && crate::frontmatter::parse(&way.path).is_ok_and(|fm| fm.refire.is_some())
 }
 
 /// Log a discarded fire with no refire gate, for a pull and a subagent's
@@ -177,7 +161,7 @@ pub(crate) fn object(why: &Discard) -> serde_json::Value {
 fn write(hit: &Hit<'_>, why: &Discard, at: &LaneLog<'_>, tick: u64) {
     let domain = hit.way.split('/').next().unwrap_or(hit.way);
     let token_position = tick.to_string();
-    let model = crate::cmd::show::firing_model(at.session, at.project);
+    let model = crate::cmd::show::firing_model(at.session);
     let agent = session::current_agent();
     let mut fields: Vec<(&str, &str)> = vec![
         ("event", "way_fired"),
@@ -188,7 +172,7 @@ fn write(hit: &Hit<'_>, why: &Discard, at: &LaneLog<'_>, tick: u64) {
         ("project", at.project),
         ("session", at.session),
         ("token_position", &token_position),
-        ("model", &model),
+        ("model", model),
         ("agent_id", &agent),
         ("lane", at.lane),
     ];
@@ -219,7 +203,8 @@ pub(crate) fn single_scores(scores: &EmbedScores, enabled: &HashMap<&str, &str>,
 pub(crate) struct PromptShadow<'a> {
     pub query: &'a str,
     pub masked: &'a str,
-    pub session: &'a str,
+    /// What the agent's thread was shown before the scan.
+    pub before: &'a ShownBefore,
     pub scores: &'a EmbedScores,
     /// The prompt-only scores the keyword gate's re-check already computed,
     /// when the response contributed to `scores`. The shadow pass never
@@ -251,8 +236,8 @@ pub(crate) fn prompt_shaped(off: &Switched, eligible: impl Fn(&WayCandidate) -> 
     for way in off.ways.iter().filter(|w| eligible(w)) {
         let regex_text = if way.pattern_strict { s.query } else { s.masked };
         let (thresholds, boosted) = match &s.boost {
-            Some(b) => effective_thresholds_in_scan(way, s.session, b.fired),
-            None => (effective_thresholds(way, s.session), false),
+            Some(b) => effective_thresholds_in_scan(way, s.before, b.fired),
+            None => (effective_thresholds(way, s.before), false),
         };
         let run = |thresholds, scores: &EmbedScores| {
             match_prompt(
@@ -276,7 +261,7 @@ pub(crate) fn prompt_shaped(off: &Switched, eligible: impl Fn(&WayCandidate) -> 
         }
         let PromptMatch::Fired { channel, score, matched_span } = outcome else { continue };
         // A fire that needed an unshown parent's boost would have been withheld.
-        let needs_parent = boosted && !matches!(run(effective_thresholds(way, s.session), scores), PromptMatch::Fired { .. });
+        let needs_parent = boosted && !matches!(run(effective_thresholds(way, s.before), scores), PromptMatch::Fired { .. });
         if needs_parent && !s.boost.as_ref().is_some_and(|b| has_shown_ancestor(&way.id, b.shown)) {
             continue;
         }
@@ -326,7 +311,7 @@ pub fn project_off(surface: OffSurface<'_>, session_id: &str, project: Option<&s
         }
         OffSurface::Command { command, description } => {
             let command = super::ShellCommand::parse(command);
-            let surface = super::CommandSurface { command: &command, description, session_id, scope: &scope, project_dir: &project_dir };
+            let surface = super::CommandSurface { command: &command, description, session_id, before: &ShownBefore::load(session_id), scope: &scope, project_dir: &project_dir };
             super::command::log_discarded(&surface, &[], &HashSet::new(), &HashSet::new(), &off, &none);
         }
         OffSurface::File { path } => super::file::log_discarded(&off, path, &at("file", &scope)),
@@ -339,7 +324,7 @@ pub fn project_off(surface: OffSurface<'_>, session_id: &str, project: Option<&s
 fn pattern_only(off: &Switched, query: &str, session_id: &str, none: &EmbedScores, eligible: impl Fn(&WayCandidate) -> bool, at: &LaneLog<'_>) {
     let masked = super::mask_nonlinguistic(query);
     let enabled = HashMap::new();
-    let shadow = PromptShadow { query, masked: &masked, session: session_id, scores: none, recheck: None, verdicts: None, boost: None, enabled: &enabled };
+    let shadow = PromptShadow { query, masked: &masked, before: &ShownBefore::load(session_id), scores: none, recheck: None, verdicts: None, boost: None, enabled: &enabled };
     prompt_shaped(off, eligible, &shadow, at);
 }
 

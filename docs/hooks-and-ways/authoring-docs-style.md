@@ -111,9 +111,9 @@ prose:
 - **`ways tune locale`** — the *locale* alias audit (fidelity / discrimination vs the English
   root anchor, ADR-139/125). It never wrote relevance thresholds; it fixes stub
   quality by re-authoring.
-- **Salience / signal decay** — exponential decay over a progression axis (ADR-123), a model
-  separate from relevance scoring.
-- **Progressive disclosure and token-gated re-fire** (ADR-105/123/126), the
+- **Salience / signal decay** — exponential decay over a progression axis, which
+  attend's signals follow. A model separate from relevance scoring, and ways no longer use it.
+- **Progressive disclosure** and **showing a way once**, the
   three-root runtime (ADR-143), sentence-salience input reduction (ADR-130), the
   authored disclosure graph and removal of BM25 (ADR-125), and the two embedding
   models (EN + multilingual for localized mode).
@@ -131,3 +131,9 @@ chat — state the model, cite the ADR, show the measurement. No hype.
 - `meta/knowledge/authoring` — the way authoring how-to.
 - `meta/knowledge/optimization` — the vocabulary/matching tuning how-to.
 - `tools/scripts/probe-measure.py` — the measurement path for the remedy loop.
+
+## References
+
+- ADR-105: progressive disclosure for way trees.
+- ADR-123: decay over a progression axis.
+- ADR-715: a way is shown once to each agent thread, and returns only after the agent reads it again.

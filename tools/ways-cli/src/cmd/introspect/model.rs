@@ -31,18 +31,19 @@ pub(crate) struct WayEvent {
     /// or the subagent's id. Empty where the event does not record it.
     pub(super) agent_id: String,
     /// On a `way_suppressed` event: `way` or `check`, and the reason
-    /// (`refire` or `context_cap`).
+    /// (`shown`, `waiting`, `context_cap` or `deadline`; `refire` on a row
+    /// from before a way was shown once).
     pub(super) kind: String,
     pub(super) reason: String,
-    /// A detached judge's verdict on a candidate the refire curve held,
+    /// A detached judge's verdict on a candidate the thread's record held,
     /// which was not shown (#1287): it marks no row. A detached verdict on
     /// a shown candidate is the only verdict a shadow tool lane has, and
     /// marks its row as the hook's own would.
     pub(super) held_refire: bool,
-    /// On a fire or re-disclosure row: the tokens the next refire waited
-    /// after it, as the hook computed it then. `None` on rows written
-    /// before the field.
-    pub(super) refire_threshold: Option<u64>,
+    /// On a fire, re-disclosure or `waiting` row: the compactions before the
+    /// way may return. `None` where only a read brings it back, and on rows
+    /// written before the field.
+    pub(super) compactions_left: Option<u64>,
 }
 
 /// Ways held back from a subagent by the subagent switch (#768, #786):
@@ -84,8 +85,8 @@ pub(crate) enum Outcome {
     Blocked,
     /// Injected, but in shadow mode the judge would have kept it out.
     WouldBlock,
-    /// Matched again inside its refire window and not shown again
-    /// (`way_suppressed`, reason `refire`). Like a block, it injected
+    /// Matched again after its thread was shown it, and not shown again
+    /// (`way_suppressed`, reason `shown` or `waiting`). Like a block, it injected
     /// nothing and shows only in its frame.
     RefireHeld,
     /// Matched but withheld by the context cap (`way_suppressed`, reason
@@ -126,7 +127,7 @@ pub(crate) enum Fate {
     WouldBlock,
     /// The judge kept it out.
     Blocked,
-    /// The refire window held it back.
+    /// The thread's record held it back.
     RefireHeld,
     /// The context cap withheld it.
     CapHeld,
@@ -162,7 +163,9 @@ pub(crate) struct ActiveWay {
     pub(crate) check_fires: u64,
     pub(crate) is_new: bool,
     pub(crate) is_redisclosed: bool,
-    pub(crate) refire_threshold_k: u64,
+    /// The compactions before a match may show it: 0 when the next match
+    /// may, `None` when only a read brings it back.
+    pub(crate) compactions_left: Option<u64>,
     pub(crate) outcome: Outcome,
     /// The judge's P(yes) on a blocked or would-block row; empty otherwise.
     pub(crate) p_yes: String,
@@ -181,10 +184,9 @@ pub(crate) struct ActiveWay {
 impl WayRow for ActiveWay {
     fn id(&self) -> &str { &self.id }
     fn epoch_fired(&self) -> u64 { self.epoch_fired }
-    fn token_pos(&self) -> u64 { self.token_pos }
     fn trigger(&self) -> &str { &self.trigger }
     fn check_fires(&self) -> u64 { self.check_fires }
-    fn refire_threshold_k(&self) -> u64 { self.refire_threshold_k }
+    fn compactions_left(&self) -> Option<u64> { self.compactions_left }
     fn agent_id(&self) -> &str { &self.agent }
 }
 
@@ -196,7 +198,7 @@ pub(crate) struct Frame {
     pub(crate) elapsed_secs: u64,
     pub(crate) token_position_k: u64,
     /// The injected ways in (frame fired, id, agent) order, then the
-    /// candidates the judge blocked or the refire window or context cap held
+    /// candidates the judge blocked or the record or context cap held
     /// back in this frame, by id. [`Frame::shown`] filters them.
     pub(crate) ways: Vec<ActiveWay>,
     pub(crate) new_events: Vec<String>,
@@ -227,14 +229,9 @@ impl Frame {
         self.clocks.get(agent).map_or(self.epoch, |c| c.epoch)
     }
 
-    /// The token position (K) of `agent` at this frame, as [`Frame::epoch_of`].
-    pub(crate) fn tokens_k_of(&self, agent: &str) -> u64 {
-        self.clocks.get(agent).map_or(self.token_position_k, |c| c.tokens_k)
-    }
-
     /// This frame as one view shows it: the injected ways (a shadow
     /// would-block was injected, so it stays), or with `matched` every
-    /// matched candidate, the ones the judge, the refire window or the
+    /// matched candidate, the ones the judge, the thread's record or the
     /// context cap kept out too.
     pub(crate) fn shown(&self, matched: bool) -> Frame {
         let mut f = self.clone();

@@ -168,7 +168,7 @@ impl Replay {
         }
         let source = super::source::Source::for_session(content, session_id);
         let window = source.window();
-        let frames = super::frames::reconstruct_all(&events, &project, session_id, window, &source);
+        let frames = super::frames::reconstruct_all(&events, &project, session_id, &source);
         if frames.is_empty() {
             return Err(format!("no frames to replay in session {short}"));
         }
@@ -519,7 +519,7 @@ impl Replay {
         let detected = self.source.window() / 1000;
         self.window_k = self.window_k.max(detected);
         let events = super::frames::load_session_events(&content, &self.session_id);
-        let frames = super::frames::reconstruct_all(&events, &self.project, &self.session_id, self.window_k * 1000, &self.source);
+        let frames = super::frames::reconstruct_all(&events, &self.project, &self.session_id, &self.source);
         self.spend = session_spend(&content, &self.session_id);
         self.fires.set(super::semantic_fires(&content, &self.session_id));
         if !frames.is_empty() {
@@ -864,8 +864,8 @@ impl Pane for Sessions {
              frame, space plays or follows, Enter or Tab opens why the selected way\n\
              fired, and f widens the table to every matched way. A way's mark and\n\
              colour say what happened to it: the ok colour fired, {} re-disclosed,\n\
-             the info colour its check fired, {} shadow-judged, {} judged out, {} held\n\
-             by its refire window, {} over the context cap; bold is this frame. A click on the\n\
+             the info colour its check fired, {} shadow-judged, {} judged out, {} already\n\
+             shown to its agent, {} over the context cap; bold is this frame. A click on the\n\
              track seeks there. `ways session replay --json` prints the timeline.",
             ev.redisclosed, ev.would_block, ev.blocked, ev.refire_held, ev.cap_held
         ))
@@ -1100,12 +1100,12 @@ fn draw_replay(f: &mut Draw, r: &mut Replay, area: Rect) {
 fn draw_timeline(f: &mut Draw, r: &mut Replay, area: Rect) {
     let inner_w = area.width.saturating_sub(2) as usize;
     let all = &r.frames[r.play.pos()];
-    // The gauge, zones and forecast count what was injected, in either view.
+    // The gauge and zones count what was injected, in either view.
     let fr = &all.shown(false);
     let mut ctx = table::context(fr, r.window_k, inner_w);
-    // Keep what fits with at least six rows for the table: the forecast
-    // goes first, then the zones, then the gauge.
-    for drop in [3u8, 1, 0, 2] {
+    // Keep what fits with at least six rows for the table: the zones go
+    // first, then the gauge.
+    for drop in [1u8, 0, 2] {
         if area.height as usize >= ctx.len() + 2 + 6 || ctx.is_empty() {
             break;
         }
@@ -1119,10 +1119,10 @@ fn draw_timeline(f: &mut Draw, r: &mut Replay, area: Rect) {
         f.render_widget(Paragraph::new(Line::styled("no ways fired yet", theme::muted())).block(pane(title, ways)), ways);
     } else {
         // The injected rows, then, in the matched view, the rows the judge,
-        // the refire window or the context cap kept out: the order
+        // the thread's record or the context cap kept out: the order
         // `Frame::ways` keeps.
         let agent_w = table::agent_width(&r.agents, inner_w);
-        let mut rows = table::rows(fr, &r.agents, agent_w, r.window_k, inner_w);
+        let mut rows = table::rows(fr, &r.agents, agent_w, inner_w);
         let way_w = table::way_width(inner_w, agent_w);
         let withheld = || shown.ways.iter().filter(|w| !w.outcome.injected());
         // A way whose check fired takes a second line.

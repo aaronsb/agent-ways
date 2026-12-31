@@ -68,7 +68,20 @@ pub fn list(prefix: Option<&str>, as_json: bool, effective: bool, file: Option<&
     Ok(())
 }
 
-pub fn set(key: &str, value: &str, project: Option<&Path>) -> Out {
+/// The settings file of the agent home `dir`, for a key written there. It
+/// holds the ways file's keys that a user or a target may set.
+fn agent_file(b: &Bound, dir: &Path) -> Result<PathBuf, Failure> {
+    let path = super::maintain::target_config(dir)?;
+    if b.spec.file != ways_core::settings::FILE || is_sensor_key(b) || !matches!(b.spec.scope, Scope::Both | Scope::Machine) {
+        return Err(fail(exit::USAGE, format!("{} is not set per agent home; drop --target", b.name())));
+    }
+    Ok(path)
+}
+
+/// Writes `key` to the user file, to `project`'s, or to the settings of the
+/// agent home `target`. A write for an agent home reports no override: the
+/// layers this process reads may be another agent's.
+pub fn set(key: &str, value: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
     let project = resolve_project(project)?;
     let project = project.as_deref();
     let reg = registry();
@@ -80,6 +93,12 @@ pub fn set(key: &str, value: &str, project: Option<&Path>) -> Out {
         .spec
         .parse_cli(value, &layers, &b.bound)
         .map_err(|m| fail(exit::REJECTED, format!("{key}: {m}; `ways settings help {key}`")))?;
+    if let Some(dir) = target {
+        let path = agent_file(&b, dir)?;
+        write_file(&path, false, &[(file_key(&b), v)]).map_err(|f| fail(f.code, format!("{key}: {}", f.message)))?;
+        touched(LayerScope::Target, &path, false);
+        return Ok(());
+    }
     let (path, scope) = target_file(&b, project)?;
     if b.name() == "gate.engine" {
         // The engine and the judge mod's wanted state, in their order
@@ -95,7 +114,7 @@ pub fn set(key: &str, value: &str, project: Option<&Path>) -> Out {
     Ok(())
 }
 
-pub fn unset(key: &str, project: Option<&Path>) -> Out {
+pub fn unset(key: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
     let project = resolve_project(project)?;
     let project = project.as_deref();
     let reg = registry();
@@ -104,7 +123,10 @@ pub fn unset(key: &str, project: Option<&Path>) -> Out {
         return Err(fail(exit::REJECTED, format!("{key} is changed by its action command; `ways settings help {key}`")));
     }
     super::engine::refuse(&b.name())?;
-    let (path, scope) = target_file(&b, project)?;
+    let (path, scope) = match target {
+        Some(dir) => (agent_file(&b, dir)?, LayerScope::Target),
+        None => target_file(&b, project)?,
+    };
     if b.name() == "gate.engine" {
         super::engine::report(&super::write_engine(None)?);
     } else {
@@ -117,6 +139,9 @@ pub fn unset(key: &str, project: Option<&Path>) -> Out {
         edits.extend(b.spec.was_path().map(|w| (w, None)));
         edit_checked(&path, is_sensor_key(&b), &edits, None, |_| Ok(()))?.map_err(|e| fail(exit::REJECTED, format!("{key}: {e}")))?;
         touched(scope, &path, false);
+    }
+    if target.is_some() {
+        return Ok(());
     }
     let layers = live_layers(project_dir(project).as_deref());
     let r = resolve(b.spec, &b.bound, &layers);

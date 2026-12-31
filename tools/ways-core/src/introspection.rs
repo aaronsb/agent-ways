@@ -121,8 +121,8 @@ pub struct MatchDetail {
 /// semantic keyword gate (ADR-155), shown so "why didn't X fire" is
 /// answerable from the session record. Gated rows inject nothing and are
 /// excluded from the fire counts. A row with `suppressed` set is a way that
-/// matched and was withheld (a `way_suppressed` event): its refire curve still
-/// held it back, or the hook's context cap had no room. It too injects nothing
+/// matched and was withheld (a `way_suppressed` event): its agent thread
+/// was already shown it, or the hook's context cap had no room. It too injects nothing
 /// and is excluded from the fire counts.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FiredWay {
@@ -136,12 +136,13 @@ pub struct FiredWay {
     /// matched (see `match_detail`) but the way did not fire.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub gated: bool,
-    /// Why a matched way was withheld (`refire`, `context_cap`), from a
+    /// Why a matched way was withheld (`shown`, `waiting`, `context_cap`,
+    /// `deadline`, or `refire` on a row from before a way was shown once), from a
     /// `way_suppressed` event. `None` for a fire.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suppressed: Option<String>,
     /// `true` for a re-disclosure (a `way_redisclosed` event): the way's body
-    /// injected again once its refire curve allowed. It injected, so it can
+    /// injected again, after the agent read it and its wait ended. It injected, so it can
     /// carry a verdict, but it is not a fire: the summary counts it in
     /// `redisclosures`, as `session replay --json` does.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -241,7 +242,7 @@ pub struct IntrospectionSummary {
     /// `total_fires` or `distinct_ways`.
     #[serde(skip_serializing_if = "u64_is_zero")]
     pub gated_candidates: u64,
-    /// Matched ways withheld by the refire curve or the hook context cap
+    /// Matched ways withheld by the record of shown ways or the hook context cap
     /// (`way_suppressed`), and those the relevance judge blocked. Counted
     /// separately, like `gated_candidates`.
     #[serde(skip_serializing_if = "u64_is_zero")]
@@ -563,7 +564,7 @@ pub struct JudgeBlock {
 }
 
 /// The ways the relevance judge blocked in `session_id`, oldest first, from
-/// the event log's text. A verdict on a candidate the refire curve held kept
+/// the event log's text. A verdict on a candidate the record held kept
 /// nothing out, so it is no block.
 pub fn judge_blocks(events_text: &str, session_id: &str) -> Vec<JudgeBlock> {
     events_text
@@ -578,7 +579,7 @@ pub fn judge_blocks(events_text: &str, session_id: &str) -> Vec<JudgeBlock> {
 }
 
 /// A `way_judged` line of `session_id`, apart from a detached judge's
-/// verdict on a candidate the refire curve held, which it marks
+/// verdict on a candidate the record held, which it marks
 /// `held_refire`.
 fn is_judged(e: &Value, session_id: &str) -> bool {
     e["session"].as_str() == Some(session_id) && e["event"].as_str() == Some("way_judged") && e["held_refire"].as_str() != Some("true")
@@ -588,7 +589,7 @@ fn is_judged(e: &Value, session_id: &str) -> bool {
 /// hook run. A pass or a shadow would-block joins the nearest row of the same
 /// way within 3 s that has no verdict yet: a fire, a re-disclosure, or a way
 /// the context cap then withheld. A block becomes a withheld row of its own,
-/// since no fire follows it. A verdict on a candidate the refire curve held
+/// since no fire follows it. A verdict on a candidate the record held
 /// marks nothing: the way was not shown either way.
 fn attach_verdicts(fires: &mut Vec<FireRow>, events: &[Value], session_id: &str) {
     let judged = events.iter().filter(|e| is_judged(e, session_id));
@@ -891,11 +892,11 @@ scope: subagent
 
     #[test]
     fn suppressed_ways_join_as_withheld_rows_not_fires() {
-        // #528: a way_suppressed event (refire curve or context cap) lands in
+        // #528: a way_suppressed event (already shown, or context cap) lands in
         // its turn with its reason, and never counts as a fire.
         let events = vec![
             json!({"event":"way_fired","session":"s1","ts":"2026-01-01T00:00:00Z","way":"d/a","trigger":"bash"}),
-            json!({"event":"way_suppressed","session":"s1","ts":"2026-01-01T00:00:00Z","way":"d/b","trigger":"bash","reason":"refire"}),
+            json!({"event":"way_suppressed","session":"s1","ts":"2026-01-01T00:00:00Z","way":"d/b","trigger":"bash","reason":"shown"}),
             json!({"event":"way_suppressed","session":"s1","ts":"2026-01-01T00:00:01Z","way":"d/c","trigger":"bash","reason":"context_cap"}),
         ];
         let s = SessionIntrospection::build(&events, "s1", "/proj", 200, &CriteriaMap::new());
@@ -908,7 +909,7 @@ scope: subagent
         let rows = &s.turns[0].fired_ways;
         let reason = |id: &str| rows.iter().find(|w| w.way_id == id).unwrap().suppressed.clone();
         assert_eq!(reason("d/a"), None);
-        assert_eq!(reason("d/b").as_deref(), Some("refire"));
+        assert_eq!(reason("d/b").as_deref(), Some("shown"));
         assert_eq!(reason("d/c").as_deref(), Some("context_cap"));
         assert_eq!(rows.iter().find(|w| w.way_id == "d/b").unwrap().trigger_channel, "bash");
     }
@@ -1049,7 +1050,7 @@ scope: subagent
         assert_eq!(blocks.iter().map(|b| b.way.as_str()).collect::<Vec<_>>(), ["d/b", "d/c"]);
     }
 
-    /// A detached judge's block on a candidate the refire curve held kept
+    /// A detached judge's block on a candidate the record held kept
     /// nothing out: the way was not shown either way. It is no judge-blocked
     /// row and no judge block.
     #[test]

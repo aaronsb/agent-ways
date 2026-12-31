@@ -19,31 +19,26 @@ use super::model::{ActiveWay, Clock, Frame, Outcome, Suppression, WayEvent};
 // ── Frame construction ────────────────────────────────────────
 
 /// Reconstruct the full replay frame timeline for a session. Loads the token
-/// timeline, pre-resolves per-way refire thresholds, and clusters events into
-/// epoch frames. Shared by the replay screens and `session replay --json`.
+/// timeline and clusters events into epoch frames. Shared by the replay
+/// screens and `session replay --json`.
 ///
-/// Each fire or re-disclosure row shows the refire threshold its event
-/// recorded: the wait the hook gave it then, from that agent's own window
-/// and the way's fire count after that fire. A row written before events
-/// carried the threshold falls back to the way's current curve, that
-/// agent's window and its fire count now.
+/// Each row says what brings its way back, as its event recorded it: the
+/// compactions left, or a read. A row written before events carried that
+/// reads as waiting for a read.
 ///
 /// A frame holds the injected ways, and with `matched` the ways the relevance
 /// judge blocked too (#742). Each way carries its [`Outcome`].
 ///
 /// References:
-/// - ADR-711 §5: fire rows record the threshold the next refire waits.
-/// - ADR-711 §6: thresholds are computed per (agent, way), from the agent's
-///   window and fire count.
+/// - ADR-715 item 5: what the rows record.
 pub(crate) fn reconstruct_frames(
     events: &[WayEvent],
     project_name: &str,
     session_id: &str,
-    context_window: u64,
     source: &super::source::Source,
     matched: bool,
 ) -> Vec<Frame> {
-    let frames = reconstruct_all(events, project_name, session_id, context_window, source);
+    let frames = reconstruct_all(events, project_name, session_id, source);
     if matched {
         frames
     } else {
@@ -57,10 +52,8 @@ pub(crate) fn reconstruct_all(
     events: &[WayEvent],
     project_name: &str,
     session_id: &str,
-    context_window: u64,
     source: &super::source::Source,
 ) -> Vec<Frame> {
-    let context_window_k = context_window / 1000;
     let mut agents: Vec<String> = events.iter().map(fired_by).collect();
     agents.sort();
     agents.dedup();
@@ -72,51 +65,13 @@ pub(crate) fn reconstruct_all(
             (agent, timeline)
         })
         .collect();
-    let fallback_refire_k = context_window_k * 25 / 100;
-    // A subagent's window is its own model's; main's is the session's.
-    let windows: HashMap<String, u64> = timelines
-        .keys()
-        .map(|agent| {
-            let own = (agent != MAIN)
-                .then(|| source.agent_transcript(project_name, session_id, agent))
-                .flatten()
-                .and_then(|t| crate::cmd::context::get_context_for_transcript(&t.to_string_lossy()).ok())
-                .map(|c| c.tokens_total);
-            (agent.clone(), own.unwrap_or(context_window))
-        })
-        .collect();
-    let mut refire_cache = RefireCache::new();
-    for ev in events {
-        let key = (fired_by(ev), ev.way.clone());
-        if ev.way.is_empty() || refire_cache.contains_key(&key) {
-            continue;
-        }
-        let window = windows.get(&key.0).copied().unwrap_or(context_window);
-        let fires = session::refire_count::fire_count_for(session_id, &key.0, &key.1);
-        let threshold_k = session::way_refire_threshold(&key.1, project_name, window, fires).map_or(fallback_refire_k, |t| t / 1000);
-        refire_cache.insert(key, threshold_k);
-    }
-    build_frames_by_agent(events, &timelines, &refire_cache, fallback_refire_k)
+    build_frames_by_agent(events, &timelines)
 }
 
-/// Refire thresholds in thousands of tokens, keyed by (agent, way).
-pub(super) type RefireCache = HashMap<(String, String), u64>;
-
-/// [`build_frames_by_agent`] with main's token timeline only, and one
-/// threshold per way whichever agent fired it.
+/// [`build_frames_by_agent`] with main's token timeline only.
 #[cfg(test)]
-pub(super) fn build_frames(
-    events: &[WayEvent],
-    token_timeline: &[(String, u64)],
-    refire_cache: &HashMap<String, u64>,
-    fallback_refire_k: u64,
-) -> Vec<Frame> {
-    let timelines = HashMap::from([(MAIN.to_string(), token_timeline.to_vec())]);
-    let per_agent: RefireCache = events
-        .iter()
-        .filter_map(|ev| refire_cache.get(&ev.way).map(|t| ((fired_by(ev), ev.way.clone()), *t)))
-        .collect();
-    build_frames_by_agent(events, &timelines, &per_agent, fallback_refire_k)
+pub(super) fn build_frames(events: &[WayEvent], token_timeline: &[(String, u64)]) -> Vec<Frame> {
+    build_frames_by_agent(events, &HashMap::from([(MAIN.to_string(), token_timeline.to_vec())]))
 }
 
 /// The frames of `events`, each agent's token position read from its own
@@ -124,17 +79,7 @@ pub(super) fn build_frames(
 pub(super) fn build_frames_by_agent(
     events: &[WayEvent],
     timelines: &HashMap<String, Vec<(String, u64)>>,
-    refire_cache: &RefireCache,
-    fallback_refire_k: u64,
 ) -> Vec<Frame> {
-    // The threshold the row was logged with, or for an older row the cached
-    // current one.
-    let refire_for = |ev: &WayEvent, agent: &str| -> u64 {
-        ev.refire_threshold.map_or_else(
-            || refire_cache.get(&(agent.to_string(), ev.way.clone())).copied().unwrap_or(fallback_refire_k),
-            |t| t / 1000,
-        )
-    };
     let mut frames: Vec<Frame> = Vec::new();
     // A way is a row per agent that fired it (#814): each agent has its
     // own context, so main and a subagent firing one way are two rows.
@@ -242,7 +187,6 @@ pub(super) fn build_frames_by_agent(
                         }
                         let is_new = !active_ways.contains_key(&key);
                         let at = clock(&key.1);
-                        let refire_threshold_k = refire_for(ev, &key.1);
                         active_ways.insert(key.clone(), ActiveWay {
                             id: ev.way.clone(),
                             trigger: ev.trigger.clone(),
@@ -252,7 +196,7 @@ pub(super) fn build_frames_by_agent(
                             check_fires: check_fires.get(&key).copied().unwrap_or(0),
                             is_new,
                             is_redisclosed: false,
-                            refire_threshold_k,
+                            compactions_left: ev.compactions_left,
                             outcome: Outcome::Injected,
                             p_yes: String::new(),
                             ancestor: String::new(),
@@ -284,7 +228,6 @@ pub(super) fn build_frames_by_agent(
                     last_agent.insert(ev.way.clone(), key.1.clone());
                     let checks = check_fires.get(&key).copied().unwrap_or(0);
                     let at = clock(&key.1);
-                    let refire_threshold_k = refire_for(ev, &key.1);
                     // A redisclosure means the way is active (re-injected). Update it
                     // if present; otherwise ADD it — after a compaction-window reset a
                     // still-active way first reappears via redisclosure, not a fresh
@@ -298,6 +241,7 @@ pub(super) fn build_frames_by_agent(
                             w.is_redisclosed = true;
                             w.by_redisclosure = true;
                             w.is_new = false;
+                            w.compactions_left = ev.compactions_left;
                             // A new injection: this frame's verdict, if any,
                             // marks it below, not the last one's.
                             w.outcome = Outcome::Injected;
@@ -312,7 +256,7 @@ pub(super) fn build_frames_by_agent(
                             check_fires: checks,
                             is_new: false,
                             is_redisclosed: true,
-                            refire_threshold_k,
+                            compactions_left: ev.compactions_left,
                             outcome: Outcome::Injected,
                             p_yes: String::new(),
                             ancestor: String::new(),
@@ -321,8 +265,8 @@ pub(super) fn build_frames_by_agent(
                         });
                 }
                 "way_judged" if !ev.way.is_empty() && !ev.held_refire && matches!(ev.verdict.as_str(), "block" | "would_block") => judged.push(ev),
-                // #814: a way matched and held back, by its refire window or
-                // the context cap. A check's own suppression is not a row. A
+                // #814: a way matched and held back, by the record of
+                // shown ways or the context cap. A check's own suppression is not a row. A
                 // way held because the hook was near its deadline has no row
                 // mark of its own, so it is a note on the frame.
                 "way_suppressed" if !ev.way.is_empty() && ev.kind == "way" && ev.reason == "deadline" => {
@@ -378,7 +322,8 @@ pub(super) fn build_frames_by_agent(
                     check_fires: 0,
                     is_new: false,
                     is_redisclosed: false,
-                    refire_threshold_k: 0,
+                    // It was not shown, so the next match may show it.
+                    compactions_left: Some(0),
                     outcome: Outcome::Blocked,
                     p_yes: ev.p_yes.clone(),
                     ancestor: ev.ancestor.clone(),
@@ -405,7 +350,8 @@ pub(super) fn build_frames_by_agent(
                 check_fires: 0,
                 is_new: false,
                 is_redisclosed: false,
-                refire_threshold_k: 0,
+                // What the cap held back, the next match may show.
+                compactions_left: if outcome == Outcome::CapHeld { Some(0) } else { ev.compactions_left },
                 outcome,
                 p_yes: String::new(),
                 ancestor: String::new(),
@@ -587,8 +533,7 @@ pub(crate) fn load_session_events(content: &str, session_id: &str) -> Vec<WayEve
                 agent_id: v["agent_id"].as_str().unwrap_or("").to_string(),
                 kind: v["kind"].as_str().unwrap_or("").to_string(),
                 reason: v["reason"].as_str().unwrap_or("").to_string(),
-                // Rows written before the back-off carry no threshold.
-                refire_threshold: v["refire_threshold"].as_str().and_then(|t| t.parse().ok()),
+                compactions_left: v["compactions_left"].as_str().and_then(|t| t.parse().ok()),
             })
         })
         .collect();
@@ -645,7 +590,7 @@ mod tests {
             kind: String::new(),
             reason: String::new(),
             held_refire: false,
-            refire_threshold: None,
+            compactions_left: None,
         };
         // Window 1: origin session_start + two fires. A second session_start
         // (a compaction) opens window 2, which starts fresh with one fire.
@@ -656,7 +601,7 @@ mod tests {
             ev("2026-01-01T02:00:00Z", "session_start", ""),
             ev("2026-01-01T02:00:01Z", "way_fired", "d/c"),
         ];
-        let frames = build_frames(&events, &[], &HashMap::new(), 50);
+        let frames = build_frames(&events, &[]);
 
         // The latest window reset the accumulated ways and restarted epoch numbering.
         let last = frames.last().unwrap();
@@ -695,14 +640,14 @@ mod tests {
             kind: String::new(),
             reason: String::new(),
             held_refire: false,
-            refire_threshold: None,
+            compactions_left: None,
         };
         let events = vec![
             ev("2026-01-01T00:00:00Z", "d/a"),
             ev("2026-01-01T00:00:01+00:00", "d/x"),
             ev("2026-01-01T00:00:02Z", "d/b"),
         ];
-        let frames = build_frames(&events, &[], &HashMap::new(), 50);
+        let frames = build_frames(&events, &[]);
         assert_eq!(frames.len(), 1, "a and b share one epoch");
         assert!(frames.iter().all(|f| f.ways.iter().all(|w| w.id != "d/x")), "the non-UTC row is skipped");
     }
@@ -728,7 +673,7 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        let frames = build_frames(&events, &[], &HashMap::new(), 50);
+        let frames = build_frames(&events, &[]);
         let got: Vec<&str> = frames[0].ways.iter().map(|w| w.id.as_str()).collect();
         assert_eq!(got, ids.iter().map(String::as_str).collect::<Vec<_>>());
     }
@@ -768,13 +713,13 @@ mod tests {
     /// marked on its fire, the block a row of its own that injected nothing.
     #[test]
     fn the_judges_verdicts_mark_the_rows_of_their_frame() {
-        let frames = build_frames(&judged_session(), &[], &HashMap::new(), 50);
+        let frames = build_frames(&judged_session(), &[]);
         assert_eq!(frames.len(), 1);
         let f = &frames[0];
         assert_eq!(outcomes(f), [("d/b", Outcome::WouldBlock), ("d/c", Outcome::Injected), ("d/a", Outcome::Blocked)]);
         let a = &f.ways[2];
         assert_eq!((a.trigger.as_str(), a.epoch_fired, a.p_yes.as_str()), ("judge", f.epoch, "0.050"));
-        assert_eq!(a.refire_threshold_k, 0, "a blocked way has nothing to re-disclose");
+        assert_eq!(a.compactions_left, Some(0), "a blocked way was not shown, so the next match may show it");
         // The marks say it; the notes keep only the fires.
         assert_eq!(f.new_events, ["d/b (keyword)", "d/c (keyword)"]);
     }
@@ -782,7 +727,7 @@ mod tests {
     /// Injected by default; the matched view adds the judge-blocked rows.
     #[test]
     fn the_default_view_is_injected_and_matched_adds_the_blocked() {
-        let f = &build_frames(&judged_session(), &[], &HashMap::new(), 50)[0];
+        let f = &build_frames(&judged_session(), &[])[0];
         assert_eq!(outcomes(&f.shown(false)), [("d/b", Outcome::WouldBlock), ("d/c", Outcome::Injected)]);
         assert_eq!(outcomes(&f.shown(true)).len(), 3);
         assert_eq!(f.blocked(), 1);
@@ -794,7 +739,7 @@ mod tests {
     fn a_blocked_row_does_not_carry_into_the_next_frame() {
         let mut events = judged_session();
         events.push(at("2026-01-01T00:01:00Z", "way_fired", "d/e", ""));
-        let frames = build_frames(&events, &[], &HashMap::new(), 50);
+        let frames = build_frames(&events, &[]);
         assert_eq!(frames.len(), 2);
         assert!(frames[1].ways.iter().all(|w| w.id != "d/a"));
         assert_eq!(frames[1].ways.iter().find(|w| w.id == "d/b").map(|w| w.outcome), Some(Outcome::WouldBlock), "the shadow mark stays with its fire");
@@ -810,7 +755,7 @@ mod tests {
             at(t, "way_judged", "d/a", "block"),
             at(t, "way_judged", "d/b", "would_block"),
         ];
-        let frames = build_frames(&events, &[], &HashMap::new(), 50);
+        let frames = build_frames(&events, &[]);
         let f = &frames[0];
         assert_eq!(f.new_events, ["d/a (keyword)", "◌ d/b (gate 0.050, shadow)"]);
         assert_eq!(outcomes(f), [("d/a", Outcome::Injected), ("d/a", Outcome::Blocked)]);
@@ -831,7 +776,7 @@ mod tests {
             at("2026-01-01T00:20:00Z", "way_judged", "d/a", "would_block"),
             at("2026-01-01T00:20:00Z", "way_redisclosed", "d/a", ""),
         ];
-        let frames = build_frames(&events, &[], &HashMap::new(), 50);
+        let frames = build_frames(&events, &[]);
         let mark = |i: usize| (frames[i].ways[0].outcome, frames[i].ways[0].p_yes.clone());
         assert_eq!(mark(0), (Outcome::WouldBlock, "0.050".into()));
         assert_eq!(mark(1), (Outcome::Injected, String::new()));
@@ -856,7 +801,7 @@ mod tests {
             kind: String::new(),
             reason: String::new(),
             held_refire: false,
-            refire_threshold: None,
+            compactions_left: None,
         };
         // A way fires in window 1; after a compaction, it only *re-discloses* (no
         // fresh fire) in window 2 — as a mature window mostly does. It must still show
@@ -867,7 +812,7 @@ mod tests {
             ev("2026-01-01T02:00:00Z", "session_start", ""),
             ev("2026-01-01T02:00:01Z", "way_redisclosed", "d/a"),
         ];
-        let frames = build_frames(&events, &[], &HashMap::new(), 50);
+        let frames = build_frames(&events, &[]);
         let last = frames.last().unwrap();
         assert_eq!(last.window, 2);
         assert!(
@@ -878,7 +823,7 @@ mod tests {
 
     /// Each agent keeps its own epoch and token position (#815): a
     /// subagent's clusters leave main's epoch alone, and a subagent's row
-    /// re-discloses against its own transcript.
+    /// takes its position from its own transcript.
     #[test]
     fn each_agent_counts_epochs_and_tokens_in_its_own_context() {
         let fire = |ts: &str, way: &str, agent: &str| WayEvent {
@@ -900,8 +845,7 @@ mod tests {
             (MAIN.to_string(), line(&[("2026-01-01T00:00:00Z", 10), ("2026-01-01T00:00:30Z", 20)])),
             ("a1".to_string(), line(&[("2026-01-01T00:00:10Z", 5), ("2026-01-01T00:00:20Z", 50)])),
         ]);
-        let refire = HashMap::from([(("a1".to_string(), "d/sub-a".to_string()), 40)]);
-        let frames = build_frames_by_agent(&events, &timelines, &refire, 50);
+        let frames = build_frames_by_agent(&events, &timelines);
         let last = frames.last().unwrap();
         let row = |id: &str| last.ways.iter().find(|w| w.id == id).unwrap();
 
@@ -916,13 +860,9 @@ mod tests {
         assert_eq!(row("d/sub-a").epoch_fired, 1);
         assert_eq!(last.epoch_of("a1"), 2, "the subagent's epoch");
 
-        // Its token position is its transcript's, 5K at the fire, 50K now:
-        // 45K past a 40K threshold re-discloses now.
+        // Its token position is its transcript's, 5K at the fire, 50K now.
         assert_eq!(row("d/sub-a").token_pos, 5_000);
-        assert_eq!(last.tokens_k_of("a1"), 50);
-        assert_eq!(last.tokens_k_of(MAIN), 20);
-        let (cell, _) = render::next_cell(row("d/sub-a"), last.epoch_of("a1"), last.tokens_k_of("a1"), &agent_theme::Events::DEFAULT);
-        assert_eq!(cell, "● now");
+        assert_eq!((last.clocks["a1"].tokens_k, last.token_position_k), (50, 20));
     }
 
     fn by(ts: &str, event: &str, way: &str, agent: &str) -> WayEvent {
@@ -938,36 +878,26 @@ mod tests {
         }
     }
 
-    /// The forecast strip and the bar's clusters place each row by how far
-    /// it is from re-disclosure in its own context, from main's position.
+    /// Rows that wait the same number of compactions share a waypoint and
+    /// a count, whichever agent they belong to: every agent's wait is counted
+    /// in the session's compactions, whatever its own token position.
     #[test]
-    fn the_forecast_places_a_subagent_row_by_its_own_distance() {
-        let events = vec![
-            by("2026-01-01T00:00:00Z", "way_fired", "d/main", ""),
-            by("2026-01-01T00:00:10Z", "way_fired", "d/sub", "a1"),
-        ];
+    fn a_subagent_row_is_grouped_by_its_compactions_left() {
+        let back = |ts: &str, way: &str, agent: &str| WayEvent { compactions_left: Some(2), ..by(ts, "way_redisclosed", way, agent) };
+        let events = vec![back("2026-01-01T00:00:00Z", "d/main", ""), back("2026-01-01T00:00:10Z", "d/sub", "a1"), by("2026-01-01T00:00:10Z", "way_fired", "d/new", "a1")];
         let line = |pts: &[(&str, u64)]| pts.iter().map(|(t, k)| (t.to_string(), *k)).collect::<Vec<_>>();
         let timelines = HashMap::from([
             (MAIN.to_string(), line(&[("2026-01-01T00:00:00Z", 64)])),
             ("a1".to_string(), line(&[("2026-01-01T00:00:10Z", 10)])),
         ]);
-        let refire = HashMap::from([((MAIN.to_string(), "d/main".to_string()), 40), (("a1".to_string(), "d/sub".to_string()), 40)]);
-        let frames = build_frames_by_agent(&events, &timelines, &refire, 50);
+        let frames = build_frames_by_agent(&events, &timelines);
         let last = frames.last().unwrap();
-        // Both rows are 40K from re-disclosure in their own context: main's
-        // at 64K + 40K, the subagent's at 10K + 40K. From main's 64K both
-        // plot at 104K, one cluster.
-        let (pos, unique) = super::super::table::clusters(last, 200, 50);
-        assert_eq!(pos[0], pos[1], "one bar position for both rows");
-        assert_eq!(unique.len(), 1);
+        assert_eq!(render::return_groups(&last.ways), vec![2]);
         let text: Vec<String> = super::super::table::context(last, 200, 80)
             .into_iter()
             .map(|(_, l)| l.spans.iter().map(|s| s.content.to_string()).collect())
             .collect();
-        let strip = text.iter().find(|l| l.contains("forecast")).expect("a forecast strip");
-        assert!(strip.ends_with(" forecast 64K → 104K"), "{strip}");
-        let first = strip.chars().next().unwrap();
-        assert_eq!(first, '·', "no row plots as due now: {strip}");
+        assert!(text.contains(&"◐ 2 waiting  ○ 1 after a read".to_string()), "{text:?}");
     }
 
     /// The cursor falls back by the frame a row fired at, across agents:
@@ -981,7 +911,7 @@ mod tests {
             by("2026-01-01T00:00:20Z", "way_fired", "d/m3", ""),
             by("2026-01-01T00:00:30Z", "way_fired", "d/s1", "a1"),
         ];
-        let frames = build_frames(&events, &[], &HashMap::new(), 50);
+        let frames = build_frames(&events, &[]);
         let last = frames.last().unwrap();
         let ids: Vec<(&str, u64, u64)> = last.ways.iter().map(|w| (w.id.as_str(), w.epoch_fired, w.seq)).collect();
         assert_eq!(ids, [("d/m1", 1, 1), ("d/m2", 2, 2), ("d/m3", 3, 3), ("d/s1", 1, 4)]);
@@ -1000,7 +930,7 @@ mod tests {
             by("2026-01-01T00:00:10Z", "check_fired", "d/x", ""),
             by("2026-01-01T00:00:11Z", "way_fired", "d/x", "a1"),
         ];
-        let frames = build_frames(&events, &[], &HashMap::new(), 50);
+        let frames = build_frames(&events, &[]);
         let last = frames.last().unwrap();
         let main_row = last.ways.iter().find(|w| w.agent == MAIN).unwrap();
         assert_eq!(main_row.check_fires, 1, "the check counted against main");
@@ -1019,7 +949,7 @@ mod tests {
             by("2026-01-01T01:00:00Z", "session_start", "", ""),
             by("2026-01-01T01:00:10Z", "way_fired", "d/s3", "a1"),
         ];
-        let frames = build_frames(&events, &[], &HashMap::new(), 50);
+        let frames = build_frames(&events, &[]);
         let last = frames.last().unwrap();
         assert_eq!(last.window, 2);
         assert_eq!(last.epoch_of("a1"), 1, "the subagent's count restarted");

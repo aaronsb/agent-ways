@@ -36,22 +36,13 @@ scope: agent
 
 Semantic matching (`description` + `vocabulary`) is additive with regex triggers — either channel can fire the way.
 
-## Refire Cadence (ADR-126)
+## Shown Once
 
-`refire:` controls re-disclosure — how quickly the way becomes eligible to fire again after a fire. The value is a fraction of the session's context window, resolved at fire time against the operator's model. Way files stop encoding host-specific token counts.
+A way is shown once to each agent: main and every subagent apart, across compactions and resumes. It comes back only after the agent reads it again with `ways_read` in a later context window, and then waits 2 compactions, then 4, then 8 (`matching.refire_backoff`).
 
-| Intent | Numeric | Preset name |
-|---|---|---|
-| Static-heavy payload | `0.4` | `rare` |
-| Load-bearing guidance | `0.15` | `normal` |
-| Event handler, fires often relative to the window | `0.05` | `frequent` |
-| Disclose once per context window | `1.0` | `once` |
+Every way that fires must still declare `refire:`, as a fraction of the context window (`0.15`) or a preset name (`once`, `rare`, `normal`, `frequent`). The value no longer decides when the way returns.
 
-The value sets the wait before the first refire. In each agent thread every later refire waits `refire_backoff` times longer than the one before (default 2), and compaction grants one fire in the new window.
-
-Numeric values between presets are valid — e.g., `refire: 0.2` sits between `normal` and `rare` and is what the PR #70 1M-Opus-tuned ways migrated to (ADR-126).
-
-Numeric form pins the cadence to today's model. Preset form tracks the project's `refire_presets` config for portability across model generations.
+Write the body so that one reading is enough.
 
 ## Writing the Body
 

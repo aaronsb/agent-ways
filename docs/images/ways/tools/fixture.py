@@ -79,13 +79,13 @@ fire(day + "10:12:00Z", "softwaredev/architecture/design", "semantic:embedding:e
 judge(day + "10:12:00Z", "softwaredev/architecture/design", "0.880", "pass")
 call(day + "10:12:00Z", A, 2400, 13, "0.0027")
 ev(day + "10:14:00Z", "way_redisclosed", way="softwaredev/code/testing", trigger="semantic:embedding:en", agent_id="main",
-   fire_score="0.574", surface="the cart total test still fails")
+   reads="1", compaction_epoch="2", compactions_left="2", fire_score="0.574", surface="the cart total test still fails")
 judge(day + "10:14:00Z", "softwaredev/code/performance", "0.140", "would_block")
 fire(day + "10:14:00Z", "softwaredev/code/performance", "semantic:embedding:en", score="0.391", surface="the cart page is slow")
 judge(day + "10:14:01Z", "itops/incident", "0.050", "block")
 call(day + "10:14:01Z", A, 2600, 12, "0.0029")
 call(day + "10:14:01Z", A, 0, 0, None, "unknown")
-ev(day + "10:14:02Z", "way_suppressed", way="softwaredev/docs/adr", trigger="file", agent_id=CR, kind="way", reason="refire")
+ev(day + "10:14:02Z", "way_suppressed", way="softwaredev/docs/adr", trigger="file", agent_id=CR, kind="way", reason="shown", reads="0", compaction_epoch="2")
 ev(day + "10:14:02Z", "way_suppressed", way="meta/knowledge", trigger="keyword", agent_id="main", kind="way", reason="context_cap")
 ev(day + "10:14:03Z", "check_fired", check="softwaredev/docs/adr", trigger="file", agent_id=CR)
 

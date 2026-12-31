@@ -462,7 +462,7 @@ fn in_entry(entries: &[(&str, Option<&str>)], sec: &str, key: &[String]) -> bool
 
 /// The config of the target at `dir`, as `targets:` in the user file names
 /// it. A directory that is no target is exit 2.
-fn target_config(dir: &Path) -> Result<PathBuf, Failure> {
+pub(super) fn target_config(dir: &Path) -> Result<PathBuf, Failure> {
     retired::targets()
         .into_iter()
         .find(|t| t.matches_dir(dir))

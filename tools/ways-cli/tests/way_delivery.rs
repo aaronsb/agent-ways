@@ -100,9 +100,10 @@ impl Fixture {
             protocol: ways_hooks::PROTOCOL,
             harness: HarnessKind::Codex,
             session_id: session.into(),
+            agent_id: None,
             project: self.project().to_str().unwrap().into(),
             lanes,
-            budget_bytes: harness_codex::BUDGET_BYTES,
+            budget_bytes: harness_codex::budget_bytes(&event.kind),
             deadline_ms: harness_codex::DEADLINE.as_millis() as u64,
         };
         let reply: ways_hooks::Reply = serde_json::from_str(&self.ways(&["inject"], &serde_json::to_string(&call).unwrap())).unwrap();
@@ -144,6 +145,29 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.base);
     }
+}
+
+/// In a plain project the shipped posture, with what its macro prints, and a
+/// full line of 20 ids of 30 characters arrive whole in Codex.
+#[test]
+fn the_posture_and_a_full_line_reach_codex_whole() {
+    let f = Fixture::new("full-line");
+    std::fs::create_dir_all(f.base.join("home/.codex")).unwrap();
+    std::fs::write(f.base.join("home/.codex/config.toml"), "[plugins.\"agent-ways@agent-ways\"]\nenabled = true\n").unwrap();
+    let ids: Vec<String> = (0..20).map(|n| format!("project/way-with-long-names-{n:02}")).collect();
+    assert!(ids.iter().all(|id| id.len() == 30), "{}", ids[0].len());
+    for id in &ids {
+        let dir = f.project().join(".agents/ways").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.md", id.rsplit('/').next().unwrap())), "---\ndescription: x\nrefire: 0.15\n---\nbody\n").unwrap();
+        f.codex("full-line", json!({ "hook_event_name": "PostToolUse", "tool_name": "mcp__agent_ways__ways_read", "tool_input": { "id": id }, "tool_response": {} }));
+    }
+    let text = f.codex("full-line", json!({ "hook_event_name": "SessionStart", "source": "compact" }));
+    assert_has(&text, "## Available Ways", "the macro's table");
+    assert_has(&text, "documentation/markdown gives the reasons.", "the posture's last sentence");
+    let line = text.lines().find(|l| l.starts_with("Ways shown to you earlier")).expect("the line");
+    assert!(ids.iter().all(|id| line.contains(id.as_str())) && !line.contains(" more"), "{line}");
+    assert!(text.len() <= harness_codex::START_BUDGET_BYTES, "{} bytes", text.len());
 }
 
 /// The titles of the ways in `text`, for a failure message.

@@ -49,9 +49,15 @@ pub use state::state;
 pub use command::command;
 pub use file::file;
 pub use prompt::{attend_stop, messages, prompt};
+pub(crate) use prompt::is_system_envelope;
 pub use task::task;
 pub use tool::tool;
 pub(crate) use judged::{post_tool as judge_postchecks, run_detached};
+
+/// Whether a judge is set up, in either mode, so a lane may ask it.
+pub(crate) fn judge_configured() -> bool {
+    judged::configured() != judged::Config::Off
+}
 
 use anyhow::Result;
 use regex::Regex;
@@ -64,7 +70,7 @@ use candidates::{check_when, collect_candidates};
 use scoring::EmbedScores;
 use command::{command_hits, CommandSurface, ShellCommand};
 use matching::PromptMatch;
-use prompt::{is_system_envelope, prompt_outcome, PromptSurface};
+use prompt::{prompt_outcome, PromptSurface};
 
 pub(crate) struct WayCandidate {
     pub id: String,
@@ -225,8 +231,31 @@ struct EffectiveThresholds {
 /// τ_s is multiplied by `parent_threshold_multiplier` (default 0.8), floored at
 /// `parent_boost_floor`. The floor prevents cascading boosts from pushing
 /// children into the noise band. All values are calibrated probabilities.
-fn effective_thresholds(way: &WayCandidate, session_id: &str) -> EffectiveThresholds {
-    effective_thresholds_in_scan(way, session_id, &HashSet::new()).0
+fn effective_thresholds(way: &WayCandidate, before: &ShownBefore) -> EffectiveThresholds {
+    effective_thresholds_in_scan(way, before, &HashSet::new()).0
+}
+
+/// The ways the current agent's thread was shown before a scan, which boost
+/// their children. The record is read once here: a scan asks about every
+/// candidate. A lane shows its hits only after matching, so nothing the scan
+/// decides from it goes stale.
+pub(crate) struct ShownBefore {
+    session: String,
+    recorded: HashSet<String>,
+}
+
+impl ShownBefore {
+    fn load(session_id: &str) -> Self {
+        ShownBefore { session: session_id.to_string(), recorded: session::shown::thread(session_id).ways().map(str::to_string).collect() }
+    }
+
+    /// Whether an ancestor of the way was shown, in this context window or an
+    /// earlier one. An earlier one counts: the ancestor is not shown again,
+    /// so its child would otherwise lose the boost for good at the first
+    /// compaction.
+    fn has_ancestor_of(&self, way_id: &str) -> bool {
+        ancestors(way_id).any(|a| self.recorded.contains(a) || session::way_is_shown(a, &self.session))
+    }
 }
 
 /// Proper ancestors of a way id, nearest first (`a/b/c` → `a/b`, `a`).
@@ -245,19 +274,19 @@ fn has_shown_ancestor(id: &str, shown: &HashSet<String>) -> bool {
 
 /// [`effective_thresholds`], also boosting a way whose ancestor fired earlier
 /// in the same scan (`fired_in_scan`). Lanes show their hits after matching
-/// (scan/order.rs), so an ancestor fired in this scan has no session marker yet;
+/// (scan/order.rs), so an ancestor fired in this scan is not recorded yet;
 /// the lanes walk candidates in tree order, so the ancestor is decided first.
 /// The flag is true when only this scan's ancestor supplied the boost: the
 /// caller then shows the way only if that ancestor is shown.
 fn effective_thresholds_in_scan(
     way: &WayCandidate,
-    session_id: &str,
+    before: &ShownBefore,
     fired_in_scan: &HashSet<String>,
 ) -> (EffectiveThresholds, bool) {
     let cfg = crate::config::global();
     let base = cfg.semantic_fire_probability;
 
-    let by_session = ancestors(&way.id).any(|a| session::way_is_shown(a, session_id));
+    let by_session = before.has_ancestor_of(&way.id);
     let by_scan = !by_session && ancestors(&way.id).any(|a| fired_in_scan.contains(a));
 
     let semantic = if by_session || by_scan {
@@ -273,8 +302,8 @@ fn effective_thresholds_in_scan(
 /// independently (apples and oranges); if either path's score >= its
 /// threshold, the check fires at that score. Returns 0.0 if neither
 /// path clears.
-fn check_semantic_score(check: &WayCandidate, session_id: &str, scores: &EmbedScores) -> f64 {
-    let t = effective_thresholds(check, session_id);
+fn check_semantic_score(check: &WayCandidate, before: &ShownBefore, scores: &EmbedScores) -> f64 {
+    let t = effective_thresholds(check, before);
     let en = scores
         .prob_en(&check.corpus_id, check.embeddable())
         .filter(|p| *p >= t.semantic);
@@ -437,10 +466,12 @@ mod tests {
     fn enabled_for_reads_the_project_switch() {
         let dir = std::env::temp_dir().join(format!("ways-enabled-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".agents")).unwrap();
+        // What the user's config says, which may be off on a development host.
+        let without = super::enabled_for(Some(dir.to_str().unwrap()));
         std::fs::write(dir.join(".agents/ways.yaml"), "enabled: false\n").unwrap();
         assert!(!super::enabled_for(Some(dir.to_str().unwrap())));
         std::fs::write(dir.join(".agents/ways.yaml"), "ways: {}\n").unwrap();
-        assert!(super::enabled_for(Some(dir.to_str().unwrap())));
+        assert_eq!(super::enabled_for(Some(dir.to_str().unwrap())), without);
         std::fs::remove_dir_all(&dir).ok();
     }
 

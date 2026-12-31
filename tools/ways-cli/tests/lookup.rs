@@ -7,9 +7,10 @@
 //! Drives the binary against an isolated HOME, state and cache, and asserts on
 //! the JSON it prints, the on-disk session stamps and the event log.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 fn ways_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_ways"))
@@ -212,8 +213,14 @@ fn a_subagents_pull_is_stamped_for_the_subagent_and_not_for_main() {
     assert!(env.scan_command("git commit -m x").contains("# Marker guide"));
 }
 
+/// A pull of a shown way is out of band, stamped at its own tick. In the
+/// window the way was shown in it changes nothing; in a later one it opens the
+/// way to return after two more compactions, whatever tokens have passed.
+///
+/// References:
+/// - ADR-715 item 3: a read says the way was lost and is needed.
 #[test]
-fn a_pull_inside_the_refire_window_is_out_of_band_and_restarts_the_window() {
+fn a_pull_of_a_shown_way_is_out_of_band_and_opens_it_to_return() {
     let env = guide_env("ticks");
     let transcript = env.base.join(format!("{}.jsonl", env.session));
     let at = |tokens: u64| {
@@ -233,9 +240,14 @@ fn a_pull_inside_the_refire_window_is_out_of_band_and_restarts_the_window() {
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    // The window is 0.15 of 100k tokens: a way re-discloses once more than 15k tokens have passed.
+    let compact = |env: &Env| {
+        let mut child = env.cmd(&["hook", "session-start"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let payload = json!({"session_id": env.session, "cwd": env.project, "hook_event_name": "SessionStart", "source": "compact"});
+        child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    };
     at(20_000);
-    assert!(scan(&env).contains("# Marker guide"), "T1: injection fires the way");
+    assert!(scan(&env).contains("# Marker guide"), "injection fires the way");
     at(30_000);
     assert!(env.hook_pull("lookupdomain/guide", None, Some(&transcript)).status.success());
     let pulls = env.events("way_pulled");
@@ -245,11 +257,76 @@ fn a_pull_inside_the_refire_window_is_out_of_band_and_restarts_the_window() {
     assert_eq!(pulls[0]["token_position"], "30000", "the pull is stamped at the tick it happened at");
     let stamp_tick = std::fs::read_to_string(env.marker("lookupdomain/guide")).unwrap();
     assert!(stamp_tick.starts_with("30000\t"), "the marker carries the tick: {stamp_tick:?}");
-    at(40_000);
-    assert!(!scan(&env).contains("# Marker guide"), "T2+10k is inside the window the pull restarted (T1+20k would have refired)");
-    at(50_000);
-    assert!(scan(&env).contains("# Marker guide"), "T2+20k is past the window: the way refires");
+    at(90_000);
+    assert!(!scan(&env).contains("# Marker guide"), "60k tokens after the pull");
+    for _ in 0..3 {
+        compact(&env);
+    }
+    assert!(!scan(&env).contains("# Marker guide"), "the pull of its first window did not count");
+    assert!(env.hook_pull("lookupdomain/guide", None, Some(&transcript)).status.success());
+    let pulls = env.events("way_pulled");
+    let recorded: Vec<(&str, &str)> = pulls.iter().map(|p| (p["reads"].as_str().unwrap(), p["compaction_epoch"].as_str().unwrap())).collect();
+    assert_eq!(recorded, [("0", "0"), ("1", "3")], "the reads and the window each pull was made in");
+    compact(&env);
+    assert!(!scan(&env).contains("# Marker guide"), "one compaction after the counted pull");
+    compact(&env);
+    assert!(scan(&env).contains("# Marker guide"), "two compactions after it, the way returns");
     assert_eq!(env.events("way_redisclosed").len(), 1);
+}
+
+/// `ways show attend` is a read: the agent asked for the handler by its
+/// signal. It prints the handler each time, twice in one window and again
+/// after a compaction, and records it as `ways_read` does: the first showing,
+/// then a read in the later window. The rows are pulls that name the signal,
+/// neither fires nor holds, and join no scan.
+///
+/// References:
+/// - ADR-715 item 3: a read delivers the text at that moment.
+#[test]
+fn an_attend_signal_always_prints_its_handler_and_counts_as_a_read() {
+    let env = Env::new("attend");
+    let trigger = "trigger:\n  type: attend\n  signals:\n    - pressure\n";
+    env.way("lookupdomain/handler", &format!("description: handler\n{trigger}scope: agent\nrefire: 0.15\n"), "# Marker handler\n");
+    let show = |env: &Env, signal: &str| {
+        let out = env.cmd(&["show", "attend", signal, "--session", &env.session]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let compact = |env: &Env| {
+        let mut child = env.cmd(&["hook", "session-start"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let payload = json!({"session_id": env.session, "cwd": env.project, "hook_event_name": "SessionStart", "source": "compact"});
+        child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    };
+    for _ in 0..2 {
+        assert!(show(&env, "pressure").contains("# Marker handler"));
+    }
+    compact(&env);
+    assert!(show(&env, "pressure").contains("# Marker handler"), "after a compaction");
+
+    let pulls = env.events("way_pulled");
+    let rows: Vec<(&str, &str, &str)> = pulls.iter().map(|p| (p["trigger"].as_str().unwrap_or(""), p["reads"].as_str().unwrap_or(""), p["compaction_epoch"].as_str().unwrap_or(""))).collect();
+    assert_eq!(rows, [("attend:pressure", "0", "0"), ("attend:pressure", "0", "0"), ("attend:pressure", "1", "1")]);
+    for event in ["way_fired", "way_redisclosed", "way_suppressed"] {
+        assert!(env.events(event).is_empty(), "{event}: {:?}", env.events(event));
+    }
+    let decisions = std::fs::read_to_string(env.state().join("agent-ways/decisions.jsonl")).unwrap_or_default();
+    assert!(!decisions.contains("lookupdomain/handler"), "no scan missed it: {decisions}");
+    let ways = env.cmd(&["session", "ways", "--session", &env.session, "--json"]).output().unwrap();
+    let ways: Value = serde_json::from_slice(&ways.stdout).unwrap();
+    assert_eq!((ways["ways"][0]["id"].as_str(), ways["ways"][0]["trigger"].as_str()), (Some("lookupdomain/handler"), Some("attend:pressure")), "{ways}");
+
+    // A handler only the signal reaches is never injected, so it needs no
+    // `refire:`, and there is nothing to record.
+    env.way("lookupdomain/bare", "trigger:\n  type: attend\n  signals:\n    - bare\nscope: agent\n", "# Marker bare\n");
+    assert!(show(&env, "bare").contains("# Marker bare"));
+    assert_eq!(env.events("way_pulled").last().unwrap()["stamped"], false);
+
+    // The switches and the scope decide as before.
+    env.way("lookupdomain/mate", "trigger:\n  type: attend\n  signals:\n    - mate\nscope: teammate\nrefire: 0.15\n", "# Marker mate\n");
+    assert_eq!(show(&env, "mate"), "");
+    std::fs::write(env.project.join(".agents/ways.yaml"), "ways:\n  lookupdomain/handler: false\n").unwrap();
+    assert_eq!(show(&env, "pressure"), "");
 }
 
 #[test]

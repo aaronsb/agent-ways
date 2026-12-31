@@ -90,7 +90,7 @@ Bare `ways settings` on a terminal opens the settings screens. `ways settings <t
 | Tab | What you do there |
 |---|---|
 | 1 ways | Switch a domain or a single way off, for every project or for this one, and read each way's file, vocabulary and patterns. |
-| 2 matching | Set how close a prompt must come before a way fires: the semantic and keyword floors, the near-miss margin, the refire back-off. |
+| 2 matching | Set how close a prompt must come before a way fires: the semantic and keyword floors, the near-miss margin, and how long a way the agent read again waits to return. |
 | 3 gate | Choose the relevance judge's engine and mode, set each provider profile's model, threshold and timeouts, store keys, and see whether the judge is ready. |
 | 4 install | List the Claude Code config directories agent-ways is active in, add one, or preview its plan. |
 | 5 attend | Set attend's rate limits, how a sensor quiets after a burst, the cleanup sweep, the chat, and the projects whose own sensors may run. |
@@ -258,7 +258,7 @@ Bare `ways projects` on a terminal opens the projects screen. In a pipe it runs 
 
 | Verb | Shows or does |
 |---|---|
-| `ways` | The ways fired in this session's current compaction window, with epoch, distance, trigger, re-disclosure forecast and agent. `--sort epoch` (default), `name` or `distance`. |
+| `ways` | The ways fired in this session's current compaction window, with epoch, distance, trigger, what brings it back and agent, then the ways shown in earlier windows. In `--json` each row has `reads`, `returns` (`after_read`, `waiting` or `now`) and, when waiting, `compactions_left`; `shown_earlier` lists the earlier ones. `--sort epoch` (default), `name` or `distance`. |
 | `replay` | Opens the session screen. `--json` prints the reconstructed timeline instead. |
 | `live` | Opens the session screen on the session you are in, or else on the most recently active one, following it. |
 | `list` | Sessions by date, harness and turns. `--json` includes the native `id`, `harness`, `member_id`, `turns`, `last_event`, `transcript`, `last_write` and `live`. |
@@ -295,7 +295,7 @@ ways session subagents off                          # this session's subagents g
 ways session reset --confirm
 ```
 
-![ways session ways: the fired ways with the context gauge and forecast](../images/ways-list-session.png)
+![ways session ways: the fired ways, what brings each back, and the context gauge](../images/ways-list-session.png)
 
 ### Session screen
 
@@ -351,8 +351,8 @@ The table has one row per way and agent that fired it:
 | Epoch | The epoch it fired in. |
 | Dist | Epochs since then, coloured by distance. |
 | Trigger | What fired it: `keyword`, `embed:en`, `file`, `bash`, `check-pull` and so on. A row the judge blocked shows `judge` and its P(yes). |
-| ◎ | A waypoint for where the way's next re-disclosure falls on the forecast line, one symbol and colour per cluster. |
-| Re-disclose | The re-disclosure forecast: `● now` past its refire window, `◐ N%` at 75% of the window or more, `◔ N%` at 50% or more, `↩ epoch N` when a check's decay holds it back until epoch N, `↩ suppressed` when that is more than 500 epochs off, else `─`. A row that injected nothing reads `not injected`. |
+| ◎ | A waypoint shared by the ways that may return after the same number of compactions, one symbol and colour per group. Blank for a way only a read brings back. |
+| Re-disclose | What brings the way back: `after a read` when only the agent reading it does, `◐ 1 window` or `◔ N windows` for the compactions left once it has, and `● now` when the next match may show it. A way whose check has fired shows the check's wait instead: `↩ epoch N` until epoch N, `↩ suppressed` when that is more than 500 epochs off. A row that injected nothing reads `not injected`. |
 
 A way whose check has fired has a second line, `✓ ×N decay D`: the check's fires and its decay, 1/(N+1).
 
@@ -365,12 +365,12 @@ The mark before a way's name and the name's colour say what happened to it. The 
 | `↩` | accent | Its latest injection was a re-disclosure. | both |
 | `◌` | warn | Injected; the judge, in shadow mode, would have kept it out. | both |
 | `⊘` | error | The judge kept it out. | matched |
-| `◷` | muted | Matched again inside its refire window and not shown again. | matched |
+| `◷` | muted | Matched again after its agent was shown it, and not shown again. | matched |
 | `⊟` | alt | Matched but withheld by the context cap. | matched |
 
 By default the table shows the ways injected into the session. `f` widens it to every matched candidate and back, and the header names the filter (`◇ injected`, with a count of the ways the judge kept out, or `◆ matched`). A session the judge never saw is all injected, and its header leaves the filter unnamed. A withheld row injected nothing, so it appears only in the frame it was judged or held in; a way already active keeps its own row beside it. A way blocked because the judge blocked its ancestor shows the ancestor's P(yes) and names it: `⊘ <way> (with <ancestor>)`.
 
-Under the table, the context lines give the token gauge, the re-disclosure zones (`● now`, `◐ approaching`, `○ distant`) with the refire intervals, the forecast line with each cluster's waypoint, and what changed in this frame. A `⊝ suppressed:` line names a Task dispatch or agent whose ways the subagent switch held back.
+Under the table, the context lines give the token gauge, how many ways return `● now`, are `◐ waiting` for a compaction or stay quiet until `○ after a read`, and what changed in this frame. A `⊝ suppressed:` line names a Task dispatch or agent whose ways the subagent switch held back.
 
 | Key | Does |
 |---|---|
@@ -900,7 +900,7 @@ ways scan prompt --query "git commit" --session dummy --project ~/my-project
 ways show way softwaredev/code/testing --session dummy
 ```
 
-`--transcript <path>` (on `scan prompt`, `command`, `file` and `state`) is the transcript the hook payload names as `transcript_path`. A fired way reads the invoking agent's model id from it, stamps the event with `model` and `agent_id`, and resolves its `refire:` window from the same read. The hooks pass it. Without it the binary still finds a transcript by session id for the window, but stamps `model: unknown`, because that lookup finds the parent's transcript for a subagent.
+`--transcript <path>` (on `scan prompt`, `command`, `file` and `state`) is the transcript the hook payload names as `transcript_path`. A fired way reads the invoking agent's model id from it, stamps the event with `model` and `agent_id`, and reads its token position from the same file. The hooks pass it. Without it the binary still finds a transcript by session id for the position, but stamps `model: unknown`, because that lookup finds the parent's transcript for a subagent.
 
 ## `ways-audit`
 

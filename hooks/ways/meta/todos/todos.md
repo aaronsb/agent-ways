@@ -30,7 +30,7 @@ For each task, capture:
 
 Mark the in-flight task as `in_progress`.
 
-This checkpoint returns as the session keeps growing, on its refire cadence, whether or not a task list exists.
+This checkpoint is shown once. Keep the task list current from here on without another reminder.
 
 ## See Also
 

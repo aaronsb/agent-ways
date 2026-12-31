@@ -50,9 +50,9 @@ sequenceDiagram
     end
 ```
 
-**Ways** = policy and process encoded as contextual guidance. Triggered by keywords, commands, and file patterns — they fire before tools execute, re-disclose on a token-distance cadence as their influence fades, and carry into subagents.
+**Ways** = policy and process encoded as contextual guidance. Triggered by keywords, commands, and file patterns — they fire before tools execute, are shown once to each agent, and carry into subagents.
 
-**Why this works:** System prompt adherence decays as a power law over conversation turns — instructions at position zero lose influence as context grows. This is the forgetting curve (Ebbinghaus) operating over token distance instead of days, and the countermeasure is the one human learning already uses: spaced repetition. Ways inject small, relevant guidance near the attention cursor at the moment it matters and re-disclose it as its influence fades, maintaining steady-state adherence instead of a damped sawtooth. It's [progressive disclosure](docs/hooks-and-ways/context-decay.md) applied to the model itself.
+**Why this works:** System prompt adherence decays as a power law over conversation turns — instructions at position zero lose influence as context grows. This is the forgetting curve (Ebbinghaus) operating over token distance instead of days. Ways inject small, relevant guidance near the attention cursor at the moment it matters, and do not repeat what the agent was already shown. An agent that lost a way to a compaction reads it again, and that read lets it return. It's [progressive disclosure](docs/hooks-and-ways/context-decay.md) applied to the model itself.
 
 ### Session replay with `ways session replay`
 
@@ -216,13 +216,13 @@ To remove it, `ways manage uninstall` lists what it would do: withdraw from `~/.
 5. **SubagentStart** injects the ways matched on the Agent tool's prompt into the subagent it spawns. From then on the subagent keeps its own firing state, with its token position read from its own transcript, so a way shown to a subagent does not silence it for the main agent.
 6. **PostToolUse** runs a way's postchecks after an edit or command, and matches any message you queued while Claude was working; those matches go through the judge like a prompt's. **Stop** records Claude's last reply so the next prompt is matched against it too.
 
-A way fires when matched, then **re-discloses on its `refire:` cadence** (a fraction of the context window, ADR-126) as its salience decays. A marker file per way and agent records the fire and drives that re-disclosure state machine; it does not block the way for good.
+A way fires when matched, **once to each agent**, and stays quiet after that, across compactions and resumes. It comes back only after the agent reads it again (`ways_read`), and then waits 2 compactions, then 4, then 8.
 
 Matching has two channels: regex patterns for known keywords/commands/files, and [sentence-embedding](docs/architecture/ways/ADR-108-embedding-based-way-matching-with-all-minilm-l6-v2.md) semantic scoring (all-MiniLM-L6-v2). See [matching.md](docs/hooks-and-ways/matching.md) for the full strategy. The judge sends text from your conversation to a hosted model; the [install guide](docs/install-guide.md#the-relevance-judge) says what and gives the commands.
 
-`ways session` opens the session screen. Its timeline tab lists each way once per agent that fired it, with the epoch, the distance back, the trigger and the re-disclosure forecast, and marks what happened to each way: injected, re-disclosed, or kept out by the judge. `ways session ways` prints the current session's list as text.
+`ways session` opens the session screen. Its timeline tab lists each way once per agent that fired it, with the epoch, the distance back, the trigger and what brings it back, and marks what happened to each way: injected, re-disclosed, or kept out by the judge. `ways session ways` prints the current session's list as text.
 
-<img src="docs/images/ways/session-timeline.png" alt="The ways session timeline in the Miami Nights theme, a violet ground with neon pink, cyan and mint text, at main's epoch 8 of a 200K-token session, matched view: an Agent column naming main, code-reviewer, a workflow member, two general-purpose subagents and one by id; ways marked as injected, re-disclosed, judge-blocked with P(yes) 0.050, held by the context cap and held in the refire window; and the context gauge at about 30% with a forecast of re-disclosures" width="800" />
+<img src="docs/images/ways/session-timeline.png" alt="The ways session timeline in the Miami Nights theme, a violet ground with neon pink, cyan and mint text, at main's epoch 8 of a 200K-token session, matched view: an Agent column naming main, code-reviewer, a workflow member, two general-purpose subagents and one by id; ways marked as injected, re-disclosed, judge-blocked with P(yes) 0.050, held by the context cap and held as already shown; a column saying what brings each way back; and the context gauge at about 30%" width="800" />
 
 <sub>Shown in Miami Nights. If you want it less neon, twelve other themes ship, from paper to nord; see [Configuration](#configuration).</sub>
 

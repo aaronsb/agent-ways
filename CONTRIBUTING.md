@@ -19,7 +19,7 @@ The shared corpus takes ways and skills. Knowledge about one tool belongs in tha
 ## Adding a Way
 
 1. Create `hooks/ways/{domain}/{wayname}/{wayname}.md` with YAML frontmatter. The core root holds ways you will send upstream. A way for your own use goes in `$XDG_CONFIG_HOME/agent-ways/ways/` instead, and needs no PR.
-2. Define the trigger. Semantic matching needs both `description:` and `vocabulary:`. `pattern:`, `commands:` and `files:` take regexes. Set `refire:` for the re-disclosure cadence. `ways author lint --schema` lists every field.
+2. Define the trigger. Semantic matching needs both `description:` and `vocabulary:`. `pattern:`, `commands:` and `files:` take regexes. Every way that fires declares `refire:` (`refire: 0.15` will do; it no longer sets when the way returns). `ways author lint --schema` lists every field.
 3. Write compact, actionable guidance (every token costs context).
 4. Test it: `ways author lint` checks the frontmatter, `ways author match "<prompt>"` shows how a prompt matches, and `/ways-tests score <way> "<prompt>"` scores it inside Claude Code. Try prompts that should match and prompts that should not.
 

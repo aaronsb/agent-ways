@@ -64,12 +64,19 @@ pub(crate) fn intent(session_id: &str) -> Option<String> {
 /// narration is left out, because it let off-topic ways pass when measured,
 /// and the operator chose the request and the call. Read from that agent's
 /// own transcript, as [`intent`] reads it, but back past its tail
-/// ([`last_human_in_file`]); empty when there is none.
+/// ([`last_human_in_file`]); empty when there is none. A session whose
+/// harness has no transcript agent-ways can read gives the request its
+/// prompt event carried ([`crate::session::request`]).
 ///
 /// References:
 /// - ADR-707: the measurement of narration as judge input.
 /// - ADR-712 §4: the operator's choice of the request and the call.
 pub(crate) fn recent_turns(session_id: &str) -> Vec<ways_agent_core::judge::Turn> {
+    use crate::session::request;
+    use ways_agent_core::judge::{Role, Turn};
+    if !request::in_transcript(session_id) {
+        return request::kept(session_id).map(|text| Turn { role: Role::User, text }).into_iter().collect();
+    }
     recent_turns_in(
         &harness_claude::claude_dir(),
         crate::cmd::show::firing_transcript(),

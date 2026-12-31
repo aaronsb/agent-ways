@@ -395,7 +395,7 @@ pub struct UserLayer {
     pub engine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<Mode>,
-    /// The share of candidates the refire curve holds back that are judged
+    /// The share of candidates the record of shown ways holds back that are judged
     /// off the hot path for the decision log (`gate.held_sample`). Unset:
     /// [`DEFAULT_HELD_SAMPLE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]

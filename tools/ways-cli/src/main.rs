@@ -500,9 +500,9 @@ enum SessionCommand {
     ///
     /// Reset session state when ways stop firing or fire incorrectly. Clears
     /// markers, epoch counters, and check fire counts from the sessions root,
-    /// and each way's refire back-off count and the compaction count from the
-    /// state root. Use when: a way should fire but doesn't (stale marker or a
-    /// long back-off), checks fire too aggressively (inflated epoch), or after
+    /// and the record of which ways each agent was shown and the compaction
+    /// count from the state root. Use when: a way should fire but doesn't (it
+    /// was shown once and is held), checks fire too aggressively (inflated epoch), or after
     /// debugging the way tree. Default is dry run — add --confirm to actually
     /// delete.
     Reset {
@@ -845,8 +845,8 @@ enum ScanCommand {
         #[arg(long)]
         response_context: Option<String>,
         /// Transcript path from the hook payload. Fired ways read the session's
-        /// model id from it (stamped on the event as `model`) and its refire
-        /// window; without it the binary locates the transcript by session id.
+        /// model id from it (stamped on the event as `model`) and its token
+        /// position; without it the binary locates the transcript by session id.
         #[arg(long)]
         transcript: Option<String>,
     },
@@ -879,7 +879,7 @@ enum ScanCommand {
         /// Project directory
         #[arg(long)]
         project: Option<String>,
-        /// Transcript path from the hook payload (model id and refire window
+        /// Transcript path from the hook payload (model id and token position
         /// for fired ways; see `scan prompt`).
         #[arg(long)]
         transcript: Option<String>,
@@ -895,7 +895,7 @@ enum ScanCommand {
         /// Project directory
         #[arg(long)]
         project: Option<String>,
-        /// Transcript path from the hook payload (model id and refire window
+        /// Transcript path from the hook payload (model id and token position
         /// for fired ways; see `scan prompt`).
         #[arg(long)]
         transcript: Option<String>,
@@ -1011,14 +1011,20 @@ enum SettingsCommand {
         #[arg(allow_hyphen_values = true)]
         value: String,
         /// Write the project's .agents/ways.yaml instead of the user file
-        #[arg(long)]
+        #[arg(long, conflicts_with = "target")]
         project: Option<PathBuf>,
+        /// Write the settings of one agent's home, such as ~/.codex, instead of the user file
+        #[arg(long)]
+        target: Option<PathBuf>,
     },
     /// Remove a key, so the layer below applies
     Unset {
         key: String,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "target")]
         project: Option<PathBuf>,
+        /// Remove it from the settings of one agent's home instead of the user file
+        #[arg(long)]
+        target: Option<PathBuf>,
     },
     /// key=value lines for every key under a prefix
     List {
@@ -1775,8 +1781,8 @@ fn run() -> Result<()> {
                 Some(SettingsCommand::Statusline(args)) => st::statusline::run(args),
                 Some(SettingsCommand::Approvals(args)) => st::approvals::run(args),
                 Some(SettingsCommand::Get { key, json, file, project }) => st::get(&key, json, file.as_deref(), project.as_deref()),
-                Some(SettingsCommand::Set { key, value, project }) => st::set(&key, &value, project.as_deref()),
-                Some(SettingsCommand::Unset { key, project }) => st::unset(&key, project.as_deref()),
+                Some(SettingsCommand::Set { key, value, project, target }) => st::set(&key, &value, project.as_deref(), target.as_deref()),
+                Some(SettingsCommand::Unset { key, project, target }) => st::unset(&key, project.as_deref(), target.as_deref()),
                 Some(SettingsCommand::List { prefix, json, effective, file, project }) => {
                     st::list(prefix.as_deref(), json, effective, file.as_deref(), project.as_deref())
                 }

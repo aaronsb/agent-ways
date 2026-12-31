@@ -12,7 +12,7 @@ aliases: []
 
 The `ways` binary appends one JSON object per line to `$XDG_STATE_HOME/agent-ways/events.jsonl` (usually `~/.local/state/agent-ways/events.jsonl`; `ways events-log-path` prints it). Nothing reads the file while a session runs. `ways tune stats`, `ways tune precision`, `ways session` and `ways agent cost` read it afterwards.
 
-Every value is a string, numbers included. Every line has `ts` (UTC, ISO 8601) and `event`. A field is left out when it has no value; an empty string means the value was computed and was empty.
+Every value is a string, numbers included, unless its field says otherwise. Every line has `ts` (UTC, ISO 8601) and `event`. A field is left out when it has no value; an empty string means the value was computed and was empty.
 
 A line about a session also has `harness` and `member_id`, and so does each record of `decisions.jsonl`. The readers read only the lines that have both, so a line gen1 wrote to the same file is not read.
 
@@ -38,21 +38,24 @@ A write that finds the file past 32 MiB compacts it to its most recent 24 MiB, c
 
 ### `session_start`
 
-The SessionStart hook ran. Fields: `project`, `session`.
+The SessionStart hook ran. Fields: `project`, `session`, `source` (`startup`, `resume`, `clear`, `compact`), and `compaction_epoch`, the number of compactions the session has had.
 
 ### `way_fired`
 
-A way was shown to the agent for the first time in its session.
+A way was shown to an agent thread for the first time.
 
 | Field | Meaning |
 |-------|---------|
 | `way`, `domain`, `trigger`, `scope`, `project`, `session` | Common fields |
 | `token_position` | Session token count at the fire |
+| `compaction_epoch` | The number of compactions the session has had, which tells a thread's context windows apart |
+| `reads` | How many times the agent has read the way since its showing, one per context window. 0 on a first fire |
+| `compactions_left` | On a `way_redisclosed` row: the compactions before the way may return again |
 | `model`, `agent_id` | Common fields |
 | `fire_score` | Semantic fires only: the score that decided the fire (the share for a late-interaction fire, the calibrated `g(s)` for a single-vector one; see [hooks-and-ways.md](../hooks-and-ways.md#telemetry)) |
 | `surface` | Semantic fires only: a snippet of the text that was matched |
 | `matched_span` | Keyword, command and file fires only: the text the pattern matched |
-| `parent`, `tree_depth`, `epoch_distance` | Ways inside a tree: the parent id, depth, and epochs since the parent fired |
+| `parent`, `tree_depth`, `epoch_distance` | Ways inside a tree: the parent id, depth, and epochs since the parent fired. `epoch_distance` is absent when the parent was shown in an earlier context window |
 | `team` | Teammate sessions: the team name |
 | `discarded` | Discarded fires only: an object naming what switched the way off. `filter` is `toggle`, `domain` or `project_off` (`enabled: false`); `toggle` is the winning toggle key when the filter is `toggle`; `scope` is the config layer that holds the switch, `user` or `project`, when known |
 | `lane` | Discarded fires only: the lane that would have fired the way: `prompt`, `command`, `file`, `tool`, `task`, `state`, `pull` or `subagent` |
@@ -60,11 +63,11 @@ A way was shown to the agent for the first time in its session.
 
 A way delivered to a subagent at dispatch logs `way_fired` with `way`, `domain`, `trigger`, `scope`, `project`, `session` and `team`, with no position or model.
 
-A `way_fired` event with a `discarded` object is a discarded fire: a switched-off way that would have fired on this surface, refire window included. It was not shown to the agent and recorded no refire state. `ways tune stats` and the session summaries count discarded fires apart from delivered ones, and every reader of delivered fires leaves them out. A discarded check logs `check_fired` with the same `discarded` object and `lane: check`.
+A `way_fired` event with a `discarded` object is a discarded fire: a switched-off way that would have been shown on this surface. Like a delivered fire it comes once per agent thread. It was not shown to the agent and is not recorded as shown. `ways tune stats` and the session summaries count discarded fires apart from delivered ones, and every reader of delivered fires leaves them out. A discarded check logs `check_fired` with the same `discarded` object and `lane: check`.
 
 ### `way_redisclosed`
 
-A way fired again after its `refire:` cadence let it. Same fields as `way_fired`, except `matched_span`, which is only on first fires.
+A way was shown again: the agent had read it since its showing, and the wait after that read had ended. Same fields as `way_fired`, except `matched_span`, which is only on first fires.
 
 ### `way_suppressed`
 
@@ -73,8 +76,45 @@ A way or check matched and was not shown.
 | Field | Meaning |
 |-------|---------|
 | `kind` | `way` or `check` |
-| `reason` | `refire`: the cadence is still holding it back (logged once per way per fire window). `context_cap`: the per-invocation context budget was full. `deadline`: the hook was too near its deadline to show the way, so no fire was recorded. |
+| `reason` | `shown`: the thread was shown the way and has not read it in a later window, so no match brings it back. `waiting`: the agent read it, and `compactions_left` more compactions must pass. Both are logged once per way, agent and context window. `context_cap`: the per-invocation context budget was full. `deadline`: the hook was too near its deadline to show the way, so no fire was recorded. Rows from before a way was shown once say `refire`, with a token wait in `refire_threshold` and a fire count in `refire_n`. |
+| `token_position`, `compaction_epoch`, `reads`, `compactions_left` | On a way's row, as on `way_fired`. `compactions_left` is on `waiting` rows and counts from now |
 | `way`, `domain`, `trigger`, `scope`, `project`, `session`, `agent_id` | Common fields |
+
+### `shown_record_failed`
+
+The record of the ways an agent was shown could not serve. Logged once per fault, agent and context window. Until it is mended, the ways shown in this window stay held by the window's own markers, and one shown before it may fire once more.
+
+| Field | Meaning |
+|-------|---------|
+| `file` | `record`: the agent's record. `epoch`: the session's count of compactions |
+| `fault` | `unparsable`: the file holds something else. A record was moved to `<agent>.json.unparsable` and a new one started; the epoch went on from the highest one in the session's records. `unreadable`: the file is there and does not read; it is left as it is, and nothing is written. `unwritable`: writing the record failed. |
+| `error` | The system's or the parser's message |
+| `session`, `agent_id` | Common fields |
+
+### `ways_listed`
+
+The core posture went out after a compaction with the line that names the ways the agent thread was shown in earlier windows. One row for each line, written as the hook answers.
+
+| Field | Meaning |
+|-------|---------|
+| `ways` | The ids the line named, latest first. A JSON array |
+| `omitted` | How many more ways it could have named: past 20, or past the room the posture left in the hook's output |
+| `compaction_epoch` | The context window the line opened |
+| `scope`, `project`, `session`, `agent_id` | Common fields |
+
+### `way_pulled`
+
+The agent read a way with `ways_read`, or asked for a signal's handler with `ways show attend`. Neither is an injection, so no fire count includes it.
+
+| Field | Meaning |
+|-------|---------|
+| `window` | What a match would have done just before the read: `first_fire`, `refire` (it could return) or `suppressed` (it was held). `none` when the read was refused |
+| `trigger` | `attend:<signal>` for a handler the agent asked for by its signal. Absent for a `ways_read`. A row with it has no pull record in the decision log, which measures what the scans missed |
+| `out_of_band` | `true` when `window` is `suppressed` |
+| `reads`, `compaction_epoch` | The thread's record once the read is counted, and the window it was made in |
+| `listed` | In a window that had a line (`ways_listed`): `true` when the line named the way, so the read followed it, and `false` when it did not. On a row with a `trigger` the agent was answering the signal, whatever the line named. Absent in a window with no line |
+| `stamped`, `reason` | Whether the read was recorded, and why not |
+| `way`, `domain`, `scope`, `project`, `session`, `agent_id`, `token_position` | Common fields |
 
 ### `way_nearmiss`
 
@@ -110,10 +150,11 @@ A check under a way was shown.
 |-------|---------|
 | `check` | Check id |
 | `domain`, `trigger`, `scope`, `project`, `session` | Common fields |
-| `epoch`, `way_epoch`, `distance` | Current epoch, the epoch the parent way last fired, and the distance between them |
+| `epoch`, `distance` | Current epoch, and the epochs since the parent way was shown in this context window. Where the parent was shown in an earlier window and is held, the window's first check has distance 30, and a later one counts from the last check shown in the window. At most 30 |
+| `way_epoch` | The epoch the parent way was shown at. Absent when this window did not show it |
 | `fire_count` | Times this check has fired in the session |
 | `match_score`, `effective_score` | The raw match score and the score after distance decay |
-| `anchored` | `true` when the check's `## anchor` section was included, which happens five or more epochs after the parent way fired |
+| `anchored` | `true` when the check's `## anchor` section was included, which happens at a distance of five or more |
 
 ### `injection_suppressed`
 
@@ -276,6 +317,7 @@ A Rust tool reads them with `ways_agent_core::briefs`: `Store::continuance().rec
 
 ## References
 
+- ADR-715 item 5: what the fire and suppression rows carry. A way is shown once to each agent thread, and returns only after the agent reads it again, on a back-off counted in compactions.
 - ADR-418 §10: the work-boundary judge reads the handoff, the focus and the measured conditions, and gives a verdict.
 - ADR-712: every candidate in every lane and agent thread is judged, after the refire check and before the fire is recorded. It retired `gate_capped`.
 - ADR-519 item 4: each line of the event log and the decision log carries `harness` and `member_id`, and the readers skip a line without them.

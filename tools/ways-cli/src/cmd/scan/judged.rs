@@ -9,13 +9,13 @@
 //! marks which would be shown now. The judge decides on those, against the
 //! calling agent's recent context, before any fire is recorded; the lane
 //! then shows what the judge did not block, and the fire is recorded only
-//! for what was shown. A candidate the judge blocks leaves no refire state.
+//! for what was shown. A candidate the judge blocks is not recorded as shown.
 //!
 //! In enforce mode the judge runs on the hot path, within the hook's budget.
 //! In shadow mode nothing waits on it: the lane shows every candidate and
 //! hands them, with what became of each, to a detached `ways judge detached`
 //! process, which judges them and writes the verdicts to the decision log.
-//! A share of the candidates the refire curve held (`gate.held_sample`) goes
+//! A share of the candidates the thread's record held (`gate.held_sample`) goes
 //! to the same detached judge in either mode, logged as `held_refire`, so the
 //! judge's accuracy on what refire holds can be measured. Nothing is shown
 //! from a detached judgement.
@@ -118,7 +118,7 @@ pub(super) fn configured() -> Config {
 }
 
 /// One scan's view of the gate, read once: the setting, and the token
-/// position the refire check reads, read only while the gate is on. With the
+/// position its decision record carries, read only while the gate is on. With the
 /// gate off a lane does what it did before it judged: no refire check, no
 /// context read, no decision record.
 pub(super) struct Scan {
@@ -141,13 +141,10 @@ impl Scan {
         self.tick.is_some()
     }
 
-    /// The read-only refire check, at the scan's one token position. With
-    /// the gate off every candidate reads open, and show decides alone.
+    /// The read-only refire check. With the gate off every candidate reads
+    /// open, and show decides alone.
     pub(super) fn open(&self, id: &str) -> bool {
-        match self.tick {
-            Some(t) => gate::refire_open(id, &self.session_id, t),
-            None => true,
-        }
+        !self.is_on() || gate::refire_open(id, &self.session_id)
     }
 }
 
@@ -692,7 +689,7 @@ pub(super) fn matched_trigger(channel: &str, pattern_strict: bool) -> Trigger {
     }
 }
 
-/// Hands a sample of the candidates the refire curve held on a lane that
+/// Hands a sample of the candidates the thread's record held on a lane that
 /// judges on its own path (the prompt lane) to the detached judge, under
 /// that scan's `scan_id`.
 pub(super) fn detach_held(lane: &Lane, held: Vec<Candidate>, turns: Vec<Turn>, scan_id: &str) {
@@ -713,8 +710,8 @@ pub(super) fn detach_held(lane: &Lane, held: Vec<Candidate>, turns: Vec<Turn>, s
 /// way's id.
 const CHECK: &str = "check:";
 
-/// A check that matched, as the judge step reads it. A check has no refire
-/// curve of its own (its decay is in `show::check_within`), so it is always
+/// A check that matched, as the judge step reads it. A check is not
+/// held by the record of shown ways (its decay is in `show::check_within`), so it is always
 /// open; a `score` of 3.0 is a regex match.
 pub(super) fn check_candidate(check: &super::WayCandidate, score: f64, channel: &str) -> Candidate {
     let regex = score >= 3.0;

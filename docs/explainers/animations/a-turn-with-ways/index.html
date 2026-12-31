@@ -104,10 +104,10 @@ const BEATS = [
   [31, 38, 'The relevance judge', 'With a provider key set, the ways agent sends the prompt and each candidate’s path and description to a small hosted model for a yes or no. On any failure the matcher’s decision stands.'],
   [38, 44, 'Injected, and stamped', 'Admitted ways reach Claude as hook context. github’s macro runs first and prepends live repo state. Each fire is stamped with the agent’s position in its window.'],
   [44, 52, 'Tool calls match too', 'PreToolUse: the Bash command is matched against commands patterns and a semantic lane, with no judge on this lane. git commit brings in commits.'],
-  [52, 58, 'Already shown, so held', 'gh pr create matches github, but github fired moments ago. Until its refire fraction of the window passes, it is held.'],
+  [52, 58, 'Already shown, so held', 'gh pr create matches github, but this agent was shown github moments ago. A way is shown once to each agent, so it is held.'],
   [58, 66, 'Subagents get their own', 'Dispatching a subagent: its task is matched against ways scoped to subagents, and SubagentStart injects them. The subagent keeps its own fire record.'],
   [66, 72, 'The turn ends', 'Stop: Claude’s reply is recorded for the next prompt’s matching, and the attend drain checks for peer messages. None are pending, so the turn ends.'],
-  [72, 82, 'Re-disclosure', 'As the window fills, a fired way decays. After its refire fraction (0.15 of the window here) a new match re-injects it to course-correct.'],
+  [72, 82, 'After a compaction', 'A compaction empties the window. core.md returns; a way already shown does not. Claude reads the one it still needs, and that read lets it return later.'],
   [82, 90, 'Many sessions, one bus', 'The attend mod listens in each session and starts its sensor host. Sensors watch context, git, peers and processes, and surface only what is worth a report.'],
   [90, 98, 'A busy session hears at the boundary', 'Session A sends a message. Session B is mid-turn, so its Stop hook delivers the message at the turn boundary and B’s turn continues with it.'],
   [98, 108, 'The person is on the bus too', 'In attend-chat the person reads the same messages and writes to the sessions. An idle session is woken by its attend mod.'],
@@ -290,7 +290,7 @@ txt(macroBox, 104, 474, 'macro.sh runs at fire time: live repo state', { size: 1
 const heldBox = g(TV);
 box(heldBox, 664, 620, 592, 70, { fill: '#1d170c', stroke: '#92400e', r: 8 });
 txt(heldBox, 684, 650, 'github: held', { size: 17, font: MONO, fill: C.amber, weight: 700 });
-txt(heldBox, 684, 676, 'shown this window; refire 0.15 not yet reached', { size: 16, fill: C.muted });
+txt(heldBox, 684, 676, 'already shown to this agent; once is enough', { size: 16, fill: C.muted });
 const stashBox = g(TV);
 box(stashBox, 664, 290, 592, 160, { fill: '#10161d', r: 8 });
 txt(stashBox, 684, 322, 'task prompt vs ways with scope: subagent → stash', { size: 17, font: MONO, fill: C.muted });
@@ -305,14 +305,11 @@ txt(drainBox, 684, 390, 'records the reply for the next prompt’s embed', { siz
 txt(drainBox, 684, 430, 'attend message inbox --drain --format hook', { size: 18, font: MONO, fill: C.amber });
 txt(drainBox, 684, 458, 'nothing pending → the turn ends', { size: 16, fill: C.muted });
 
-const refireBox = g(TV);
-box(refireBox, 664, 290, 592, 260, { fill: '#10161d', r: 8 });
-txt(refireBox, 684, 324, 'refire gate · per agent, counted in tokens', { size: 17, font: MONO, fill: C.muted });
-txt(refireBox, 684, 364, 'github stamped at   80k', { size: 18, font: MONO });
-txt(refireBox, 684, 396, 'refire 0.15 × 1M  = 150k', { size: 18, font: MONO });
-txt(refireBox, 684, 428, 'eligible again at  230k', { size: 18, font: MONO, fill: C.amber });
-const refireNow = txt(refireBox, 684, 476, '', { size: 18, font: MONO });
-const refireOut = txt(refireBox, 684, 512, '', { size: 18, font: MONO, fill: C.em });
+const onceBox = g(TV);
+box(onceBox, 664, 290, 592, 260, { fill: '#10161d', r: 8 });
+txt(onceBox, 684, 324, 'record of shown ways · per agent', { size: 17, font: MONO, fill: C.muted });
+txt(onceBox, 684, 364, 'github · shown · kept across a compaction', { size: 18, font: MONO });
+const onceLines = [396, 440, 472, 516].map(y => txt(onceBox, 684, y, '', { size: 18, font: MONO }));
 
 // Flying chips: a small pill that travels from (x0,y0) to (x1,y1) between a and b.
 const fliers = g();
@@ -409,7 +406,7 @@ function endCol(x, color, head, lines) {
   lines.forEach((l, i) => txt(gg, x + 30, 380 + i * 52, l, { size: 22, fill: C.text }));
   return gg;
 }
-const end1 = endCol(60, C.em, 'ways', ['guidance at the moment of action', 'hooks: SessionStart, prompt, tools, Stop', 'keyword + semantic lanes, one rule', 'an optional yes/no judge, outside', 'stamped per agent, re-disclosed later']);
+const end1 = endCol(60, C.em, 'ways', ['guidance at the moment of action', 'hooks: SessionStart, prompt, tools, Stop', 'keyword + semantic lanes, one rule', 'an optional yes/no judge, outside', 'shown once to each agent']);
 const end2 = endCol(680, C.amber, 'attend', ['awareness between turns', 'a sensor host in each session', 'messages are not lost to a busy turn', 'Stop-hook drain when busy', 'the attend mod’s poll when idle']);
 const end3 = endCol(1300, C.human, 'the person', ['on the same bus as the sessions', 'attend-chat to read and write', 'steers by prompt, or by message', 'each session hears a message at most once', '']);
 
@@ -433,11 +430,11 @@ function render(t) {
   set(TV, { opacity: vis(t, 6.5, 82.5) });
   // When each hook event is lit: [[start, end], ...] per event.
   const hookActive = [
-    [[7.5, 14.5]],
-    [[18, 44], [76, 80.5]],                    // the prompt, then a later prompt in the re-disclosure beat
+    [[7.5, 14.5], [75, 76]],                   // startup, then the compaction
+    [[18, 44], [76.5, 78]],                    // the prompt, then a later prompt after the compaction
     [[44.5, 50], [51.8, 57], [58.2, 61]],      // git commit, gh pr create, the Agent dispatch
     [[61, 64]],
-    [[50, 51.5], [57, 57.8]],                  // after each Bash call
+    [[50, 51.5], [57, 57.8], [79, 80.5]],      // after each Bash call, then after ways_read
     [[66.5, 72]],
   ];
   hookPills.forEach((h, i) => {
@@ -497,9 +494,12 @@ function render(t) {
   set(heldBox, { opacity: vis(t, 54, 58) });
   set(stashBox, { opacity: vis(t, 59.5, 66) });
   set(drainBox, { opacity: vis(t, 66.6, 72) });
-  set(refireBox, { opacity: vis(t, 72.6, 82) });
-  refireNow.textContent = t >= 76 ? 'a later prompt matches github at 520k' : '';
-  refireOut.textContent = t >= 78 ? '520k ≥ 230k → re-disclosed' : '';
+  set(onceBox, { opacity: vis(t, 72.6, 82) });
+  [[75, 'compaction: the window’s text is gone', C.amber], [76.5, 'a later prompt matches github → held', C.amber],
+    [78.5, 'Claude calls ways_read github → delivered', C.em], [80, 'may fire again 2 compactions from here', C.em]].forEach(([at, s, color], i) => {
+    onceLines[i].textContent = t >= at ? s : '';
+    set(onceLines[i], { fill: color });
+  });
 
   // Corpus badges
   const fired = (id, at) => t >= at;
@@ -514,26 +514,20 @@ function render(t) {
   badge('merge', 'judged no', C.red, 34.3, 44);
   badge('commits', 'fired', C.em, 47.5);
   if (t >= 54 && t < 58) badge('github', 'held', C.amber, 54);
-  if (t >= 78.5) badge('github', 're-fired', C.em, 78.5);
+  if (t >= 76.5 && t < 78.5) badge('github', 'held', C.amber, 76.5);
+  if (t >= 78.5) badge('github', 'read', C.em, 78.5);
 
   // Context window: fill grows with the session; marks land as fliers arrive.
-  const fill = t < 72 ? lerp(0.03, 0.14, prog(t, 7, 72)) : lerp(0.14, 0.62, ease(prog(t, 72, 77)));
+  // It fills up, and the compaction at 75 leaves a summary and core.
+  const compacted = t >= 75;
+  const fill = t < 72 ? lerp(0.03, 0.14, prog(t, 7, 72)) : compacted ? lerp(0.05, 0.09, prog(t, 75, 82)) : lerp(0.14, 0.96, ease(prog(t, 72, 75)));
   set(ctxFill, { width: CTX_W * fill });
   ctxLabel.textContent = `main agent context window · ${Math.round(fill * 1000)}k of 1M tokens · illustrative`;
   ctxMarks.innerHTML = '';
   if (t >= 12.5) mark('core', 0.02, C.em, 'core');
-  if (t >= 41) { mark('gh', 0.08, C.em, 'github'); mark('sa', 0.093, C.em, ''); }
-  if (t >= 49.5) mark('cm', 0.12, C.em, 'commits');
-  if (t >= 73) {
-    // The refire bracket: 0.15 of the window after github's fire.
-    const x0 = CTX_X + CTX_W * 0.08, x1 = CTX_X + CTX_W * 0.23;
-    const k = ease(prog(t, 73, 75));
-    const gg = g(ctxMarks);
-    el('line', { x1: x0, x2: lerp(x0, x1, k), y1: 856, y2: 856, stroke: C.amber, 'stroke-width': 3 }, gg);
-    el('line', { x1: x1, x2: x1, y1: 848, y2: 864, stroke: C.amber, 'stroke-width': 3, opacity: k }, gg);
-    txt(gg, (x0 + x1) / 2, 842, 'github refire: 0.15 × window', { size: 14, font: MONO, fill: C.amber, anchor: 'middle' }).setAttribute('opacity', k);
-  }
-  if (t >= 80.5) mark('gh2', 0.52, C.em, 'github again');
+  if (t >= 41 && !compacted) { mark('gh', 0.08, C.em, 'github'); mark('sa', 0.093, C.em, ''); }
+  if (t >= 49.5 && !compacted) mark('cm', 0.12, C.em, 'commits');
+  if (t >= 79) mark('gh2', 0.08, C.em, 'github, read');
 
   // Fliers
   FLY.forEach(f => {

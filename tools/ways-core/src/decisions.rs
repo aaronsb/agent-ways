@@ -628,7 +628,7 @@ mod fixture {
 
     /// Session `s1`, agent `main`: turn 1 (epoch 3) fires `d/a` and nearly
     /// misses `d/n`; a task scan stashes `d/t`; turn 2 (epoch 3 again: the
-    /// epoch is no turn index) holds `d/b` on the refire window.
+    /// epoch is no turn index) holds `d/b`, shown before.
     pub const S1: &[&str] = &[
         r#"{"ts":"2026-09-01T10:00:00Z","kind":"scan","scan_id":"a1","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":3,"turn_start":true,"surface":"prompt","project":"/p","outcomes":[{"way":"d/a","result":"fired","rank":1,"channel":"keyword","p_yes":0.9,"verdict":"pass"},{"way":"d/n","result":"near_miss","shortfall":0.04}],"judge":{"status":"judged","engine":"anthropic"},"future_field":1}"#,
         r#"{"ts":"2026-09-01T10:00:05Z","kind":"scan","scan_id":"a2","session":"s1","harness":"claude-code","member_id":"s1","agent":"main","epoch":4,"turn_start":false,"surface":"task","project":"/p","outcomes":[{"way":"d/t","result":"stashed","rank":1}]}"#,

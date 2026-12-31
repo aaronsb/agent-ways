@@ -7,8 +7,8 @@
 //!
 //! A way requests firing when its postcheck, fed the hook payload on stdin,
 //! exits 0. The requests then pass the same gate predictive firing uses
-//! (`show::way_scored`), so a reactive way does not fire during its refire
-//! window, and they share one context budget.
+//! (`show::way_scored`), so a reactive way is shown once to its agent
+//! thread like any other, and they share one context budget.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
