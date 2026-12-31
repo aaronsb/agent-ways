@@ -7,10 +7,12 @@
 //! plumbing, the removed lifecycle aliases, the exit code of a group run with no
 //! verb, and the banner only for a bare `ways` on a terminal.
 
+mod common;
+
 use std::process::{Command, Output};
 
 fn ways(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ways")).args(args).env("NO_COLOR", "1").output().expect("run ways")
+    Command::new(env!("CARGO_BIN_EXE_ways")).args(args).env("NO_COLOR", "1").env("XDG_RUNTIME_DIR", common::runtime_dir()).output().expect("run ways")
 }
 
 fn stdout(out: &Output) -> String {
@@ -59,12 +61,14 @@ fn plumbing_is_hidden_and_still_runs() {
 /// - ADR-519 item 4: the runtime folder and its fallbacks.
 #[test]
 fn the_sessions_root_honours_the_runtime_dir_and_falls_back() {
+    let user = format!("test-{}", std::process::id());
     let root = |runtime: Option<&str>| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ways"));
         cmd.arg("sessions-root");
         match runtime {
             Some(dir) => cmd.env("XDG_RUNTIME_DIR", dir),
-            None => cmd.env_remove("XDG_RUNTIME_DIR"),
+            // Under a user id of the test's own, since the folder is made.
+            None => cmd.env_remove("XDG_RUNTIME_DIR").env("EUID", &user),
         };
         let out = cmd.output().expect("run ways");
         assert!(out.status.success());
@@ -73,7 +77,10 @@ fn the_sessions_root_honours_the_runtime_dir_and_falls_back() {
     assert_eq!(root(Some("/run/user/7")), "/run/user/7/agent-ways/sessions");
     let fallback = root(None);
     #[cfg(not(windows))]
-    assert!(fallback.starts_with("/tmp/agent-ways-sessions-"), "{fallback}");
+    {
+        assert_eq!(fallback, format!("/tmp/agent-ways-sessions-{user}"));
+        std::fs::remove_dir(&fallback).unwrap();
+    }
     #[cfg(windows)]
     assert!(fallback.ends_with("/agent-ways/sessions"), "{fallback}");
     assert!(!fallback.contains("claude"), "{fallback}");
@@ -113,7 +120,7 @@ fn ways_uninstalled(name: &str, args: &[&str]) -> Output {
     std::fs::create_dir_all(dir.join("home")).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ways"))
         .args(args)
-        .env("NO_COLOR", "1")
+        .env("NO_COLOR", "1").env("XDG_RUNTIME_DIR", common::runtime_dir())
         .env("HOME", dir.join("home"))
         .env("XDG_DATA_HOME", dir.join("data"))
         .env("XDG_CONFIG_HOME", dir.join("config"))
@@ -164,7 +171,7 @@ fn ways_isolated(name: &str, agent_yaml: Option<&str>, args: &[&str]) -> String 
     }
     let out = Command::new(env!("CARGO_BIN_EXE_ways"))
         .args(args)
-        .env("NO_COLOR", "1")
+        .env("NO_COLOR", "1").env("XDG_RUNTIME_DIR", common::runtime_dir())
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("XDG_STATE_HOME", dir.join("state"))
         .env_remove("ANTHROPIC_API_KEY")

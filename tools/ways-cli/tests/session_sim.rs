@@ -12,23 +12,11 @@
 //!
 //! Each scenario gets a unique session ID and cleans up after itself.
 
+mod common;
+
+use common::{runtime_dir, sessions_root};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-// ── Session root ───────────────────────────────────────────────
-
-/// The sessions root the binary writes to, as `ways sessions-root` prints
-/// it: the binary owns the rule (`session::sessions_root`), and the child
-/// inherits this process's `XDG_RUNTIME_DIR`, as every command here does.
-fn sessions_root() -> String {
-    static ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ROOT.get_or_init(|| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ways")).arg("sessions-root").output().expect("run ways sessions-root");
-        assert!(out.status.success(), "ways sessions-root failed");
-        String::from_utf8(out.stdout).unwrap().trim().to_string()
-    })
-    .clone()
-}
 
 // ── Test infrastructure ────────────────────────────────────────
 
@@ -60,8 +48,8 @@ fn fixture_ways_dir() -> PathBuf {
 /// read from `PWD`, so the directory `cargo test` was started in would
 /// otherwise decide which ways are enabled. The variables Claude Code and
 /// agent-ways export into an agent shell are cleared. Callers that need one
-/// of them set it after this call. `XDG_RUNTIME_DIR` is inherited: the
-/// session markers live under it and [`sessions_root`] reads the same value.
+/// of them set it after this call. The session markers live under
+/// [`runtime_dir`], which [`sessions_root`] reads too.
 fn ways_cmd(home: &Path, cache: &Path, state: &Path) -> Command {
     let project = sim_root().join("project");
     let mut cmd = Command::new(ways_bin());
@@ -75,6 +63,7 @@ fn ways_cmd(home: &Path, cache: &Path, state: &Path) -> Command {
         .env("XDG_CACHE_HOME", cache)
         .env("XDG_STATE_HOME", state)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_RUNTIME_DIR", runtime_dir())
         .env("XDG_DATA_HOME", home.join(".local/share"))
         .env("XDG_BIN_HOME", home.join(".local/bin"));
     // A fixture starts outside every harness, including the one running Cargo.
@@ -446,6 +435,20 @@ fn scenario_1_basic_prompt_matching() {
     s.scan_prompt("refactor extract method decompose this function");
     assert_epoch(&s.id, 3);
     assert_marker_exists("testdomain/parent/child2", &s.id);
+}
+
+/// A session of these tests keeps its state in the runtime folder of the
+/// test process, and leaves nothing where the user's own sessions are.
+#[cfg(unix)]
+#[test]
+fn a_session_here_leaves_nothing_among_the_users_own() {
+    let s = Session::new("runtime");
+    s.scan_prompt("how do I write a unit test for this module");
+    assert_marker_exists("testdomain/parent/child", &s.id);
+    assert!(Path::new(&sessions_root()).starts_with(runtime_dir()));
+    for shared in common::shared_sessions_roots() {
+        assert!(!shared.join(&s.id).exists(), "{}", shared.display());
+    }
 }
 
 #[test]

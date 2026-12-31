@@ -46,6 +46,8 @@ fn a_drained_reply_carries_its_parent_in_both_formats() {
     let hook = f.drain_hook_with("{}");
     let line = format!("another answer ~{} (re ~{})", short_id("peer-sess-1-3"), short_id("me-1-0"));
     assert!(hook.contains(&line), "{hook}");
+    // The ways state this drain keeps is in the fixture's own runtime folder.
+    assert!(f.home.join("run/agent-ways/sessions").join(&f.sid).is_dir());
 }
 
 #[cfg(feature = "sensor-peers")]

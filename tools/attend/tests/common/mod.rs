@@ -49,6 +49,14 @@ impl Fixture {
         let home = attend_presence::session::fixture_temp_dir().join(format!("attend-it-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join(".claude").join("sessions")).unwrap();
+        // `ways-hooks` keeps a session's state in the runtime folder: its own,
+        // private as a real one is, so nothing lands among live sessions.
+        std::fs::create_dir_all(home.join("run")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(home.join("run"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         let config = home.join("config").join("attend");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("config.yaml"), QUIET_CONFIG).unwrap();
@@ -275,6 +283,7 @@ impl Fixture {
             .env("XDG_CONFIG_HOME", self.home.join("config"))
             .env("XDG_DATA_HOME", self.home.join("data"))
             .env("XDG_STATE_HOME", self.home.join("state"))
+            .env("XDG_RUNTIME_DIR", self.home.join("run"))
             .env("USER", "fixture-human")
             .env_remove("CLAUDE_SESSION_ID")
             .env_remove("CLAUDE_CONFIG_DIR")

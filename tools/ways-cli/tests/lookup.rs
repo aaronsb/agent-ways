@@ -7,6 +7,9 @@
 //! Drives the binary against an isolated HOME, state and cache, and asserts on
 //! the JSON it prints, the on-disk session stamps and the event log.
 
+mod common;
+
+use common::{runtime_dir, sessions_root};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::io::Write;
@@ -14,19 +17,6 @@ use std::process::{Command, Stdio};
 
 fn ways_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_ways"))
-}
-
-/// The sessions root the binary writes to, as `ways sessions-root` prints
-/// it: the binary owns the rule (`session::sessions_root`), and the child
-/// inherits this process's `XDG_RUNTIME_DIR`, as every command here does.
-fn sessions_root() -> String {
-    static ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ROOT.get_or_init(|| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ways")).arg("sessions-root").output().expect("run ways sessions-root");
-        assert!(out.status.success(), "ways sessions-root failed");
-        String::from_utf8(out.stdout).unwrap().trim().to_string()
-    })
-    .clone()
 }
 
 struct Env {
@@ -76,6 +66,7 @@ impl Env {
             .env("XDG_CACHE_HOME", self.cache())
             .env("XDG_STATE_HOME", self.state())
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .env("XDG_RUNTIME_DIR", runtime_dir())
             .env("XDG_DATA_HOME", self.home.join(".local/share"))
             .env("XDG_BIN_HOME", self.home.join(".local/bin"))
             .env("CLAUDE_CONTEXT_WINDOW", "100000");
