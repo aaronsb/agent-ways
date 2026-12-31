@@ -43,9 +43,9 @@ when:
 
 Ways without a `when:` block fire everywhere (the default). Use `when:` sparingly — only for self-referential ways that are meaningless outside their home project.
 
-## Firing cadence (`refire:`)
+## `refire:`
 
-Fire-bearing ways should carry a `refire:` field: a fraction of the session's context window (`refire: 0.15`) or a preset name (`refire: normal`) that sets how soon the way first re-discloses. Each later refire in the same agent thread waits longer, by the `refire_backoff` factor. Without it the firing gate refuses the way, and `ways author lint` reports an error. Forms, presets, and common choices are in knowledge/authoring/refire(meta).
+Every way that fires carries a `refire:` field: a fraction of the session's context window (`refire: 0.15`) or a preset name (`refire: normal`). Without it the firing gate refuses the way, and `ways author lint` reports an error. The value no longer sets when the way returns: a way is shown once to each agent, and comes back after the agent reads it again. The rule and the presets are in knowledge/authoring/refire(meta).
 
 ## Other
 
@@ -56,4 +56,4 @@ Fire-bearing ways should carry a `refire:` field: a fraction of the session's co
 
 - knowledge/authoring(meta) — parent: way format and matching strategy
 - knowledge/authoring/keyword-lane(meta) — the `pattern:` lane in depth
-- knowledge/authoring/refire(meta) — firing cadence in depth
+- knowledge/authoring/refire(meta) — when a shown way returns
