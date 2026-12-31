@@ -247,27 +247,28 @@ fn ensure_parent(path: &Path) {
 
 /// Check if a way has been shown for the current agent in this context
 /// window. The marker goes with the runtime folder at a compaction;
-/// [`shown`] keeps what the thread was shown in every window.
+/// [`shown`] keeps what the thread was shown in every window, and falls back
+/// on this marker for a way its record does not name.
 /// Subagent markers use agent_id — a subagent firing a way does NOT
 /// prevent the main agent (or other subagents) from also getting it.
 /// In a deferred run a way queued as shown counts as shown.
 pub fn way_is_shown(way_id: &str, session_id: &str) -> bool {
-    way_marker_path(way_id, session_id).exists() || deferred::way_pending(way_id, session_id)
+    way_marker_path(way_id, session_id, &current_agent()).exists() || deferred::way_pending(way_id, session_id)
 }
 
 /// Write the way marker with token position, scope, and agent_id.
 pub fn stamp_way_marker(way_id: &str, session_id: &str, token_position: u64) {
-    let path = way_marker_path(way_id, session_id);
+    let path = way_marker_path(way_id, session_id, &current_agent());
     ensure_parent(&path);
     let scope = detect_scope(session_id);
     let _ = std::fs::write(&path, format!("{token_position}\t{scope}\t{}", current_agent()));
 }
 
-fn way_marker_path(way_id: &str, session_id: &str) -> PathBuf {
+fn way_marker_path(way_id: &str, session_id: &str, agent: &str) -> PathBuf {
     session_dir(session_id)
         .join("ways")
         .join(way_id)
-        .join(format!(".marker.{}", current_agent()))
+        .join(format!(".marker.{agent}"))
 }
 
 // ── Agent identity (#815) ───────────────────────────────────────

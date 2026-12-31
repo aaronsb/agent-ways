@@ -20,8 +20,14 @@
 //! A way with an entry was shown; one without was not. The directory keeps
 //! the name it had when its files held fire counts, `{"<way>": n}`. Such an
 //! entry with n of 1 or more reads as shown and never read, in epoch 0,
-//! since it does not say when. A missing or unparsable file reads as nothing
-//! shown.
+//! since it does not say when. A missing file reads as nothing shown.
+//!
+//! A file that cannot serve must not remove the gate unseen. One that does
+//! not parse is moved aside to `<agent>.json.unparsable` and a new one is
+//! started; one that exists and cannot be read is never written over. Either,
+//! or a failed write, logs one `shown_record_failed` row for each agent and
+//! context window. Meanwhile the window's own marker ([`super::way_is_shown`])
+//! holds a way the record does not name, and the hold records it again.
 //!
 //! `<member>` is the session's member id ([`super::member_key`]), the name
 //! of its runtime folder; each function takes either id of the session and
@@ -40,7 +46,7 @@
 //! - ADR-519 item 4: each session's state is keyed by member id.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -139,6 +145,28 @@ fn entry(v: serde_json::Value) -> Option<Showing> {
     }
 }
 
+/// What a thread's file held.
+enum Stored {
+    /// Its entries, none for a missing file.
+    Ways(Ways),
+    /// It is there, and reading it failed.
+    Unreadable(String),
+    /// It was read, and it is no record.
+    Unparsable(String),
+}
+
+fn stored(path: Option<&Path>) -> Stored {
+    let Some(path) = path else { return Stored::Ways(Ways::new()) };
+    match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice::<BTreeMap<String, serde_json::Value>>(&bytes) {
+            Ok(entries) => Stored::Ways(entries.into_iter().filter_map(|(way, v)| Some((way, entry(v)?))).collect()),
+            Err(e) => Stored::Unparsable(e.to_string()),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stored::Ways(Ways::new()),
+        Err(e) => Stored::Unreadable(e.to_string()),
+    }
+}
+
 /// The store under the state root. Every reader and writer goes through
 /// one, so the tests point it at a directory of their own.
 struct Store {
@@ -181,13 +209,10 @@ impl Store {
     }
 
     fn load(&self, session_id: &str, agent: &str, kind: Kind) -> Ways {
-        self.path(session_id, agent, kind)
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&s).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(way, v)| Some((way, entry(v)?)))
-            .collect()
+        match stored(self.path(session_id, agent, kind).as_deref()) {
+            Stored::Ways(ways) => ways,
+            Stored::Unreadable(_) | Stored::Unparsable(_) => Ways::new(),
+        }
     }
 
     /// The thread's record as it is on disk, without its lock: for a
@@ -201,19 +226,36 @@ impl Store {
             epoch: self.epoch(session_id),
             ways: self.load(session_id, agent, kind),
             delivered,
+            owner: None,
+            writable: true,
             _lock: None,
         }
     }
 
-    /// [`Store::peek`] under the thread's lock, blocking until it is free.
-    fn open(&self, session_id: &str, agent: &str, kind: Kind) -> Thread {
+    /// [`Store::peek`] under the thread's lock, blocking until it is free,
+    /// ready to be written: a file that does not parse is moved aside first.
+    /// With the thread comes what was wrong with its file, if anything was.
+    fn open(&self, session_id: &str, agent: &str, kind: Kind) -> (Thread, Option<Fault>) {
+        let path = self.path(session_id, agent, kind);
         // The lock file is `<agent>.lock` beside the record. It is never
         // removed on release, so every process locks the same inode.
-        let lock = self.path(session_id, agent, kind).and_then(|p| {
+        let lock = path.as_ref().and_then(|p| {
             let _ = std::fs::create_dir_all(p.parent()?);
             agent_settings::writer::Lock::acquire_kept(&p.with_extension("")).ok()
         });
-        Thread { _lock: lock, ..self.peek(session_id, agent, kind) }
+        let mut thread = Thread { _lock: lock, ..self.peek(session_id, agent, kind) };
+        let fault = match (stored(path.as_deref()), &path) {
+            (Stored::Unreadable(error), _) => {
+                thread.writable = false;
+                Some(Fault { what: "unreadable", error })
+            }
+            (Stored::Unparsable(error), Some(path)) => {
+                thread.writable = std::fs::rename(path, path.with_extension("json.unparsable")).is_ok();
+                Some(Fault { what: "unparsable", error })
+            }
+            _ => None,
+        };
+        (thread, fault)
     }
 
     fn epoch(&self, session_id: &str) -> u64 {
@@ -228,6 +270,10 @@ impl Store {
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("compactions");
         let _lock = agent_settings::writer::Lock::acquire_kept(&path).ok();
+        // An epoch that is there and does not read is not started again.
+        if std::fs::read(&path).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+            return self.epoch(session_id);
+        }
         let next = self.epoch(session_id).saturating_add(1);
         let _ = agent_settings::writer::write_atomic(&path, next.to_string());
         next
@@ -264,8 +310,39 @@ impl Store {
     }
 }
 
-fn files_in(dir: &std::path::Path) -> impl Iterator<Item = walkdir::DirEntry> {
+fn files_in(dir: &Path) -> impl Iterator<Item = walkdir::DirEntry> {
     walkdir::WalkDir::new(dir).into_iter().flatten().filter(|e| e.file_type().is_file())
+}
+
+/// What is wrong with a thread's file.
+struct Fault {
+    /// `unreadable`, `unparsable` or `unwritable`.
+    what: &'static str,
+    error: String,
+}
+
+impl Fault {
+    /// Logs the fault, once for each agent and context window, so a hook on
+    /// every tool call does not flood the log.
+    fn log(&self, owner: &Owner) {
+        if !super::first_mark(&owner.session, &format!("record-{}.{}", self.what, owner.agent)) {
+            return;
+        }
+        super::log_event(&[
+            ("event", "shown_record_failed"),
+            ("fault", self.what),
+            ("error", &self.error),
+            ("session", &owner.session),
+            ("agent_id", &owner.agent),
+        ]);
+    }
+}
+
+/// The session and agent a live record belongs to, by the id its caller
+/// holds. A record of the unit tests' own store has none.
+struct Owner {
+    session: String,
+    agent: String,
 }
 
 /// One agent thread's record. Every way of a thread shares one file, so a
@@ -273,7 +350,7 @@ fn files_in(dir: &std::path::Path) -> impl Iterator<Item = walkdir::DirEntry> {
 /// write: parallel tool calls run concurrent hooks, and without the lock two
 /// could both find a way unshown and both deliver it. The lock is an OS file
 /// lock, released when the value drops or the process ends. Writes are best
-/// effort: a record that cannot be written leaves the way free to fire.
+/// effort: where one fails, the window's marker holds the way instead.
 pub struct Thread {
     path: Option<PathBuf>,
     epoch: u64,
@@ -281,6 +358,10 @@ pub struct Thread {
     /// For the discard record, the thread's own record, which stands in for
     /// a way the discards do not name.
     delivered: Ways,
+    owner: Option<Owner>,
+    /// False when the file is there and does not read: it is not written
+    /// over.
+    writable: bool,
     _lock: Option<agent_settings::writer::Lock>,
 }
 
@@ -295,9 +376,24 @@ impl Thread {
         self.ways.get(way_id).or_else(|| self.delivered.get(way_id)).copied()
     }
 
-    /// Whether the way may fire in this thread now.
+    /// Whether the way may fire in this thread now. A way the record does not
+    /// name was shown all the same when this window has its marker: the
+    /// record was lost or could not be written. The marker says nothing of a
+    /// way the record names, which may return in a window that has it.
     pub fn standing(&self, way_id: &str) -> Standing {
-        Standing::of(self.showing(way_id).as_ref(), self.epoch, backoff())
+        match Standing::of(self.showing(way_id).as_ref(), self.epoch, backoff()) {
+            Standing::Unshown if self.marked_here(way_id) => Standing::Shown,
+            standing => standing,
+        }
+    }
+
+    /// Whether this window has the way's marker.
+    fn marked_here(&self, way_id: &str) -> bool {
+        self.owner.as_ref().is_some_and(|o| super::way_marker_path(way_id, &o.session, &o.agent).exists())
+    }
+
+    fn owned_by(self, session_id: &str, agent: &str) -> Thread {
+        Thread { owner: Some(Owner { session: session_id.to_string(), agent: agent.to_string() }), ..self }
     }
 
     /// Every way the thread was shown.
@@ -345,25 +441,42 @@ impl Thread {
         self
     }
 
-    fn put(&mut self, way_id: &str, showing: Showing) {
+    /// Set the way's entry and write the record. Returns whether it was
+    /// written.
+    fn put(&mut self, way_id: &str, showing: Showing) -> bool {
         self.ways.insert(way_id.to_string(), showing);
-        if let (Some(path), Ok(body)) = (&self.path, serde_json::to_string(&self.ways)) {
-            let _ = agent_settings::writer::write_atomic(path, body);
+        let Some(path) = self.path.as_ref().filter(|_| self.writable) else { return false };
+        let written = serde_json::to_string(&self.ways)
+            .map_err(|e| e.to_string())
+            .and_then(|body| agent_settings::writer::write_atomic(path, body).map_err(|e| e.to_string()));
+        match (written, &self.owner) {
+            (Ok(_), _) => true,
+            (Err(error), Some(owner)) => {
+                Fault { what: "unwritable", error }.log(owner);
+                false
+            }
+            (Err(_), None) => false,
         }
     }
 
-    /// Whether this is the window's first hold of the shown way, and mark
-    /// it logged.
+    /// Whether this is the window's first hold of the shown way, and mark it
+    /// logged. A way only the window's marker names is recorded by the hold.
+    /// False when the mark could not be written: with nothing to limit them,
+    /// the rows would repeat on every match.
     fn first_hold(&mut self, way_id: &str) -> bool {
-        let Some(s) = self.showing(way_id).filter(|s| s.held != Some(self.epoch)) else { return false };
-        self.put(way_id, Showing { held: Some(self.epoch), ..s });
-        true
+        let showing = match self.showing(way_id) {
+            Some(s) if s.held == Some(self.epoch) => return false,
+            Some(s) => s,
+            None if self.marked_here(way_id) => Showing { reads: 0, epoch: self.epoch, held: None },
+            None => return false,
+        };
+        self.put(way_id, Showing { held: Some(self.epoch), ..showing })
     }
 }
 
 /// `agent`'s record in `session_id`, for a reader.
 pub fn thread_of(session_id: &str, agent: &str) -> Thread {
-    Store::live().peek(&member_key(session_id), agent, Kind::Shown)
+    Store::live().peek(&member_key(session_id), agent, Kind::Shown).owned_by(session_id, agent)
 }
 
 /// [`thread_of`] the agent this process serves.
@@ -374,7 +487,17 @@ pub fn thread(session_id: &str) -> Thread {
 /// The record of the agent this process serves, under its lock, for a
 /// decision and the write that rests on it.
 pub fn lock_thread(session_id: &str) -> Thread {
-    Store::live().open(&member_key(session_id), &super::current_agent(), Kind::Shown)
+    open_live(session_id, Kind::Shown)
+}
+
+fn open_live(session_id: &str, kind: Kind) -> Thread {
+    let agent = super::current_agent();
+    let (thread, fault) = Store::live().open(&member_key(session_id), &agent, kind);
+    let thread = thread.owned_by(session_id, &agent);
+    if let (Some(fault), Some(owner)) = (fault, &thread.owner) {
+        fault.log(owner);
+    }
+    thread
 }
 
 /// Whether the way's `way_suppressed` row of this window is still to be
@@ -388,15 +511,18 @@ pub fn first_hold_in_window(session_id: &str, way_id: &str) -> bool {
 /// the rule a delivered way follows. A way the thread was shown before it
 /// was switched off keeps that record.
 pub fn discard_open(session_id: &str, way_id: &str) -> bool {
-    Store::live().peek(&member_key(session_id), &super::current_agent(), Kind::Discarded).standing(way_id).may_fire()
+    let agent = super::current_agent();
+    Store::live().peek(&member_key(session_id), &agent, Kind::Discarded).owned_by(session_id, &agent).standing(way_id).may_fire()
 }
 
 /// Claim a discarded fire of the way: true, and recorded, when
 /// [`discard_open`] still holds under the lock, so parallel hooks claim it
-/// once.
+/// once. A discard leaves no marker, so one that could not be recorded is
+/// not claimed: it would be logged on every match.
 pub fn claim_discard(session_id: &str, way_id: &str) -> bool {
-    let mut discards = Store::live().open(&member_key(session_id), &super::current_agent(), Kind::Discarded);
-    discards.standing(way_id).may_fire() && discards.show(way_id, discards.epoch())
+    let mut discards = open_live(session_id, Kind::Discarded);
+    let reads = discards.showing(way_id).map_or(0, |s| s.reads);
+    discards.standing(way_id).may_fire() && discards.put(way_id, Showing { reads, epoch: discards.epoch, held: None })
 }
 
 /// The session's compaction epoch: how many compactions it has had.
@@ -424,10 +550,12 @@ pub fn files(session_id: &str) -> Option<usize> {
 }
 
 /// Remove the records of sessions untouched for longer than `max_age`,
-/// passing over the session `starting`, which may resume after a longer
-/// pause than that and must still find what it was shown. A session is
-/// touched when any of its files is written: at a compaction, at a showing,
-/// and at the first hold of a way in each window. Run at SessionStart.
+/// passing over the session `starting`. Every SessionStart runs it, so a
+/// session idle for longer than that keeps its record only when no other
+/// session started meanwhile: once one has, the record is gone, and the ways
+/// it named may each fire once more after a resume. A session is touched
+/// when any of its files is written: at a compaction, at a showing, and at
+/// the first hold of a way in each window.
 pub fn prune(max_age: std::time::Duration, starting: Option<&str>) {
     Store::live().prune(max_age, starting.map(member_key).as_deref());
 }
@@ -447,7 +575,7 @@ mod tests {
         }
 
         fn open(&self, session: &str, agent: &str) -> Thread {
-            self.0.open(session, agent, Kind::Shown)
+            self.0.open(session, agent, Kind::Shown).0
         }
 
         /// (reads, epoch) of a shown way.
@@ -565,10 +693,10 @@ mod tests {
     #[test]
     fn a_discard_follows_the_rule_on_a_record_of_its_own() {
         let s = Scratch::new("discard");
-        let open = |way: &str| s.0.open("s1", "main", Kind::Discarded).standing(way);
+        let open = |way: &str| s.0.open("s1", "main", Kind::Discarded).0.standing(way);
         s.open("s1", "main").show("d/shown", 0);
         assert_eq!((open("d/shown"), open("d/w")), (Standing::Shown, Standing::Unshown));
-        assert!(s.0.open("s1", "main", Kind::Discarded).show("d/w", 0));
+        assert!(s.0.open("s1", "main", Kind::Discarded).0.show("d/w", 0));
         assert_eq!(open("d/w"), Standing::Shown);
         assert_eq!(s.at("s1", "main", "d/w"), None, "a discard is not a showing");
     }
@@ -589,16 +717,42 @@ mod tests {
     }
 
     /// A file that does not parse, such as one cut short, reads as nothing
-    /// shown, and the next write makes it whole.
+    /// shown. A reader leaves it; the lock moves it aside with its bytes, and
+    /// the next write starts a new one.
     #[test]
-    fn an_unparsable_record_reads_as_nothing_shown() {
+    fn an_unparsable_record_is_moved_aside_before_a_write() {
         let s = Scratch::new("garbage");
         let path = s.0.path("s1", "main", Kind::Shown).unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "{\"d/w\": 3").unwrap();
-        assert_eq!(s.at("s1", "main", "d/w"), None);
-        assert!(s.open("s1", "main").show("d/w", 0));
-        assert_eq!(s.at("s1", "main", "d/w"), Some((0, 0)));
+        for garbage in [&b"{\"d/w\": 3"[..], &b"\xff\xfe"[..], &b"[1]"[..]] {
+            std::fs::write(&path, garbage).unwrap();
+            assert_eq!(s.at("s1", "main", "d/w"), None);
+            assert_eq!(std::fs::read(&path).unwrap(), garbage, "a reader leaves the file");
+            let (mut thread, fault) = s.0.open("s1", "main", Kind::Shown);
+            assert_eq!(fault.map(|f| f.what), Some("unparsable"));
+            assert!(thread.show("d/w", 0));
+            drop(thread);
+            assert_eq!(std::fs::read(path.with_extension("json.unparsable")).unwrap(), garbage);
+            assert_eq!(s.at("s1", "main", "d/w"), Some((0, 0)));
+        }
+    }
+
+    /// A record and an epoch that are there and do not read are left as they
+    /// are.
+    #[test]
+    fn an_unreadable_file_is_not_written_over() {
+        let s = Scratch::new("unreadable");
+        let dir = s.0.root.join("s1");
+        for file in ["main.json", "compactions"] {
+            std::fs::create_dir_all(dir.join(file).join("keep")).unwrap();
+        }
+        let (mut thread, fault) = s.0.open("s1", "main", Kind::Shown);
+        assert_eq!(fault.map(|f| f.what), Some("unreadable"));
+        thread.show("d/w", 0);
+        assert!(!thread.put("d/w", Showing { reads: 0, epoch: 0, held: None }), "nothing was written");
+        drop(thread);
+        assert_eq!(s.0.bump_epoch("s1"), 0);
+        assert!(dir.join("main.json/keep").is_dir() && dir.join("compactions/keep").is_dir());
     }
 
     #[test]
@@ -634,7 +788,7 @@ mod tests {
         let s = Scratch::new("clear");
         s.open("s1", "main").show("d/w", 0);
         s.open("s1", "asub").show("d/w", 0);
-        s.0.open("s1", "main", Kind::Discarded).show("d/off", 0);
+        s.0.open("s1", "main", Kind::Discarded).0.show("d/off", 0);
         s.0.bump_epoch("s1");
         s.open("s2", "main").show("d/w", 0);
         // Four state files and the locks beside them.
@@ -646,7 +800,8 @@ mod tests {
     }
 
     /// Prune removes the sessions older than the age, except the one that is
-    /// starting.
+    /// starting. That spares a session its own start, not the start of any
+    /// other session while it was idle: see `old`.
     #[test]
     fn prune_removes_only_other_sessions_older_than_the_age() {
         let s = Scratch::new("prune");

@@ -212,6 +212,11 @@ impl Sim {
         );
     }
 
+    /// What each `shown_record_failed` row of this session says is wrong.
+    fn faults(&self) -> Vec<String> {
+        self.events(|v| v["event"] == "shown_record_failed").iter().map(|v| v["fault"].as_str().unwrap_or("").to_string()).collect()
+    }
+
     /// The `way_suppressed` rows of this session for `way`, oldest first, as
     /// (reason, compaction epoch, compactions left).
     fn held(&self, way: &str) -> Vec<(String, u64, Option<u64>)> {
@@ -437,8 +442,7 @@ fn a_subagent_start_injection_is_the_first_showing() {
 
 /// A record written before this rule holds the number of fires: 1 or more
 /// reads as shown and never read, 0 as not shown. The next write keeps
-/// every way in the new form. A file that does not parse reads as nothing
-/// shown.
+/// every way in the new form.
 #[test]
 fn an_older_record_of_fire_counts_reads_as_shown() {
     let s = Sim::new("older", None);
@@ -448,10 +452,91 @@ fn an_older_record_of_fire_counts_reads_as_shown() {
     assert!(!s.commit_at(None, 1_000), "fired before the upgrade");
     assert!(s.bash(None, "git tag v1").contains("# Marker once"), "never fired");
     assert_eq!((s.record("main", "bo/w"), s.record("main", "bo/once")), (Some((0, 0)), Some((0, 0))));
+}
 
-    std::fs::write(&path, r#"{"bo/w": {"reads"#).unwrap();
-    assert!(s.commit_at(None, 1_000), "an unparsable record holds nothing");
-    assert_eq!(s.record("main", "bo/w"), Some((0, 0)));
+/// A record that does not parse is moved aside, never written over, and a
+/// new one started. A way shown in this window is still held, by its marker,
+/// and is recorded again; one shown before it fires once more. One event a
+/// window says so.
+#[test]
+fn an_unparsable_record_is_moved_aside_and_this_windows_ways_stay_held() {
+    let s = Sim::new("garbage", None);
+    let path = s.record_path("main");
+    assert!(s.bash(None, "git tag v1").contains("# Marker once"));
+    s.compact();
+    assert!(s.commit_at(None, 1_000));
+    let garbage = r#"{"bo/w": {"reads"#;
+    std::fs::write(&path, garbage).unwrap();
+    assert!(!s.commit_at(None, 1_000), "shown in this window");
+    assert_eq!(std::fs::read_to_string(path.with_extension("json.unparsable")).unwrap(), garbage);
+    assert_eq!(s.record("main", "bo/w"), Some((0, 1)), "the hold recorded it again");
+    assert!(s.bash(None, "git tag v1").contains("# Marker once"), "the lost record held it");
+    std::fs::write(&path, garbage).unwrap();
+    assert!(!s.commit_at(None, 1_000));
+    assert_eq!(s.faults(), ["unparsable"], "one event a window");
+    s.compact();
+    assert!(!s.commit_at(None, 1_000), "the new record outlives the window");
+}
+
+/// A record that cannot be read for any reason but its absence is left as
+/// it is: nothing is written in its place. The window's markers hold what was
+/// shown in it, for main and for a subagent injected at its start.
+#[test]
+fn an_unreadable_record_is_never_written_over() {
+    let s = Sim::new("unreadable", None);
+    // A directory where each file belongs: it exists and does not read.
+    for agent in ["main", "ainj"] {
+        std::fs::create_dir_all(s.record_path(agent).join("keep")).unwrap();
+    }
+    assert!(s.commit_at(None, 1_000));
+    for _ in 0..3 {
+        assert!(!s.commit_at(None, 1_000), "held by the marker");
+    }
+    s.hook("task", serde_json::json!({"hook_event_name": "PreToolUse", "tool_name": "Task", "tool_input": {"prompt": "deploy the service"}}), None);
+    let start = s.hook("subagent-start", serde_json::json!({"hook_event_name": "SubagentStart", "agent_type": "general-purpose"}), Some("ainj"));
+    assert!(start.contains("# Marker sub"), "{start}");
+    assert!(!s.bash(Some("ainj"), "make deploy").contains("# Marker sub"), "the injection holds it");
+    assert!(s.record_path("main").join("keep").is_dir() && s.record_path("ainj").join("keep").is_dir());
+    assert_eq!(s.faults(), ["unreadable", "unreadable"], "one event for each agent");
+}
+
+/// A record that cannot be written does not remove the gate in its window,
+/// and says so once.
+#[cfg(unix)]
+#[test]
+fn an_unwritable_record_still_holds_this_windows_ways() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Sim::new("unwritable", None);
+    let dir = s.record_path("main").parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // A user the mode does not bind, such as root, has nothing to test.
+    let bound = std::fs::write(dir.join("probe"), "").is_err();
+    let fired: Vec<bool> = (0..4).map(|_| s.commit_at(None, 1_000)).collect();
+    let faults = s.faults();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if bound {
+        assert_eq!(fired, [true, false, false, false]);
+        assert_eq!(faults, ["unwritable"]);
+    }
+}
+
+/// A way whose wait ends in the window the agent reads another copy of it
+/// may still return: a marker stands in only for a way the record does not
+/// name.
+#[test]
+fn a_marker_does_not_hold_a_way_the_record_lets_return() {
+    let s = Sim::new("marker-return", None);
+    assert!(s.commit_at(None, 1_000));
+    s.compact();
+    s.read(None, "bo/w");
+    s.compact();
+    s.compact();
+    // The marker of a stamp this window made, beside a record that is open.
+    let marker = PathBuf::from(format!("{}/{}/ways/bo/w/.marker.main", sessions_root(), s.session));
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, "0\tagent\tmain").unwrap();
+    assert!(s.commit_at(None, 1_000));
 }
 
 /// `ways session ways` says of each (agent, way) row what brings it back:
