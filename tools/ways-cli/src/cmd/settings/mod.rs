@@ -556,7 +556,8 @@ pub(super) fn write_file_checked(
 /// edits are sensor keys: `path` must then be a sensor file
 /// ([`attend_config::sensors::file_at`]), and an edit that would make its
 /// sensor invalid writes nothing, the reason coming back as the inner error
-/// ([`attend_config::sensors::check_edit`]).
+/// ([`attend_config::sensors::check_edit`]). So does an edit that would start
+/// an agent without setting `attend.listening` ([`would_start`]).
 pub(super) fn edit_checked(
     path: &Path,
     sensor: bool,
@@ -577,27 +578,30 @@ pub(super) fn edit_checked(
         true => edits.to_vec(),
         false => edits.iter().flat_map(|(k, v)| ways_core::settings::SCHEMA.edits(ways_core::settings::FILE, k, v.clone())).collect(),
     };
-    let apply = |d: &mut agent_settings::yaml_edit::Doc| -> Result<(), agent_settings::yaml_edit::EditError> {
-        for (k, v) in &edits {
-            match v {
-                Some(v) => d.set(k, v)?,
-                None => d.unset(k).map(|_| ())?,
-            }
-        }
-        Ok(())
-    };
+    // An edit that sets listening may start an agent; any other only by the
+    // way, uncovering an active or repairing the section that holds one.
+    let sets_listening = edits.iter().any(|(k, v)| v.is_some() && *k == ["attend", "listening"]);
     agent_settings::writer::edit_file_within(path, header_for(path), wait, |d| {
         if let Err(e) = check(d) {
             return Ok(Err(e));
         }
+        let mut after = d.clone();
+        for (k, v) in &edits {
+            match v {
+                Some(v) => after.set(k, v)?,
+                None => after.unset(k).map(|_| ())?,
+            }
+        }
         if sensor {
-            let mut after = agent_settings::yaml_edit::Doc::parse(&d.text())?;
-            apply(&mut after)?;
             if let Err(e) = attend_config::sensors::check_edit(path, &after.text()) {
                 return Ok(Err(e));
             }
+        } else if !sets_listening {
+            if let Some(why) = would_start(&[(path.to_path_buf(), after.text())], project_of(path).as_deref()) {
+                return Ok(Err(format!("this {why}; nothing written")));
+            }
         }
-        apply(d)?;
+        *d = after;
         Ok(Ok(()))
     })
     .map(|(r, changed)| r.map(|()| changed))
@@ -669,6 +673,35 @@ pub(super) fn report(layers: &[Layer]) {
             eprintln!("{}", f.diagnostic("ways"));
         }
     }
+}
+
+/// The project whose settings file `path` is, else the one this command
+/// runs in.
+fn project_of(path: &Path) -> Option<PathBuf> {
+    let own = path.parent().and_then(Path::parent).filter(|p| ways_core::settings::project_file(p) == path);
+    own.map(Path::to_path_buf).or_else(implicit_project)
+}
+
+/// What is wrong with writing `texts`, each a settings file and the text it
+/// is to hold, by an edit that does not set listening: `would start <the
+/// agents>`, then the value that would come into force and the command that
+/// takes it out. `None` where they start no agent.
+pub(super) fn would_start(texts: &[(PathBuf, String)], project: Option<&Path>) -> Option<String> {
+    let started = ways_core::settings::started_by(texts, project);
+    let mut takes_over: Vec<String> = Vec::new();
+    for s in &started {
+        let at = match s.scope {
+            LayerScope::Project => project.map(|p| format!(" --project {}", word(p))).unwrap_or_default(),
+            LayerScope::Target => retired::targets().iter().find(|t| t.config_path() == s.file).map(|t| format!(" --target {}", word(&t.dir()))).unwrap_or_default(),
+            LayerScope::User => String::new(),
+        };
+        let line = format!("{}: active in {} would take over, and `ways settings unset {}{at}` turns it off", s.name, s.file.display(), s.name);
+        if !takes_over.contains(&line) {
+            takes_over.push(line);
+        }
+    }
+    let agents = ways_core::settings::harness_list(started.iter().map(|s| s.harness));
+    (!started.is_empty()).then(|| format!("would start {agents}. {}", takes_over.join("; ")))
 }
 
 #[cfg(test)]

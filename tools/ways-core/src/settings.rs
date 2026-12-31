@@ -1381,6 +1381,66 @@ pub fn reach(name: &str, targets: &[crate::config::Target], doc: &Value) -> Opti
     Some(Reach { agents, several, removes: held.collect() })
 }
 
+/// An agent an edit would start: dormant with the files as they are, and
+/// listening with the edit made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    pub harness: harness_api::HarnessKind,
+    /// The name of the option in the file that then decides it, that file,
+    /// and its layer.
+    pub name: String,
+    pub file: PathBuf,
+    pub scope: LayerScope,
+}
+
+/// The agents that `texts`, each a settings file and the text it is to hold,
+/// would start, each once. Every enabled home counts, and every harness
+/// without one. An edit of a project's file is read in `project`, and any
+/// other in no project too, since other projects read it.
+///
+/// Listening can start billed turns, so a repair or an unset, which name no
+/// such value, must not turn it on; only a write that says active may.
+pub fn started_by(texts: &[(PathBuf, String)], project: Option<&Path>) -> Vec<Started> {
+    let Some(spec) = SCHEMA.keys.iter().find(|k| k.name == "attend.listening") else { return Vec::new() };
+    let core: Vec<String> = spec.path.iter().map(|s| s.to_string()).collect();
+    let user = Layer::read(&SCHEMA, "user", FILE, LayerScope::User, &crate::paths::user_config());
+    let targets: Vec<crate::config::Target> = user
+        .get(&["targets".into()])
+        .and_then(|v| serde_yaml::from_value(v.clone()).ok())
+        .unwrap_or_else(|| crate::config::Config::default().targets());
+    let mut homes: Vec<(harness_api::HarnessKind, Option<PathBuf>)> = targets.iter().filter(|t| t.enabled).filter_map(|t| Some((t.harness_kind()?, Some(t.dir())))).collect();
+    for d in harness_api::REGISTRY {
+        if !homes.iter().any(|(h, _)| *h == d.harness) {
+            homes.push((d.harness, None));
+        }
+    }
+    let in_project = project.is_some_and(|p| texts.iter().any(|(f, _)| resolved_file(f) == resolved_file(&project_file(p))));
+    let places: Vec<Option<&Path>> = if in_project { vec![project] } else { vec![None, project] };
+    let mut out: Vec<Started> = Vec::new();
+    for (harness, home) in &homes {
+        for place in &places {
+            let read = |texts: &[(PathBuf, String)]| {
+                let mut layers = layers_as_if(*harness, home.as_deref(), place.unwrap_or(Path::new("")), texts);
+                layers.retain(|l| place.is_some() || l.scope != LayerScope::Project);
+                let r = agent_settings::load::resolve(spec, &[], &layers);
+                let active = r.value.as_ref().and_then(Value::as_str) == Some("active");
+                active.then(|| r.layer.and_then(|i| layers[i].path.clone().map(|p| (p, layers[i].scope)))).flatten()
+            };
+            let Some((file, scope)) = read(texts).filter(|_| read(&[]).is_none()) else { continue };
+            if out.iter().any(|s| s.harness == *harness) {
+                continue;
+            }
+            let text = texts.iter().find(|(p, _)| resolved_file(p) == resolved_file(&file)).map(|(_, t)| t.clone());
+            let text = text.unwrap_or_else(|| std::fs::read(&file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default());
+            let doc = agent_settings::load::parse_text(&text, None).unwrap_or_default();
+            let olds = FORMER.iter().filter(|f| f.agent == harness.as_str()).filter_map(|f| f.former_form(&core));
+            let name = std::iter::once(core.clone()).chain(olds).find(|p| agent_settings::yaml_edit::value_at(&doc, p).is_some()).unwrap_or_else(|| core.clone());
+            out.push(Started { harness: *harness, name: name.join("."), file, scope });
+        }
+    }
+    out
+}
+
 /// The names of `harnesses`, as a person reads a list.
 pub fn harness_list(harnesses: impl IntoIterator<Item = harness_api::HarnessKind>) -> String {
     let names: Vec<&str> = harnesses.into_iter().map(|k| k.registered().name).collect();
@@ -1569,6 +1629,11 @@ pub fn layers_for(harness: harness_api::HarnessKind, project_dir: &Path) -> Vec<
     layers_in(harness, home.as_deref(), project_dir)
 }
 
+/// [`layers_for`] an agent whose home is `home`.
+pub fn layers_in(harness: harness_api::HarnessKind, home: Option<&Path>, project_dir: &Path) -> Vec<Layer> {
+    layers_as_if(harness, home, project_dir, &[])
+}
+
 /// A settings file's path with links resolved, also where the file is not
 /// there yet, so two paths to one file compare equal.
 pub fn resolved_file(path: &Path) -> PathBuf {
@@ -1578,9 +1643,13 @@ pub fn resolved_file(path: &Path) -> PathBuf {
     })
 }
 
-/// [`layers_for`] an agent whose home is `home`.
-pub fn layers_in(harness: harness_api::HarnessKind, home: Option<&Path>, project_dir: &Path) -> Vec<Layer> {
-    let read = |name: &str, scope, path: &Path| Layer::read_for(&SCHEMA, name, FILE, scope, path, Some(harness.as_str()));
+/// [`layers_in`], with each file `texts` names read as holding that text.
+fn layers_as_if(harness: harness_api::HarnessKind, home: Option<&Path>, project_dir: &Path, texts: &[(PathBuf, String)]) -> Vec<Layer> {
+    let text_of = |path: &Path| texts.iter().find(|(p, _)| resolved_file(p) == resolved_file(path)).map(|(_, t)| t);
+    let read = |name: &str, scope, path: &Path| match text_of(path) {
+        Some(text) => Layer::from_text_for(&SCHEMA, name, FILE, scope, Some(path), text, Some(harness.as_str())),
+        None => Layer::read_for(&SCHEMA, name, FILE, scope, path, Some(harness.as_str())),
+    };
     let mut out = Vec::new();
     let user = crate::paths::user_config();
     let user_layer = read("user", LayerScope::User, &user);
@@ -1590,7 +1659,7 @@ pub fn layers_in(harness: harness_api::HarnessKind, home: Option<&Path>, project
     let list = targets.unwrap_or_else(|| crate::config::Config::default().targets());
     if let Some(t) = home.and_then(|h| crate::config::target_at(&list, harness, h)) {
         let path = t.config_path();
-        if path.is_file() {
+        if path.is_file() || text_of(&path).is_some() {
             out.push(read("target", LayerScope::Target, &path));
         }
     }

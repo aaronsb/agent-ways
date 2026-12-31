@@ -257,6 +257,20 @@ fn unset_for(b: &Bound, key: &str, harness: HarnessKind, project: Option<&Path>)
         }
         _ => {}
     }
+    let layers = live_layers_for(harness, project_dir(project).as_deref());
+    let before = resolve(b.spec, &b.bound, &layers).value;
+    let mut texts = Vec::new();
+    for (path, _, names) in files.iter().filter(|(p, _, _)| p.is_file()) {
+        // A file no edit can be made in is reported by its write.
+        let text = std::fs::read(path).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+        let Ok(mut doc) = agent_settings::yaml_edit::Doc::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)) else { continue };
+        if names.iter().all(|n| doc.unset(n).is_ok()) {
+            texts.push((path.clone(), doc.text()));
+        }
+    }
+    if let Some(why) = would_start(&texts, project_dir(project).as_deref()) {
+        return Err(fail(exit::REJECTED, format!("{key}: this {why}; nothing written")));
+    }
     for (path, scope, names) in &files {
         // A missing file has nothing to take out, and is not made.
         if !path.is_file() {
@@ -296,9 +310,10 @@ fn unset_for(b: &Bound, key: &str, harness: HarnessKind, project: Option<&Path>)
     };
     let whom = if l.scope == LayerScope::Target { "" } else { " for every agent" };
     let file = l.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+    let still = if r.value == before { "still" } else { "now" };
     Err(fail(
         exit::OVERRIDDEN,
-        format!("{key}: {} is still {} for {name}, from {file}; `ways settings unset {}{at}` removes it{whom}", r.name, plain(r.value.as_ref()), r.name),
+        format!("{key}: {} is {still} {} for {name}, from {file}; `ways settings unset {}{at}` removes it{whom}", r.name, plain(r.value.as_ref()), r.name),
     ))
 }
 

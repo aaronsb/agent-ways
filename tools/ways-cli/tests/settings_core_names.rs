@@ -234,13 +234,13 @@ fn a_core_write_leaves_the_other_options_with_the_agents_they_had() {
 #[test]
 fn unset_by_the_core_name_leaves_no_former_name_to_come_back() {
     let f = Fx::new();
-    f.write(&f.user(), "mods:\n  attend:\n    listening: active\n");
+    f.write(&f.user(), "attend:\n  quiet_minutes: 7\n");
     f.write(&f.overlay(), ALL_NAMES);
     let (_, err, code) = f.run(&["settings", "unset", "attend.listening", "--project", "."]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(std::fs::read_to_string(f.overlay()).unwrap().trim(), "");
-    assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("active", "dormant"), "the user's file, as each agent reads it");
-    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "mods:\n  attend:\n    listening: active\n");
+    assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("dormant", "dormant"));
+    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "attend:\n  quiet_minutes: 7\n");
 }
 
 const ALL_NAMES: &str = "attend:\n  listening: dormant\nmods:\n  attend:\n    listening: active\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n  codex:\n    extensions:\n      attend:\n        listening: active\n";
@@ -557,6 +557,66 @@ fn a_former_name_never_stands_in_for_a_core_value_that_failed() {
 
 const CODEX_ENTRY: &str = "harnesses:\n  codex:\n    extensions:\n      attend:\n";
 
+/// No repair starts an agent that was dormant. An entry that would, once
+/// its bad key is gone, stays as it is, and the commands are named; what else
+/// the repair covers is still repaired.
+#[test]
+fn fix_starts_no_agent() {
+    let codex = format!("{CODEX_ENTRY}        listening: active\n        bogus: 1\n");
+    let claude = "mods:\n  attend:\n    listening: active\n    keepwarm: maybe\n";
+    let shared = "attend:\n  listening: active\n  bogus: 1\n";
+    // Its own bad key sits in a section the repair moves.
+    let moved = "mods:\n  attend:\n    listening: active\n    keepalive:\n      enabled: maybe\n";
+    for (held, agents) in [(codex.as_str(), "Codex"), (claude, "Claude Code"), (shared, "Claude Code and Codex"), (moved, "Claude Code")] {
+        for by in ["attend.session", "attend", "mods", "mods.attend", "harnesses", "harnesses.codex", "harnesses.codex.extensions.attend", "mods.attend.continuity", ""] {
+            for args in [&[][..], &["--project", "."][..]] {
+                let f = Fx::new();
+                let file = if args.is_empty() { f.user() } else { f.overlay() };
+                f.write(&file, held);
+                let (_, err, _) = f.run(&[&["settings", "fix", by][..], args].concat());
+                for h in ["claude-code", "codex"] {
+                    assert_eq!(listening(&f, h), "dormant", "fix {by:?} {args:?} started {h} from\n{held}\n{err}");
+                }
+                let text = std::fs::read_to_string(&file).unwrap();
+                assert!(text.contains("listening: active"), "the entry is left as it is: {text}");
+                if by == "attend.session" {
+                    assert!(err.contains(&format!("left as it is, since the repair would start {agents}")), "{err}");
+                    assert!(err.contains("`ways settings unset ") && err.contains("listening: active in "), "{err}");
+                }
+            }
+        }
+    }
+    // The entry beside it is repaired, and so is one that says dormant, or
+    // one whose agent was active before.
+    let f = Fx::new();
+    f.write(&f.user(), &format!("mods:\n  attend:\n    keepwarm: maybe\n{codex}"));
+    let (_, err, code) = f.run(&["settings", "fix", "attend.session"]);
+    assert_eq!(code, 3, "{err}");
+    let text = std::fs::read_to_string(f.user()).unwrap();
+    assert!(text.contains("keepwarm: off") && text.contains("bogus: 1"), "{text}");
+    f.write(&f.user(), &codex.replace("active", "dormant"));
+    assert_eq!(f.run(&["settings", "fix", "attend.session"]).2, 0);
+    f.write(&f.user(), "attend:\n  listening: active\n");
+    f.write(&f.overlay(), &codex);
+    assert_eq!(f.run(&["settings", "fix", "attend.session", "--project", "."]).2, 0, "Codex was active already");
+}
+
+/// A former name covers the entry of the agent that had it, and no other.
+#[test]
+fn fix_by_a_former_name_repairs_that_agents_entry_alone() {
+    let held = format!("attend:\n  quiet_minutes: 0\nmods:\n  attend:\n    keepwarm: maybe\n{CODEX_ENTRY}        poll_seconds: 0\n");
+    for (by, fixed) in [("mods.attend", "keepwarm: off"), ("harnesses.codex.extensions.attend", "poll_seconds: 5")] {
+        let f = Fx::new();
+        f.write(&f.user(), &held);
+        f.run(&["settings", "fix", by]);
+        let text = std::fs::read_to_string(f.user()).unwrap();
+        let left = ["quiet_minutes: 0", "keepwarm: maybe", "poll_seconds: 0"].iter().filter(|k| text.contains(**k)).count();
+        assert!(text.contains(fixed) && left == 2, "{by}: {text}");
+    }
+}
+
+/// Where a home's settings are also another agent's, or everyone's, a value
+/// for one agent has no file of its own: a former name writes and clears
 /// nothing there.
 #[test]
 fn a_former_name_writes_nothing_to_a_file_another_agent_reads() {
@@ -606,6 +666,7 @@ fn a_former_name_writes_nothing_to_a_file_another_agent_reads() {
     }
 }
 
+/// Where an object's value of an option for one agent is refused, the option
 /// is refused whole: a shared value beside it would reach that agent.
 #[test]
 fn apply_refuses_an_option_whole() {
@@ -640,5 +701,70 @@ fn a_key_of_the_machine_is_refused_for_one_home() {
             assert_eq!(std::fs::read_to_string(f.user()).unwrap(), before, "{key} {at:?}");
             assert_eq!(std::fs::read_dir(&config).unwrap().count(), 1, "{key} {at:?} wrote another file");
         }
+    }
+}
+
+/// An unset that would start an agent, by uncovering an active below it, is
+/// refused, and names that value and what turns it off. Any other value it
+/// uncovers is said to be the one now.
+#[test]
+fn unset_starts_no_agent() {
+    let f = Fx::new();
+    let homes = two_homes(&f);
+    let list = std::fs::read_to_string(f.user()).unwrap();
+    let codex = homes[1].to_str().unwrap();
+    // The user's active, turned off for one home and in one project.
+    f.write(&f.user(), &format!("{list}attend:\n  listening: active\n  quiet_minutes: 7\n"));
+    assert_eq!(f.run(&["settings", "set", "attend.listening", "dormant", "--target", codex]).2, 0);
+    f.run(&["settings", "set", "attend.quiet_minutes", "9", "--target", codex]);
+    for args in [vec!["settings", "unset", CODEX], vec!["settings", "unset", "attend.listening", "--target", codex]] {
+        let (_, err, code) = f.run(&args);
+        assert_eq!(code, 3, "{args:?}: {err}");
+        assert!(err.contains("would start Codex") && err.contains("nothing written"), "{args:?}: {err}");
+        assert!(err.contains(&format!("attend.listening: active in {}", f.user().display())) && err.contains("`ways settings unset attend.listening`"), "{args:?}: {err}");
+        assert_eq!(listening(&f, "codex"), "dormant");
+    }
+    f.write(&f.overlay(), "attend:\n  listening: dormant\n");
+    let (_, err, code) = f.run(&["settings", "unset", "attend.listening", "--project", "."]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("would start Claude Code") && !err.contains("Codex"), "Codex's home still says dormant: {err}");
+    assert_eq!(listening(&f, "claude-code"), "dormant");
+    // The value beneath is one agent's own.
+    f.write(&f.user(), &format!("{list}mods:\n  attend:\n    listening: active\n"));
+    let (_, err, code) = f.run(&["settings", "unset", "attend.listening", "--project", "."]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("mods.attend.listening: active in ") && err.contains("`ways settings unset mods.attend.listening`"), "{err}");
+    // The command it names turns it off, and then the unset goes through.
+    // Exit 4 is the project's dormant, which decides the option until then.
+    assert_eq!(f.run(&["settings", "unset", "mods.attend.listening"]).2, 4);
+    assert_eq!(f.run(&["settings", "unset", "attend.listening", "--project", "."]).2, 0);
+    assert_eq!(listening(&f, "claude-code"), "dormant");
+    // An option that starts nothing: the value now, not "still".
+    f.write(&f.user(), &format!("{list}attend:\n  quiet_minutes: 7\n"));
+    let (_, err, _) = f.run(&["settings", "unset", "harnesses.codex.extensions.attend.quiet_minutes"]);
+    assert!(err.contains("attend.quiet_minutes is now 7 for Codex") && !err.contains("still"), "{err}");
+}
+
+/// A write of another option starts no agent either: a bad value that kept
+/// its section from being read may not be mended while the section says
+/// active. Naming listening itself is the user's choice.
+#[test]
+fn a_write_of_another_option_starts_no_agent() {
+    let held = "attend:\n  listening: active\n  quiet_minutes: 0\n";
+    for at in [&[][..], &["--project", "."][..]] {
+        let f = Fx::new();
+        let file = if at.is_empty() { f.user() } else { f.overlay() };
+        f.write(&file, held);
+        let o = f.root.join("o.yaml");
+        f.write(&o, "attend: {quiet_minutes: 5}\n");
+        for (args, want) in [(vec!["set", "attend.quiet_minutes", "5"], 3), (vec!["unset", "attend.quiet_minutes"], 3), (vec!["apply", "--file", o.to_str().unwrap()], 5)] {
+            let (out, err, code) = f.run(&[&["settings"][..], &args, at].concat());
+            assert_eq!(code, want, "{args:?}: {out}{err}");
+            assert!(err.contains("would start Claude Code and Codex") && err.contains("`ways settings unset attend.listening"), "{args:?}: {err}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), held, "{args:?}");
+        }
+        f.write(&o, "attend: {listening: active, quiet_minutes: 5}\n");
+        assert_eq!(f.run(&[&["settings", "apply", "--file", o.to_str().unwrap()][..], at].concat()).2, 0);
+        assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("active", "active"));
     }
 }
