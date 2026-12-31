@@ -460,10 +460,12 @@ mod tests {
     fn enabled_for_reads_the_project_switch() {
         let dir = std::env::temp_dir().join(format!("ways-enabled-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".agents")).unwrap();
+        // What the user's config says, which may be off on a development host.
+        let without = super::enabled_for(Some(dir.to_str().unwrap()));
         std::fs::write(dir.join(".agents/ways.yaml"), "enabled: false\n").unwrap();
         assert!(!super::enabled_for(Some(dir.to_str().unwrap())));
         std::fs::write(dir.join(".agents/ways.yaml"), "ways: {}\n").unwrap();
-        assert!(super::enabled_for(Some(dir.to_str().unwrap())));
+        assert_eq!(super::enabled_for(Some(dir.to_str().unwrap())), without);
         std::fs::remove_dir_all(&dir).ok();
     }
 
