@@ -42,6 +42,7 @@ impl Fx {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("home/.claude")).unwrap();
         std::fs::create_dir_all(root.join("xdg/config")).unwrap();
+        std::fs::create_dir_all(root.join("xdg/run")).unwrap();
         // The project: a root `--project` and the walk up from a working
         // directory both find (`settings_root_of` in cmd/settings).
         std::fs::create_dir_all(root.join("proj/.agents")).unwrap();
@@ -87,6 +88,8 @@ impl Fx {
             .env("XDG_STATE_HOME", self.root.join("xdg/state"))
             .env("XDG_CACHE_HOME", self.root.join("xdg/cache"))
             .env("XDG_DATA_HOME", self.root.join("xdg/data"))
+            // Without it a session's record goes to the shared temp directory.
+            .env("XDG_RUNTIME_DIR", self.root.join("xdg/run"))
             .env("CLAUDE_PROJECT_DIR", self.root.join("proj"))
             .env("NO_COLOR", "1");
         c
@@ -105,8 +108,18 @@ impl Fx {
             use std::io::Write;
             child.stdin.take().unwrap().write_all(i.as_bytes()).unwrap();
         }
-        let out = child.wait_with_output().unwrap();
-        (self.norm(&out.stdout), self.norm(&out.stderr), out.status.code().unwrap_or(-1))
+        self.said(&child.wait_with_output().unwrap())
+    }
+
+    /// stdout, stderr and exit code. Every write names its file on stderr,
+    /// and one outside the fixture fails the test that made it.
+    fn said(&self, out: &std::process::Output) -> (String, String, i32) {
+        let err = self.norm(&out.stderr);
+        for l in err.lines() {
+            let file = ["project: ", "user: ", "target: "].iter().find_map(|w| l.strip_prefix(w));
+            assert!(file.is_none_or(|f| f.starts_with("<ROOT>") || f.ends_with("(dry run, nothing written)")), "a write left the fixture: {l}");
+        }
+        (self.norm(&out.stdout), err, out.status.code().unwrap_or(-1))
     }
 
     /// Output with the fixture root as `<ROOT>`, in its resolved form and as
@@ -1448,8 +1461,7 @@ fn run_from(f: &Fx, dir: &str, args: &[&str], input: Option<&str>) -> (String, S
         use std::io::Write;
         child.stdin.take().unwrap().write_all(i.as_bytes()).unwrap();
     }
-    let out = child.wait_with_output().unwrap();
-    (f.norm(&out.stdout), f.norm(&out.stderr), out.status.code().unwrap_or(-1))
+    f.said(&child.wait_with_output().unwrap())
 }
 
 #[test]
@@ -1478,18 +1490,49 @@ fn a_relative_project_path_resolves_against_the_working_directory() {
     assert_eq!((err.as_str(), code), ("project: <ROOT>/proj/.agents/ways.yaml\n", 0));
 }
 
-/// Whether no directory above the fixture root is a project root as the
-/// settings resolver sees one, so a directory under it with no marker of
-/// its own is in no project. A temp directory inside a checkout (some CI and
-/// nix setups) encloses everything; tests that need no project skip there.
-fn outside_any_project(f: &Fx) -> bool {
-    let marked = |d: &Path| ways_core::util::is_project_root(d);
-    let clear = !f.real.ancestors().any(marked);
-    if !clear {
-        eprintln!("skipped: a directory above {} is a project root", f.root.display());
+/// Run `args` from `dir`, where the outcome holds only while no directory
+/// above the fixture is a project, until `held` accepts it. `false`, a skip,
+/// where one is.
+///
+/// The fixture is in the shared temp directory, where another program can
+/// make a `.git` or a `.agents/` and remove it again at any moment, so no
+/// check beforehand holds for the command after it. Two things follow. The
+/// commands given here write nothing even where they find a project
+/// ([`the_no_project_commands_write_nothing_where_they_find_one`]). And an
+/// outcome that is refused is tried again, since the marker may be gone; a
+/// command that is wrong stays wrong, and fails.
+fn outside_any_project(f: &Fx, dir: &str, args: &[&str], input: Option<&str>, held: impl Fn(&(String, String, i32)) -> bool) -> bool {
+    let mut last = None;
+    for _ in 0..40 {
+        let got = run_from(f, dir, args, input);
+        if held(&got) {
+            return true;
+        }
+        if f.real.ancestors().skip(1).any(ways_core::util::is_project_root) {
+            eprintln!("skipped: a directory above {} is a project root", f.root.display());
+            return false;
+        }
+        last = Some(got);
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    clear
+    panic!("{args:?} from {dir}, with no project above: {last:?}");
 }
+
+/// A write verb each for a directory `at` in no project. Each is refused for
+/// that first. Where there is a project after all, each fails on what it was
+/// asked, or is a dry run, and writes nothing.
+fn no_project_writes(at: &str) -> Vec<(Vec<&str>, Option<&'static str>)> {
+    vec![
+        (vec!["settings", "set", "attend.keepwarm", "neither", "--project", at], None),
+        (vec!["settings", "unset", "install.targets", "--project", at], None),
+        (vec!["settings", "fix", "no.such.section", "--project", at], None),
+        (vec!["settings", "apply", "--dry-run", "--project", at], Some("attend:\n  keepwarm: off\n")),
+    ]
+}
+
+/// A project-scope key with no `--project`, as a dry run: its file is the
+/// enclosing project's.
+const PROJECT_KEY: (&[&str], &str) = (&["settings", "apply", "--dry-run"], "ways:\n  itops/incident: false\n");
 
 #[test]
 fn a_write_to_a_project_path_that_is_no_project_is_a_usage_error_and_writes_nothing() {
@@ -1498,29 +1541,43 @@ fn a_write_to_a_project_path_that_is_no_project_is_a_usage_error_and_writes_noth
     let (_, err, code) = run_from(&f, "proj", &["settings", "set", "attend.keepwarm", "off", "--project", "nope"], None);
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("--project nope: no such directory"), "{err}");
-    if !outside_any_project(&f) {
-        return;
-    }
     // A directory no project encloses, such as a scratch directory.
     let scratch = f.root.join("scratch");
     std::fs::create_dir_all(&scratch).unwrap();
-    let at = scratch.to_str().unwrap();
-    for args in [
-        vec!["settings", "set", "attend.keepwarm", "off", "--project", at],
-        vec!["settings", "unset", "attend.keepwarm", "--project", at],
-        vec!["settings", "fix", "ways", "--project", at],
-    ] {
-        let (_, err, code) = run_from(&f, "home", &args, None);
-        assert_eq!(code, 2, "{args:?}: {err}");
-        assert!(err.contains("no project encloses <ROOT>/scratch; a project root holds .agents/; failing that, a .git"), "{args:?}: {err}");
+    const REFUSED: &str = "no project encloses <ROOT>/scratch; a project root holds .agents/; failing that, a .git";
+    for (args, input) in no_project_writes(scratch.to_str().unwrap()) {
+        if !outside_any_project(&f, "home", &args, input, |(out, err, code)| out.is_empty() && *code == 2 && err.contains(REFUSED)) {
+            return;
+        }
     }
-    let (out, err, code) = run_from(&f, "home", &["settings", "apply", "--project", at], Some("attend:\n  keepwarm: off\n"));
-    assert_eq!((out.as_str(), code), ("", 2), "{err}");
     // With no --project, a project-scope key outside any project has no file.
-    let (_, err, code) = run_from(&f, "scratch", &["settings", "set", "ways.project.itops/incident", "false"], None);
-    assert_eq!(code, 2, "{err}");
-    assert!(err.contains("no project encloses <ROOT>/scratch; pass --project <dir>"), "{err}");
+    outside_any_project(&f, "scratch", PROJECT_KEY.0, Some(PROJECT_KEY.1), |(out, _, code)| {
+        *code == 3 && out.contains("no project encloses <ROOT>/scratch; pass --project <dir>")
+    });
     assert!(!scratch.join(".agents").exists(), "no .agents/ is made in a directory that is not a project's");
+}
+
+/// What the test above and its neighbours run writes nothing when a project
+/// does turn up above their directory: here the fixture's root is one.
+#[test]
+fn the_no_project_commands_write_nothing_where_they_find_one() {
+    for marker in [".agents", ".git"] {
+        let f = Fx::new();
+        std::fs::create_dir_all(f.root.join(marker)).unwrap();
+        std::fs::create_dir_all(f.root.join("scratch")).unwrap();
+        std::fs::create_dir_all(f.root.join("repo/src")).unwrap();
+        let scratch = f.root.join("scratch");
+        for (args, input) in no_project_writes(scratch.to_str().unwrap()) {
+            let (_, err, _) = run_from(&f, "home", &args, input);
+            assert!(!err.contains("no project encloses"), "{args:?} finds the project: {err}");
+        }
+        for (dir, args, input) in [("scratch", PROJECT_KEY.0, PROJECT_KEY.1), ("repo/src", FIRST_WRITE.0, FIRST_WRITE.1)] {
+            let (_, err, code) = run_from(&f, dir, args, Some(input));
+            assert!(code == 0 && err.ends_with("/.agents/ways.yaml (dry run, nothing written)\n") && !err.contains("/repo/"), "{args:?}: {err}");
+        }
+        assert!(!f.root.join(".agents/ways.yaml").exists() && !scratch.join(".agents").exists() && !f.root.join("repo/.agents").exists());
+        assert_eq!(f.root.join(".agents").exists(), marker == ".agents");
+    }
 }
 
 // The attend mod and keepwarm read `list mods.attend --effective --project
@@ -1542,22 +1599,22 @@ fn a_read_of_a_project_path_that_is_no_project_keeps_the_user_layer() {
         assert_eq!((k["value"].as_str(), k["layer"].as_str()), (Some("active"), Some("user")), "{at}: {k}");
         assert_eq!(run_from(&f, "home", &["settings", "get", "mods.attend.listening", "--project", at], None).0, "active\n", "{at}");
     }
-    if !outside_any_project(&f) {
-        return;
-    }
     let at = scratch.to_str().unwrap();
     for args in [vec!["settings", "lint", "--project", at], vec!["settings", "emit", "mods.attend", "--effective", "--project", at]] {
-        let (_, err, code) = run_from(&f, "home", &args, None);
-        assert_eq!(code, 0, "{args:?}: {err}");
+        if !outside_any_project(&f, "home", &args, None, |(_, _, code)| *code == 0) {
+            return;
+        }
     }
     // The screens open, with a project's keys not applicable and how a
     // session starts left where it is.
-    let (out, err, code) = run_from(&f, "home", &["settings", "mod", "--snap", "100x30", "--project", at], None);
-    assert_eq!(code, 0, "{err}");
-    assert!(out.contains("writes user — <ROOT>/scratch"), "{out}");
-    let (out, err, code) = run_from(&f, "home", &["settings", "attend", "--snap", "160x30", "--keys", "down down", "--project", at], None);
-    assert_eq!(code, 0, "{err}");
-    assert!(out.contains("not applicable"), "{out}");
+    for (args, shows) in [
+        (vec!["settings", "mod", "--snap", "100x30", "--project", at], "writes user — <ROOT>/scratch"),
+        (vec!["settings", "attend", "--snap", "160x30", "--keys", "down down", "--project", at], "not applicable"),
+    ] {
+        if !outside_any_project(&f, "home", &args, None, |(out, _, code)| *code == 0 && out.contains(shows)) {
+            return;
+        }
+    }
     assert!(!scratch.join(".agents").exists());
 }
 
@@ -1573,18 +1630,20 @@ fn a_nested_checkout_under_a_project_resolves_to_the_project() {
     assert!(!f.root.join("proj/vendor/lib/.agents").exists());
 }
 
+/// A project write, as a dry run.
+const FIRST_WRITE: (&[&str], &str) = (&["settings", "apply", "--dry-run", "--project", "."], "attend:\n  keepwarm: off\n");
+
 // A fresh repository with no .agents/ takes its first project write
-// at its top level.
+// at its top level. A `.agents/` above it would win over its `.git`, so the
+// write is a dry run.
 #[test]
 fn a_repository_with_no_markers_resolves_to_its_top_level() {
     let f = Fx::new();
-    if !outside_any_project(&f) {
-        return;
-    }
     std::fs::create_dir_all(f.root.join("repo/.git")).unwrap();
     std::fs::create_dir_all(f.root.join("repo/src")).unwrap();
-    let (_, err, code) = run_from(&f, "repo/src", &["settings", "set", "attend.keepwarm", "off", "--project", "."], None);
-    assert_eq!((err.as_str(), code), ("project: <ROOT>/repo/.agents/ways.yaml\n", 0));
+    outside_any_project(&f, "repo/src", FIRST_WRITE.0, Some(FIRST_WRITE.1), |(_, err, code)| {
+        (err.as_str(), *code) == ("project: <ROOT>/repo/.agents/ways.yaml (dry run, nothing written)\n", 0)
+    });
 }
 
 #[test]
