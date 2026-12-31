@@ -23,7 +23,7 @@ use crate::session;
 use super::late_interaction::{Shadow, Verdicts};
 use super::matching::{match_prompt, PromptMatch};
 use super::scoring::EmbedScores;
-use super::{candidate_log, effective_thresholds, effective_thresholds_in_scan, has_shown_ancestor, WayCandidate};
+use super::{candidate_log, effective_thresholds, effective_thresholds_in_scan, has_shown_ancestor, ShownBefore, WayCandidate};
 
 /// What switched a way off.
 #[derive(Debug, Clone, PartialEq)]
@@ -203,7 +203,8 @@ pub(crate) fn single_scores(scores: &EmbedScores, enabled: &HashMap<&str, &str>,
 pub(crate) struct PromptShadow<'a> {
     pub query: &'a str,
     pub masked: &'a str,
-    pub session: &'a str,
+    /// What the agent's thread was shown before the scan.
+    pub before: &'a ShownBefore,
     pub scores: &'a EmbedScores,
     /// The prompt-only scores the keyword gate's re-check already computed,
     /// when the response contributed to `scores`. The shadow pass never
@@ -235,8 +236,8 @@ pub(crate) fn prompt_shaped(off: &Switched, eligible: impl Fn(&WayCandidate) -> 
     for way in off.ways.iter().filter(|w| eligible(w)) {
         let regex_text = if way.pattern_strict { s.query } else { s.masked };
         let (thresholds, boosted) = match &s.boost {
-            Some(b) => effective_thresholds_in_scan(way, s.session, b.fired),
-            None => (effective_thresholds(way, s.session), false),
+            Some(b) => effective_thresholds_in_scan(way, s.before, b.fired),
+            None => (effective_thresholds(way, s.before), false),
         };
         let run = |thresholds, scores: &EmbedScores| {
             match_prompt(
@@ -260,7 +261,7 @@ pub(crate) fn prompt_shaped(off: &Switched, eligible: impl Fn(&WayCandidate) -> 
         }
         let PromptMatch::Fired { channel, score, matched_span } = outcome else { continue };
         // A fire that needed an unshown parent's boost would have been withheld.
-        let needs_parent = boosted && !matches!(run(effective_thresholds(way, s.session), scores), PromptMatch::Fired { .. });
+        let needs_parent = boosted && !matches!(run(effective_thresholds(way, s.before), scores), PromptMatch::Fired { .. });
         if needs_parent && !s.boost.as_ref().is_some_and(|b| has_shown_ancestor(&way.id, b.shown)) {
             continue;
         }
@@ -310,7 +311,7 @@ pub fn project_off(surface: OffSurface<'_>, session_id: &str, project: Option<&s
         }
         OffSurface::Command { command, description } => {
             let command = super::ShellCommand::parse(command);
-            let surface = super::CommandSurface { command: &command, description, session_id, scope: &scope, project_dir: &project_dir };
+            let surface = super::CommandSurface { command: &command, description, session_id, before: &ShownBefore::load(session_id), scope: &scope, project_dir: &project_dir };
             super::command::log_discarded(&surface, &[], &HashSet::new(), &HashSet::new(), &off, &none);
         }
         OffSurface::File { path } => super::file::log_discarded(&off, path, &at("file", &scope)),
@@ -323,7 +324,7 @@ pub fn project_off(surface: OffSurface<'_>, session_id: &str, project: Option<&s
 fn pattern_only(off: &Switched, query: &str, session_id: &str, none: &EmbedScores, eligible: impl Fn(&WayCandidate) -> bool, at: &LaneLog<'_>) {
     let masked = super::mask_nonlinguistic(query);
     let enabled = HashMap::new();
-    let shadow = PromptShadow { query, masked: &masked, session: session_id, scores: none, recheck: None, verdicts: None, boost: None, enabled: &enabled };
+    let shadow = PromptShadow { query, masked: &masked, before: &ShownBefore::load(session_id), scores: none, recheck: None, verdicts: None, boost: None, enabled: &enabled };
     prompt_shaped(off, eligible, &shadow, at);
 }
 
