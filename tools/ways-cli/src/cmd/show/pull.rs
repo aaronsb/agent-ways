@@ -74,6 +74,7 @@ pub fn log_refused(id: &str, session_id: &str, reason: &str) {
     let scope = session::detect_scope(session_id);
     log_pulled(&Pulled {
         id: &shown,
+        trigger: None,
         domain: "",
         session_id,
         project_dir: &project_dir,
@@ -150,6 +151,12 @@ pub fn read(id: &str, session_id: Option<&str>) -> Result<Read> {
 /// Record a pull of `id` as a disclosure to the agent this process serves
 /// (`CLAUDE_AGENT_ID`, as every hook sets it) in `session_id`, and log it.
 pub fn stamp(id: &str, session_id: &str) -> Result<()> {
+    stamp_as(id, session_id, None)
+}
+
+/// [`stamp`], for a way the agent asked for by `trigger`, an attend signal,
+/// and not by its id.
+pub(super) fn stamp_as(id: &str, session_id: &str, trigger: Option<&str>) -> Result<()> {
     let project_dir = crate::util::project_dir();
     resolve(id, &project_dir)?;
     let domain = id.split('/').next().unwrap_or(id).to_string();
@@ -158,7 +165,7 @@ pub fn stamp(id: &str, session_id: &str) -> Result<()> {
     let Ok(Some(fireable)) = fireable_in_scope(id, session_id, false) else {
         // A way with no `refire:` field is never injected, so there is no
         // repeat to prevent. The pull is still logged.
-        log_pulled(&Pulled { id, domain: &domain, session_id, project_dir: &project_dir, scope: &scope, tick: None, window: "none", out_of_band: false, epoch_distance: None, record: None, stamped: false, reason: Some("no refire curve") });
+        log_pulled(&Pulled { id, trigger, domain: &domain, session_id, project_dir: &project_dir, scope: &scope, tick: None, window: "none", out_of_band: false, epoch_distance: None, record: None, stamped: false, reason: Some("no refire curve") });
         return Ok(());
     };
 
@@ -180,6 +187,7 @@ pub fn stamp(id: &str, session_id: &str) -> Result<()> {
 
     log_pulled(&Pulled {
         id,
+        trigger,
         domain: &fireable.domain,
         session_id,
         project_dir: &fireable.project_dir,
@@ -224,6 +232,8 @@ fn disabled_reason(id: &str) -> Option<String> {
 
 struct Pulled<'a> {
     id: &'a str,
+    /// The attend signal the agent asked by; `None` for a `ways_read`.
+    trigger: Option<&'a str>,
     domain: &'a str,
     session_id: &'a str,
     project_dir: &'a str,
@@ -244,10 +254,17 @@ struct Pulled<'a> {
 
 /// Log a pull twice: the `way_pulled` event, the debugging trail, and a
 /// `kind: pull` decision record that joins the record of the turn the pull
-/// happened in (ADR-701 §2).
+/// happened in. A pull by an attend signal writes the event alone: the
+/// decision record measures what the scans missed, and no scan looks for a
+/// signal's handler.
+///
+/// References:
+/// - ADR-701 §2: the pull record joins its turn's scan.
 fn log_pulled(p: &Pulled) {
     let agent_id = session::current_agent();
-    session::log_decision(&pull_record(p, &agent_id, &agent_fmt::when::now_utc_iso()));
+    if p.trigger.is_none() {
+        session::log_decision(&pull_record(p, &agent_id, &agent_fmt::when::now_utc_iso()));
+    }
     let tick = p.tick.map(|t| t.to_string());
     let record = p.record.map(|(reads, epoch)| (reads.to_string(), epoch.to_string()));
     let mut fields = vec![
@@ -260,6 +277,9 @@ fn log_pulled(p: &Pulled) {
         ("session", p.session_id),
         ("agent_id", agent_id.as_str()),
     ];
+    if let Some(t) = p.trigger {
+        fields.push(("trigger", t));
+    }
     if let Some(t) = tick.as_deref() {
         fields.push(("token_position", t));
     }

@@ -29,7 +29,8 @@
 //! not parse is moved aside to `<agent>.json.unparsable` and a new one is
 //! started; one that exists and cannot be read is never written over. Either,
 //! or a failed write, logs one `shown_record_failed` row for each agent and
-//! context window. Meanwhile the window's own marker ([`super::way_is_shown`])
+//! context window. A `compactions` file that does not parse goes on from the
+//! highest epoch the session's records hold. Meanwhile the window's own marker ([`super::way_is_shown`])
 //! holds a way the record does not name, and the hold records it again.
 //!
 //! `<member>` is the session's member id ([`super::member_key`]), the name
@@ -255,40 +256,65 @@ impl Store {
             let _ = std::fs::create_dir_all(p.parent()?);
             agent_settings::writer::Lock::acquire_kept(&p.with_extension("")).ok()
         });
-        let mut thread = Thread { _lock: lock, ..self.peek(session_id, agent, kind) };
-        let fault = match (stored(path.as_deref()), &path) {
-            (Stored::Unreadable(error), _) => {
-                thread.writable = false;
-                Some(Fault { what: "unreadable", error })
-            }
+        // The entries and the fault come from this one read: `peek`'s own
+        // could fail where this one does not, or the reverse.
+        let (ways, writable, fault) = match (stored(path.as_deref()), &path) {
+            (Stored::Ways(ways), _) => (ways, true, None),
             (Stored::Unparsable(error), Some(path)) => {
-                thread.writable = std::fs::rename(path, path.with_extension("json.unparsable")).is_ok();
-                Some(Fault { what: "unparsable", error })
+                let aside = std::fs::rename(path, path.with_extension("json.unparsable")).is_ok();
+                (Ways::new(), aside, Some(Fault { file: "record", what: "unparsable", error }))
             }
-            _ => None,
+            (Stored::Unreadable(error) | Stored::Unparsable(error), _) => (Ways::new(), false, Some(Fault { file: "record", what: "unreadable", error })),
         };
-        (thread, fault)
+        (Thread { ways, writable, _lock: lock, ..self.peek(session_id, agent, kind) }, fault)
     }
 
     fn epoch(&self, session_id: &str) -> u64 {
-        self.session(session_id)
-            .and_then(|d| std::fs::read_to_string(d.join("compactions")).ok())
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(0)
+        self.stored_epoch(session_id).0
     }
 
-    fn bump_epoch(&self, session_id: &str) -> u64 {
-        let Some(dir) = self.session(session_id) else { return 0 };
+    /// The session's epoch, and what is wrong with its file, if anything is.
+    /// A file that does not serve does not start the count again: the highest
+    /// epoch in the records of the session's threads stands in for it.
+    fn stored_epoch(&self, session_id: &str) -> (u64, Option<Fault>) {
+        let Some(dir) = self.session(session_id) else { return (0, None) };
+        let (what, error) = match std::fs::read(dir.join("compactions")) {
+            Ok(bytes) => match String::from_utf8_lossy(&bytes).trim().parse() {
+                Ok(epoch) => return (epoch, None),
+                Err(e) => ("unparsable", e.to_string()),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (0, None),
+            Err(e) => ("unreadable", e.to_string()),
+        };
+        let recorded = files_in(&dir)
+            .filter(|f| f.path().extension().is_some_and(|e| e == "json"))
+            .flat_map(|f| match stored(Some(f.path())) {
+                Stored::Ways(ways) => ways.into_values().map(|s| s.epoch.max(s.held.unwrap_or(0))).max(),
+                Stored::Unreadable(_) | Stored::Unparsable(_) => None,
+            })
+            .max();
+        (recorded.unwrap_or(0), Some(Fault { file: "epoch", what, error }))
+    }
+
+    /// Counts a compaction. An epoch file that is there and does not read is
+    /// left as it is, and the count stands still.
+    fn bump(&self, session_id: &str) -> (u64, Option<Fault>) {
+        let Some(dir) = self.session(session_id) else { return (0, None) };
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("compactions");
         let _lock = agent_settings::writer::Lock::acquire_kept(&path).ok();
-        // An epoch that is there and does not read is not started again.
-        if std::fs::read(&path).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
-            return self.epoch(session_id);
+        let (epoch, fault) = self.stored_epoch(session_id);
+        if fault.as_ref().is_some_and(|f| f.what == "unreadable") {
+            return (epoch, fault);
         }
-        let next = self.epoch(session_id).saturating_add(1);
+        let next = epoch.saturating_add(1);
         let _ = agent_settings::writer::write_atomic(&path, next.to_string());
-        next
+        (next, fault)
+    }
+
+    #[cfg(test)]
+    fn bump_epoch(&self, session_id: &str) -> u64 {
+        self.bump(session_id).0
     }
 
     /// The number of files the session's record and epoch take, `None`
@@ -326,8 +352,10 @@ fn files_in(dir: &Path) -> impl Iterator<Item = walkdir::DirEntry> {
     walkdir::WalkDir::new(dir).into_iter().flatten().filter(|e| e.file_type().is_file())
 }
 
-/// What is wrong with a thread's file.
+/// What is wrong with a thread's file or the session's epoch file.
 struct Fault {
+    /// `record` or `epoch`.
+    file: &'static str,
     /// `unreadable`, `unparsable` or `unwritable`.
     what: &'static str,
     error: String,
@@ -337,11 +365,12 @@ impl Fault {
     /// Logs the fault, once for each agent and context window, so a hook on
     /// every tool call does not flood the log.
     fn log(&self, owner: &Owner) {
-        if !super::first_mark(&owner.session, &format!("record-{}.{}", self.what, owner.agent)) {
+        if !super::first_mark(&owner.session, &format!("{}-{}.{}", self.file, self.what, owner.agent)) {
             return;
         }
         super::log_event(&[
             ("event", "shown_record_failed"),
+            ("file", self.file),
             ("fault", self.what),
             ("error", &self.error),
             ("session", &owner.session),
@@ -481,7 +510,7 @@ impl Thread {
         match (written, &self.owner) {
             (Ok(_), _) => true,
             (Err(error), Some(owner)) => {
-                Fault { what: "unwritable", error }.log(owner);
+                Fault { file: "record", what: "unwritable", error }.log(owner);
                 false
             }
             (Err(_), None) => false,
@@ -561,7 +590,11 @@ pub fn compaction_epoch(session_id: &str) -> u64 {
 
 /// Record one compaction of the session and return the new epoch.
 pub fn bump_compaction_epoch(session_id: &str) -> u64 {
-    Store::live().bump_epoch(&member_key(session_id))
+    let (epoch, fault) = Store::live().bump(&member_key(session_id));
+    if let Some(fault) = fault {
+        fault.log(&Owner { session: session_id.to_string(), agent: super::current_agent() });
+    }
+    epoch
 }
 
 /// Remove the session's record and its compaction epoch, so every thread is
@@ -809,6 +842,46 @@ mod tests {
         drop(thread);
         assert_eq!(s.0.bump_epoch("s1"), 0);
         assert!(dir.join("main.json/keep").is_dir() && dir.join("compactions/keep").is_dir());
+    }
+
+    /// An epoch file that does not parse does not start the count again: it
+    /// goes on from the highest epoch any thread's record holds, as a showing,
+    /// a read or a hold.
+    #[test]
+    fn an_unparsable_epoch_goes_on_from_the_records() {
+        let s = Scratch::new("epoch-garbage");
+        s.open("s1", "main").show("d/w", 4);
+        s.open("s1", "asub").show("d/w", 9);
+        std::fs::write(s.0.root.join("s1/compactions"), "\u{0}\u{0}").unwrap();
+        assert_eq!(s.0.epoch("s1"), 9);
+        assert_eq!(s.0.bump_epoch("s1"), 10);
+        assert_eq!(std::fs::read_to_string(s.0.root.join("s1/compactions")).unwrap(), "10");
+        assert!(s.open("s1", "main").first_hold("d/w"));
+        std::fs::write(s.0.root.join("s1/compactions"), "x").unwrap();
+        assert_eq!(s.0.bump_epoch("s1"), 11, "a hold marks its window too");
+    }
+
+    /// The entries and the fault come from one read of the file. The file
+    /// here is a pipe that gives garbage to the first read and a whole record
+    /// to a second one, as a failure that passes would: a thread that took its
+    /// entries from the first and its fault from the second would be empty,
+    /// writable and silent.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_and_its_fault_come_from_one_read() {
+        let s = Scratch::new("one-read");
+        let path = s.0.path("s1", "main", Kind::Shown).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        let pipe = path.clone();
+        std::thread::spawn(move || {
+            for body in ["{", r#"{"d/w":{"reads":0,"epoch":0}}"#] {
+                let _ = std::fs::write(&pipe, body);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+        let (_, fault) = s.0.open("s1", "main", Kind::Shown);
+        assert_eq!(fault.map(|f| f.what), Some("unparsable"));
     }
 
     #[test]

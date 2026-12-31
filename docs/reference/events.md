@@ -86,7 +86,8 @@ The record of the ways an agent was shown could not serve. Logged once per fault
 
 | Field | Meaning |
 |-------|---------|
-| `fault` | `unparsable`: the file is no record; it was moved to `<agent>.json.unparsable` and a new one started. `unreadable`: the file is there and does not read; it is left as it is, and nothing is recorded. `unwritable`: writing the file failed. |
+| `file` | `record`: the agent's record. `epoch`: the session's count of compactions |
+| `fault` | `unparsable`: the file holds something else. A record was moved to `<agent>.json.unparsable` and a new one started; the epoch went on from the highest one in the session's records. `unreadable`: the file is there and does not read; it is left as it is, and nothing is written. `unwritable`: writing the record failed. |
 | `error` | The system's or the parser's message |
 | `session`, `agent_id` | Common fields |
 
@@ -103,11 +104,12 @@ The core posture went out after a compaction with the line that names the ways t
 
 ### `way_pulled`
 
-The agent read a way with `ways_read`.
+The agent read a way with `ways_read`, or asked for a signal's handler with `ways show attend`. Neither is an injection, so no fire count includes it.
 
 | Field | Meaning |
 |-------|---------|
 | `window` | What a match would have done just before the read: `first_fire`, `refire` (it could return) or `suppressed` (it was held). `none` when the read was refused |
+| `trigger` | `attend:<signal>` for a handler the agent asked for by its signal. Absent for a `ways_read`. A row with it has no pull record in the decision log, which measures what the scans missed |
 | `out_of_band` | `true` when `window` is `suppressed` |
 | `reads`, `compaction_epoch` | The thread's record once the read is counted, and the window it was made in |
 | `listed` | In a window that had a line (`ways_listed`): `true` when the line named the way, so the read followed it, and `false` when it did not. Absent in a window with no line |
