@@ -87,10 +87,33 @@ fn exec_command_arrives_as_bash_and_its_response_stays_out() {
     let native: serde_json::Value = serde_json::from_slice(&raw("post-exec-command")).unwrap();
     assert!(native.get("tool_response").is_some(), "the fixture carries a tool response");
     let post = event("post-exec-command");
-    assert_eq!(post.kind, HookEventKind::PostTool { tool_name: "Bash".to_string(), tool_input: input });
+    assert_eq!(post.kind, HookEventKind::PostTool { tool_name: "Bash".to_string(), tool_input: input, failed: false });
     let neutral = serde_json::to_string(&post).unwrap();
     assert!(!neutral.contains("tool_response"), "{neutral}");
     assert_eq!(neutral.matches(THREAD).count(), 1, "the response echoed the thread id; only session_id may: {neutral}");
+}
+
+/// A finished MCP call says whether it failed, and the ways server's read is
+/// the one the engine knows, whichever thread of the session made it. The
+/// payload is written here from Codex 0.180.0's source, not captured.
+#[test]
+fn a_ways_read_arrives_by_the_engines_name_with_its_failure_and_its_agent() {
+    let mut native: serde_json::Value = serde_json::from_slice(&raw("post-exec-command")).unwrap();
+    native["tool_name"] = json!("mcp__agent_ways__ways_read");
+    native["tool_input"] = json!({ "id": "d/w" });
+    for (is_error, agent) in [(false, None), (true, Some("sub-thread"))] {
+        native["tool_response"] = json!({ "content": [{ "type": "text", "text": "SECRET" }], "isError": is_error });
+        if let Some(agent) = agent {
+            native["agent_id"] = json!(agent);
+        }
+        let event = decode(native.to_string().as_bytes()).unwrap();
+        assert!(!serde_json::to_string(&event).unwrap().contains("SECRET"), "the result stays out of the event");
+        assert_eq!(event.agent_id.as_deref(), agent);
+        let mapped = harness_codex::map_tools(&event);
+        assert_eq!(mapped.len(), 1);
+        assert_eq!(mapped[0].kind, HookEventKind::PostTool { tool_name: "ways_read".into(), tool_input: json!({ "id": "d/w" }), failed: is_error });
+        assert_eq!(mapped[0].agent_id, event.agent_id);
+    }
 }
 
 #[test]

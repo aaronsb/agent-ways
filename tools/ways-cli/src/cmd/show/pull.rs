@@ -7,10 +7,10 @@
 //! Serving and stamping are two steps, because only the second needs to know
 //! which agent asked. [`read`] returns the body as injection renders it and
 //! changes nothing: the MCP server is shared by a session's subagents and
-//! cannot tell them from main. [`stamp`] runs from the PostToolUse hook on
-//! `ways_read` (`ways hook pull`), whose payload names the calling agent, and
-//! records the disclosure for that agent as injection does, so the next scan
-//! does not repeat the way. Every pull the hook sees, stamped or refused, also
+//! cannot tell them from main. [`stamp`] runs from the hook that follows a
+//! finished `ways_read` (ways-hooks' read lane, in every harness), whose
+//! payload names the calling agent, and records the disclosure for that agent
+//! as injection does, so the next scan does not repeat the way. Every pull the hook sees, stamped or refused, also
 //! writes a decision record that joins its turn's scan (ADR-701 §2).
 //!
 //! A pull needs no match, no judge and no scope, and the thread's record of

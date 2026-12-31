@@ -111,8 +111,8 @@ impl std::fmt::Display for RenderError {
 impl std::error::Error for RenderError {}
 
 /// The fields of a Codex hook payload that the neutral event takes. serde
-/// skips every other field, `tool_response` among them, so a tool's output
-/// never reaches the event.
+/// skips every other field. `tool_response` is read for whether the call
+/// failed and goes no further, so a tool's output never reaches the event.
 #[derive(Deserialize)]
 struct Payload {
     session_id: String,
@@ -130,6 +130,8 @@ struct Payload {
     tool_name: Option<String>,
     #[serde(default)]
     tool_input: Option<Value>,
+    #[serde(default)]
+    tool_response: Value,
     #[serde(default)]
     stop_hook_active: Option<bool>,
 }
@@ -164,7 +166,11 @@ pub fn decode(raw: &[u8]) -> Result<HookEvent, DecodeError> {
             if p.hook_event_name == "PreToolUse" {
                 HookEventKind::PreTool { tool_name, tool_input }
             } else {
-                HookEventKind::PostTool { tool_name, tool_input }
+                // Codex 0.180.0 runs this hook only for a call that
+                // succeeded (`core/src/tools/registry.rs`, `if success`),
+                // and hands an MCP tool's result on as it was. The result is
+                // read all the same, for a version that runs it for others.
+                HookEventKind::PostTool { tool_name, tool_input, failed: harness_api::tool_result_failed(&p.tool_response) }
             }
         }
         "Stop" => HookEventKind::Stop { stop_hook_active: p.stop_hook_active.ok_or_else(|| missing("stop_hook_active"))? },

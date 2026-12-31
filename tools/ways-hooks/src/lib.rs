@@ -60,6 +60,10 @@ pub const COMMAND_TOOLS: [&str; 1] = ["Bash"];
 /// these, one event per path.
 pub const FILE_TOOLS: [&str; 2] = ["Edit", "Write"];
 
+/// The tool that reads one way, whose id is in `tool_input.id`. A harness's
+/// tool mapping turns the name it gives the MCP tool into this one.
+pub const READ_TOOL: &str = "ways_read";
+
 /// One of the ways engine's lanes, with the values it reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "lane", rename_all = "kebab-case")]
@@ -79,6 +83,17 @@ pub enum Lane {
     Command { command: String, description: Option<String> },
     /// The file lane, on one path.
     File { path: String },
+    /// The agent read a way with [`READ_TOOL`]. The engine records it for
+    /// the call's agent thread and adds no text. `failed` marks a read that
+    /// delivered nothing: it is logged and does not count.
+    ///
+    /// References:
+    /// - ADR-715 item 3: a read opens a shown way to return.
+    Read {
+        way: String,
+        #[serde(default)]
+        failed: bool,
+    },
 }
 
 impl Lane {
@@ -91,13 +106,19 @@ impl Lane {
             Lane::Attend { .. } => "attend",
             Lane::Command { .. } => "command",
             Lane::File { .. } => "file",
+            Lane::Read { .. } => "read",
         }
     }
 
-    /// Whether the lane adds text. The reset only clears state, so it runs
-    /// in a project that switched ways off.
+    /// Whether the lane can add text, and so needs room in the output.
     pub fn injects(&self) -> bool {
-        !matches!(self, Lane::Reset { .. })
+        !matches!(self, Lane::Reset { .. } | Lane::Read { .. })
+    }
+
+    /// Whether the lane runs in a project that switched ways off: only the
+    /// reset, which clears state.
+    pub fn runs_switched_off(&self) -> bool {
+        matches!(self, Lane::Reset { .. })
     }
 }
 
@@ -126,8 +147,9 @@ pub fn source_name(source: StartSource) -> &'static str {
 ///   file lane for one file path. Tool names are the engine's
 ///   ([`COMMAND_TOOLS`], [`FILE_TOOLS`]); the harness's tool mapping turns
 ///   its own names into these before this rule runs.
-/// - Every other event runs no lane: a tool that has run, a Stop, a Stop
-///   that re-enters a continued turn, and a compaction about to start.
+/// - A [`READ_TOOL`] that has run runs the read lane.
+/// - Every other event runs no lane: any other tool that has run, a Stop, a
+///   Stop that re-enters a continued turn, and a compaction about to start.
 ///
 /// References:
 /// - ADR-420 item 2, Inject: tool payloads are mapped through the harness's
@@ -157,6 +179,10 @@ pub fn lanes(event: &HookEvent) -> Vec<Lane> {
                 Vec::new()
             }
         }
+        HookEventKind::PostTool { tool_name, tool_input, failed } if tool_name == READ_TOOL => {
+            let id = tool_input.get("id").and_then(Value::as_str).filter(|id| !id.is_empty());
+            id.map(|id| Lane::Read { way: id.to_string(), failed: *failed }).into_iter().collect()
+        }
         HookEventKind::PostTool { .. } | HookEventKind::Stop { .. } | HookEventKind::PreCompact => Vec::new(),
     }
 }
@@ -167,6 +193,14 @@ pub fn lanes(event: &HookEvent) -> Vec<Lane> {
 ///
 /// Version 2 makes [`Call::harness`] required: a host of version 1 sends
 /// no harness, and its rows would carry no field a reader takes.
+///
+/// A new lane does not move it where the lane travels alone. An engine from
+/// before [`Lane::Read`] cannot parse a call that holds one: `ways hook
+/// inject` fails, and the host logs that and adds nothing. A finished tool
+/// call sends no other lane, so that one read goes uncounted, as every read
+/// did before, and nothing else is lost. A new version would instead have
+/// the pair refuse every call, and all guidance with it, until both were
+/// updated.
 pub const PROTOCOL: u32 = 2;
 
 /// What `ways hook inject` reads: one hook event's lanes for one session.
@@ -469,9 +503,21 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_read_runs_the_read_lane_alone() {
+        for failed in [false, true] {
+            let read = event(HookEventKind::PostTool { tool_name: READ_TOOL.into(), tool_input: json!({"id": "d/w"}), failed });
+            let got = lanes(&read);
+            assert_eq!(got, [Lane::Read { way: "d/w".into(), failed }]);
+            assert!(!got[0].injects() && !got[0].runs_switched_off());
+        }
+    }
+
+    #[test]
     fn events_after_the_turn_run_nothing() {
         for kind in [
-            HookEventKind::PostTool { tool_name: "Bash".into(), tool_input: json!({"command": "ls"}) },
+            HookEventKind::PostTool { tool_name: "Bash".into(), tool_input: json!({"command": "ls"}), failed: false },
+            HookEventKind::PostTool { tool_name: READ_TOOL.into(), tool_input: json!({}), failed: false },
+            HookEventKind::PreTool { tool_name: READ_TOOL.into(), tool_input: json!({"id": "d/w"}) },
             HookEventKind::Stop { stop_hook_active: false },
             HookEventKind::Stop { stop_hook_active: true },
             HookEventKind::PreCompact,

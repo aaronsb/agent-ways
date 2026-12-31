@@ -1036,34 +1036,122 @@ fn a_commit_from_an_older_engine_records_its_way() {
     assert_eq!(count(&codex_context(&codex_payload(&f, "prompt-submit", &x)), &marker("paired/probe")), 0);
 }
 
-/// The engine counts a read for a Codex session by the compactions that
-/// session had, though it gives no token position: the way returns two
-/// compactions after a read in a later window than its showing. This is the
-/// engine's half. Codex's host runs no lane for a finished tool, so it sends
-/// the engine no read yet. The test calls `ways hook pull`, a Claude Code
-/// hook, with the member id, which names the session's stores under any
-/// harness.
-#[test]
-fn a_read_recorded_for_a_codex_session_opens_the_way_to_return() {
-    let f = Fixture::new();
-    let x = session("read-codex");
-    let prompt = codex_payload(&f, "prompt-submit", &x);
+/// The payload of a finished `ways_read` of `way` in Codex thread `session`.
+/// Its shape is read in Codex 0.180.0's source and not captured: the tool's
+/// name as `harness_codex::TOOLS` explains, the arguments as `tool_input`,
+/// and the MCP result as `tool_response`.
+fn codex_read(f: &Fixture, session: &str, way: &str, is_error: bool) -> Value {
+    let mut v: Value = serde_json::from_slice(&codex_payload(f, "post-exec-command", session)).unwrap();
+    v["tool_name"] = json!("mcp__agent_ways__ways_read");
+    v["tool_input"] = json!({ "id": way });
+    v["tool_response"] = json!({ "content": [{ "type": "text", "text": "{}" }], "structuredContent": { "body": marker(way) }, "isError": is_error });
+    v
+}
+
+/// The same read as Claude Code reports it.
+fn claude_read(f: &Fixture, session: &str, way: &str) {
+    let read = json!({ "hook_event_name": "PostToolUse", "tool_name": "mcp__agent-ways__ways_read", "tool_input": { "id": way }, "tool_response": { "structuredContent": { "body": "x" } } });
+    assert_eq!(claude_hook(f, "pull", claude_payload(f, session, read)), "");
+}
+
+fn read_in_codex(f: &Fixture, session: &str, way: &str) {
+    assert_eq!(codex(&serde_json::to_vec(&codex_read(f, session, way, false)).unwrap()), "", "a read adds no text");
+}
+
+/// A SessionStart that follows a compaction, through each host.
+fn compact_both(f: &Fixture, c: &str, x: &str) -> (String, String) {
+    let start = json!({ "hook_event_name": "SessionStart", "source": "compact" });
+    let claude = claude(f, &[("session-start", claude_payload(f, c, start.clone())), ("state", claude_payload(f, c, start))]);
+    let mut v: Value = serde_json::from_slice(&codex_payload(f, "session-start", x)).unwrap();
+    v["source"] = json!("compact");
+    (claude, codex_context(&serde_json::to_vec(&v).unwrap()))
+}
+
+/// Whether the probe prompt shows its way, through each host.
+fn probe_both(f: &Fixture, c: &str, x: &str) -> (usize, usize) {
     let probe = marker("paired/probe");
-    let compact = || {
-        let mut v: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
-        v["source"] = json!("compact");
-        codex_context(&serde_json::to_vec(&v).unwrap());
+    let prompt = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "probe" });
+    (count(&claude_hook(f, "prompt", claude_payload(f, c, prompt)), &probe), count(&codex_context(&codex_payload(f, "prompt-submit", x)), &probe))
+}
+
+/// A read in a later window than the way's showing opens it to return, two
+/// compactions on, by the same count in both hosts.
+#[test]
+fn a_read_opens_the_way_to_return_in_both_hosts() {
+    let f = Fixture::new();
+    let (c, x) = (session("read-claude"), session("read-codex"));
+    let mut shown = vec![probe_both(&f, &c, &x)];
+    compact_both(&f, &c, &x);
+    claude_read(&f, &c, "paired/probe");
+    read_in_codex(&f, &x, "paired/probe");
+    shown.push(probe_both(&f, &c, &x));
+    for _ in 0..3 {
+        compact_both(&f, &c, &x);
+        shown.push(probe_both(&f, &c, &x));
+    }
+    assert_eq!(shown, [(1, 1), (0, 0), (0, 0), (1, 1), (0, 0)], "shown, read, one compaction on, two, three");
+    let pulls = |session: &str| f.rows("events", session).into_iter().filter(|r| r["event"] == "way_pulled").collect::<Vec<_>>();
+    for (session, harness, id) in [(&c, "claude-code", c.clone()), (&x, "codex", member(&x))] {
+        let rows = pulls(session);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let r = &rows[0];
+        assert_eq!((&r["harness"], &r["member_id"], &r["agent_id"]), (&json!(harness), &json!(id), &json!("main")), "{r}");
+        assert_eq!((&r["stamped"], &r["window"], &r["reads"]), (&json!(true), &json!("suppressed"), &json!("1")), "{r}");
+    }
+}
+
+/// A way the agent read before its first match is not shown on that match.
+#[test]
+fn a_read_before_the_first_match_stands_for_the_showing_in_both_hosts() {
+    let f = Fixture::new();
+    let (c, x) = (session("early-claude"), session("early-codex"));
+    claude_read(&f, &c, "paired/probe");
+    read_in_codex(&f, &x, "paired/probe");
+    assert_eq!(probe_both(&f, &c, &x), (0, 0));
+    assert!(f.shown(&x, "paired/probe"));
+}
+
+/// A read that failed, one of no way, and one with ways switched off record
+/// nothing, so the way still gets its showing. The first two are logged.
+#[test]
+fn a_codex_read_that_delivered_nothing_does_not_count() {
+    let f = Fixture::new();
+    let x = session("failed-codex");
+    codex(&serde_json::to_vec(&codex_read(&f, &x, "paired/probe", true)).unwrap());
+    read_in_codex(&f, &x, "paired/absent");
+    let reasons: Vec<Value> = f.rows("events", &x).into_iter().filter(|r| r["event"] == "way_pulled").map(|r| json!([r["reason"], r["stamped"]])).collect();
+    assert_eq!(reasons, [json!(["read failed", false]), json!(["not found", false])]);
+    std::fs::write(f.project.join(".agents/ways.yaml"), "enabled: false\n").unwrap();
+    read_in_codex(&f, &x, "paired/probe");
+    std::fs::write(f.project.join(".agents/ways.yaml"), "").unwrap();
+    assert!(!f.shown(&x, "paired/probe"));
+    assert_eq!(count(&codex_context(&codex_payload(&f, "prompt-submit", &x)), &marker("paired/probe")), 1);
+}
+
+/// Codex names the root thread as the session of a subagent's events and the
+/// subagent in `agent_id`. Its showings and its reads are its own, and main
+/// and another subagent each still get their first.
+#[test]
+fn each_codex_subagent_keeps_its_own_record() {
+    let f = Fixture::new();
+    let x = session("agents-codex");
+    let from = |mut v: Value, agent: Option<&str>| {
+        if let Some(agent) = agent {
+            v["agent_id"] = json!(agent);
+        }
+        serde_json::to_vec(&v).unwrap()
     };
-    assert_eq!(count(&codex_context(&prompt), &probe), 1);
-    compact();
-    engine("pull", &serde_json::to_vec(&json!({"session_id": member(&x), "cwd": f.project, "hook_event_name": "PostToolUse", "tool_name": "mcp__agent-ways__ways_read", "tool_input": {"id": "paired/probe"}})).unwrap());
-    assert_eq!(count(&codex_context(&prompt), &probe), 0, "in the window of the read");
-    compact();
-    assert_eq!(count(&codex_context(&prompt), &probe), 0, "one compaction after it");
-    compact();
-    assert_eq!(count(&codex_context(&prompt), &probe), 1, "two compactions after it");
-    compact();
-    assert_eq!(count(&codex_context(&prompt), &probe), 0, "and it waits again");
+    let command = |agent: Option<&str>| {
+        let v = serde_json::from_slice(&codex_payload(&f, "pre-exec-command", &x)).unwrap();
+        count(&codex_context(&from(v, agent)), &marker("paired/printenv"))
+    };
+    codex(&from(codex_read(&f, &x, "paired/printenv", false), Some("sub-read")));
+    assert_eq!(command(Some("sub-read")), 0, "the subagent that read it");
+    for agent in [Some("sub-1"), Some("sub-2"), None] {
+        assert_eq!((command(agent), command(agent)), (1, 0), "{agent:?}: once each");
+    }
+    let record = |agent: &str| f.state("refire-counts").join(member(&x)).join(format!("{agent}.json")).is_file();
+    assert!(["main", "sub-1", "sub-2", "sub-read"].into_iter().all(record));
 }
 
 /// A detached judge a Codex hook starts runs with no hook of its own and no

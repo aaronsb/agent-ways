@@ -172,17 +172,7 @@ pub fn run(event: HookEvent) -> Result<()> {
         Request::Pull { session, id, failed } => {
             // The calling agent is the payload's `agent_id`, set in the
             // environment above, so the stamp lands on it and not on main.
-            crate::cmd::show::set_firing_transcript(transcript);
-            use crate::cmd::show::pull;
-            // A read that failed disclosed nothing, so it must not hold back
-            // injection. A refused id stamps nothing. Either is logged, and the
-            // hook prints nothing.
-            if failed {
-                pull::log_refused(&id, &session, "read failed");
-            } else if let Err(e) = pull::stamp(&id, &session) {
-                pull::log_refused(&id, &session, pull::reason_of(&e));
-            }
-            Ok(())
+            neutral::run_lane(&ways_hooks::Lane::Read { way: id, failed }, &session, &project_dir, transcript)
         }
         Request::Queued { session, transcript } => {
             // Operator messages are queued to the main agent, and a subagent's

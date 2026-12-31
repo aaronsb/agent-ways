@@ -39,6 +39,9 @@ pub enum Mapping {
     /// The tool's input is an `apply_patch` patch: one event per file it
     /// touches, as `tool` with `tool_input.file_path`.
     FilePerPath { tool: &'static str },
+    /// The tool's input is one the engine already reads, under the name
+    /// `tool`.
+    Named { tool: &'static str },
 }
 
 /// One row of the mapping: Codex's tool name in a hook payload, and what it
@@ -49,12 +52,22 @@ pub struct ToolMapping {
     pub mapping: Mapping,
 }
 
-/// The Codex tools the ways engine reads, as observed on codex-cli 0.177.4
-/// (see `tests/fixtures/README.md`).
-pub const TOOLS: [ToolMapping; 2] = [
+/// The Codex tools the ways engine reads. The first two as observed on
+/// codex-cli 0.177.4 (see `tests/fixtures/README.md`).
+///
+/// The last is `ways_read`, by the name its hook gets for a tool of the
+/// `agent-ways` MCP server. The name is read in Codex 0.180.0's source, and
+/// no payload with it is captured: `core/src/tools/handlers/mcp.rs`
+/// (`hook_tool_name_for`) joins the server's namespace and the tool with
+/// `__`, and `codex-mcp/src/tools.rs` puts `mcp__` before the server's name
+/// and turns each character but a letter, a digit and `_` into `_`. A second
+/// server whose name comes out the same gets both a hash in the name; a read
+/// is then not recognized, and nothing is recorded.
+pub const TOOLS: [ToolMapping; 3] = [
     // `exec_command` reaches hooks as `Bash` with `tool_input.command`.
     ToolMapping { native: "Bash", mapping: Mapping::Same },
     ToolMapping { native: crate::APPLY_PATCH, mapping: Mapping::FilePerPath { tool: "Edit" } },
+    ToolMapping { native: "mcp__agent_ways__ways_read", mapping: Mapping::Named { tool: "ways_read" } },
 ];
 
 /// `event` as the events the ways engine reads, through [`TOOLS`].
@@ -62,25 +75,29 @@ pub const TOOLS: [ToolMapping; 2] = [
 /// A tool event whose tool splits per file becomes one event per path the
 /// patch names, each path made absolute against the event's `cwd`, as a
 /// file tool's path is in Claude Code. A patch that names no path becomes
-/// no event. Every other event comes back as it is.
+/// no event. A tool the engine knows by another name takes that name. Every
+/// other event comes back as it is.
 pub fn map_tools(event: &HookEvent) -> Vec<HookEvent> {
-    let (tool_name, tool_input, pre) = match &event.kind {
-        HookEventKind::PreTool { tool_name, tool_input } => (tool_name, tool_input, true),
-        HookEventKind::PostTool { tool_name, tool_input } => (tool_name, tool_input, false),
-        _ => return vec![event.clone()],
+    let (HookEventKind::PreTool { tool_name, tool_input } | HookEventKind::PostTool { tool_name, tool_input, .. }) = &event.kind else {
+        return vec![event.clone()];
+    };
+    // The event with another tool and input, the rest of it kept.
+    let with = |tool: &str, tool_input: serde_json::Value| {
+        let tool_name = tool.to_string();
+        let kind = match &event.kind {
+            HookEventKind::PostTool { failed, .. } => HookEventKind::PostTool { tool_name, tool_input, failed: *failed },
+            _ => HookEventKind::PreTool { tool_name, tool_input },
+        };
+        HookEvent { kind, ..event.clone() }
     };
     let mapping = TOOLS.iter().find(|t| t.native == tool_name).map_or(Mapping::Same, |t| t.mapping);
     match mapping {
         Mapping::Same => vec![event.clone()],
         Mapping::FilePerPath { tool } => apply_patch_paths(tool_input)
             .into_iter()
-            .map(|path| {
-                let tool_input = json!({ "file_path": absolute(&event.cwd, &path) });
-                let tool_name = tool.to_string();
-                let kind = if pre { HookEventKind::PreTool { tool_name, tool_input } } else { HookEventKind::PostTool { tool_name, tool_input } };
-                HookEvent { kind, ..event.clone() }
-            })
+            .map(|path| with(tool, json!({ "file_path": absolute(&event.cwd, &path) })))
             .collect(),
+        Mapping::Named { tool } => vec![with(tool, tool_input.clone())],
     }
 }
 

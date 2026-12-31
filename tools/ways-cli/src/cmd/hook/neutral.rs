@@ -63,6 +63,25 @@ pub(super) fn run_lane(lane: &Lane, session: &str, project: &str, transcript: Op
         Lane::Attend { query } => scan::attend_stop(query, session, project),
         Lane::Command { command, description } => scan::command(command, description.as_deref(), session, project, transcript),
         Lane::File { path } => scan::file(path, session, project, transcript),
+        Lane::Read { way, failed } => {
+            show::set_firing_transcript(transcript);
+            record_read(way, session, *failed);
+            Ok(())
+        }
+    }
+}
+
+/// Records that the agent this process serves read `way`. The tool has
+/// already delivered the text, so this is written at once and not held for a
+/// commit. A read that failed disclosed nothing, so it must not hold back
+/// injection, and a refused id records nothing; either is logged with its
+/// reason.
+fn record_read(way: &str, session: &str, failed: bool) {
+    use show::pull;
+    if failed {
+        pull::log_refused(way, session, "read failed");
+    } else if let Err(e) = pull::stamp(way, session) {
+        pull::log_refused(way, session, pull::reason_of(&e));
     }
 }
 
@@ -183,7 +202,7 @@ fn run_call(call: &Call) -> Reply {
     deferred::begin(&call.session_id, &run);
     let mut text = String::new();
     for lane in &call.lanes {
-        if lane.injects() && !enabled {
+        if !enabled && !lane.runs_switched_off() {
             continue;
         }
         let joint = if text.is_empty() { 0 } else { ways_hooks::SEPARATOR.len() };

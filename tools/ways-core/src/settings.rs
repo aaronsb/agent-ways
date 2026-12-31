@@ -403,7 +403,7 @@ const KEYS: &[KeySpec] = &[
         kind: Kind::Float { min: 1.0, max: 10.0 },
         default: DefaultValue::Yaml("2"),
         doc: "How much longer a way waits to return after each time an agent reads it again.",
-        long: "A way is shown once to each agent: main and each subagent apart, across compactions and resumes. When the agent reads a way it was shown (ways_read) in a later context window, the way may fire again on a match once g^n compactions have passed since, where n counts its reads and g is this factor: 2, then 4, then 8 at the default. 1 keeps every wait at one compaction. Codex does not report reads yet, so in a Codex session a shown way does not return.",
+        long: "A way is shown once to each agent: main and each subagent apart, across compactions and resumes. When the agent reads a way it was shown (ways_read) in a later context window, the way may fire again on a match once g^n compactions have passed since, where n counts its reads and g is this factor: 2, then 4, then 8 at the default. 1 keeps every wait at one compaction.",
         ..BASE
     },
     KeySpec {
