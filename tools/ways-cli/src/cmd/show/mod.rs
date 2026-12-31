@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use crate::{frontmatter, session};
+use crate::cmd::harness;
+use harness_api::{Over, TextLimit, TextUnit};
 use crate::session::deferred;
 use crate::session::shown::{self, Standing};
 use helpers::{extract_attend_signals, check_sections_text, run_macro, MacroRun};
@@ -85,18 +87,13 @@ impl Shown {
 
 // ── Hook context budget ─────────────────────────────────────────
 
-/// Claude Code's cap on one hook's `additionalContext` string. From the hooks
-/// reference (<https://code.claude.com/docs/en/hooks.md>, "JSON output"): each
-/// `additionalContext` is capped at 10,000 characters, and over the limit
-/// Claude Code saves it to a file and hands the model the path plus a preview
-/// of the first 2,000 characters. One `git commit` once matched 17,832
-/// characters across seven ways, so most of that never reached the model.
-pub const HOOK_CONTEXT_CAP: usize = 10_000;
+/// The most characters `ways author lint` lets a way's body have
+/// ([`harness::LINT_TEXT`]), in the units [`context_chars`] counts.
+pub const HOOK_CONTEXT_CAP: usize = harness::LINT_TEXT.max;
 
-/// Length as Claude Code counts it: a JavaScript string length, which is
-/// UTF-16 code units. Never less than the `char` count, so it errs short.
+/// Length as [`HOOK_CONTEXT_CAP`] counts it.
 pub fn context_chars(s: &str) -> usize {
-    s.encode_utf16().count()
+    harness::LINT_TEXT.measure(s)
 }
 
 /// The static text `way_scored` injects for a way: the body after the
@@ -120,20 +117,16 @@ pub fn static_way_body(content: &str) -> String {
 /// room for its sections while the parent is admitted, and the pair goes out
 /// together or not at all.
 ///
-/// The first unit is always admitted, even when it alone is over the cap.
-/// Dropping it would withhold that way on every match for good; admitting it
-/// gets Claude Code's file-plus-preview handling, the result before the budget.
-///
-/// A budget under a byte cap ([`with_byte_cap`]) counts bytes and admits no
-/// unit over its cap, the first included: the host that set it drops an
-/// output over its cap whole.
+/// Where the harness previews a text over its limit ([`Over::Preview`]), the
+/// first unit is always admitted, even when it alone is over. Dropping it
+/// would withhold that way on every match for good; admitting it gets the
+/// harness's file-plus-preview handling, the result before the budget. Where
+/// an output over the limit is dropped whole ([`Over::Dropped`]), no unit over
+/// it is admitted, the first included.
 #[derive(Debug)]
 pub struct ContextBudget {
     used: usize,
-    cap: usize,
-    /// Counts bytes rather than UTF-16 code units, and holds the first unit
-    /// to the cap as well.
-    bytes: bool,
+    limit: TextLimit,
     /// Room held back for text that must follow the next admitted body.
     reserved: usize,
     /// Units refused in this invocation. Callers read it to tell a withhold
@@ -142,29 +135,33 @@ pub struct ContextBudget {
 }
 
 impl ContextBudget {
+    /// A budget of `cap` units that previews what goes over it.
+    #[cfg(test)]
     pub fn new(cap: usize) -> Self {
-        Self { used: 0, cap, bytes: false, reserved: 0, refusals: 0 }
+        Self::of(TextLimit { max: cap, ..harness::LINT_TEXT })
     }
 
-    /// A budget sized to the hook's cap: Claude Code's `additionalContext`
-    /// cap, or the byte cap a [`with_byte_cap`] run set.
+    fn of(limit: TextLimit) -> Self {
+        Self { used: 0, limit, reserved: 0, refusals: 0 }
+    }
+
+    /// A budget sized to the hook's limit: the byte cap a [`with_byte_cap`]
+    /// run set, else what the harness's adapter reports. Where it reports
+    /// unknown, the budget is the quiet one ([`ways_hooks::QUIET_BYTES`]).
     pub fn hook() -> Self {
-        match HOOK_BYTE_CAP.load(Ordering::SeqCst) {
-            0 => Self::new(HOOK_CONTEXT_CAP),
-            cap => Self { bytes: true, ..Self::new(cap) },
-        }
+        let bytes = |max| TextLimit { max, unit: TextUnit::Bytes, over: Over::Dropped };
+        Self::of(match HOOK_BYTE_CAP.load(Ordering::SeqCst) {
+            0 => harness::hook_text().known().unwrap_or(bytes(ways_hooks::QUIET_BYTES)),
+            cap => bytes(cap),
+        })
     }
 
     fn measure(&self, text: &str) -> usize {
-        if self.bytes {
-            text.len()
-        } else {
-            context_chars(text)
-        }
+        self.limit.measure(text)
     }
 
     fn fits_chars(&self, n: usize) -> bool {
-        (self.used == 0 && !self.bytes) || self.used + n + self.reserved <= self.cap
+        (self.used == 0 && self.limit.over == Over::Preview) || self.used + n + self.reserved <= self.limit.max
     }
 
     /// Whether `text` would be admitted now. Charges nothing.
@@ -186,14 +183,14 @@ impl ContextBudget {
     }
 
     /// `text` cut to the room left, for a unit that must reach the agent even
-    /// when it does not fit whole, such as the core posture. Under a byte cap
-    /// it is the head of `text` up to the last line break that fits, followed
-    /// by [`CUT_NOTE`], or nothing when not even the note fits; as Claude Code
-    /// keeps the head of an output over its cap as a preview. Otherwise, and
-    /// when `text` fits, `text` as it is. Charges nothing.
+    /// when it does not fit whole, such as the core posture. Where an output
+    /// over the limit is dropped it is the head of `text` up to the last line
+    /// break that fits, followed by [`CUT_NOTE`], or nothing when not even the
+    /// note fits; as a harness that previews keeps the head itself. Otherwise,
+    /// and when `text` fits, `text` as it is. Charges nothing.
     pub fn cut_to_fit(&self, text: &str) -> String {
-        let room = self.cap.saturating_sub(self.used + self.reserved);
-        if !self.bytes || text.len() <= room {
+        let room = self.limit.max.saturating_sub(self.used + self.reserved);
+        if self.limit.over == Over::Preview || text.len() <= room {
             return text.to_string();
         }
         let Some(keep) = room.checked_sub(CUT_NOTE.len()) else { return String::new() };

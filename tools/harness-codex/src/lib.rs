@@ -30,7 +30,7 @@ pub mod statusline;
 pub mod wake;
 pub use tools::map_tools;
 
-use harness_api::{HookEvent, HookEventKind, HookOutput, IdError, NativeId, StartSource};
+use harness_api::{HookEvent, HookEventKind, HookOutput, IdError, Limit, NativeId, StartSource};
 use hook_host::{Host, HostError};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -333,7 +333,8 @@ pub fn patch_paths(patch: &str) -> Vec<String> {
 /// The Codex host: Codex's limits, with this adapter's decode, budget and
 /// render. The host binary adds the shared operations.
 pub fn host() -> Host<DecodeError, RenderError> {
-    Host { name: HOST_NAME, max_input_bytes: MAX_INPUT_BYTES, deadline: DEADLINE, decode, budget_bytes, render }
+    let budget_bytes = |kind: &HookEventKind| Limit::Known(budget_bytes(kind));
+    Host { name: HOST_NAME, max_input_bytes: MAX_INPUT_BYTES, deadline: Limit::Known(DEADLINE), decode, budget_bytes, render }
 }
 
 /// The exit code for a host run.

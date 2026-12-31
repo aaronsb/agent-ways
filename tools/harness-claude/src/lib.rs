@@ -16,6 +16,7 @@
 //!   transcripts and configuration folder, the optional Usage capability.
 //!   [`context_window`] is its answer for a model's window, and [`gauge`] what
 //!   `ways context` reads beside the fill.
+//! - [`limits`] is what one of its hooks may add and how long it may take.
 //!
 //! The ancestry walk itself stays in `attend_presence::session`: core crates
 //! (enrollment, attend-membership, attend-state) resolve themselves through
@@ -34,6 +35,7 @@ mod config_dir;
 pub mod context_window;
 pub mod gauge;
 mod lifecycle;
+pub mod limits;
 pub mod memory_seed;
 pub mod session;
 pub mod settings;

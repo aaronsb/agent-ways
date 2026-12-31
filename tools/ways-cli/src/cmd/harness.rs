@@ -15,7 +15,8 @@
 //! - ADR-521 item 2: an adapter reports limits, and unknown is an answer.
 
 use anyhow::Result;
-use harness_api::{Facility, HarnessKind, Usage, REGISTRY};
+use harness_api::{Facility, HarnessKind, Limit, TextLimit, Usage, REGISTRY};
+use std::time::Duration;
 
 /// The harness this process serves: a hook's own, else the default.
 fn here() -> HarnessKind {
@@ -33,6 +34,28 @@ pub(crate) fn usage(harness: HarnessKind) -> Option<Box<dyn Usage>> {
 /// [`usage`] of the harness this process serves.
 pub(crate) fn own_usage() -> Option<Box<dyn Usage>> {
     usage(here())
+}
+
+/// The most text one hook of the harness this process serves may add. A
+/// harness served through `ways hook inject` has its limit in the call.
+pub(crate) fn hook_text() -> Limit<TextLimit> {
+    match here() {
+        HarnessKind::ClaudeCode => Limit::Known(harness_claude::limits::HOOK_TEXT),
+        _ => Limit::Unknown,
+    }
+}
+
+/// The limit `ways author lint` holds a way's body to, which every way has
+/// to fit on its own.
+pub(crate) const LINT_TEXT: TextLimit = harness_claude::limits::HOOK_TEXT;
+
+/// How long `ways hook <verb>` may take for the harness this process serves.
+/// A harness served through `ways hook inject` has its limit in the call.
+pub(crate) fn hook_time(verb: &str) -> Limit<Duration> {
+    match here() {
+        HarnessKind::ClaudeCode => Limit::Known(harness_claude::limits::hook_time(verb)),
+        _ => Limit::Unknown,
+    }
 }
 
 /// The adapter whose settings the engine may consult. A neutral hook
