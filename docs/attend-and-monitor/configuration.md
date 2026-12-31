@@ -215,15 +215,19 @@ Each harness had names of its own for these options. They are still read, for th
 |---|---|---|
 | `mods.attend.<option>` | `attend.<option>` | Claude Code |
 | `harnesses.claude-code.extensions.attend.<option>` | `attend.<option>` | Claude Code |
-| `harnesses.codex.extensions.attend.<option>` | `attend.<option>` | Codex |
+| `harnesses.codex.extensions.attend.<option>`, for `listening`, `poll_seconds`, `slow_poll_seconds` and `quiet_minutes` | `attend.<option>` | Codex |
 | `mods.attend.keepalive.<option>` | `attend.continuity.<option>`, with `enabled` now `keepalive` | Claude Code |
 
-Every agent reads `preamble_every_turns` and `wake_on_cold` under Claude Code's former names too, as it did before. `ways settings help <option>` lists an option's former names.
+Every agent reads `preamble_every_turns` and `wake_on_cold` under Claude Code's former names too, as it did before. Codex had four options under its own name: another key beside them makes that entry fall back, as it did, and the other options are reached by their core names alone. `ways settings help <option>` lists an option's former names.
 
-- Within one file, the core name wins over a former one. Across files, the higher file wins, whichever name it uses.
-- `set` by the core name writes the user file, or with `--project` the project's, for every agent. It removes the former names from that file and says which went, since one of them could be another agent's value.
-- `set` by a former name reaches the one agent that had it. It writes the core name in the settings of that agent's home, as `--target` does, and names the command that sets every agent. Where that home is not a target, or with `--project`, it writes nothing and says what to run. The two names every agent read are written for every agent.
-- `unset` by the core name removes the option from the file under every name. By a former name it removes that agent's own value alone, from the user file and from its home's settings, or with `--project` from that file. A value for every agent stays, and exit 4 names the command that removes it.
+- Within one file, the core name wins over a former one, also where the core value is refused. Across files, the higher file wins, whichever name it uses.
+- In the settings of an agent's home, that agent's own former names count, and another agent's are read by nobody. `ways settings lint` names each of those, with the commands that set it where it counts.
+- `ways settings set` by the core name writes the user file, or with `--project` the project's, for every agent. It removes the former names from that file and says which went, since one of them could be another agent's value.
+- `ways settings set` by a former name reaches the one agent that had it. It writes the core name in the settings of that agent's home, as `--target` does, and names the command that sets every agent. Where that home is not a target, or with `--project`, it writes nothing and says what to run. The two names every agent read are written for every agent.
+- `ways settings apply` holds each key of its object to the same rules, and refuses an option the object gives two values for one file.
+- The settings screens and attend-chat know the core names alone, so they write for every agent. The review names the agents an option reaches and the former values the write removes. attend-chat names them on its bottom line and asks before it writes, where more than one agent is reached or a value is replaced. The home rows of the install tab set one home.
+- `ways settings unset` by the core name removes the option from the file under every name. By a former name it removes that agent's own value alone, from the user file and from its home's settings, or with `--project` from that file. A value for every agent stays, and exit 4 names the command that removes it.
+- `ways settings lint` names each file that holds the `mods.attend.keepalive` section, and `ways settings fix attend.session`, with `--project <dir>` or `--target <home>` for another file than the user's, moves it. A value the file already holds stays, and fix says what it dropped.
 - Where one file holds two names with different values, `ways settings` and `ways settings lint` say which is read.
 - An attend or attend-chat that was running through an update knows the former names alone. Restart sessions after an update.
 

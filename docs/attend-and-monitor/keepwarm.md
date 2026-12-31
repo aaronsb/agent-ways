@@ -124,7 +124,7 @@ It always exits 0 and never blocks a compaction, because a block during context-
 
 The keys sit under `attend.continuity` in the ways config and are set per project with `ways settings set <key> <value> --project <dir>` or in attend-chat's ☰ Settings ([`mod.md`](mod.md#configuration)), where `""` or `[]` in the entry dialog writes an empty text or list that overrides a lower layer.
 
-The keys have had other names, which are still read ([configuration](configuration.md#former-names)). Until relay mode was added they sat under `mods.attend.keepalive`, and `keepalive` was `enabled`. `ways settings lint` names each file that holds that section, and `ways settings fix attend.session` (with `--project <dir>` for a project's file) moves each value, keeps the new value where a file holds both, and says what it dropped.
+The keys have had other names, which are still read ([configuration](configuration.md#former-names)).
 
 | Key | Values | Default |
 |---|---|---|
