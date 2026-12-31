@@ -47,7 +47,7 @@ A way was shown to an agent thread for the first time.
 | Field | Meaning |
 |-------|---------|
 | `way`, `domain`, `trigger`, `scope`, `project`, `session` | Common fields |
-| `token_position` | Session token count at the fire |
+| `token_position` | Session token count at the fire: 0 before the first turn, and left out where the harness reports no count |
 | `compaction_epoch` | The number of compactions the session has had, which tells a thread's context windows apart |
 | `reads` | How many times the agent has read the way since its showing, one per context window. 0 on a first fire |
 | `compactions_left` | On a `way_redisclosed` row: the compactions before the way may return again |
@@ -139,7 +139,7 @@ A `pattern:` matched, but the way's semantic score was under the keyword floor o
 | `matched_span` | The text the pattern matched |
 | `prob_en`, `prob_multi` | Calibrated probabilities |
 | `floor` | The keyword floor |
-| `token_position` | Session token count |
+| `token_position` | Session token count, left out where the harness reports none |
 | `way`, `corpus_id`, `domain`, `trigger`, `scope`, `project`, `session` | As in `way_nearmiss` |
 
 ### `check_fired`

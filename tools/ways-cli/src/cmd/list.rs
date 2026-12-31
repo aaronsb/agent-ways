@@ -11,7 +11,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::cmd::context;
+use crate::cmd::{context, harness};
 use crate::cmd::render::{self, WayRow};
 use crate::session::{self, shown::Standing};
 
@@ -19,7 +19,8 @@ use crate::session::{self, shown::Standing};
 struct FiredWay {
     id: String,
     epoch_at_fire: u64,
-    token_pos: u64,
+    /// `None` when unknown, as is every figure below that may be.
+    token_pos: Option<u64>,
     trigger: String,
     depth: u64,
     check_fires: u64,
@@ -29,7 +30,7 @@ struct FiredWay {
     /// The epoch counter and token position (in thousands) of the agent this
     /// row belongs to, which its distances are measured from.
     agent_epoch: u64,
-    agent_tokens_k: u64,
+    agent_tokens_k: Option<u64>,
     /// How many times the agent read the way after its showing.
     reads: u64,
     /// Where the way stands in its agent's thread.
@@ -117,12 +118,10 @@ pub fn run(session: Option<&str>, sort: &str, json_out: bool, matched: bool) -> 
     // shell has cd'd elsewhere) — otherwise the cwd-walk can land on
     // ~/.claude (global config) and miss the real transcript.
     let (current_tokens_k, context_window_k) = match context::get_context_for_session(&session_id) {
-        Ok(ctx) => (ctx.tokens_used / 1000, ctx.tokens_total / 1000),
-        Err(_) => {
-            // Fallback to session markers
-            let tok = session::get_token_position(&session_id) / 1000;
-            (tok, if tok > 200 { 1000 } else { 200 })
-        }
+        Ok(ctx) => (Some(ctx.tokens_used / 1000), Some(ctx.tokens_total / 1000)),
+        // Nothing on record: the position, where the harness reports one, in
+        // its assumed window, else both unknown.
+        Err(_) => session::token_position(&session_id).map(|tokens| (tokens / 1000, harness::ASSUMED_WINDOW / 1000)).unzip(),
     };
 
     // Collect metrics from JSONL (has trigger, depth, parent)
@@ -177,7 +176,7 @@ pub fn run(session: Option<&str>, sort: &str, json_out: bool, matched: bool) -> 
         agent_theme::paint(agent_theme::Style::new().bold(), "Session"),
         agent_theme::paint(
             agent_theme::Role::Muted,
-            format!("epoch {current_epoch} · {context_window_k}K ctx · {} ways fired", distinct_ways(&ways))
+            format!("epoch {current_epoch} · {}{} ways fired", context_window_k.map(|w| format!("{w}K ctx · ")).unwrap_or_default(), distinct_ways(&ways))
         )
     );
     let _ = writeln!(out);
@@ -193,9 +192,9 @@ pub fn run(session: Option<&str>, sort: &str, json_out: bool, matched: bool) -> 
     }
 
     // Token gauge, and how many ways may return and when
-    if current_tokens_k > 0 {
+    if let (Some(tokens_k @ 1..), Some(window_k)) = (current_tokens_k, context_window_k) {
         let _ = writeln!(out);
-        render::write_token_timeline(&mut out, &ways, current_tokens_k, context_window_k, &layout);
+        render::write_token_timeline(&mut out, &ways, tokens_k, window_k, &layout);
     }
     if !earlier.is_empty() {
         let _ = writeln!(out);
@@ -219,7 +218,7 @@ pub fn run(session: Option<&str>, sort: &str, json_out: bool, matched: bool) -> 
 fn collect_fired_ways(
     session_id: &str,
     metrics: &HashMap<(String, String), MetricEntry>,
-    main_now: (u64, u64),
+    main_now: (u64, Option<u64>),
 ) -> Vec<FiredWay> {
     let mut ways = Vec::new();
     for agent in session::agents_in(session_id) {
@@ -227,7 +226,7 @@ fn collect_fired_ways(
         let (agent_epoch, agent_tokens_k) = if agent == session::MAIN_AGENT {
             main_now
         } else {
-            (state.epoch(), state.token_position() / 1000)
+            (state.epoch(), state.token_position().map(|t| t / 1000))
         };
         // Each thread has a record of its own.
         let thread = state.shown();
@@ -419,14 +418,14 @@ fn detect_session_in(sessions_root: &Path, projects_root: &Path) -> Result<Strin
 /// `--matched` without a session to read the judge's blocks from.
 const NO_SESSION_BLOCKS: &str = "The relevance judge's blocks are listed per session: pass --session <id>.";
 
-fn print_json(ways: &[FiredWay], earlier: &[ShownEarlier], current_epoch: u64, current_tokens_k: u64, context_window_k: u64, blocks: Option<&[ways_core::introspection::JudgeBlock]>) {
+fn print_json(ways: &[FiredWay], earlier: &[ShownEarlier], current_epoch: u64, current_tokens_k: Option<u64>, context_window_k: Option<u64>, blocks: Option<&[ways_core::introspection::JudgeBlock]>) {
     let output = json_output(ways, earlier, current_epoch, current_tokens_k, context_window_k, blocks);
     println!("{}", serde_json::to_string_pretty(&output).unwrap_or_default());
 }
 
 /// `blocks` is set with `--matched`: the ways the relevance judge kept out,
 /// as `judge_blocks`. `earlier` is left out when it is empty.
-fn json_output(ways: &[FiredWay], earlier: &[ShownEarlier], current_epoch: u64, current_tokens_k: u64, context_window_k: u64, blocks: Option<&[ways_core::introspection::JudgeBlock]>) -> serde_json::Value {
+fn json_output(ways: &[FiredWay], earlier: &[ShownEarlier], current_epoch: u64, current_tokens_k: Option<u64>, context_window_k: Option<u64>, blocks: Option<&[ways_core::introspection::JudgeBlock]>) -> serde_json::Value {
     let entries: Vec<serde_json::Value> = ways
         .iter()
         .map(|w| {
@@ -436,8 +435,8 @@ fn json_output(ways: &[FiredWay], earlier: &[ShownEarlier], current_epoch: u64, 
             let (now_epoch, now_tokens_k) =
                 if is_main { (current_epoch, current_tokens_k) } else { (w.agent_epoch, w.agent_tokens_k) };
             let distance = now_epoch.saturating_sub(w.epoch_at_fire);
-            let token_pos_k = w.token_pos / 1000;
-            let token_distance_k = now_tokens_k.saturating_sub(token_pos_k);
+            let token_pos_k = w.token_pos.map(|t| t / 1000);
+            let token_distance_k = now_tokens_k.zip(token_pos_k).map(|(now, then)| now.saturating_sub(then));
             let mut entry = json!({
                 "id": w.id,
                 "epoch_at_fire": w.epoch_at_fire,
@@ -499,22 +498,22 @@ mod tests {
         let way = FiredWay {
             id: "d/a".into(),
             epoch_at_fire: 1,
-            token_pos: 0,
+            token_pos: Some(0),
             trigger: "keyword".into(),
             depth: 0,
             check_fires: 0,
             parent: "none".into(),
             agent_id: "main".into(),
             agent_epoch: 2,
-            agent_tokens_k: 10,
+            agent_tokens_k: Some(10),
             reads: 0,
             standing: crate::session::shown::Standing::Shown,
         };
-        let out = json_output(std::slice::from_ref(&way), &[], 2, 10, 200, Some(&blocks));
+        let out = json_output(std::slice::from_ref(&way), &[], 2, Some(10), Some(200), Some(&blocks));
         let b = &out["judge_blocks"][0];
         assert_eq!((b["way"].as_str(), b["verdict"].as_str(), b["p_yes"].as_f64(), b["threshold"].as_f64()), (Some("d/b"), Some("block"), Some(0.05), Some(0.3)));
         assert_eq!(out["ways"][0]["id"], "d/a");
-        assert!(json_output(&[way], &[], 2, 10, 200, None).get("judge_blocks").is_none());
+        assert!(json_output(&[way], &[], 2, Some(10), Some(200), None).get("judge_blocks").is_none());
     }
 
     /// Build a sessions root holding a state dir per id, and a projects root

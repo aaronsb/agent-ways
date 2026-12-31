@@ -837,6 +837,35 @@ fn each_side_logs_its_harness_and_member_id() {
     assert_eq!(f.folders(), want, "no folder is named by the Codex thread id");
 }
 
+/// Codex reports no token position, so its rows say none and the session's
+/// table gives null, where Claude Code's say 0 before its first turn.
+///
+/// References:
+/// - ADR-521 item 2: a limit an adapter does not know is unknown, never 0.
+#[test]
+fn an_unknown_token_position_is_left_out_and_never_zero() {
+    let f = Fixture::new();
+    let (c, x) = (session("position-c"), session("position-x"));
+    let prompt = json!({"hook_event_name": "UserPromptSubmit", "prompt": "Run the probe"});
+    claude(&f, &[("prompt", claude_payload(&f, &c, prompt.clone()))]);
+    let mut payload = prompt;
+    payload["turn_id"] = json!("t");
+    codex_context(claude_payload(&f, &x, payload).to_string().as_bytes());
+    for (session, position, now) in [(&c, json!("0"), json!(0)), (&x, Value::Null, Value::Null)] {
+        let fired = f.events("way_fired", session);
+        assert_eq!(fired.len(), 1, "{fired:?}");
+        assert_eq!(fired[0]["token_position"], position, "{session}");
+        assert_eq!(fired[0].get("token_position").is_none(), position.is_null(), "left out, not null");
+        let scan = f.rows("decisions", session).into_iter().find(|r| r["kind"] == "scan").expect("a scan record");
+        assert_eq!(scan["token_position"], now, "{session}");
+        let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(["session", "ways", "--json", "--session", session]).current_dir(&f.project).output().unwrap();
+        let table: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let row = &table["ways"][0];
+        assert_eq!([&table["current_tokens_k"], &row["token_pos_k"], &row["token_distance_k"]], [&now, &now, &now], "{table}");
+        assert_eq!(table["context_window_k"].is_null(), now.is_null(), "{table}");
+    }
+}
+
 /// `ways session reset` run by hand, outside any Codex shell, takes either
 /// id of a Codex session and removes the one folder its member id names,
 /// and the record of shown ways that member id names.

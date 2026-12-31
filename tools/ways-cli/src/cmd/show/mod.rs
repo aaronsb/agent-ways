@@ -338,9 +338,9 @@ fn log_way_suppressed(
 /// Where a way stands in its agent thread, as its `way_fired`,
 /// `way_redisclosed` and `way_suppressed` rows record it.
 struct RecordFields {
-    /// The thread's token position at the call. It dates the row and
-    /// decides nothing.
-    tick: u64,
+    /// The thread's token position at the call, `None` when unknown. It
+    /// dates the row and decides nothing.
+    tick: Option<u64>,
     /// How many times the agent has read the way since its showing.
     reads: u64,
     /// The compactions before the way may return: on a fire row counted
@@ -354,23 +354,20 @@ struct RecordFields {
 
 impl RecordFields {
     /// The fields of a fire row, for a showing `thread` does not hold yet.
-    fn fired(thread: &shown::Thread, id: &str, tick: u64) -> Self {
+    fn fired(thread: &shown::Thread, id: &str, tick: Option<u64>) -> Self {
         let reads = thread.showing(id).map_or(0, |s| s.reads);
         RecordFields { tick, reads, left: shown::return_after(reads), epoch: thread.epoch() }
     }
 
     /// The fields of a suppressed row, for way `id` as `thread` records it.
-    fn of(thread: &shown::Thread, id: &str, tick: u64) -> Self {
+    fn of(thread: &shown::Thread, id: &str, tick: Option<u64>) -> Self {
         let left = thread.standing(id).compactions_left().filter(|left| *left > 0);
         RecordFields { tick, reads: thread.showing(id).map_or(0, |s| s.reads), left, epoch: thread.epoch() }
     }
 
     fn fields(&self) -> Vec<(&'static str, String)> {
-        let mut out = vec![
-            ("token_position", self.tick.to_string()),
-            ("reads", self.reads.to_string()),
-            ("compaction_epoch", self.epoch.to_string()),
-        ];
+        let mut out: Vec<(&'static str, String)> = self.tick.map(|t| ("token_position", t.to_string())).into_iter().collect();
+        out.extend([("reads", self.reads.to_string()), ("compaction_epoch", self.epoch.to_string())]);
         if let Some(left) = self.left {
             out.push(("compactions_left", left.to_string()));
         }
@@ -574,7 +571,7 @@ pub fn subagent_way(id: &str, session_id: &str, scope: &str) -> Result<String> {
 /// Record a way injected at SubagentStart as shown to the subagent: its
 /// record, marker, token position and epoch, as [`way_scored`] records a
 /// fire. Without it the subagent's first match would deliver the way again.
-/// The tick is the subagent's token position, 0 before its transcript exists.
+/// The tick is the subagent's token position ([`session::token_position`]).
 /// Skipped when the payload named no agent: the showing is not main's.
 ///
 /// References:
@@ -589,14 +586,14 @@ fn record_injected(id: &str, session_id: &str, way_file: &Path) {
     let mut thread = shown::lock_thread(session_id);
     thread.show(id, thread.epoch());
     drop(thread);
-    stamp_disclosure(id, session_id, session::get_token_position(session_id));
+    stamp_disclosure(id, session_id, session::token_position(session_id));
 }
 
 /// Stamp that a way was disclosed to the session at `tick`: its marker, token
 /// position and epoch. Returns the epoch stamped. Injection and a pull
 /// (ADR-701 §5) both end here, so a pulled way reads as shown to every reader
 /// of these stamps.
-fn stamp_disclosure(id: &str, session_id: &str, tick: u64) -> u64 {
+fn stamp_disclosure(id: &str, session_id: &str, tick: Option<u64>) -> u64 {
     session::stamp_way_marker(id, session_id, tick);
     session::stamp_way_tokens(id, session_id, tick);
     let epoch = session::get_epoch(session_id);
@@ -698,7 +695,7 @@ pub fn way_scored(
     }
     // One transcript read per fire: the same tick dates the row and the
     // stamps below.
-    let token_pos = session::get_token_position(session_id);
+    let token_pos = session::token_position(session_id);
     // A way held by the thread's record logs once per context window; a
     // context-cap or deadline withhold logs every time (it is rare, and each
     // one is a missed delivery).

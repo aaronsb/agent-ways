@@ -257,11 +257,13 @@ pub fn way_is_shown(way_id: &str, session_id: &str) -> bool {
     way_marker_path(way_id, session_id, &current_agent()).exists() || deferred::way_pending(way_id, session_id)
 }
 
-/// Write the way marker with token position, scope, and agent_id.
-pub fn stamp_way_marker(way_id: &str, session_id: &str, token_position: u64) {
+/// Write the way marker with token position (empty when unknown), scope, and
+/// agent_id.
+pub fn stamp_way_marker(way_id: &str, session_id: &str, token_position: Option<u64>) {
     let path = way_marker_path(way_id, session_id, &current_agent());
     ensure_parent(&path);
     let scope = detect_scope(session_id);
+    let token_position = token_position.map(|t| t.to_string()).unwrap_or_default();
     let _ = std::fs::write(&path, format!("{token_position}\t{scope}\t{}", current_agent()));
 }
 
@@ -363,17 +365,19 @@ impl AgentState<'_> {
         self.value(&["epoch"])
     }
 
-    pub fn way_tokens(&self, way_id: &str) -> u64 {
-        self.value(&["way-tokens", way_id, ".value"])
+    /// The token position the way was last shown at, `None` when unknown.
+    pub fn way_tokens(&self, way_id: &str) -> Option<u64> {
+        let path = agent_state_dir_for(self.session_id, self.agent).join("way-tokens").join(way_id).join(".value");
+        path.exists().then(|| read_u64_path(&path))
     }
 
     pub fn check_fires(&self, way_id: &str) -> u64 {
         self.value(&["check-fires", way_id, ".value"])
     }
 
-    /// The agent's token position now, from its own record; 0 when none.
-    pub fn token_position(&self) -> u64 {
-        position_in(None, self.session_id, self.agent).unwrap_or(0)
+    /// The agent's token position now ([`token_position`]).
+    pub fn token_position(&self) -> Option<u64> {
+        position_in(None, self.session_id, self.agent).or_else(|| unrecorded_position(self.session_id))
     }
 
     /// This agent thread's record of the ways it was shown.
@@ -532,14 +536,25 @@ pub(crate) fn transcript_in(
     harness_claude::transcript::of_thread(claude, &thread(project_dir, session_id, agent, hook_transcript))
 }
 
-/// The current agent's token position, as its harness's adapter reports it;
-/// 0 when there is none.
-pub fn get_token_position(session_id: &str) -> u64 {
-    read_token_position(session_id).unwrap_or(0)
+/// The current agent's token position, for a log row or a stamp. A harness
+/// that reports positions and has recorded no turn of the agent yet is at 0.
+/// `None` is unknown, and nothing is written for it.
+///
+/// References:
+/// - ADR-521 item 2: unknown is an answer, never 0.
+pub fn token_position(session_id: &str) -> Option<u64> {
+    read_token_position(session_id).or_else(|| unrecorded_position(session_id))
 }
 
-/// [`get_token_position`], `None` when the agent has no readable record,
-/// so a log row can tell an unknown position from a real 0.
+/// The position of an agent whose harness has recorded no turn of it: 0 for
+/// a harness that reports positions, else unknown.
+fn unrecorded_position(session_id: &str) -> Option<u64> {
+    let support = harness_of_session(session_id).registered().support(harness_api::Facility::TokenPosition);
+    (support == harness_api::Support::Supported).then_some(0)
+}
+
+/// The position the harness has on record for the current agent, `None` when
+/// it has none, whether or not it reports positions.
 pub fn read_token_position(session_id: &str) -> Option<u64> {
     position_in(crate::cmd::show::firing_transcript(), session_id, &current_agent())
 }
@@ -566,9 +581,14 @@ fn token_position_in(
     usage.usage(&thread, harness_api::Owner::Own).known().map_or(0, |u| u.position())
 }
 
-/// Stamp the token position when a way was last shown.
-pub fn stamp_way_tokens(way_id: &str, session_id: &str, position: u64) {
+/// Stamp the token position when a way was last shown. An unknown one leaves
+/// no stamp, the last one included.
+pub fn stamp_way_tokens(way_id: &str, session_id: &str, position: Option<u64>) {
     let path = agent_state_dir(session_id).join("way-tokens").join(way_id).join(".value");
+    let Some(position) = position else {
+        let _ = std::fs::remove_file(&path);
+        return;
+    };
     ensure_parent(&path);
     let _ = std::fs::write(&path, position.to_string());
 }

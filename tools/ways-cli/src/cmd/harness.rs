@@ -58,6 +58,10 @@ pub(crate) fn hook_time(verb: &str) -> Limit<Duration> {
     }
 }
 
+/// The window assumed for a session with no turn on record, whose harness
+/// reports positions.
+pub(crate) const ASSUMED_WINDOW: u64 = harness_claude::context_window::DEFAULT_WINDOW;
+
 /// The adapter whose settings the engine may consult. A neutral hook
 /// identifies its own harness. A standalone ways command uses the default.
 pub(crate) fn settings() -> Option<&'static dyn ways_core::agents::AgentConfig> {

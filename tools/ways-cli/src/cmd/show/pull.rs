@@ -182,7 +182,7 @@ pub(super) fn stamp_as(id: &str, session_id: &str, trigger: Option<&str>) -> Res
         Standing::Open => "refire",
         Standing::Shown | Standing::Waiting(_) => "suppressed",
     };
-    let tick = session::get_token_position(session_id);
+    let tick = session::token_position(session_id);
     stamp_disclosure(id, session_id, tick);
 
     log_pulled(&Pulled {
@@ -192,7 +192,7 @@ pub(super) fn stamp_as(id: &str, session_id: &str, trigger: Option<&str>) -> Res
         session_id,
         project_dir: &fireable.project_dir,
         scope: &fireable.scope,
-        tick: Some(tick),
+        tick,
         window,
         out_of_band,
         epoch_distance,
@@ -314,7 +314,7 @@ fn pull_record(p: &Pulled, agent: &str, ts: &str) -> serde_json::Value {
         "agent": agent,
         "epoch": session::get_epoch(p.session_id),
         // A stamped pull records the position its stamp used. A refused one
-        // reads it here, null when the agent has no readable transcript.
+        // reads it here, null when the harness has none on record.
         "token_position": p.tick.or_else(|| session::read_token_position(p.session_id)),
         "way": p.id,
         "window": p.window,

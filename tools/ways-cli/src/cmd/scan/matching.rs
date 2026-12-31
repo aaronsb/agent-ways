@@ -227,9 +227,11 @@ pub(super) fn log_keyword_gated(
     let domain = way.id.split('/').next().unwrap_or(&way.id);
     // token_position mirrors way_fired (show/mod.rs): the introspection join
     // clusters gated rows into the same turns as fires, so they must carry
-    // the same position signal instead of an implicit 0.
-    let token_pos = session::get_token_position(session_id);
-    session::log_event(&[
+    // the same position signal instead of an implicit 0. An unknown
+    // position is left out.
+    let position: Vec<(&str, serde_json::Value)> =
+        session::token_position(session_id).map(|t| ("token_position", t.to_string().into())).into_iter().collect();
+    let fields = &[
         ("event", "way_keyword_gated"),
         ("way", &way.id),
         ("corpus_id", &way.corpus_id),
@@ -242,8 +244,8 @@ pub(super) fn log_keyword_gated(
         ("scope", scope),
         ("project", project_dir),
         ("session", session_id),
-        ("token_position", &token_pos.to_string()),
-    ]);
+    ];
+    session::log_event_with(fields, &position);
 }
 
 /// Record a keyword-gated way in the scan's decision record (ADR-701 §2), with

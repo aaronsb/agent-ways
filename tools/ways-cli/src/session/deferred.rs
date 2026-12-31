@@ -52,7 +52,8 @@ pub enum Disclosure {
     Way {
         id: String,
         session: String,
-        tick: u64,
+        #[serde(default)]
+        tick: Option<u64>,
         #[serde(default)]
         epoch: Option<u64>,
     },
@@ -164,6 +165,6 @@ mod tests {
     fn a_commit_from_an_older_engine_reads_without_an_epoch() {
         let raw = r#"{"write":"way","id":"d/w","session":"s","tick":7,"curve":{"Exponential":{"half_life":30000}}}"#;
         let Disclosure::Way { id, tick, epoch, .. } = serde_json::from_str(raw).unwrap() else { panic!("not a way") };
-        assert_eq!((id.as_str(), tick, epoch), ("d/w", 7, None));
+        assert_eq!((id.as_str(), tick, epoch), ("d/w", Some(7), None));
     }
 }
