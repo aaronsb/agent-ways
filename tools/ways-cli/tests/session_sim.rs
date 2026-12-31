@@ -1106,7 +1106,7 @@ fn scenario_15_file_lane_orders_by_specificity_and_skips_what_does_not_fit() {
     );
 
     // The next matching edit delivers the skipped way; the others are inside
-    // their refire windows.
+    // held as shown.
     let out = scan_file_isolated(&session, "/work/notes.ordered", &home, &state);
     assert_pretooluse_envelope(&out, "# Marker aa-glob\n");
 

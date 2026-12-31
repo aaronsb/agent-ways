@@ -4,80 +4,40 @@
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
 use anyhow::{anyhow, Context, Result};
-use sensor_trait::Curve;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Sensible upper bound on numeric `refire:` values. Well above any realistic
-/// cadence; catches typos like `refire: 200000` (legacy raw-tokens pasted
+/// Sensible upper bound on numeric `refire:` values. It catches typos like `refire: 200000` (legacy raw-tokens pasted
 /// into the new field).
 const REFIRE_NUMERIC_MAX: f64 = 10.0;
 
 /// ADR-126 refire specification: either a numeric fraction of the session
-/// context window, or a preset name resolved via the config's
-/// `refire_presets` table at fire-evaluation time.
+/// context window, or a name in the config's `refire_presets` table. A way
+/// that fires must carry one, and `ways author lint` checks its form. It no
+/// longer decides when a way returns.
 ///
 /// Untagged deserialization: a YAML scalar parses as `Numeric` if it's a
 /// number, otherwise as `Preset`.
+///
+/// References:
+/// - ADR-715: a way returns after the agent reads it, not after a fraction
+///   of the window.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum RefireSpec {
-    /// Explicit fraction of the context window. `0.2` means "half-life =
-    /// 20% of the current session's context window." Pinned to today's
-    /// model by the author's choice to write a number.
+    /// Explicit fraction of the context window.
     Numeric(f64),
-    /// Preset name (e.g., `rare`, `normal`). Resolved per-fire against the
-    /// `refire_presets` section of the config file, so operators can re-tune
-    /// the whole tree with a single config edit.
+    /// Preset name (e.g., `rare`, `normal`), defined in the
+    /// `refire_presets` section of the config file.
     Preset(String),
 }
 
 impl RefireSpec {
-    /// Resolve preset names against the supplied table. Unknown names
-    /// fail-soft — fall back to the built-in `normal` value and log a
-    /// stderr warning. This is the runtime safety net; `ways author lint` and
-    /// `ways corpus` both reject unknown preset names upstream so fire-time
-    /// typos shouldn't happen in practice.
-    pub fn fraction_with(&self, presets: &HashMap<String, f64>) -> f64 {
-        match self {
-            Self::Numeric(v) => *v,
-            Self::Preset(name) => match presets.get(name) {
-                Some(v) => *v,
-                None => {
-                    eprintln!(
-                        "[ways] unknown refire preset `{}`; falling back to `normal` (0.15). \
-                        Run `ways author lint` to locate the source.",
-                        name
-                    );
-                    0.15
-                }
-            },
-        }
-    }
-
-    /// Resolve to a concrete `Curve::Exponential` given the session's
-    /// context window. Half-life = `fraction × window` (clamped to at least 1
-    /// to avoid a zero-half-life degenerate that would cause immediate
-    /// re-fire on every check).
-    pub fn to_curve(&self, window: u64) -> Curve {
-        self.to_curve_with(window, &crate::config::global().refire_presets)
-    }
-
-    /// Same as [`to_curve`] but resolves preset names against the supplied
-    /// table.
-    pub fn to_curve_with(&self, window: u64, presets: &HashMap<String, f64>) -> Curve {
-        let half_life = (self.fraction_with(presets) * window as f64).round() as u64;
-        Curve::Exponential {
-            half_life: half_life.max(1),
-        }
-    }
-
     /// Strict validation for lint and corpus-generation paths. Returns an
     /// error string (ready for a `ways author lint` ERROR line) when the spec is
     /// malformed — numeric out of sane range, or preset name not in the
-    /// supplied table. Fail-closed at these upstream gates so fire-time
-    /// always sees a spec that resolves cleanly.
+    /// supplied table.
     pub fn validate(&self, presets: &HashMap<String, f64>) -> Result<(), String> {
         match self {
             Self::Numeric(v) => {
@@ -123,26 +83,10 @@ pub struct Frontmatter {
     #[serde(default)]
     #[allow(dead_code)] // parsed for serde compat, accessed via scan's own scope field
     pub scope: Option<String>,
-    /// ADR-126 window-relative refire. Holds the unresolved spec so config
-    /// edits take effect mid-session — resolution happens per fire against the
-    /// then-current window and preset table (via `resolved_curve`). The legacy
-    /// ADR-123 `curve:` field was retired in ADR-159; `refire:` is the sole
-    /// authored cadence field.
+    /// ADR-126 `refire:`, as the author wrote it. A way without one is
+    /// refused at the firing gate.
     #[serde(default)]
     pub refire: Option<RefireSpec>,
-}
-
-impl Frontmatter {
-    /// Resolve the effective curve for fire evaluation, given the session's
-    /// current context window. Resolves from `refire:` (ADR-126) — the sole
-    /// authored cadence field since ADR-159 retired legacy `curve:`.
-    ///
-    /// Returns `None` when `refire:` is unset — static consumers like
-    /// `ways tune locale` and `ways corpus` that don't invoke the engine can still
-    /// parse a way file without requiring it.
-    pub fn resolved_curve(&self, window: u64) -> Option<Curve> {
-        self.refire.as_ref().map(|spec| spec.to_curve(window))
-    }
 }
 
 /// Frontmatter fields that wire a way into a runtime dispatch channel.
@@ -562,12 +506,10 @@ mod tests {
     #[test]
     fn refire_is_optional_for_static_consumers() {
         // Static consumers like `ways tune locale` and `ways corpus` parse way
-        // frontmatter but don't invoke the firing engine, so a missing
-        // refire: field must not error at parse time. The engine path in
-        // session.rs enforces presence at the fire site.
+        // frontmatter but never fire a way, so a missing refire: field must
+        // not error at parse time. The show path enforces it.
         let fm = parse_yaml("description: no refire\n");
         assert!(fm.refire.is_none());
-        assert!(fm.resolved_curve(200_000).is_none());
     }
 
     #[test]
@@ -588,31 +530,10 @@ mod tests {
         }
     }
 
+    /// A `curve:` block, retired by ADR-159, beside `refire:` changes nothing
+    /// that is read.
     #[test]
-    fn refire_numeric_resolves_to_exponential_at_window() {
-        // 0.2 of a 1M window = 200k half-life.
-        let fm = parse_yaml("description: test\nrefire: 0.2\n");
-        let curve = fm.resolved_curve(1_000_000).expect("should resolve");
-        match curve {
-            Curve::Exponential { half_life } => assert_eq!(half_life, 200_000),
-            other => panic!("expected Exponential, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn refire_numeric_scales_with_window() {
-        // Same fraction on a 200k window = 40k half-life.
-        let fm = parse_yaml("description: test\nrefire: 0.2\n");
-        let curve = fm.resolved_curve(200_000).expect("should resolve");
-        match curve {
-            Curve::Exponential { half_life } => assert_eq!(half_life, 40_000),
-            other => panic!("expected Exponential, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn refire_wins_over_curve_when_both_present() {
-        // ADR-126: `refire:` takes precedence over `curve:`.
+    fn refire_is_read_beside_a_retired_curve_block() {
         let fm = parse_yaml(
             "description: test\n\
              refire: 0.3\n\
@@ -620,33 +541,7 @@ mod tests {
              type: Exponential\n  \
              half_life: 99999\n",
         );
-        let curve = fm.resolved_curve(1_000_000).expect("should resolve");
-        match curve {
-            Curve::Exponential { half_life } => {
-                // 0.3 × 1M = 300k, not the 99_999 from the `curve:` block.
-                assert_eq!(half_life, 300_000);
-            }
-            other => panic!("expected Exponential, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn resolved_curve_is_none_when_refire_absent() {
-        let fm = parse_yaml("description: static consumer only\n");
-        assert!(fm.resolved_curve(1_000_000).is_none());
-    }
-
-    #[test]
-    fn refire_half_life_clamped_to_one() {
-        // Defensive: zero fraction → zero half_life would degenerate
-        // Curve::salience_at to 0.0 at delta=0, causing immediate re-fire.
-        // Clamp to 1 so the curve is well-defined even on pathological input.
-        let spec = RefireSpec::Numeric(0.0);
-        let curve = spec.to_curve(1_000_000);
-        match curve {
-            Curve::Exponential { half_life } => assert_eq!(half_life, 1),
-            other => panic!("expected Exponential, got {:?}", other),
-        }
+        assert!(matches!(fm.refire, Some(RefireSpec::Numeric(v)) if (v - 0.3).abs() < 1e-9), "{:?}", fm.refire);
     }
 
     fn preset_table() -> HashMap<String, f64> {
@@ -656,30 +551,6 @@ mod tests {
         m.insert("normal".to_string(), 0.15);
         m.insert("frequent".to_string(), 0.05);
         m
-    }
-
-    #[test]
-    fn refire_preset_resolves_via_table() {
-        let presets = preset_table();
-        let spec = RefireSpec::Preset("rare".to_string());
-        assert!((spec.fraction_with(&presets) - 0.4).abs() < 1e-9);
-
-        // to_curve_with uses the same resolution
-        let curve = spec.to_curve_with(1_000_000, &presets);
-        match curve {
-            Curve::Exponential { half_life } => assert_eq!(half_life, 400_000),
-            other => panic!("expected Exponential, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn refire_preset_unknown_falls_back_to_normal() {
-        // Fire-time path: unknown preset shouldn't panic. Falls back to 0.15
-        // (normal-equivalent) so the session keeps working. Stderr warning
-        // is emitted but not asserted on here.
-        let presets = preset_table();
-        let spec = RefireSpec::Preset("nonexistent".to_string());
-        assert!((spec.fraction_with(&presets) - 0.15).abs() < 1e-9);
     }
 
     #[test]

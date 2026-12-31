@@ -222,8 +222,7 @@ pub(super) fn lint_file(
 
     // ADR-126: fail-closed preset/numeric validation. Lint is the primary
     // gate for typo detection; corpus-generation echoes this check. Fire
-    // time has a soft fallback (see RefireSpec::fraction) so a bypassed
-    // lint doesn't crash a live session, but that path logs to stderr.
+    // time reads only that the field is there.
     if has_refire {
         if let Some(raw) = get_field_value(&fm_str, "refire") {
             let spec = if let Ok(n) = raw.trim().parse::<f64>() {

@@ -24,7 +24,6 @@ rust-stemmers = "1.2"
 agent-fmt = { path = "../agent-fmt" }
 agent-identity = { path = "../agent-identity" }
 agent-theme = { path = "../agent-theme" }
-sensor-trait = { path = "../sensor-trait" }
 ways-core = { path = "../ways-core" }
 # Detection of each harness from its registry row (ADR-520 item 2).
 activation-core = { path = "../activation-core" }

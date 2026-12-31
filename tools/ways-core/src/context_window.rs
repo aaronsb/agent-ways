@@ -5,8 +5,7 @@
 //! The single source of truth for a model's context window (ADR-166).
 //!
 //! The window is the denominator of nearly everything downstream: the
-//! `ways context` gauge divides by it, ADR-126 scales way refire half-lives
-//! against it, and `sensor-peers` reports peer pressure as a fraction of it. It
+//! `ways context` gauge divides by it, and `sensor-peers` reports peer pressure as a fraction of it. It
 //! used to be answered by three drifting substring heuristics that disagreed with
 //! each other; it is now answered here, once.
 //!

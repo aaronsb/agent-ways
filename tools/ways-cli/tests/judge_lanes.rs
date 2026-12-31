@@ -705,7 +705,7 @@ fn a_blocked_parent_keeps_its_place_before_its_child() {
     assert_eq!(order, [("judged/dropper", "judge_block"), ("judged/dropper/kid", "fired")], "{r:#}");
 }
 
-/// A candidate the refire curve holds is never injected and never holds the
+/// A candidate the record of shown ways holds is never injected and never holds the
 /// call. Under claude-code `held_sample: 1` starts no detached judge for it:
 /// the way the judge blocked on the first call is judged again on the hot
 /// path, and the held one is only logged as skipped, once.

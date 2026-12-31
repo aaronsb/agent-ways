@@ -958,8 +958,8 @@ fn scan_ways_dir(
         };
 
         // ADR-126: surface malformed refire specs at corpus time. Corpus is a
-        // frequently-invoked gate (CI, local rebuilds), so typos caught here
-        // don't have to wait for a session to misfire. Warnings are
+        // frequently-invoked gate (CI, local rebuilds), so a typo shows here
+        // before anyone runs lint. Warnings are
         // stderr-only — `ways author lint` is the hard gate and escalates.
         if let Some(spec) = &fm.refire {
             if let Err(msg) = spec.validate(presets) {
