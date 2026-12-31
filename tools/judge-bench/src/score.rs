@@ -220,19 +220,19 @@ pub struct Rates {
 impl Rates {
     /// The share of passes labelled y.
     pub fn precision(&self) -> Option<f64> {
-        (self.tp + self.fp > 0.0).then(|| self.tp / (self.tp + self.fp))
+        (self.tp + self.fp > 0.0).then_some(self.tp / (self.tp + self.fp))
     }
     /// Passes labelled n, per 100 candidates.
     pub fn misfires(&self) -> Option<f64> {
-        (self.pos + self.neg > 0.0).then(|| 100.0 * self.fp / (self.pos + self.neg))
+        (self.pos + self.neg > 0.0).then_some(100.0 * self.fp / (self.pos + self.neg))
     }
     /// The share of n items blocked.
     pub fn tnr(&self) -> Option<f64> {
-        (self.neg > 0.0).then(|| (self.neg - self.fp) / self.neg)
+        (self.neg > 0.0).then_some((self.neg - self.fp) / self.neg)
     }
     /// The share of y items passed.
     pub fn recall(&self) -> Option<f64> {
-        (self.pos > 0.0).then(|| self.tp / self.pos)
+        (self.pos > 0.0).then_some(self.tp / self.pos)
     }
     /// Precision, misfires per 100, TNR and recall, in that order.
     pub fn all(&self) -> [Option<f64>; 4] {
