@@ -234,7 +234,7 @@ The harness settings agent-ways writes, the guards it adds, and its own settings
 | Settings three-way merge<br>`settings-merge` | Writes only agent-ways' own keys in the harness's settings file, against a saved copy of what it last wrote, and backs out when the operator's part changed. | install | 142, 169, 500 | `settings-merge` | shipped | yes | unknown |
 | Secret-path deny list<br>`secret-path-deny` | Adds read denials for secret paths such as ~/.ssh, ~/.aws and .env files to the harness's permissions, unless the operator switches it off. | config | 152 | `settings-merge` | shipped | yes | unknown |
 | Session-link guard<br>`session-link-guard` | Denies a commit, pull request or issue command whose text carries a link to the session transcript, as a backstop to the harness's own attribution setting. | config | 167, 181 | `hook:pre-tool`, `settings-merge` | shipped | yes | unknown |
-| ways settings<br>`settings-registry` | `ways settings` reads and writes the user and project ways settings through one typed registry, from the command line or a tabbed screen. | config | 115, 503, 504, 510, 516, 518 | `none` | shipped | yes | unknown |
+| ways settings<br>`settings-registry` | `ways settings` reads and writes the user and project ways settings through one typed registry, from the command line or a tabbed screen. An option every agent shares has one name, and `ways settings agents` shows each agent's value, its source and whether that harness can honour it. | config | 115, 503, 504, 510, 516, 518, 521 | `none` | shipped | yes | unknown |
 
 ## Themes and display
 

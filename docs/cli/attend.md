@@ -773,7 +773,7 @@ Run the keepwarm judgment once: print the `keepwarm:` wake line when one is due,
 
 ###### **Options:**
 
-* `--policy` — Apply the continuity policy: from each turn's end, one wake the margin before the cache lapses, counted from the operator's last prompt and bounded by mods.attend.continuity, then one wrap turn; in relay mode, a compaction and a resume after it
+* `--policy` — Apply the continuity policy: from each turn's end, one wake the margin before the cache lapses, counted from the operator's last prompt and bounded by attend.continuity, then one wrap turn; in relay mode, a compaction and a resume after it
 * `--json` — Print the decision as one JSON object: action (none, keepalive, drain, wrap, compact or finish), text, next_at, count, max, wraps_at, reason, and exit for an armed or finished exit
 * `--autocompact <AUTOCOMPACT>` — The autocompact gate as the host read it: on, off or unknown. The policy runs only with off; unknown counts as on
 
@@ -781,10 +781,10 @@ Run the keepwarm judgment once: print the `keepwarm:` wake line when one is due,
 
   Possible values: `on`, `off`, `unknown`
 
-* `--skills <SKILLS>` — The skills the session lists, comma-separated, as the host read them. The wrap and the compaction after it run only when mods.attend.continuity.wrap_skill names one of them. Absent, as from a host that predates the flag, the wrap is not held to a listing
+* `--skills <SKILLS>` — The skills the session lists, comma-separated, as the host read them. The wrap and the compaction after it run only when attend.continuity.wrap_skill names one of them. Absent, as from a host that predates the flag, the wrap is not held to a listing
 * `--skills-unread` — The host could not read the session's skills: no wrap or compaction
 * `--skills-partial` — The --skills listing was cut short by the host's budget: a skill missing from it is not held against the wrap
-* `--fill <FILL>` — The context's tokens at a main-loop turn's end, for relay's fill path: with relay on, a fill past mods.attend.continuity.relay_at_pct of --window starts the drain with one drain turn, a fill past mods.attend.continuity.hard_at_pct sends a wrap, and a fill under the drain point ends the drain
+* `--fill <FILL>` — The context's tokens at a main-loop turn's end, for relay's fill path: with relay on, a fill past attend.continuity.relay_at_pct of --window starts the drain with one drain turn, a fill past attend.continuity.hard_at_pct sends a wrap, and a fill under the drain point ends the drain
 * `--window <WINDOW>` — The model's whole context window, in tokens
 * `--native-at <NATIVE_AT>` — Claude Code's own autocompact threshold, in tokens; with autocompact on, the hard line sits five points of the window under it where that is lower
 * `--pending <COUNTS>` — What still runs, as the host counted it: agents=N,shells=N,watchers=N. While an exit is armed, these and the threads awaiting a reply keep the cache warm up to the price of what replaces the session. A count left out is the last Stop hook's: its subagents, teammates, cloud sessions and workflows as agents, its shells, and its monitors and MCP tasks as watchers
@@ -836,7 +836,7 @@ Record the compaction after the wrap, for the status card and so nothing more fo
 ###### **Options:**
 
 * `--failed <FAILED>` — Why the compaction failed; absent when it ran
-* `--trigger <TRIGGER>` — boundary: the boundary tool started the compaction, and its resume counts toward mods.attend.continuity.max_relays. Refused with exit 1, recording nothing, while a relay wrap waits to be judged
+* `--trigger <TRIGGER>` — boundary: the boundary tool started the compaction, and its resume counts toward attend.continuity.max_relays. Refused with exit 1, recording nothing, while a relay wrap waits to be judged
 
   Possible values: `boundary`
 
@@ -888,7 +888,7 @@ Record the judge's verdict for a boundary wrap, its answer on the handoff, the a
 * `--operator-turn` — An operator's prompt started this turn, or waits to start the next: no resume follows a compact, and a doubt does not compact
 * `--focus <FOCUS>` — The compact message the agent gave the boundary tool: the compaction's instructions open with it, then a blank line, then the instructions built from the handoff
 * `--handoff-file <PATH>` — The handoff file to check and build from, as the attend mod reads it: the path `ways handoff path` prints for the directory the session started in. Without it, the session's handoff keyed by the project of the directory the session record names
-* `--json` — Print one JSON object, every field present: recorded; armed; acted_on, false where mods.attend.keepwarm is off and otherwise armed; the move recorded; compact_refused, why a compact was recorded as another move, or null; no_resume, why no resume follows a compact, or null; wrap, the route the handoff takes for a doubt (where it goes and the handoff: line it opens with), or null; instructions, the compaction's, for a compact or a doubt the mod compacts on, or null; and resume, the turn after a compact that may resume, or null. A refusal prints none
+* `--json` — Print one JSON object, every field present: recorded; armed; acted_on, false where attend.keepwarm is off and otherwise armed; the move recorded; compact_refused, why a compact was recorded as another move, or null; no_resume, why no resume follows a compact, or null; wrap, the route the handoff takes for a doubt (where it goes and the handoff: line it opens with), or null; instructions, the compaction's, for a compact or a doubt the mod compacts on, or null; and resume, the turn after a compact that may resume, or null. A refusal prints none
 
 
 

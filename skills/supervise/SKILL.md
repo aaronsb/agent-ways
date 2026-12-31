@@ -38,17 +38,17 @@ The operator's words: "It's guidance not a hard rule. Supervisors supervise not 
 
    ```bash
    ways context --json | jq -r .session
-   ways settings get mods.attend.continuity.relay --project <worker dir>     # on
-   ways settings get mods.attend.continuity.wrap_to --project <worker dir>   # this session's id
-   ways settings get mods.attend.continuity.relay --project <this session's directory>   # off, for this session
+   ways settings get attend.continuity.relay --project <worker dir>     # on
+   ways settings get attend.continuity.wrap_to --project <worker dir>   # this session's id
+   ways settings get attend.continuity.relay --project <this session's directory>   # off, for this session
    ```
 
 4. **Give the operator the lines** for each setting that differs. These are the operator's settings, so print the commands for the operator to run in their own shell and write nothing yourself:
 
    ```bash
-   ways settings set mods.attend.continuity.wrap_to <this session id> --project <worker dir>
-   ways settings set mods.attend.continuity.relay on --project <worker dir>
-   ways settings set mods.attend.continuity.relay off --project <this session's directory>
+   ways settings set attend.continuity.wrap_to <this session id> --project <worker dir>
+   ways settings set attend.continuity.relay on --project <worker dir>
+   ways settings set attend.continuity.relay off --project <this session's directory>
    ```
 
    The worker needs the one-hour cache tier. On the five-minute tier its warm window is a few minutes and a 30-minute loop misses it; say so if the operator mentions that tier.

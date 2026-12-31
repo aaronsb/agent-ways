@@ -188,19 +188,56 @@ Removed with the hand-written parser (ADR-506; the release notes say how to move
 - `attend config lint --fix` and `--check`: `attend config lint` exits 3 with findings, and `ways settings fix <section>` repairs them;
 - the startup refusal of `burst_window`: it is an unknown key like any other.
 
-## The attend mod's settings
+## Options for every agent
 
-The attend mod's settings live in the ways config, not in these files ([`mod.md`](mod.md#configuration)). [ADR-512](../architecture/platform/ADR-512-each-shipped-claude-code-mod-has-one-wanted-state-in-settings-under-mods-name-and-ways-manage-converges-every-target-to-it.md) renamed their section from `attend_mod` to `mods.attend`, under the same key names. Nothing reads `attend_mod`, so until a file is moved its values are not read: a project that set `listening: active` starts its sessions dormant, and each other value reads as its default.
+How attend runs in a session, `attend.listening`, the poll timing, `attend.keepwarm` and `attend.continuity.*`, is set in the ways config, not in these files. Each option has one name, one meaning and one default for every agent:
+
+```yaml
+attend:
+  listening: active
+```
+
+| Where | File | Holds for |
+|---|---|---|
+| `ways settings set <option> <value>` | `~/.config/agent-ways/config.yaml` | every agent |
+| `... --target <home>`, such as `~/.codex` | the settings file of that agent's home | that agent |
+| `... --project <dir>` | the project's `.agents/ways.yaml` | every agent in that project |
+
+A lower row wins over a higher one. A project has no file for one agent.
+
+`ways settings agents [option]` shows, for each agent, the value in force, the file it came from, and whether that harness can honour it. Codex honours `listening`, `poll_seconds`, `slow_poll_seconds` and `quiet_minutes` on Linux, and `preamble_every_turns`. The other options have no effect in Codex, and setting one says so.
+
+### Former names
+
+Each harness had names of its own for these options. They are still read, for the agent they were for:
+
+| Former name | Now | Read by |
+|---|---|---|
+| `mods.attend.<option>` | `attend.<option>` | Claude Code |
+| `harnesses.claude-code.extensions.attend.<option>` | `attend.<option>` | Claude Code |
+| `harnesses.codex.extensions.attend.<option>` | `attend.<option>` | Codex |
+| `mods.attend.keepalive.<option>` | `attend.continuity.<option>`, with `enabled` now `keepalive` | Claude Code |
+
+Every agent reads `preamble_every_turns` and `wake_on_cold` under Claude Code's former names too, as it did before. `ways settings help <option>` lists an option's former names.
+
+- Within one file, the core name wins over a former one. Across files, the higher file wins, whichever name it uses.
+- `set` and `unset` take any of the names. They write the core name, remove the former ones from that file, both agents' among them, and say what they removed. So a value set by a former name holds for every agent.
+- Where one file holds two names with different values, `ways settings` and `ways settings lint` say which is read.
+- An attend, attend-chat or ways from before the core names does not read them. It ignores `attend:` in a file and uses the values under the former names, or the defaults. A session keeps the binary and the mod it started with, so restart sessions after an update. After going back to an older release, set the values again under the former names.
+
+## The retired `attend_mod` section
+
+The section of these options was `attend_mod` first, then `mods.attend`, and is `attend` now, under the same key names. Nothing reads `attend_mod`, so until a file is moved its values are not read: a project that set `listening: active` starts its sessions dormant, and each other value reads as its default.
 
 `ways settings lint` names each file that holds it, with the command that moves it, and changes none of them. So do `ways manage update --what-if` and `ways manage update --commit` once this release is installed. The update that installs this release runs the previous release's updater, which does not know the section is retired and reports neither. Run `ways settings lint` after that update to see every file:
 
 ```bash
-ways settings fix mods.attend                      # the user config
-ways settings fix mods.attend --target <dir>       # a target's own config
-ways settings fix mods.attend --project <dir>      # a project's .agents/ways.yaml
+ways settings fix attend.session                   # the user config
+ways settings fix attend.session --target <dir>    # a target's own config
+ways settings fix attend.session --project <dir>   # a project's .agents/ways.yaml
 ```
 
-Where the file has no `mods` section, fix renames the block in place: `attend_mod:` becomes `mods:` and `attend:`, and every line under it, comments included, moves with its value. Where `mods` exists, each value is written under `mods.attend` one by one and the old block is removed with the comments inside it, which fix says. A value the file already holds under `mods.attend` stays, and so does a value of another shape where a section was expected; fix names each old value it dropped and why. Comments outside the block stay.
+Where the file has no `attend` section, fix renames the block in place: `attend_mod:` becomes `attend:`, and every line under it, comments included, stays with its value. Where the file holds these options already, each value is written under `attend` one by one and the old block is removed with the comments inside it, which fix says. A value the file already holds, under the core name or a former one, stays, and so does a value of another shape where a section was expected; fix names each old value it dropped and why. Comments outside the block stay.
 
 ## Related
 
@@ -212,3 +249,8 @@ Where the file has no `mods` section, fix renames the block in place: `attend_mo
 - **ADR-403** — sensors as files under one spec
 - [`authoring-sensors.md`](authoring-sensors.md) — the sensor file spec, its layers and the project allow-list
 - [`sensors.md`](sensors.md) — the shipped sensors and their values
+
+## References
+
+- ADR-512: the move from `attend_mod` to `mods.attend`.
+- ADR-521: one name for each option in every agent, and the former names.

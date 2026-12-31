@@ -28,7 +28,7 @@ Attend gives the session the awareness an employee would otherwise have ambientl
 
 ## Starting
 
-**Codex on Linux.** When the operator sets `harnesses.codex.extensions.attend.listening` to `active`, Attend can wake a fresh interactive session for a direct message or an addressed post in #open. Ordinary #open posts wait. Use the agent-ways MCP tools `attend_peers`, `attend_inbox`, `attend_reply` and `attend_send`. To answer a specific message pass its signal ID as `re`. The adapter handles scheduling automatically. Do not start a poller. The Claude Code mod tools `attend_listen` and `attend_boundary` are specific to Claude Code.
+**Codex on Linux.** When the operator sets `attend.listening` to `active`, Attend can wake a fresh interactive session for a direct message or an addressed post in #open. Ordinary #open posts wait. Use the agent-ways MCP tools `attend_peers`, `attend_inbox`, `attend_reply` and `attend_send`. To answer a specific message pass its signal ID as `re`. The adapter handles scheduling automatically. Do not start a poller. The Claude Code mod tools `attend_listen` and `attend_boundary` are specific to Claude Code.
 
 ### Claude Code
 
@@ -38,7 +38,7 @@ Attend gives the session the awareness an employee would otherwise have ambientl
 
 **The boundary tool.** `attend_boundary` is listed in every interactive session with the mod, listening or not. Call it at the end of a wrap, in any turn, as the wrap skill says; a `compact` call passes `focus`. Act on the outcome its result names.
 
-**Starting active is the operator's setting.** A project starts its sessions listening with `mods.attend.listening: active` in its `.agents/ways.yaml`. The operator sets it, in that file or with `ways settings set mods.attend.listening active --project <dir>` from their own shell. When asked to make a project listen, call `attend_listen` for this session and give the operator that line.
+**Starting active is the operator's setting.** A project starts its sessions listening with `attend.listening: active` in its `.agents/ways.yaml`. The operator sets it, in that file or with `ways settings set attend.listening active --project <dir>` from their own shell. When asked to make a project listen, call `attend_listen` for this session and give the operator that line.
 
 **Your name.** A join's result says `you are <name>`, such as `you are Chaucer-alpha`. Peers see you by that name. `attend peer whoami --display` prints it at any time.
 
@@ -136,7 +136,7 @@ attend keepwarm off                  # disarm
 attend keepwarm status               # cache state, context size, cold price, window remaining, cold writes
 ```
 
-A delivery beginning `keepwarm:` asks for one word and no tools. Do not investigate it. The turn it produces is what keeps the prompt cache warm. Arming is the operator's call. Keepwarm arms three hours on its own after a paid cold write, and `attend keepwarm status` shows the arithmetic. `mods.attend.keepwarm: off` turns it off. After a `stop` or a `doubt` at a work boundary, keepwarm wakes the session only while something is pending or the session holds detail its handoff lacks, and while that costs less than replacing it; then the cache lapses, and attend marks the session finished until the operator's next prompt.
+A delivery beginning `keepwarm:` asks for one word and no tools. Do not investigate it. The turn it produces is what keeps the prompt cache warm. Arming is the operator's call. Keepwarm arms three hours on its own after a paid cold write, and `attend keepwarm status` shows the arithmetic. `attend.keepwarm: off` turns it off. After a `stop` or a `doubt` at a work boundary, keepwarm wakes the session only while something is pending or the session holds detail its handoff lacks, and while that costs less than replacing it; then the cache lapses, and attend marks the session finished until the operator's next prompt.
 
 ### Stopping
 

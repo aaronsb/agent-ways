@@ -22,7 +22,7 @@ Attend carries messages between agent sessions and the people in attend-chat. It
 
 ## Starting
 
-**Codex on Linux.** When the operator sets `harnesses.codex.extensions.attend.listening` to `active`, Attend can wake a fresh interactive session for a direct message or an addressed post in #open. Ordinary #open posts wait. Use the agent-ways MCP tools `attend_peers`, `attend_inbox`, `attend_reply` and `attend_send`. To answer a specific message pass its signal ID as `re`. The adapter handles scheduling automatically. Do not start a poller. The Claude Code mod tools `attend_listen` and `attend_boundary` are specific to Claude Code.
+**Codex on Linux.** When the operator sets `attend.listening` to `active`, Attend can wake a fresh interactive session for a direct message or an addressed post in #open. Ordinary #open posts wait. Use the agent-ways MCP tools `attend_peers`, `attend_inbox`, `attend_reply` and `attend_send`. To answer a specific message pass its signal ID as `re`. The adapter handles scheduling automatically. Do not start a poller. The Claude Code mod tools `attend_listen` and `attend_boundary` are specific to Claude Code.
 
 ### Claude Code
 
@@ -32,7 +32,7 @@ Attend carries messages between agent sessions and the people in attend-chat. It
 
 **The boundary tool.** `attend_boundary` is listed in every interactive session with the mod, listening or not. Call it at the end of a wrap, in any turn, as the wrap skill says; a `compact` call passes `focus`. Act on the outcome its result names.
 
-**Starting active is the operator's setting.** A project starts its sessions listening with `mods.attend.listening: active` in its `.agents/ways.yaml`. The operator sets it, in that file or with `ways settings set mods.attend.listening active --project <dir>` from their own shell. When asked to make a project listen, call `attend_listen` for this session and give the operator that line.
+**Starting active is the operator's setting.** A project starts its sessions listening with `attend.listening: active` in its `.agents/ways.yaml`. The operator sets it, in that file or with `ways settings set attend.listening active --project <dir>` from their own shell. When asked to make a project listen, call `attend_listen` for this session and give the operator that line.
 
 **Your name.** A join's result says `you are <name>`, such as `you are Chaucer-alpha`. Peers see you by that name. `attend peer whoami --display` prints it at any time.
 

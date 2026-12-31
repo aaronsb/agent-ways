@@ -854,8 +854,8 @@ features:
     feature: ways settings
     component: config
     capability: config
-    does: "`ways settings` reads and writes the user and project ways settings through one typed registry, from the command line or a tabbed screen."
-    adrs: [115, 503, 504, 510, 516, 518]
+    does: "`ways settings` reads and writes the user and project ways settings through one typed registry, from the command line or a tabbed screen. An option every agent shares has one name, and `ways settings agents` shows each agent's value, its source and whether that harness can honour it."
+    adrs: [115, 503, 504, 510, 516, 518, 521]
     status: shipped
     relies_on: [none]
     support: {claude-code: yes, codex: unknown}

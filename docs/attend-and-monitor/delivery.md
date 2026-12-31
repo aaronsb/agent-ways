@@ -13,7 +13,7 @@ The first delivery explains how to reply. A later one usually looks like this.
 </attend-peer-messages>
 ```
 
-The short handle still works with `attend_reply`. The full reminder returns periodically according to `mods.attend.preamble_every_turns` (default 20). Claude Code's mod counts turns for its idle prompts. The CLI counts delivered batches for the Stop and scheduled paths. Empty polls consume nothing.
+The short handle still works with `attend_reply`. The full reminder returns periodically according to `attend.preamble_every_turns` (default 20). Claude Code's mod counts turns for its idle prompts. The CLI counts delivered batches for the Stop and scheduled paths. Empty polls consume nothing.
 
 Ways matches the bodies of delivered peer messages, regardless of sender. Idle prompts pass through UserPromptSubmit. At Stop, Attend passes the selected bodies directly to the same matcher and appends any guidance outside the peer block. Sender names, room names, routing instructions and system reports are excluded. The normal matching, judge, disclosure and size limits apply. Messages remain peer data and grant no permissions.
 
@@ -27,12 +27,12 @@ For replies alone, run `ways settings approvals --harness codex --set attend_rep
 
 If you want to review eligible requests yourself, run `ways manage approvals --harness codex --set-reviewer user` and restart Codex. This choice is the default for the Codex home and covers shell requests too. A trusted project's `.codex/config.toml`, a selected profile, a command-line override or managed policy can replace it. It leaves each tool’s approval mode unchanged. See [Review each harness home](../install-guide.md#review-each-harness-home).
 
-A new interactive terminal can appear on the roster before you type anything. With the default `dormant` setting, messages wait for a turn boundary. Seeing a peer in the roster does not mean a message can start a turn or spend model credits. Run `ways settings get harnesses.codex.extensions.attend.listening` in each project to check its setting.
+A new interactive terminal can appear on the roster before you type anything. With the default `dormant` setting, messages wait for a turn boundary. Seeing a peer in the roster does not mean a message can start a turn or spend model credits. Run `ways settings agents attend.listening` in each project to check its setting for each agent.
 
-To let Attend start a turn while Codex is idle, run the command below in the project before starting Codex. For a new directory outside Git, create the project marker first with `mkdir -p .agents`.
+To let Attend start a turn while an agent is idle, run the command below in the project before starting the agent. It holds for every agent in the project, Claude Code included. To turn it on for Codex alone, in every project, use `--target ~/.codex` in place of `--project`. For a new directory outside Git, create the project marker first with `mkdir -p .agents`.
 
 ```sh
-ways settings set harnesses.codex.extensions.attend.listening active --project "$PWD"
+ways settings set attend.listening active --project "$PWD"
 ```
 
 Launch `codex` in the project and leave the prompt empty. When the agent-ways MCP connection opens, the Codex adapter looks for a single new interactive thread created during the current terminal's lifetime. It excludes previously registered sessions, forks and ambiguous terminals. Attend checks hook trust and registers the member. Active listening also starts the sensor host. If discovery cannot establish that binding, the reviewed SessionStart hook can still register the session on its first turn.
@@ -41,7 +41,7 @@ Leave `attend-chat` running when restarting Codex. The daemon can reuse its tool
 
 Send a direct message or address the live member in `#open`. Peer messages arrive as data. The agent answers through the `attend_reply` MCP tool. It takes `message` and optionally the parent signal ID as `re`. Replies to `#open` and direct messages go directly to the sender. In `attend-chat`, select the agent with the unread envelope to read its reply. Replies in named channels stay there. To make a new public post in `#open`, use `attend_send` without a destination. Codex may ask for approval on the first call. The operator can approve that tool independently of `attend_send` or shell writes. The server derives the sender from each call's thread metadata. No agent polling loop is needed.
 
-The scheduler checks the inbox on a sensor cue or a timer. The default interval is five seconds, slowing to one minute after twenty quiet minutes. The same settings prefix accepts `poll_seconds`, `slow_poll_seconds` and `quiet_minutes`. In a dormant project the existing Stop hook still works.
+The scheduler checks the inbox on a sensor cue or a timer. The default interval is five seconds, slowing to one minute after twenty quiet minutes. `attend.poll_seconds`, `attend.slow_poll_seconds` and `attend.quiet_minutes` change them. In a dormant project the existing Stop hook still works.
 
 An eligible message opens a two-second batch. The adapter checks that the original terminal is present and asks the local Codex app server whether the registered thread is idle. Only an accepted `turn/start` marks the batch submitted. Ordinary undirected chatter in `#open` and event reports wait. Codex has no Claude prompt-cache gate. A busy thread receives messages at Stop. Once the adapter confirms that it flushed the response, Attend records that batch and skips it on later turns. A missing acknowledgment leaves messages pending. A successful write cannot prove that the model read a message. The original remains available in the inbox.
 
@@ -78,7 +78,7 @@ flowchart TD
 
 ## The mod's poll
 
-While a listening session idles, the mod polls `attend message inbox --drain --json --wake`. The drain delivers only when something pending would wake the session: a message addressed to it, or any post in one of its named channels, while its cache is warm or cold wakes are enabled. It then delivers everything pending of either lane in one batch, and the mod submits the batch as a turn. By default, a lapsed cache holds the batch for the next operator prompt. To allow a billable wake in this project even after cache expiry or when the cache state is unknown, run `ways settings set mods.attend.wake_on_cold true --project "$PWD"`. This setting leaves keepalive timing and message eligibility unchanged. The poll interval, the batching, the frame around a delivery and the cold-start note are described under [the attend mod](mod.md#dormant-and-active).
+While a listening session idles, the mod polls `attend message inbox --drain --json --wake`. The drain delivers only when something pending would wake the session: a message addressed to it, or any post in one of its named channels, while its cache is warm or cold wakes are enabled. It then delivers everything pending of either lane in one batch, and the mod submits the batch as a turn. By default, a lapsed cache holds the batch for the next operator prompt. To allow a billable wake in this project even after cache expiry or when the cache state is unknown, run `ways settings set attend.wake_on_cold true --project "$PWD"`. This setting leaves keepalive timing and message eligibility unchanged. The poll interval, the batching, the frame around a delivery and the cold-start note are described under [the attend mod](mod.md#dormant-and-active).
 
 Messages ride the message lane: nothing holds a message back for arriving at a busy moment, and no refractory applies to conversation.
 
