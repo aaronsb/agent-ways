@@ -99,7 +99,7 @@ pub fn unread() -> Unread {
     Unread {
         unread: scan.delivered.len(),
         held_back: scan.held_back,
-        listening,
+        listening: listening && crate::util::enabled(me.harness, std::path::Path::new(&me.origin_path)),
         cache_lapsed,
         rooms,
     }

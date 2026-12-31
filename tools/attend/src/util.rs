@@ -93,11 +93,17 @@ pub(crate) fn own_session_id() -> Option<String> {
 /// - ADR-521 item 1: an option has one name for every agent, and a value
 ///   for one agent is in the settings file of its home.
 pub(crate) fn option(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path, name: &str) -> Option<serde_yaml::Value> {
+    resolved(harness, cwd, name)?.0
+}
+
+/// [`option`], with the file that sets it; no file for a default.
+fn resolved(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path, name: &str) -> Option<(Option<serde_yaml::Value>, Option<std::path::PathBuf>)> {
     use ways_core::settings;
     let key = agent_settings::Registry::new(vec![&settings::SCHEMA]).lookup(name)?;
     let root = settings::project_root(cwd);
     let layers = settings::layers_for(harness.unwrap_or(ways_core::config::DEFAULT_HARNESS), root.as_deref().unwrap_or(cwd));
-    agent_settings::load::resolve(key.spec, &key.bound, &layers).value
+    let r = agent_settings::load::resolve(key.spec, &key.bound, &layers);
+    Some((r.value, r.layer.and_then(|i| layers[i].path.clone())))
 }
 
 /// Whether attend runs in the sessions of `harness` under `cwd`: the option
@@ -107,7 +113,14 @@ pub(crate) fn option(harness: Option<harness_api::HarnessKind>, cwd: &std::path:
 /// References:
 /// - ADR-521 item 3: attend has its own switch, and each of its hooks checks it.
 pub(crate) fn enabled(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path) -> bool {
-    option(harness, cwd, "attend.enabled").and_then(|v| v.as_bool()) != Some(false)
+    switched_off(harness, cwd).is_none()
+}
+
+/// The file that switches attend off for the sessions of `harness` under
+/// `cwd`; `None` where it is on.
+pub(crate) fn switched_off(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path) -> Option<std::path::PathBuf> {
+    let (value, file) = resolved(harness, cwd, ways_core::settings::ATTEND_SWITCH)?;
+    (value.and_then(|v| v.as_bool()) == Some(false)).then(|| file.unwrap_or_default())
 }
 
 /// Unread status and the wake drain must agree on whether a cold cache

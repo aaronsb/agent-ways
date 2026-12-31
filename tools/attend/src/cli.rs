@@ -1182,7 +1182,8 @@ pub enum ListenCmd {
     /// Channel memberships are kept; a later join or `listen on` listens
     /// again
     Off,
-    /// Print `listening` or `not listening` (default)
+    /// Print `listening` or `not listening`, and the settings file that
+    /// switches attend off where one does (default)
     Status,
     /// Mark a listening session alive: touch its heartbeat, deliver
     /// nothing. After a /clear it first takes over the enrollment the

@@ -92,13 +92,14 @@ impl Codex {
         for (name, text) in [("state", "idle"), ("answer", "ok"), ("turns", ""), ("requests", ""), ("said", "")] {
             c.set(name, text);
         }
-        c.project(settings);
         // The host is this test's own child, so SessionStart starts none.
         let out = c.attend(&["session", "register", "--harness", "codex", "--session", THREAD, "--cwd", &c.f.origin.clone(), "--json"]);
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         c.member = v["member_id"].as_str().unwrap().into();
         c.generation = v["generation"].as_u64().unwrap();
+        // A session with attend off takes no request to listen.
         c.attend(&["listen", "on"]);
+        c.project(settings);
         c
     }
 

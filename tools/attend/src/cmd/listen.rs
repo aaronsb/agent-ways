@@ -13,7 +13,7 @@ use crate::verbs::unread;
 
 /// `attend listen on|off|status|beat|finish`. Prints the state that results,
 /// `listening` or `not listening`, with `, finished` while the session is
-/// marked finished; `--json` prints [`Listening`]. Exits 1 when attend knows
+/// marked finished and the file that switches attend off where one does; `--json` prints [`Listening`]. Exits 1 when attend knows
 /// no session here, and [`WRITE_FAILED`] when it could not write the record:
 /// the attend mod asks again after 1, since a session can become known.
 pub(crate) fn cmd_listen(sub: ListenCmd, json: bool) {
@@ -44,12 +44,16 @@ pub(crate) fn cmd_listen(sub: ListenCmd, json: bool) {
     }
 }
 
-fn words(state: &Listening) -> &'static str {
-    match (state.listening, state.finished.is_some()) {
+fn words(state: &Listening) -> String {
+    let said = match (state.listening, state.finished.is_some()) {
         (true, false) => "listening",
         (true, true) => "listening, finished",
         (false, false) => "not listening",
         (false, true) => "not listening, finished",
+    };
+    match &state.switched_off_by {
+        Some(file) => format!("{said}: attend is off, by attend.enabled in {file}"),
+        None => said.to_string(),
     }
 }
 
