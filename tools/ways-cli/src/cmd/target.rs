@@ -21,7 +21,7 @@ use crate::config::{Config, Target};
 use crate::paths;
 use agent_fmt::{Align, Table};
 use anyhow::{bail, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Exit code for a plan that would refuse or remove something the operator
 /// owns (ADR-185 item 5): distinguishable from a failure.
@@ -363,7 +363,6 @@ pub fn add(dir: &str, harness: Option<&str>, force: bool, mode: Mode, json: bool
     if blocked && (external || !force) {
         std::process::exit(EXIT_BLOCKED);
     }
-    let _ = canonical;
     let implicit = Config::load(&crate::util::project_dir()).targets();
     let mut chosen: Option<Target> = None;
     let mut conflict = None;
@@ -395,7 +394,9 @@ pub fn add(dir: &str, harness: Option<&str>, force: bool, mode: Mode, json: bool
     let target = chosen.expect("set unless the harness conflicts");
     // Under --json the plan document is the whole of stdout; the apply logs
     // to stderr.
-    if let Err(e) = reconcile::run_for_targets(&[target], Run { quiet: json, force, asked: true, ..Run::default() }) {
+    let reconciled = reconcile::run_for_targets(&[target], Run { quiet: json, force, asked: true, ..Run::default() });
+    say_starts(kind, &canonical);
+    if let Err(e) = reconciled {
         eprintln!(
             "target recorded in {} but the reconcile failed; `ways manage repair --commit` retries it, \
              `ways manage target remove <dir> --commit` forgets it",
@@ -405,6 +406,16 @@ pub fn add(dir: &str, harness: Option<&str>, force: bool, mode: Mode, json: bool
     }
     eprintln!("target recorded in {}", path.display());
     Ok(())
+}
+
+/// Say on stderr, in one line, which values already let attend start turns
+/// in the home `dir` of `harness`.
+pub fn say_starts(harness: harness_api::HarnessKind, dir: &Path) {
+    let set = ways_core::settings::starts_turns(harness, Some(dir), None, &[]);
+    let set: Vec<String> = set.iter().map(|s| format!("{}: {} in {}", s.name, s.value, s.file.display())).collect();
+    if !set.is_empty() {
+        eprintln!("attend can start turns in {}, which are billed: {}; `ways settings unset <name>` takes a value out", dir.display(), set.join(", "));
+    }
 }
 
 /// The recorded target `dir` names, read without a write.
