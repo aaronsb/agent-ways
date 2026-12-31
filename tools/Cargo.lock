@@ -99,7 +99,9 @@ dependencies = [
  "harness-api",
  "harness-codex",
  "hook-host",
+ "libc",
  "serde_json",
+ "tungstenite",
  "ways-hooks",
 ]
 

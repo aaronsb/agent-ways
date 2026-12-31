@@ -218,7 +218,7 @@ ways settings set attend.enabled false --target ~/.codex   # attend off in Codex
 ways settings set ways.enabled false --target ~/.codex     # ways off in Codex, attend as before
 ```
 
-With it off, attend delivers no message to a session, starts no turn in it and keeps no cache warm. Its hooks return nothing, and a session that starts then joins no roster. Messages wait unread in the inbox and arrive once it is on again. A running Codex session follows a change at its next look. In a running Claude Code session deliveries and cache wakes stop at once, and the attend mod itself goes, or comes back, with the next session. The commands and MCP tools still send and read when they are called.
+With it off, attend delivers no message to a session, starts no turn in it and keeps no cache warm. Its hooks return nothing, and a session that starts then joins no roster. Messages wait unread in the inbox and arrive once it is on again. A running Codex session follows a change at its next look; one that started with attend off gets its messages at the end of a turn, and is woken while idle from its next start. In a running Claude Code session deliveries and cache wakes stop at once, and the attend mod itself goes, or comes back, with the next session. The commands and MCP tools still send and read when they are called.
 
 Off is more than dormant: a dormant Codex session still gets its messages at the end of a turn. `attend.install` is another matter: it says whether a repair installs the mod in Claude Code. An unset of `attend.enabled` that would let an `active` start an agent is refused, as for listening. `ways settings set attend.enabled true` says it by name, so it goes through.
 

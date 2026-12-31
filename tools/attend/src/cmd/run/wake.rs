@@ -177,10 +177,19 @@ fn launch(session: &SessionRef, generation: u64, attachment: Option<String>) -> 
     Ok(())
 }
 
-fn invoke(session: &SessionRef, attachment: Option<&str>, message: Option<&str>) -> Result<WakeResult> {
+/// Whether the harness holds the batch that went out as `id`. An error means
+/// it could not be asked.
+///
+/// References:
+/// - ADR-420 item 5: a batch counts as delivered once the harness took it.
+pub(crate) fn arrived(session: &SessionRef, id: &str) -> Result<bool> {
+    Ok(invoke(session, None, None, Some(id))? == WakeResult::Submitted)
+}
+
+fn invoke(session: &SessionRef, attachment: Option<&str>, message: Option<&str>, id: Option<&str>) -> Result<WakeResult> {
     let path = adapter(session.harness)?;
-    let request =
-        WakeRequest { session: session.clone(), attachment: attachment.map(str::to_owned), message: message.map(str::to_owned) };
+    let [attachment, message, id] = [attachment, message, id].map(|v| v.map(str::to_owned));
+    let request = WakeRequest { session: session.clone(), attachment, message, id };
     let bytes = serde_json::to_vec(&request)?;
     let mut child = Command::new(path).arg("wake").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let sent = child.stdin.take().unwrap().write_all(&bytes);
@@ -220,9 +229,9 @@ impl Driver {
         // A first hook can run while the app server is still bringing
         // up the thread. Retry a transport error, never an ambiguous TUI.
         let pin = std::env::var("ATTEND_WAKE_ATTACHMENT").ok();
-        let first = invoke(&session, pin.as_deref(), None).or_else(|_| {
+        let first = invoke(&session, pin.as_deref(), None, None).or_else(|_| {
             std::thread::sleep(Duration::from_secs(1));
-            invoke(&session, pin.as_deref(), None)
+            invoke(&session, pin.as_deref(), None, None)
         });
         let attachment = match first.ok()? {
             WakeResult::Busy(t) | WakeResult::Idle(t) => t,
@@ -273,7 +282,7 @@ impl Driver {
     fn check(&mut self, now: Instant) -> Result<bool> {
         let session = &self.session;
         let token = Some(self.attachment.as_str());
-        match invoke(session, token, None)? {
+        match invoke(session, token, None, None)? {
             WakeResult::Gone => return Ok(false),
             WakeResult::Busy(_) => {
                 self.activity = now;
@@ -281,20 +290,21 @@ impl Driver {
                 return Ok(true);
             }
             WakeResult::Idle(_) => {}
-            WakeResult::Submitted => return Err("unexpected submission".into()),
+            WakeResult::Submitted | WakeResult::Refused => return Err("unexpected submission".into()),
         }
         // Give related signals two seconds to arrive as in the Claude mod.
         // Scan again under the lock at submission, with no reservation held
         // over the wait. A Stop in between owns what it already offered.
         let batch = self.batch.take();
         let mut live = true;
-        crate::cmd::inbox::wake(session, self.generation, &mut |text| {
+        let mut refused = false;
+        crate::cmd::inbox::wake(session, self.generation, &mut |text, id| {
             let due = batch.unwrap_or(now + Duration::from_secs(2));
             if now < due {
                 self.batch = Some(due);
                 return Ok(false);
             }
-            match invoke(session, token, Some(text))? {
+            match invoke(session, token, Some(text), Some(id))? {
                 WakeResult::Submitted => {
                     self.activity = now;
                     Ok(true)
@@ -303,9 +313,16 @@ impl Driver {
                     live = false;
                     Ok(false)
                 }
+                WakeResult::Refused => {
+                    refused = true;
+                    Ok(false)
+                }
                 _ => Ok(false),
             }
         })?;
+        if refused {
+            return Err("the harness refused the turn".into());
+        }
         Ok(live)
     }
 }

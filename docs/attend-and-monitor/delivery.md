@@ -43,11 +43,24 @@ Send a direct message or address the live member in `#open`. Peer messages arriv
 
 The scheduler checks the inbox on a sensor cue or a timer. The default interval is five seconds, slowing to one minute after twenty quiet minutes. `attend.poll_seconds`, `attend.slow_poll_seconds` and `attend.quiet_minutes` change them. In a dormant project the existing Stop hook still works.
 
-An eligible message opens a two-second batch. The adapter checks that the original terminal is present and asks the local Codex app server whether the registered thread is idle. Only an accepted `turn/start` marks the batch submitted. Ordinary undirected chatter in `#open` and event reports wait. Codex has no Claude prompt-cache gate. A busy thread receives messages at Stop. Once the adapter confirms that it flushed the response, Attend records that batch and skips it on later turns. A missing acknowledgment leaves messages pending. A successful write cannot prove that the model read a message. The original remains available in the inbox.
+An eligible message opens a two-second batch. The adapter checks that the original terminal is present and asks the local Codex app server whether the registered thread is idle. Only a `turn/start` that Codex took marks the batch submitted. Ordinary undirected chatter in `#open` and event reports wait. Codex has no Claude prompt-cache gate. A busy thread receives messages at Stop. Once the adapter confirms that it flushed the response, Attend records that batch and skips it on later turns. A missing acknowledgment leaves messages pending. A successful write cannot prove that the model read a message. The original remains available in the inbox.
 
 For an explicit `codex resume <thread-uuid>`, discovery can reattach the existing member before the first turn. It checks the live terminal, loaded thread, original directory and reviewed hooks. The picker and `--last` supply no exact ID to discovery. An explicit opt-out survives resume.
 
-This path was tested with the standalone Codex 0.179.0 TUI and its default local socket. It needs one identifiable Codex terminal in the original directory at registration. An ambiguous terminal, a headless run or an unavailable socket leaves turn-boundary delivery in place. A fresh registration supersedes the old scheduler. Closing the terminal ends the attachment on the next check.
+Each wake carries an id of attend's, `attend:<newest message id>`, which Codex keeps with the turn, and attend writes the id down before it sends. When the answer is lost, because the server was slow, the connection closed or attend itself ended, attend asks the app server whether a turn holds that id before anything goes out again: at the next look, or at the end of the turn. A batch that arrived is not sent twice, and one that did not is sent again. Where the end of a turn cannot ask, it delivers, since a message twice is better than one lost. After three failed looks in a row the scheduler ends, and Stop delivers until the session starts again.
+
+This path was tested with the standalone Codex 0.179.0 and 0.180.0 TUI and its default local socket. It needs one identifiable Codex terminal in the original directory at registration. An ambiguous terminal, a headless run or an unavailable socket leaves turn-boundary delivery in place. A fresh registration supersedes the old scheduler. Closing the terminal ends the attachment on the next check.
+
+### Why Codex's own queue is not used
+
+Codex 0.180.0 can hold messages for a thread (`thread/queue/add`, marked experimental). attend keeps them in its inbox and wakes the thread instead, because the queue is no better where it matters:
+
+- **Idle.** Both start the turn at once, over the same socket, for a terminal attend has to identify either way.
+- **Busy.** Stop hands over everything that has arrived by then in one continuation. A queued item keeps the text it was added with and runs as a turn of its own, and the terminal does not show it while it waits.
+- **After Esc.** Codex holds a queued item until your next turn ends, however long that is, while attend already counts it as delivered. The wake starts a turn within seconds.
+- **Closed.** An item waits in Codex's database and starts a turn at the next resume, also when the project has gone dormant since.
+
+Codex does not recognise a repeated client id on either path. The points above were run against Codex 0.180.0 in the offline container, except the last clause of the one on closed threads, which follows from attend having no say once an item is queued.
 
 ## Claude Code
 

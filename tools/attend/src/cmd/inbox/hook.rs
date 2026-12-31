@@ -31,6 +31,18 @@ struct Offers {
     offered: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     submitted: Vec<String>,
+    // A wake that went out and is not known to have arrived. Written before
+    // the wake, so neither a lost answer nor the end of this process leaves
+    // it to be delivered a second time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unanswered: Option<Unanswered>,
+}
+
+/// The id a batch went out under, and the messages in it.
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct Unanswered {
+    id: String,
+    batch: Vec<String>,
 }
 
 // Keep this conditional. The first Attend delivery can follow ordinary
@@ -109,7 +121,9 @@ pub(crate) fn hook() -> Result<()> {
     deliver(&session, generation, budget, event.turn_id, None)
 }
 
-type Submit<'a> = &'a mut dyn FnMut(&str) -> Result<bool>;
+/// Starts a turn with a framed batch, sent under an id of attend's. `false`
+/// means the harness holds none of it, and an error that nobody knows.
+type Submit<'a> = &'a mut dyn FnMut(&str, &str) -> Result<bool>;
 
 /// The timer and Stop share one per-member lock, scan, frame and checkpoint.
 pub(crate) fn wake(session: &SessionRef, generation: u64, submit: Submit<'_>) -> Result<()> {
@@ -156,6 +170,30 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
         &attend_groups::tombstones::Marks::load(&base),
         sensor_trait::epoch_secs(),
     );
+    // Ask what became of a wake that got no answer, before anything goes out
+    // again. A harness that cannot be asked keeps the wake waiting, while the
+    // end of a turn delivers: a message twice is better than one lost.
+    if let Some(sent) = offers.unanswered.clone() {
+        let arrived = match crate::cmd::run::wake::arrived(session, &sent.id) {
+            Err(e) if idle => return Err(e),
+            r => r.unwrap_or(false),
+        };
+        offers.unanswered = None;
+        if arrived {
+            let batch: Vec<_> = scan.delivered.iter().filter(|d| sent.batch.contains(&d.id)).collect();
+            super::Preamble::read(Some(session.harness), sid, std::path::Path::new(&session.origin)).record();
+            remember_sender(sid, batch.iter().copied());
+            let keys: Vec<_> = batch.iter().map(|d| d.key.clone()).collect();
+            offers.submitted = sent.batch;
+            write_atomic(&path, serde_json::to_vec(&offers)?)?;
+            // A cold start still has to hold back what came before it.
+            if snapshot.baselined && !keys.is_empty() && !store.baseline(keys) {
+                return Err("could not save delivery checkpoint".into());
+            }
+        } else {
+            write_atomic(&path, serde_json::to_vec(&offers)?)?;
+        }
+    }
     scan.delivered.retain(|d| {
         !offers.submitted.contains(&d.id) && !offers.offered.contains(&d.id) && !offers.attempts.contains_key(&d.id)
     });
@@ -218,9 +256,19 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
         text.push_str(OPENER);
     }
     let mut commit = None;
+    let batch: Vec<String> = selected.iter().map(|(i, _)| scan.delivered[*i].id.clone()).collect();
     if let Some(submit) = submit {
-        if !selected.iter().any(|(i, _)| scan.delivered[*i].wakes) || !submit(&text)? {
+        if !selected.iter().any(|(i, _)| scan.delivered[*i].wakes) {
             return Ok(());
+        }
+        // The newest message names its batch.
+        let id = format!("attend:{}", batch.last().expect("a batch that wakes"));
+        offers.unanswered = Some(Unanswered { id: id.clone(), batch: batch.clone() });
+        write_atomic(&path, serde_json::to_vec(&offers)?)?;
+        let taken = submit(&text, &id)?;
+        if !taken {
+            offers.unanswered = None;
+            return Ok(write_atomic(&path, serde_json::to_vec(&offers)?)?);
         }
     } else {
         if !selected.is_empty() {
@@ -236,8 +284,8 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
         return Ok(());
     }
     if !selected.is_empty() {
-        let batch = selected.iter().map(|(i, _)| scan.delivered[*i].id.clone()).collect();
         if idle {
+            offers.unanswered = None;
             offers.submitted = batch;
         } else {
             offers.last_turn = turn;
@@ -251,13 +299,18 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
         return Err("could not save delivery checkpoint".into());
     }
     if let Some(commit) = commit { commit(); }
+    remember_sender(sid, selected.iter().map(|(i, _)| &scan.delivered[*i]));
+    Ok(())
+}
+
+/// Keep who wrote the newest of `batch`, for a reply that names no parent.
+fn remember_sender<'a>(sid: &str, batch: impl DoubleEndedIterator<Item = &'a super::Drained>) {
     #[cfg(feature = "sensor-peers")]
-    if let Some(d) =
-        selected.iter().rev().map(|(i, _)| &scan.delivered[*i]).find(|d| d.kind != Some(agent_identity::signal::Kind::System))
-    {
+    if let Some(d) = batch.rev().find(|d| d.kind != Some(agent_identity::signal::Kind::System)) {
         let sender = d.typed_sender.as_ref();
         let said = sensor_peers::last_inbound::Said::of_sender(&d.room, sender, &d.source_cwd);
         sensor_peers::last_inbound::record_sender(sid, &d.id, &said, &d.sender_id, sender);
     }
-    Ok(())
+    #[cfg(not(feature = "sensor-peers"))]
+    let _ = (sid, batch);
 }

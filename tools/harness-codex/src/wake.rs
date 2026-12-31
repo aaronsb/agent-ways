@@ -46,6 +46,18 @@ fn attachment(cwd: &Path, pinned: Option<&str>) -> Option<String> {
 
 const CLIENT_NAME: &str = "agent_ways_attend";
 
+/// Codex answered a request with an error, so it was read and not granted.
+#[derive(Debug)]
+struct Declined(String);
+
+impl std::fmt::Display for Declined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} refused", self.0)
+    }
+}
+
+impl std::error::Error for Declined {}
+
 struct Client {
     ws: WebSocket<UnixStream>,
     deadline: Instant,
@@ -63,7 +75,7 @@ impl Client {
             let Message::Text(data) = self.ws.read()? else { continue };
             let msg: Value = serde_json::from_str(&data)?;
             if msg["id"] == id && msg.get("method").is_none() {
-                return msg.get("result").cloned().ok_or_else(|| format!("{method} refused").into());
+                return msg.get("result").cloned().ok_or_else(|| Declined(method.into()).into());
             }
         }
     }
@@ -281,10 +293,38 @@ pub fn discover() -> Result<()> {
     Ok(())
 }
 
+/// Whether the user message `id` is in one of the thread's newest turns. A
+/// summary holds the message a turn started with; one that joined a running
+/// turn is among its items, which the second question asks for.
+fn arrived(thread: &str, id: &str) -> Result<bool> {
+    fn holds(v: &Value, id: &str) -> bool {
+        match v {
+            Value::Object(m) => m.get("clientId").is_some_and(|c| c == id) || m.values().any(|v| holds(v, id)),
+            Value::Array(a) => a.iter().any(|v| holds(v, id)),
+            _ => false,
+        }
+    }
+    let mut client = Client::connect()?;
+    for (n, (view, limit)) in [("summary", 5), ("full", 2)].into_iter().enumerate() {
+        let page = client.rpc(2 + n as u32, "thread/turns/list", json!({"threadId":thread,"limit":limit,"sortDirection":"desc","itemsView":view}))?;
+        if holds(&page["data"], id) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn check(req: WakeRequest) -> Result<WakeResult> {
     let cwd = Path::new(&req.session.origin);
     if req.session.harness != HarnessKind::Codex {
         return Err("wrong harness".into());
+    }
+    // A question about a batch needs no terminal: the thread keeps its turns
+    // after the terminal closed.
+    if let (None, Some(sent)) = (&req.message, &req.id) {
+        if arrived(req.session.native_id.as_str(), sent)? {
+            return Ok(WakeResult::Submitted);
+        }
     }
     let Some(token) = attachment(cwd, req.attachment.as_deref()) else { return Ok(WakeResult::Gone) };
     let id = req.session.native_id.as_str();
@@ -305,19 +345,27 @@ fn check(req: WakeRequest) -> Result<WakeResult> {
     if req.attachment.is_none() || attachment(cwd, Some(&token)).is_none() {
         return Ok(WakeResult::Gone);
     }
-    let reply = client.rpc(
-        3,
-        "turn/start",
-        json!({
-            "threadId":id, "input":[{"type":"text","text":message}]
-        }),
-    )?;
-    let turn = &reply["turn"];
-    if turn["id"].as_str().is_some_and(|id| !id.is_empty()) && matches!(turn["status"].as_str(), Some("inProgress" | "completed"))
-    {
+    let mut params = json!({"threadId":id, "input":[{"type":"text","text":message}]});
+    if let Some(sent) = &req.id {
+        params["clientUserMessageId"] = json!(sent);
+    }
+    let answer = client.rpc(3, "turn/start", params);
+    if let Ok(reply) = &answer {
+        let turn = &reply["turn"];
+        if turn["id"].as_str().is_some_and(|id| !id.is_empty()) && matches!(turn["status"].as_str(), Some("inProgress" | "completed")) {
+            return Ok(WakeResult::Submitted);
+        }
+    }
+    // Without that answer, only the thread can say whether the batch is in it.
+    // A Codex that cannot be asked leaves the answer as it is.
+    if req.id.as_ref().is_some_and(|sent| arrived(id, sent).unwrap_or(false)) {
         return Ok(WakeResult::Submitted);
     }
-    Err("no turn accepted".into())
+    match answer {
+        Err(e) if e.is::<Declined>() => Ok(WakeResult::Refused),
+        Err(e) => Err(e),
+        Ok(_) => Err("no turn accepted".into()),
+    }
 }
 
 pub fn serve() -> Result<()> {

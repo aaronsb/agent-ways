@@ -46,8 +46,8 @@ The [capability table](harness-capabilities.json) records each adapter's declara
 | `harness-tools` | Tool catalog and facility declaration | Matching tools and teaching their use are different. Shared ways still name Claude tools and commands. Review the instruction file, tool name and availability together. |
 | `compaction-signal` | `StartSource::Compact` and the thread's compaction epoch | A way that was read returns only after a reported compaction, so a harness that reports none shows it once. A subagent's own compaction reaches agent-ways from neither harness: Codex would report it to a PostCompact hook, which is not registered. |
 | `token-position` | `Usage::usage` and `TurnUsage::position` | Unknown leaves the position out of a log row, and a `context-threshold` way does not fire. Verify that no adapter reports 0 for a count it cannot read. |
-| `idle-wake` | `WakeRequest`, `WakeResult` and `Descriptor::scheduled_wake` | Claude Code's wake is the attend mod and Codex's is `turn/start`. Test an idle session, a busy one and a closed one. |
-| `message-queue` | Facility declaration | No transport uses a queue yet. A held message must not be delivered a second time at a turn's end. |
+| `idle-wake` | `WakeRequest`, `WakeResult` and `Descriptor::wakes_through_host` | Claude Code's wake is the attend mod and Codex's is `turn/start`, on Linux. attend's host wakes a harness that offers this row and runs no module of ours. Test an idle session, a busy one, a closed one, a refused wake and one whose answer is lost. |
+| `message-queue` | Facility declaration | No transport uses a queue: attend's inbox holds messages, and [delivery](../attend-and-monitor/delivery.md#why-codexs-own-queue-is-not-used) says why Codex's does not. A held message must not be delivered a second time at a turn's end. |
 | `hook-background` | Facility declaration | Every hook agent-ways registers holds up its event. Text from a background hook arrives with a later request. |
 
 ## Where to continue

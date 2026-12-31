@@ -200,6 +200,30 @@ approval_mode = "approve"
         time.sleep(3)
         assert len(provider.inputs) == before + 1, "duplicate autonomous turn"
         print("Busy delivery stayed at Stop. Idle TUI received one scheduled batch.", flush=True)
+
+        # Codex keeps attend's id with the turn, so a wake whose answer was
+        # lost can be asked about instead of sent again.
+        def asked(batch):
+            session = dict(harness="codex", native_id=thread, member_id=member, origin=str(project))
+            return json.loads(run("agent-ways-codex", "wake", payload=json.dumps(
+                dict(session=session, attachment=None, message=None, id=batch))))
+        assert asked("attend:" + sent["id"]) == "submitted"
+        assert asked("attend:never-sent") == {"idle": candidate["attachment"]}
+        # attend's own switch, for Codex alone or a project: the running
+        # terminal gets no turn and no Stop text, and the message waits.
+        run("ways", "settings", "set", "attend.enabled", "false", "--project", str(project))
+        time.sleep(2)
+        before = len(provider.inputs)
+        attend("message", "send", "--json", "--to", member, "--", "while-switched-off")
+        time.sleep(5)
+        assert len(provider.inputs) == before, "a turn started with attend off"
+        assert json.loads(hook("Stop", turn_id="off", stop_hook_active=False)) == {}
+        run("ways", "settings", "set", "attend.enabled", "true", "--project", str(project))
+        wait_for(lambda: len(provider.inputs) > before)
+        assert "while-switched-off" in json.dumps(provider.inputs[before])
+        time.sleep(3)
+        assert len(provider.inputs) == before + 1
+        print("Codex answers for a wake by its id. attend.enabled false held a message until it was on again.", flush=True)
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
         pid = None

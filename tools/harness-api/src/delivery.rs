@@ -41,11 +41,17 @@ pub struct TerminalProcess {
 /// An adapter checks its attachment and optionally submits one framed batch.
 /// Only the registered native id addresses the session. The opaque attachment
 /// pins the original interactive client across checks.
+///
+/// A batch goes out under an `id` of attend's, which the harness keeps with
+/// the turn. An `id` with no `message` asks whether that batch arrived: the
+/// answer is [`WakeResult::Submitted`] when it did, else the session's state.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct WakeRequest {
     pub session: crate::SessionRef,
     pub attachment: Option<String>,
     pub message: Option<String>,
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -57,6 +63,8 @@ pub enum WakeResult {
     Idle(String),
     /// The harness accepted a new turn containing this batch.
     Submitted,
+    /// The harness answered that it takes no turn, and holds none of the batch.
+    Refused,
 }
 
 /// The delivery state of one message to one session. A message moves
