@@ -38,8 +38,8 @@ impl Source {
     }
 
     pub fn window(&self) -> u64 {
-        self.transcript.as_deref().map(session::context_window_from_transcript)
-            .unwrap_or(ways_core::context_window::DEFAULT_WINDOW)
+        self.transcript.as_deref().map(harness_claude::usage::window_of_recorded)
+            .unwrap_or(harness_claude::context_window::DEFAULT_WINDOW)
     }
 
     pub fn prompts(&self, project: &str, id: &str) -> Vec<PromptTurn> {

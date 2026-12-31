@@ -2,21 +2,44 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! `ways harness capabilities`: every harness's facility table, as
-//! `harness-api` declares it. `docs/scripts/features check` holds
-//! `docs/reference/features.yaml` to the JSON form.
+//! The adapters this binary links, and `ways harness capabilities`: every
+//! harness's facility table, as `harness-api` declares it.
+//! `docs/scripts/features check` holds `docs/reference/features.yaml` to the
+//! JSON form.
+//!
+//! The engine asks here for what a harness reports and never names one
+//! itself. A harness whose adapter is not linked answers unknown.
 //!
 //! References:
 //! - ADR-520 item 7: the capability declaration and its check.
+//! - ADR-521 item 2: an adapter reports limits, and unknown is an answer.
 
 use anyhow::Result;
-use harness_api::{Facility, REGISTRY};
+use harness_api::{Facility, HarnessKind, Usage, REGISTRY};
+
+/// The harness this process serves: a hook's own, else the default.
+fn here() -> HarnessKind {
+    crate::session::hook_harness().unwrap_or(crate::config::DEFAULT_HARNESS)
+}
+
+/// The reader of `harness`'s usage figures; `None` where they are unknown.
+pub(crate) fn usage(harness: HarnessKind) -> Option<Box<dyn Usage>> {
+    match harness {
+        HarnessKind::ClaudeCode => Some(Box::new(harness_claude::ClaudeUsage::user())),
+        _ => None,
+    }
+}
+
+/// [`usage`] of the harness this process serves.
+pub(crate) fn own_usage() -> Option<Box<dyn Usage>> {
+    usage(here())
+}
 
 /// The adapter whose settings the engine may consult. A neutral hook
 /// identifies its own harness. A standalone ways command uses the default.
 pub(crate) fn settings() -> Option<&'static dyn ways_core::agents::AgentConfig> {
-    match crate::session::hook_harness().unwrap_or(crate::config::DEFAULT_HARNESS) {
-        harness_api::HarnessKind::ClaudeCode => Some(&harness_claude::settings::ClaudeSettings),
+    match here() {
+        HarnessKind::ClaudeCode => Some(&harness_claude::settings::ClaudeSettings),
         _ => None,
     }
 }

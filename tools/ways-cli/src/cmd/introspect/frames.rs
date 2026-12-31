@@ -453,35 +453,7 @@ fn cached_token_timeline(transcript: &Path) -> Vec<(String, u64)> {
 /// The token position at each assistant turn of `transcript`, main's or a
 /// subagent's.
 fn build_token_timeline(transcript: &Path) -> Vec<(String, u64)> {
-    let Ok(content) = std::fs::read_to_string(transcript) else {
-        return Vec::new();
-    };
-
-    let mut timeline: Vec<(String, u64)> = Vec::new();
-
-    for line in content.lines() {
-        if !line.contains("cache_read_input_tokens") {
-            continue;
-        }
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
-            if val.get("type").and_then(|t| t.as_str()) != Some("assistant") {
-                continue;
-            }
-            let ts = val.get("timestamp")
-                .and_then(|t| t.as_str())
-                .unwrap_or("")
-                .to_string();
-
-            if let Some(usage) = val.get("message").and_then(|m| m.get("usage")) {
-                let total_k = claude_sessions::usage::usage_total(usage) / 1000;
-                if !ts.is_empty() {
-                    timeline.push((ts, total_k));
-                }
-            }
-        }
-    }
-
-    timeline
+    harness_claude::usage::timeline(transcript).into_iter().map(|(at, tokens)| (at, tokens / 1000)).collect()
 }
 
 fn find_token_position(timeline: &[(String, u64)], ts: &str) -> u64 {

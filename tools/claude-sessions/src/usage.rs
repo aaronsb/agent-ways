@@ -12,8 +12,7 @@ pub const SYNTHETIC_MODEL: &str = "<synthetic>";
 
 /// Model strings that name no model: Claude Code's [`SYNTHETIC_MODEL`], and
 /// the `-` and `unknown` placeholders agent-ways prints when it has none.
-/// `harness_claude` holds `ways_core::context_window::is_sentinel` to this
-/// list.
+/// `harness_claude` holds its `context_window::is_sentinel` to this list.
 pub const PLACEHOLDER_MODELS: &[&str] = &[SYNTHETIC_MODEL, "-", "unknown", ""];
 
 /// True when `model` is a placeholder rather than a real model id.

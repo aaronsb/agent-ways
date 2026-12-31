@@ -5,33 +5,21 @@
 //! How full a session's context window is: the one measurement.
 //!
 //! `ways context`, the `context-threshold` trigger, attend's context sensor and
-//! the peers sensor all compute a session's fill here. The token count and the
-//! model are what the harness recorded for the newest turn, through its
-//! adapter's [`Usage`]; the window comes from [`context_window`]. A second
-//! copy of this arithmetic is how attend's sensor came to report 69% of a 1M
-//! window that `ways context` read as 17% (#1361).
+//! the peers sensor all compute a session's fill here. The token count, the
+//! model and the window are what the harness's adapter reports for the newest
+//! turn, through its [`Usage`]. A second copy of this arithmetic is how
+//! attend's sensor came to report 69% of a 1M window that `ways context` read
+//! as 17% (#1361).
 //!
-//! A harness without [`Usage`] has no fill: the figures are unknown, and
-//! nothing here guesses them.
+//! A harness without [`Usage`], or whose adapter does not know the window, has
+//! no fill: the figures are unknown, and nothing here guesses them.
 //!
 //! References:
-//! - ADR-166: the one resolver for a model's context window.
 //! - ADR-420 item 2: usage figures are an optional capability.
+//! - ADR-521 item 2: an adapter that cannot tell reports unknown.
 
-use crate::context_window::{self, ContextWindow};
-use harness_api::{CountSource, TurnUsage, Usage};
-
-/// Whose session the figures belong to. It decides whether
-/// `CLAUDE_CONTEXT_WINDOW` applies: the override states the window of the
-/// process that set it, so it applies to that process's own session only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Owner {
-    /// The caller's own session: the override applies ([`context_window::resolve`]).
-    Own,
-    /// A peer's or a recorded session: the model decides
-    /// ([`context_window::resolve_for_foreign_session`]).
-    Foreign,
-}
+pub use harness_api::Owner;
+use harness_api::{ContextWindow, CountSource, Thread, TurnUsage, Usage};
 
 /// Where the token count came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,19 +52,14 @@ pub struct ContextFill {
 }
 
 impl ContextFill {
-    /// The fill `usage` records, with the window resolved for `owner`'s
-    /// session from the model.
-    pub fn from_usage(usage: TurnUsage, owner: Owner) -> Self {
-        let model = usage.model;
-        let window = match owner {
-            Owner::Own => context_window::resolve(model.as_deref()),
-            Owner::Foreign => context_window::resolve_for_foreign_session(model.as_deref()),
-        };
+    /// The fill `usage` records, `None` when the window is unknown.
+    pub fn from_usage(usage: TurnUsage) -> Option<Self> {
+        let window = usage.window.known()?;
         let method = match usage.source {
             CountSource::Reported => Method::Api,
             CountSource::Estimated => Method::Bytes,
         };
-        ContextFill { tokens_used: usage.context_tokens, window, model, method }
+        Some(ContextFill { tokens_used: usage.context_tokens, window, model: usage.model, method })
     }
 
     /// Whole percent of the window used, rounded down. This is the figure
@@ -100,46 +83,52 @@ impl ContextFill {
 
 /// The fill of session `session_id`, as `usage` reports it, looked for first
 /// among the sessions of the project at `project`. `None` when the harness
-/// recorded nothing for the session.
+/// recorded nothing for the session, or the window is unknown.
 pub fn measure_session(usage: &dyn Usage, project: Option<&str>, session_id: &str, owner: Owner) -> Option<ContextFill> {
-    usage.session_usage(project, session_id).map(|u| ContextFill::from_usage(u, owner))
+    usage.usage(&Thread { project, session_id, ..Thread::default() }, owner).known().and_then(ContextFill::from_usage)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_window::WindowSource;
+    use harness_api::{Limit, WindowSource};
+    use std::path::{Path, PathBuf};
 
-    fn reported(model: Option<&str>, tokens: u64) -> TurnUsage {
-        TurnUsage { context_tokens: tokens, model: model.map(str::to_string), source: CountSource::Reported }
+    fn reported(window: Limit<ContextWindow>, tokens: u64) -> TurnUsage {
+        TurnUsage { context_tokens: tokens, model: Some("m".into()), source: CountSource::Reported, window }
     }
 
-    /// #1361: 173,884 tokens on claude-opus-5-5 is 17% of its 1M window.
+    fn window(tokens: u64) -> Limit<ContextWindow> {
+        Limit::Known(ContextWindow { tokens, source: WindowSource::ModelTable })
+    }
+
+    /// #1361: 173,884 tokens is 17% of a 1M window.
     #[test]
-    fn opus_5_5_at_174k_is_17_percent() {
-        let fill = ContextFill::from_usage(reported(Some("claude-opus-5-5"), 173_884), Owner::Foreign);
-        assert_eq!(fill.window.tokens, 1_000_000);
-        assert_eq!(fill.window.source, WindowSource::ModelTable);
+    fn a_fill_at_174k_of_1m_is_17_percent() {
+        let fill = ContextFill::from_usage(reported(window(1_000_000), 173_884)).unwrap();
         assert_eq!(fill.method, Method::Api);
         assert_eq!(fill.pct_used(), 17);
         assert_eq!(fill.tokens_remaining(), 826_116);
+        let estimate = TurnUsage { source: CountSource::Estimated, model: None, ..reported(window(10), 1) };
+        assert_eq!(ContextFill::from_usage(estimate).map(|f| (f.method, f.model)), Some((Method::Bytes, None)));
     }
 
+    /// A count with no window is no fill, whatever the count.
     #[test]
-    fn an_estimate_without_a_model_gets_the_default_window() {
-        let usage = TurnUsage { context_tokens: 10, model: None, source: CountSource::Estimated };
-        let fill = ContextFill::from_usage(usage, Owner::Foreign);
-        assert_eq!(fill.method, Method::Bytes);
-        assert_eq!(fill.model, None);
-        assert_eq!(fill.window.source, WindowSource::Default);
+    fn an_unknown_window_has_no_fill() {
+        assert_eq!(ContextFill::from_usage(reported(Limit::Unknown, 173_884)), None);
     }
 
     /// A harness's usage, keyed by session id.
     struct Recorded(Vec<(&'static str, TurnUsage)>);
 
     impl Usage for Recorded {
-        fn session_usage(&self, _project: Option<&str>, session_id: &str) -> Option<TurnUsage> {
-            self.0.iter().find(|(id, _)| *id == session_id).map(|(_, u)| u.clone())
+        fn record(&self, thread: &Thread<'_>) -> Option<PathBuf> {
+            Some(thread.session_id.into())
+        }
+
+        fn read(&self, path: &Path, _owner: Owner) -> Limit<TurnUsage> {
+            self.0.iter().find(|(id, _)| Path::new(id) == path).map(|(_, u)| u.clone()).into()
         }
     }
 
@@ -147,7 +136,7 @@ mod tests {
     /// given one.
     #[test]
     fn a_session_without_usage_has_no_fill() {
-        let usage = Recorded(vec![("s1", reported(Some("claude-haiku-4-5"), 100_000))]);
+        let usage = Recorded(vec![("s1", reported(window(200_000), 100_000))]);
         let fill = measure_session(&usage, None, "s1", Owner::Foreign).expect("s1 has usage");
         assert_eq!(fill.pct_used(), 50);
         assert_eq!(measure_session(&usage, None, "s2", Owner::Foreign), None);

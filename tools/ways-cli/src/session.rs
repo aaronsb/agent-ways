@@ -371,17 +371,9 @@ impl AgentState<'_> {
         self.value(&["check-fires", way_id, ".value"])
     }
 
-    /// The agent's own transcript, found as its hooks find it.
-    pub fn transcript(&self) -> Option<PathBuf> {
-        if harness_of_session(self.session_id) != harness_api::HarnessKind::ClaudeCode {
-            return None;
-        }
-        transcript_in(&harness_claude::claude_dir(), None, &crate::util::project_dir(), self.session_id, self.agent)
-    }
-
-    /// The agent's token position now, from its own transcript; 0 when none.
+    /// The agent's token position now, from its own record; 0 when none.
     pub fn token_position(&self) -> u64 {
-        self.transcript().and_then(|t| token_position_of(&t)).unwrap_or(0)
+        position_in(None, self.session_id, self.agent).unwrap_or(0)
     }
 
     /// This agent thread's record of the ways it was shown.
@@ -515,27 +507,21 @@ pub fn epoch_distance(way_id: &str, session_id: &str) -> u64 {
 
 // ── Token position ──────────────────────────────────────────────────
 
-/// The current agent's own transcript, the one file its token position and
-/// its fire's model are read from. For the main agent: the
-/// hook's `transcript_path` when it names this session, else the session-id
-/// lookup. For a subagent: its `agent-<id>.jsonl` under the session's
-/// `subagents/` directory. The parent's transcript never stands in for a
-/// subagent's.
-pub fn current_transcript(session_id: &str) -> Option<PathBuf> {
-    if harness_of_session(session_id) != harness_api::HarnessKind::ClaudeCode {
-        return None;
-    }
-    transcript_in(
-        &harness_claude::claude_dir(),
-        crate::cmd::show::firing_transcript(),
-        &crate::util::project_dir(),
-        session_id,
-        &current_agent(),
-    )
+/// The agent thread `agent` of a session, as its harness's adapter is asked
+/// about it. `named` is the record the calling hook's payload named.
+fn thread<'a>(project: &'a str, session_id: &'a str, agent: &'a str, named: Option<&'a str>) -> harness_api::Thread<'a> {
+    harness_api::Thread { project: Some(project), session_id, agent: Some(agent).filter(|a| *a != MAIN_AGENT), named }
 }
 
-/// [`current_transcript`] against an explicit config dir, hook transcript
-/// and agent, for tests.
+/// The current agent's own record of its turns, the one file its token
+/// position and its fire's model are read from ([`harness_api::Usage`]).
+/// `None` where the session's harness keeps none agent-ways can read.
+pub fn current_transcript(session_id: &str) -> Option<PathBuf> {
+    let usage = crate::cmd::harness::usage(harness_of_session(session_id))?;
+    usage.record(&thread(&crate::util::project_dir(), session_id, &current_agent(), crate::cmd::show::firing_transcript()))
+}
+
+/// An agent thread's transcript in an explicit Claude Code config dir.
 pub(crate) fn transcript_in(
     claude: &claude_sessions::ClaudeDir,
     hook_transcript: Option<&str>,
@@ -543,31 +529,27 @@ pub(crate) fn transcript_in(
     session_id: &str,
     agent: &str,
 ) -> Option<PathBuf> {
-    if agent == MAIN_AGENT {
-        session_transcript(claude, hook_transcript, project_dir, session_id)
-    } else {
-        subagent_transcript(claude, hook_transcript, project_dir, session_id, agent)
-    }
+    harness_claude::transcript::of_thread(claude, &thread(project_dir, session_id, agent, hook_transcript))
 }
 
-/// The current agent's token position, read from [`current_transcript`]; 0
-/// when there is none.
+/// The current agent's token position, as its harness's adapter reports it;
+/// 0 when there is none.
 pub fn get_token_position(session_id: &str) -> u64 {
     read_token_position(session_id).unwrap_or(0)
 }
 
-/// [`get_token_position`], `None` when the agent has no readable transcript,
-/// so a record can tell an unknown position from a real 0.
+/// [`get_token_position`], `None` when the agent has no readable record,
+/// so a log row can tell an unknown position from a real 0.
 pub fn read_token_position(session_id: &str) -> Option<u64> {
-    current_transcript(session_id).and_then(|t| token_position_of(&t))
+    position_in(crate::cmd::show::firing_transcript(), session_id, &current_agent())
 }
 
-/// The newest turn that reports usage, 0 before any does; a zero-usage
-/// synthetic turn does not reset the position. `None` when the transcript
-/// cannot be read.
-fn token_position_of(transcript: &Path) -> Option<u64> {
-    let content = std::fs::read_to_string(transcript).ok()?;
-    Some(claude_sessions::usage::last_context_tokens(&content).unwrap_or(0))
+/// The position of one agent thread: the newest turn that reports usage, 0
+/// before any does; a zero-usage synthetic turn does not reset it.
+fn position_in(named: Option<&str>, session_id: &str, agent: &str) -> Option<u64> {
+    let usage = crate::cmd::harness::usage(harness_of_session(session_id))?;
+    let project = crate::util::project_dir();
+    usage.usage(&thread(&project, session_id, agent, named), harness_api::Owner::Own).known().map(|u| u.position())
 }
 
 #[cfg(test)]
@@ -578,56 +560,10 @@ fn token_position_in(
     session_id: &str,
     agent: &str,
 ) -> u64 {
-    transcript_in(claude, hook_transcript, project_dir, session_id, agent).and_then(|t| token_position_of(&t)).unwrap_or(0)
-}
-
-/// The session's own transcript: the hook's when its stem is the session id,
-/// else the session-id lookup.
-fn session_transcript(
-    claude: &claude_sessions::ClaudeDir,
-    hook_transcript: Option<&str>,
-    project_dir: &str,
-    session_id: &str,
-) -> Option<PathBuf> {
-    hook_transcript
-        .map(PathBuf::from)
-        .filter(|t| t.file_stem().is_some_and(|s| s == session_id) && t.is_file())
-        .or_else(|| claude.find_transcript(Some(project_dir), session_id))
-}
-
-/// A subagent's transcript. Claude Code writes a Task subagent's to
-/// `<session>/subagents/agent-<id>.jsonl` and a workflow agent's to
-/// `<session>/subagents/workflows/<run>/agent-<id>.jsonl`, beside the
-/// session's own `<session>.jsonl`. Claude Code's hooks reference says a
-/// hook's `transcript_path` always names the main session's transcript, so
-/// the first branch below does not fire today; it keeps the lookup right if
-/// a hook ever names the subagent's own file.
-fn subagent_transcript(
-    claude: &claude_sessions::ClaudeDir,
-    hook_transcript: Option<&str>,
-    project_dir: &str,
-    session_id: &str,
-    agent: &str,
-) -> Option<PathBuf> {
-    let file = format!("agent-{agent}.jsonl");
-    if let Some(t) = hook_transcript
-        .map(PathBuf::from)
-        .filter(|t| t.file_name().is_some_and(|n| n == file.as_str()) && t.is_file())
-    {
-        return Some(t);
-    }
-    let subagents = session_transcript(claude, hook_transcript, project_dir, session_id)?
-        .with_extension("")
-        .join("subagents");
-    let direct = subagents.join(&file);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    std::fs::read_dir(subagents.join("workflows"))
-        .ok()?
-        .flatten()
-        .map(|run| run.path().join(&file))
-        .find(|p| p.is_file())
+    use harness_api::Usage;
+    let usage = harness_claude::ClaudeUsage::at(claude.clone());
+    let thread = thread(project_dir, session_id, agent, hook_transcript);
+    usage.usage(&thread, harness_api::Owner::Own).known().map_or(0, |u| u.position())
 }
 
 /// Stamp the token position when a way was last shown.
@@ -635,76 +571,6 @@ pub fn stamp_way_tokens(way_id: &str, session_id: &str, position: u64) {
     let path = agent_state_dir(session_id).join("way-tokens").join(way_id).join(".value");
     ensure_parent(&path);
     let _ = std::fs::write(&path, position.to_string());
-}
-
-/// Scan a transcript to detect the model, and resolve its context window through
-/// the one resolver (ADR-166).
-///
-/// Uses `resolve_for_foreign_session`, **not** the env-honoring `resolve`: every
-/// caller here is a replay tool — `introspect`
-/// replay, live and dump — re-evaluating a *recorded* session identified by
-/// project + id, not the operator's live session. The window of a recorded session
-/// is a property of the model it ran, so the operator's `CLAUDE_CONTEXT_WINDOW`
-/// (which states *their current* session's window) must not rescale it — the same
-/// override-leak the peer sensor avoids. The live gauge (`cmd::context`) keeps
-/// honoring the override, because there the operator's window is the right answer.
-pub(crate) fn context_window_from_transcript(transcript: &std::path::Path) -> u64 {
-    let content = std::fs::read_to_string(transcript).unwrap_or_default();
-    harness_claude::usage::measure(&content, ways_core::context_fill::Owner::Foreign).window.tokens
-}
-
-#[cfg(test)]
-mod context_window_tests {
-    use super::*;
-
-    #[test]
-    fn detects_opus_1m_but_falls_back_before_first_model_turn() {
-        let dir = std::env::temp_dir();
-        let opus = dir.join(format!("ways-ctx-opus-{}.jsonl", std::process::id()));
-        let early = dir.join(format!("ways-ctx-early-{}.jsonl", std::process::id()));
-
-        // A transcript with an opus-4 assistant turn resolves to the 1M window.
-        // This path resolves for a foreign/recorded session, so it never reads
-        // CLAUDE_CONTEXT_WINDOW — the assertion is env-independent by construction.
-        std::fs::write(
-            &opus,
-            "{\"type\":\"user\"}\n{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-4-8\"}}\n",
-        )
-        .unwrap();
-        assert_eq!(context_window_from_transcript(&opus), 1_000_000);
-
-        // The launch race: the monitor can start seconds into a session, before the
-        // first assistant turn is written. With no model to read, detection returns
-        // the 200K default — NOT 1M — which is why the live view must re-detect on
-        // refresh rather than cache this startup value for the whole session. Again
-        // env-independent: the foreign-session resolver does not consult the override.
-        std::fs::write(&early, "{\"type\":\"user\"}\n").unwrap();
-        assert_eq!(context_window_from_transcript(&early), 200_000);
-
-        let _ = std::fs::remove_file(&opus);
-        let _ = std::fs::remove_file(&early);
-    }
-
-    #[test]
-    fn walks_back_past_a_synthetic_newest_turn() {
-        // Regression for the sentinel-skip: a real opus turn followed by a
-        // `<synthetic>` interrupt must still resolve to opus's 1M window, not the
-        // 200K default the sentinel alone would yield.
-        let dir = std::env::temp_dir();
-        let f = dir.join(format!("ways-ctx-synth-{}.jsonl", std::process::id()));
-        std::fs::write(
-            &f,
-            "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-4-8\"}}\n\
-             {\"type\":\"assistant\",\"message\":{\"model\":\"<synthetic>\"}}\n",
-        )
-        .unwrap();
-        assert_eq!(
-            context_window_from_transcript(&f),
-            1_000_000,
-            "a synthetic newest turn must not mask the real model behind it"
-        );
-        let _ = std::fs::remove_file(&f);
-    }
 }
 
 // ── Check fire count ────────────────────────────────────────────

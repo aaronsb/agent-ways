@@ -25,7 +25,6 @@ harness-api/src/project.rs | .claude | 2 | #1479 | attend's project key folds a 
 ways-cli/src/cmd/attend_mod.rs | .claude | 4 | #1530 | Claude Code's mod installation, which card B moves into harness-claude as the Claude Code spec
 ways-cli/src/cmd/attend_mod.rs | CLAUDE_ | 2 | #1530 | Claude Code's mod installation, which card B moves into harness-claude as the Claude Code spec
 ways-cli/src/cmd/attend_mod.rs | settings.json | 3 | #1530 | Claude Code's mod installation, which card B moves into harness-claude as the Claude Code spec
-ways-cli/src/cmd/context.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/corpus.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/handoff.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-cli/src/cmd/hook/mod.rs | CLAUDE_ | 2 | #1497 | Claude Code's hook host reads CLAUDE_ variables; its decoding moves into harness-claude in a later card
@@ -57,7 +56,6 @@ ways-cli/src/cmd/target.rs | .claude | 3 | #1530 | target verbs name Claude Code
 ways-cli/src/cmd/target.rs | settings.json | 1 | #1530 | target verbs name Claude Code's home and settings.json; card B renders the one plan shape
 ways-cli/src/cmd/update/whatif.rs | .claude | 2 | #1530 | the update preview reads the Claude Code plugin manifests the app ships
 ways-cli/src/session.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
-ways-core/src/context_window.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-core/src/handoff.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-core/src/settings.rs | settings.json | 3 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
 ways-core/src/util.rs | CLAUDE_ | 1 | #1497 | the ways engine reads a Claude Code path, variable or file name where it should ask the session's harness
