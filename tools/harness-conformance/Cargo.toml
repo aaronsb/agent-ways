@@ -17,4 +17,5 @@ path = "src/bin/conformance-stub.rs"
 [dependencies]
 activation-core = { path = "../activation-core" }
 harness-api = { path = "../harness-api" }
+hook-host = { path = "../hook-host" }
 serde_json = { version = "1", features = ["preserve_order"] }

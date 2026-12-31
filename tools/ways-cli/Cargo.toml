@@ -68,3 +68,5 @@ tui-harness = { path = "../tui-harness" }
 # against this binary; dev-dependencies never reach the `ways` binary.
 harness-codex = { path = "../harness-codex" }
 hook-host = { path = "../hook-host" }
+# tests/engine_conformance.rs runs the suite's scenarios and its stub.
+harness-conformance = { path = "../harness-conformance" }

@@ -200,7 +200,8 @@ fn evaluate_context_threshold(threshold_pct: u64, transcript: Option<&str>) -> b
     // Single source of truth with `ways context`: accurate API token counts ÷
     // model window — NOT a transcript-byte heuristic, which over-counts the
     // full transcript file (out-of-context tool output, persisted blobs, JSON
-    // envelope) and fires thresholds far too early.
+    // envelope) and fires thresholds far too early. A fill the harness's
+    // adapter does not know fires nothing.
     matches!(
         crate::cmd::context::pct_used_from_transcript(transcript),
         Some(pct) if pct >= threshold_pct

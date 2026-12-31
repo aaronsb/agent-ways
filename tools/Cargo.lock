@@ -909,6 +909,7 @@ version = "0.1.0"
 dependencies = [
  "activation-core",
  "harness-api",
+ "hook-host",
  "serde_json",
 ]
 
@@ -2456,6 +2457,7 @@ dependencies = [
  "harness-api",
  "harness-claude",
  "harness-codex",
+ "harness-conformance",
  "hook-host",
  "libc",
  "memchr",
