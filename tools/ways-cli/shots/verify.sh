@@ -49,6 +49,7 @@ picker     | ways settings gate --project $PS               | Down Down Down Dow
 engine-picker | ways settings gate --project $PS            | Down Enter
 judge      | ways settings gate --project $PS               | End
 judge-readiness | ways settings gate --project $PS          | End Up Up Up Up
+attend-options | ways settings attend --project $PS         | Down Down Down
 mod        | ways settings mod --project $PS                |
 mod-states | ways settings mod --project $PS                |
 mod-actions | ways settings mod --project $PS               | a

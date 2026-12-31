@@ -153,7 +153,7 @@ cat > "$home/roster/attend" <<'HOST'
 echo "$ATTEND_WAKE_ATTACHMENT" >> "$HOME/hosts"
 HOST
 chmod +x "$home/roster/agent-ways-codex" "$home/roster/attend"
-fixture ways settings set harnesses.codex.extensions.attend.listening active --project "$home/active"
+fixture ways settings set attend.listening active --project "$home/active"
 fixture python3 - <<'PY'
 from contextlib import ExitStack
 import json

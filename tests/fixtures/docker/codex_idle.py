@@ -90,11 +90,11 @@ approval_mode = "approve"
     run(*apply, "--commit")
     assert "tui_extensions_statusline = true" in (cfg / "config.toml").read_text()
     assert "Already configured" in run(*apply, "--commit")
-    key = "harnesses.codex.extensions.attend."
-    for field, value in [("listening", "active"), ("poll_seconds", "1")]:
-        run("ways", "settings", "set", key + field, value, "--project", str(project))
-    assert run("ways", "settings", "get", key + "listening") == "active"
-    assert run("ways", "settings", "get", "mods.attend.listening") == "dormant"
+    for option, value in [("attend.listening", "active"), ("attend.poll_seconds", "1")]:
+        run("ways", "settings", "set", option, value, "--project", str(project))
+    # A project's value holds for every agent, under every name it had.
+    for name in ["attend.listening", "harnesses.codex.extensions.attend.listening", "mods.attend.listening"]:
+        assert run("ways", "settings", "get", name) == "active"
     def launch(*args):
         pid, fd = pty.fork()
         if pid == 0:
