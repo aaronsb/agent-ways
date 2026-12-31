@@ -18,7 +18,7 @@
 #![cfg(unix)]
 
 use harness_api::{Facility, HarnessKind, HookEvent, HookEventKind, Limit, NativeId, Over, Support, TextLimit, TextUnit};
-use harness_conformance::engine::{self, Act, Scenario, CORE, CORE_BODY, SCENARIOS};
+use harness_conformance::engine::{self, Act, Scenario, When, CORE, CORE_BODY, SCENARIOS};
 use hook_host::{Deadline, Operation, Part};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -132,15 +132,14 @@ impl World {
         path
     }
 
-    /// The ways the log says were shown, one entry a showing. A discarded
-    /// fire, a switched-off way's, reached no agent.
-    fn logged(&self) -> Vec<String> {
+    /// The rows of the ways the log says fired, one a showing, a
+    /// switched-off way's discarded fires among them.
+    fn logged(&self) -> Vec<Value> {
         std::fs::read_to_string(self.home().join(".local/state/agent-ways/events.jsonl"))
             .unwrap_or_default()
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .filter(|r| (r["event"] == "way_fired" || r["event"] == "way_redisclosed") && r.get("discarded").is_none())
-            .filter_map(|r| r["way"].as_str().map(str::to_string))
+            .filter(|r| r["event"] == "way_fired" || r["event"] == "way_redisclosed")
             .collect()
     }
 }
@@ -258,11 +257,16 @@ fn play(scenario: &Scenario, index: usize, adapter: &Adapter) -> Result<(), Stri
         }
         let mut shown: BTreeSet<&str> = scenario.ways.iter().map(|(id, ..)| *id).filter(|id| text.contains(&marker(id))).collect();
         let log = w.logged();
-        let logged: BTreeSet<&str> = log[before..].iter().map(String::as_str).collect();
+        let (off, fired): (Vec<&Value>, Vec<&Value>) = log[before..].iter().partition(|r| r.get("discarded").is_some());
         before = log.len();
+        let ids = |rows: &[&'_ Value]| -> BTreeSet<String> { rows.iter().filter_map(|r| r["way"].as_str().map(str::to_string)).collect() };
         let at = format!("{} / {} / step {} {act:?}", adapter.name, scenario.name, n + 1);
-        if logged != shown {
-            return Err(format!("{at}: the agent was given {shown:?} and the log says {logged:?}"));
+        if !ids(&fired).iter().map(String::as_str).eq(shown.iter().copied()) {
+            return Err(format!("{at}: the agent was given {shown:?} and the log says {:?}", ids(&fired)));
+        }
+        let want_off: BTreeSet<&str> = expected.iter().filter(|(_, when)| matches!(when, When::Discarded)).map(|(id, _)| *id).collect();
+        if !ids(&off).iter().map(String::as_str).eq(want_off.iter().copied()) {
+            return Err(format!("{at}: discarded {:?}, not {want_off:?}", ids(&off)));
         }
         if text.contains(CORE_BODY) {
             shown.insert(CORE);

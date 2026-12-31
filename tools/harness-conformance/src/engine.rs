@@ -52,6 +52,9 @@ pub enum When {
     Reports(Facility),
     /// Shown where a text of this many bytes, all ASCII, fits one hook.
     Fits(usize),
+    /// Shown by none: the way is switched off, and the log says it would
+    /// have fired.
+    Discarded,
 }
 
 impl When {
@@ -59,6 +62,7 @@ impl When {
     pub fn holds(self, support: fn(Facility) -> Support, text: Limit<TextLimit>) -> bool {
         match self {
             When::Always => true,
+            When::Discarded => false,
             When::Reports(f) => support(f) == Support::Supported,
             When::Fits(bytes) => bytes <= text.known().map_or(hook_host::QUIET_BYTES, |t| t.max),
         }
@@ -87,6 +91,7 @@ const START: Act = Act::Start(StartSource::Startup);
 const COMPACT: Act = Act::Start(StartSource::Compact);
 const POSTURE: &[(&str, When)] = &[(CORE, When::Always)];
 const NOTHING: &[(&str, When)] = &[];
+const OFF_WORD: &[(&str, When)] = &[("c/word", When::Discarded)];
 
 /// The scenarios every adapter runs.
 pub const SCENARIOS: &[Scenario] = &[
@@ -157,14 +162,19 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "a project that is switched off shows nothing",
         options: "enabled: false\n",
-        ways: &[("c/word", "pattern: \\bprobe\\b", 40), ("c/full", "trigger: context-threshold\nthreshold: 80", 40)],
-        steps: &[(START, NOTHING), (Act::Fill(95), NOTHING), (Act::Prompt("run the probe"), NOTHING), (Act::Shell("printenv"), NOTHING)],
+        ways: &[
+            ("c/word", "pattern: \\bprobe\\b", 40),
+            ("c/full", "trigger: context-threshold\nthreshold: 80", 40),
+            ("c/shell", "commands: ^printenv\\b", 40),
+            ("c/file", "files: \\.txt$", 40),
+        ],
+        steps: &[(START, NOTHING), (Act::Fill(95), NOTHING), (Act::Prompt("run the probe"), OFF_WORD), (Act::Shell("printenv"), &[("c/shell", When::Discarded)]), (Act::Write("notes.txt"), &[("c/file", When::Discarded)]), (Act::Prompt("run the probe"), NOTHING)],
     },
     Scenario {
         name: "a way switched off by name stays off",
         options: "ways:\n  c/word: false\n",
         ways: &[("c/word", "pattern: \\bprobe\\b", 40), ("c/other", "pattern: \\bprobe\\b", 40)],
-        steps: &[(START, POSTURE), (Act::Prompt("run the probe"), &[("c/other", When::Always)])],
+        steps: &[(START, POSTURE), (Act::Prompt("run the probe"), &[("c/other", When::Always), ("c/word", When::Discarded)])],
     },
 ];
 

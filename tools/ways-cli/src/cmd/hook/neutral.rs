@@ -212,6 +212,7 @@ fn run_call(call: &Call) -> Reply {
     let mut text = String::new();
     for lane in &call.lanes {
         if !enabled && !lane.runs_switched_off() {
+            log_switched_off(lane, &call.session_id, &call.project);
             continue;
         }
         if let Some(switch) = withheld.filter(|_| lane.injects()) {
@@ -253,6 +254,19 @@ fn run_call(call: &Call) -> Reply {
     }
     let commit = deferred::take().iter().filter_map(|w| serde_json::to_value(w).ok()).collect();
     Reply { additional_context: Some(text).filter(|t| !t.is_empty()), commit, ..empty_reply() }
+}
+
+/// In a project switched off, logs what the lane's patterns would have fired
+/// there as discarded fires, as Claude Code's hooks do ([`super::log_switched_off`]).
+fn log_switched_off(lane: &Lane, session: &str, project: &str) {
+    use scan::discard::{project_off, OffSurface};
+    let surface = match lane {
+        Lane::Prompt { query } => OffSurface::Prompt { query },
+        Lane::Command { command, description } => OffSurface::Command { command, description: description.as_deref() },
+        Lane::File { path } => OffSurface::File { path },
+        Lane::Reset { .. } | Lane::State { .. } | Lane::Attend { .. } | Lane::Read { .. } => return,
+    };
+    project_off(surface, session, Some(project));
 }
 
 /// `ways hook commit`: reads the writes of a [`Reply`]'s commit on stdin and
