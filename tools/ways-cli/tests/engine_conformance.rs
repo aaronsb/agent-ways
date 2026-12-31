@@ -337,13 +337,22 @@ fn shipped_posture() -> String {
 /// before any of the index; after a compaction the line that names the ways
 /// shown is there as well; and no prompt repeats a posture that was cut.
 fn play_a_long_index(index: usize, adapter: &Adapter, posture: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let scenario = Scenario { name: "index", options: "", ways: &[("c/word", "pattern: \\bprobe\\b", 40)], steps: &[] };
     let w = World::new(&scenario, index, adapter.name);
     let corpus = w.home().join(".local/share/agent-ways/hooks/ways");
-    let script = corpus.join("macro.sh");
-    std::fs::write(&script, "#!/bin/sh\ni=1; while [ $i -le 400 ]; do echo \"| way/number-$i | what it is about |\"; i=$((i+1)); done\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The shipped macro, over a corpus of 400 domains, in a project with a
+    // handoff and a file gen2 ignores.
+    for name in ["macro.sh", "way-ids.sh", "project-root.sh"] {
+        std::fs::copy(format!("{}/../../hooks/ways/{name}", env!("CARGO_MANIFEST_DIR")), corpus.join(name)).unwrap();
+    }
+    for n in 1..=400 {
+        let dir = corpus.join(format!("number-{n}-has-a-long-name/way"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("way.md"), "---\ndescription: x\nfiles: ^never$\nrefire: 0.15\n---\nbody\n").unwrap();
+    }
+    std::fs::write(w.project().join(".agents/handoff.wrap.md"), "x").unwrap();
+    std::fs::create_dir_all(w.project().join(".claude")).unwrap();
+    std::fs::write(w.project().join(".claude/ways.yaml"), "").unwrap();
     std::fs::write(corpus.join("core.md"), posture).unwrap();
     // Each harness offers the tool the line names.
     let server = w.home().join(".local/share/agent-ways/bin/ways-mcp");
@@ -368,7 +377,11 @@ fn play_a_long_index(index: usize, adapter: &Adapter, posture: &str) {
         let at = format!("{}, {source:?}: {text}", adapter.name);
         assert!(text.encode_utf16().count() <= limit, "{} of {limit}: {at}", text.len());
         assert!(text.contains(own[0]) && text.contains("[Cut to fit this hook's size limit.]"), "{at}");
-        assert!(text.contains(&whole) || !text.contains("way/number-"), "an index beside a posture that is not whole: {at}");
+        assert!(text.contains(&whole) || !text.contains("- **number-"), "an index beside a posture that is not whole: {at}");
+        // The macro's notices come before its index, so a cut takes them last.
+        assert_eq!(text.contains("Project handoff available"), text.contains(&whole), "{at}");
+        assert!(text.contains("replaces the file in `.agents/`") || !text.contains("- **number-"), "an index line in place of a notice: {at}");
+        assert!(text.contains("- **number-") || adapter.name == "stub", "{at}");
         assert_eq!(text.contains(&whole), whole.len() + 400 < limit, "the posture is whole where there is room: {at}");
         assert_eq!(text.lines().last().unwrap().starts_with("Ways shown to you earlier, latest first: c/word. "), line, "{at}");
     };
