@@ -1673,7 +1673,7 @@ fn a_file_holding_attend_mod_is_linted_with_its_fix_and_moved_by_fix() {
     assert_eq!(code, 3, "{out}{err}");
     assert_eq!(
         out,
-        "<ROOT>/xdg/config/agent-ways/config.yaml:2: attend_mod: `attend_mod` was retired by ADR-512 and is ignored; its keys are now under `attend`, for every agent, and `ways settings fix attend.session` moves them\n"
+        "<ROOT>/xdg/config/agent-ways/config.yaml:2: attend_mod: `attend_mod` is retired and ignored; its keys are now under `attend`, for every agent, and `ways settings fix attend.session` moves them\n"
     );
     assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nattend_mod:\n  listening: active\n", "lint writes nothing");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend"]);

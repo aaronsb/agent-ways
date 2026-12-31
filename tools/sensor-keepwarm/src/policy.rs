@@ -793,7 +793,10 @@ impl Gate {
     }
 }
 
-/// The `attend` keys the policy reads (ADR-414 item 8).
+/// The `attend` options the policy reads.
+///
+/// References:
+/// - ADR-414 item 8: the policy's settings.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// The settings were read. Unread, the policy is off: `enabled` fails

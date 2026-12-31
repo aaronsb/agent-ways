@@ -135,14 +135,17 @@ const SECTIONS: &[SectionSpec] = &[
         doc: "How attend runs in a session, the same for every agent: listening, the poll timing, keepwarm, the continuity policy and the install.",
     },
     // Not in HOOK_SECTIONS: reconcile reads each mod's `install` per
-    // target. Each entry, one per mod, falls back alone (ADR-512 item 1).
+    // target. Each entry, one per mod, falls back alone.
+    //
+    // References:
+    // - ADR-512 item 1: one wanted state per mod.
     SectionSpec {
         name: "mods",
         file: FILE,
         top: &["mods"],
         per_entry: true, units: &[], entry: None, repair: None,
         columns: None,
-        doc: "The Claude Code mods agent-ways ships, one entry per mod (ADR-512): its install and its other settings. The attend mod's are in attend.session.",
+        doc: "The Claude Code mods agent-ways ships, one entry per mod: its install and its other settings. The attend mod's are in attend.session.",
     },
     // Not in HOOK_SECTIONS: no hook reads it. One entry per harness, each
     // falling back alone; one set of keys for every harness.
@@ -220,7 +223,7 @@ pub const COPY_AS_RETIRED: &str = "`mods.ways-theme.copy_as` was retired by ADR-
 
 /// What a file that still holds `attend_mod` is told: nothing reads it, and
 /// the command that moves its values (ADR-512 item 2).
-pub const ATTEND_MOD_RETIRED: &str = "`attend_mod` was retired by ADR-512 and is ignored; its keys are now under `attend`, for every agent, and `ways settings fix attend.session` moves them";
+pub const ATTEND_MOD_RETIRED: &str = "`attend_mod` is retired and ignored; its keys are now under `attend`, for every agent, and `ways settings fix attend.session` moves them";
 
 /// The mods agent-ways ships to Claude Code, by the name of their entry
 /// under `mods`, with the doc of that entry. The plugins
@@ -1333,9 +1336,12 @@ fn mod_install_path(name: &str) -> Vec<String> {
     mod_install_key(name).split('.').map(str::to_string).collect()
 }
 
-/// Whether the mod `name` (an entry of [`MODS`]) is wanted in a target
-/// (ADR-512 item 1): its [`mod_install_key`] from the user file, then the
-/// target's own file. A project cannot set it.
+/// Whether the mod `name` (an entry of [`MODS`]) is wanted in a target: its
+/// [`mod_install_key`] from the user file, then the target's own file. A
+/// project cannot set it.
+///
+/// References:
+/// - ADR-512 item 1: one wanted state per mod.
 pub fn mod_install(name: &str, target_config: &Path) -> bool {
     mod_install_in(name, &mod_layers(target_config))
 }
@@ -1472,8 +1478,11 @@ pub fn theme_setting(project_dir: &Path, key: &str) -> Option<String> {
 
 /// Every layer a ways key resolves through, lowest first: the user file,
 /// the current target's file, and the project overlay, read for the harness
-/// whose hook this process serves, else Claude Code. ADR-506 retired the
-/// pre-1.0 `ways.json` and `$XDG_CONFIG_HOME/ways/config.yaml` layers.
+/// whose hook this process serves, else Claude Code.
+///
+/// References:
+/// - ADR-506: no layer for the pre-1.0 `ways.json` and
+///   `$XDG_CONFIG_HOME/ways/config.yaml`.
 pub fn layers(project_dir: &Path) -> Vec<Layer> {
     layers_for(crate::config::current_harness(), project_dir)
 }

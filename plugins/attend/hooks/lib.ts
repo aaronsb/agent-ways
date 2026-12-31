@@ -797,9 +797,8 @@ export const DEFAULT_CONFIG: ModConfig = {
 }
 
 /** The notice when ways answers for neither name of attend's section: the
- *  mod runs on its defaults, and the usual cause is a ways from before
- *  ADR-512, which knows neither, so the fix is the update. `undefined` for a
- *  clean exit. */
+ *  mod runs on its defaults, and the usual cause is a ways that predates
+ *  both, so the fix is the update. `undefined` for a clean exit. */
 export function configNotice(exitCode: number): string | undefined {
   if (exitCode === 0) return undefined
   return (
