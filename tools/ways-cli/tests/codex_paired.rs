@@ -445,7 +445,7 @@ fn ways_switch_off_for_one_agent_and_stay_on_for_the_other() {
     assert!(!codex_start("switch-codex-still-off").contains("CORE-SHOWN"));
 }
 
-/// The shipped core posture, padded to within 100 bytes of Codex's 7,500,
+/// The shipped core posture, padded to within 100 bytes of Codex's 9,500,
 /// reaches Codex whole, as Claude Code shows it. The padding is part of the
 /// core's body, written here, so the test runs where no macro does.
 #[test]
@@ -453,7 +453,7 @@ fn the_shipped_core_posture_reaches_codex_whole() {
     let f = Fixture::with_core(&shipped_core(), None);
     // The output without padding, measured on a session of its own.
     let base = codex_context(&codex_payload(&f, "session-start", &session("shipped-measure"))).len();
-    let target = harness_codex::BUDGET_BYTES - 50;
+    let target = harness_codex::START_BUDGET_BYTES - 50;
     assert!(base < target, "the shipped core alone takes {base} bytes");
     f.write_core(&format!("{}{}", shipped_core(), padding(target - base)));
     let (c, x) = (session("shipped-claude"), session("shipped-codex"));
@@ -462,7 +462,7 @@ fn the_shipped_core_posture_reaches_codex_whole() {
     let codex = codex_context(&codex_payload(&f, "session-start", &x));
     assert!(codex.contains("# Core Ways of Working") && !codex.contains(CUT_NOTE), "{codex}");
     let len = codex.len();
-    assert!((harness_codex::BUDGET_BYTES - 100..=harness_codex::BUDGET_BYTES).contains(&len), "{len} bytes, not within 100 of the budget");
+    assert!((harness_codex::START_BUDGET_BYTES - 100..=harness_codex::START_BUDGET_BYTES).contains(&len), "{len} bytes, not within 100 of the budget");
     assert_eq!(codex, claude);
 }
 
@@ -470,12 +470,12 @@ fn the_shipped_core_posture_reaches_codex_whole() {
 /// recorded as shown, so the next event does not try it again.
 #[test]
 fn a_core_posture_over_the_budget_is_cut_and_recorded() {
-    let f = Fixture::with_core(&format!("{}{}", shipped_core(), padding(3_000)), None);
+    let f = Fixture::with_core(&format!("{}{}", shipped_core(), padding(5_000)), None);
     let x = session("over-codex");
     let start = codex_context(&codex_payload(&f, "session-start", &x));
     assert!(start.starts_with("# Core Ways of Working"), "{start}");
     assert!(start.ends_with(CUT_NOTE) && count(&start, CUT_NOTE) == 1, "{start}");
-    assert!(start.len() <= harness_codex::BUDGET_BYTES, "{} bytes", start.len());
+    assert!(start.len() <= harness_codex::START_BUDGET_BYTES, "{} bytes", start.len());
     let prompt = codex_context(&codex_payload(&f, "prompt-submit", &x));
     assert!(!prompt.contains("# Core Ways of Working"), "core was recorded: {prompt}");
     assert_eq!(count(&prompt, &marker("paired/probe")), 1, "the prompt has the room: {prompt}");
@@ -1328,22 +1328,25 @@ fn the_line_is_capped_by_count_and_by_the_bytes_left() {
         claude_read(&f, &c, id);
         read_in_codex(&f, &x, id);
     }
-    // Room in Codex for the line and some of the ways.
-    let base = compact_both(&f, &c, &x).1.lines().filter(|l| !l.contains(LINE)).map(|l| l.len() + 1).sum::<usize>();
-    f.write_core(&format!("{}{}", shipped_core(), padding(harness_codex::BUDGET_BYTES - 400 - base)));
-    let (claude, codex) = compact_both(&f, &c, &x);
     let named = |text: &str| ids.iter().filter(|id| text.contains(id.as_str())).count();
-    let line = line_in(&claude).unwrap();
-    assert_eq!(named(line), 20);
+    let (claude, codex) = compact_both(&f, &c, &x);
+    let line = line_in(&codex).unwrap();
+    assert_eq!((named(line), line_in(&claude)), (20, Some(line)), "the count is the same in both");
     assert!(line.contains(", and 5 more. If") && line.contains(&format!("{LINE}{}, {}", ids[24], ids[23])), "{line}");
+
+    // A posture that leaves room for the line and some of the ways.
+    const BUDGET: usize = harness_codex::START_BUDGET_BYTES;
+    let base = codex.find(LINE).unwrap();
+    f.write_core(&format!("{}{}", shipped_core(), padding(BUDGET - 400 - base)));
+    let codex = compact_both(&f, &c, &x).1;
     let line = line_in(&codex).unwrap();
     let n = named(line);
     assert!((1..20).contains(&n) && line.contains(&format!(", and {} more. If", 25 - n)), "{line}");
-    assert!(codex.len() <= harness_codex::BUDGET_BYTES && !codex.contains(CUT_NOTE), "{} bytes", codex.len());
-    assert!(codex.len() + ids[0].len() + 2 > harness_codex::BUDGET_BYTES, "one more would have fitted in {} bytes", codex.len());
+    assert!(codex.len() <= BUDGET && !codex.contains(CUT_NOTE), "{} bytes", codex.len());
+    assert!(codex.len() + ids[0].len() + 2 > BUDGET, "one more would have fitted in {} bytes", codex.len());
     assert_eq!(f.events("ways_listed", &x).last().unwrap()["omitted"], json!((25 - n).to_string()));
 
-    f.write_core(&format!("{}{}", shipped_core(), padding(harness_codex::BUDGET_BYTES - 20 - base)));
+    f.write_core(&format!("{}{}", shipped_core(), padding(BUDGET - 20 - base)));
     let codex = compact_both(&f, &c, &x).1;
     assert_eq!(line_in(&codex), None, "no room for one way");
     assert!(!codex.contains(CUT_NOTE), "and the posture is whole: {codex}");

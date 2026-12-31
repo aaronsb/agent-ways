@@ -792,7 +792,7 @@ impl Codex {
             agent_id: event.agent_id.clone(),
             project: event.cwd.clone(),
             lanes: harness_codex::map_tools(&event).iter().flat_map(ways_hooks::lanes).collect(),
-            budget_bytes: harness_codex::BUDGET_BYTES,
+            budget_bytes: harness_codex::budget_bytes(&event.kind),
             deadline_ms: harness_codex::DEADLINE.as_millis() as u64,
         };
         let reply: ways_hooks::Reply = serde_json::from_str(&self.engine("inject", serde_json::to_string(&call).unwrap())).unwrap();
