@@ -124,7 +124,8 @@
           "support": "supported"
         },
         "compaction-signal": {
-          "support": "supported"
+          "support": "partial",
+          "reason": "SessionStart reports the main conversation's compaction as its source; a subagent compacts on its own, and Claude Code's documentation does not say that any hook reports it"
         },
         "token-position": {
           "support": "supported"
@@ -134,7 +135,7 @@
         },
         "message-queue": {
           "support": "partial",
-          "reason": "Claude Code holds what the operator types during a turn; no way is known to add a message to that queue or to leave one for a closed session"
+          "reason": "Claude Code's own cross-session messages queue for a live session, and attend does not use them; nothing is known to hold a message for a closed session"
         },
         "hook-background": {
           "support": "supported"
@@ -232,7 +233,7 @@
         },
         "compaction-signal": {
           "support": "partial",
-          "reason": "SessionStart reports the main thread's compaction as its source; a subagent's own compaction runs no SessionStart hook"
+          "reason": "SessionStart reports the main thread's compaction as its source; a subagent's own runs PostCompact with its agent_id, and agent-ways registers no hook for that"
         },
         "token-position": {
           "support": "partial",

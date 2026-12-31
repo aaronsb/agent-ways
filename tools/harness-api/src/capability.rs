@@ -250,6 +250,13 @@ impl std::error::Error for Unsupported {}
 
 /// Claude Code's facilities. agent-ways was built on Claude Code, and
 /// `features.yaml`'s Claude Code column is checked against it.
+///
+/// References:
+/// - ADR-406 item 6: attend uses none of Claude Code's own messaging between
+///   sessions.
+/// - Claude Code subagents documentation, "Auto-compaction",
+///   <https://code.claude.com/docs/en/sub-agents.md>: a subagent compacts on
+///   its own, recorded in its own transcript.
 pub(crate) fn claude_code(f: Facility) -> Support {
     match f {
         Facility::HookSessionStart
@@ -280,12 +287,14 @@ pub(crate) fn claude_code(f: Facility) -> Support {
         | Facility::TaskList
         | Facility::MemoryDir
         | Facility::HarnessTools
-        | Facility::CompactionSignal
         | Facility::TokenPosition
         | Facility::IdleWake
         | Facility::HookBackground => Support::Supported,
+        Facility::CompactionSignal => {
+            Support::Partial("SessionStart reports the main conversation's compaction as its source; a subagent compacts on its own, and Claude Code's documentation does not say that any hook reports it")
+        }
         Facility::MessageQueue => {
-            Support::Partial("Claude Code holds what the operator types during a turn; no way is known to add a message to that queue or to leave one for a closed session")
+            Support::Partial("Claude Code's own cross-session messages queue for a live session, and attend does not use them; nothing is known to hold a message for a closed session")
         }
     }
 }
@@ -316,7 +325,7 @@ pub(crate) fn codex(f: Facility) -> Support {
         | Facility::Statusline
         | Facility::SkillsDir
         | Facility::HookBackground => Support::Supported,
-        Facility::CompactionSignal => Support::Partial("SessionStart reports the main thread's compaction as its source; a subagent's own compaction runs no SessionStart hook"),
+        Facility::CompactionSignal => Support::Partial("SessionStart reports the main thread's compaction as its source; a subagent's own runs PostCompact with its agent_id, and agent-ways registers no hook for that"),
         Facility::TokenPosition => {
             Support::Partial("Codex gives token counts only to a PostModelRequest hook, without the window's size, and agent-ways registers none; Codex says the format of the transcript, which holds both, may change")
         }

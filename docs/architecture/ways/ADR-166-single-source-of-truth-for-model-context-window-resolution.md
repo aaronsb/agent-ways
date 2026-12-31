@@ -94,6 +94,10 @@ Resolution of the context window becomes a single function in `ways-core`
 (`ways_core::context_window`), and every site calls it. No consumer computes a
 window itself.
 
+> Note, 2026-12-31: under ADR-521 item 2 the function moved to Claude Code's
+> adapter, `harness_claude::context_window`. It is still the only resolver, and
+> its order of sources is unchanged.
+
 **Resolution order**, applied in this order, first match wins:
 
 1. `CLAUDE_CONTEXT_WINDOW`, if set and parseable — unconditionally, ahead of all

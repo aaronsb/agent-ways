@@ -242,7 +242,8 @@ pub const STUB: Descriptor = {
 /// The kind the stub's calls travel under.
 pub const STUB_KIND: HarnessKind = STUB.harness;
 
-/// The features the engine asks a session's registry row for.
+/// The features the engine asks a session's registry row for. The scan in
+/// `tests/literals.rs` holds the list to the sources.
 pub const UNANSWERED: &[Facility] = &[Facility::Transcript, Facility::TokenPosition];
 
 /// The stub's hook host. Its native payload is the neutral event itself, and

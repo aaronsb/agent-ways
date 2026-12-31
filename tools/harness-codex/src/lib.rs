@@ -180,9 +180,11 @@ struct Payload {
 ///
 /// Codex runs no SessionStart hook for a subagent's own compaction or resume
 /// (0.180.0's source, `run_pending_session_start_hooks` in
-/// `core/src/hook_runtime.rs`). A subagent that compacts is therefore not
-/// known to have, and its thread is sent neither the core posture nor the
-/// line that names the ways it was shown.
+/// `core/src/hook_runtime.rs`). It does run PostCompact for one, with the
+/// subagent's `agent_id` (`run_post_compact_hooks`), and agent-ways registers
+/// no hook for that. A subagent that compacts is therefore not known to have,
+/// and its thread is sent neither the core posture nor the line that names the
+/// ways it was shown.
 ///
 /// References:
 /// - ADR-420 item 5: the adapter reports `stop_hook_active` and the core's

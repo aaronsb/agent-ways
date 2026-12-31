@@ -280,10 +280,9 @@ fn texts(file: &Path, toks: &[Tok]) -> Vec<(usize, String, &'static str)> {
     out
 }
 
-/// Each (file, literal) and how often it occurs.
-fn hits() -> BTreeMap<(String, String), usize> {
+/// The non-test tokens of every file the scan reads.
+fn scanned() -> Vec<(PathBuf, Vec<Tok>)> {
     let root = tools();
-    let mut out = BTreeMap::new();
     let mut scanned: Vec<(PathBuf, Vec<Tok>)> = Vec::new();
     for krate in harness_conformance::CORE.iter().chain(ALSO_SCANNED) {
         let mut files = Vec::new();
@@ -302,6 +301,14 @@ fn hits() -> BTreeMap<(String, String), usize> {
             scanned.push((f, strip_tests(toks)));
         }
     }
+    scanned
+}
+
+/// Each (file, literal) and how often it occurs.
+fn hits() -> BTreeMap<(String, String), usize> {
+    let root = tools();
+    let mut out = BTreeMap::new();
+    let scanned = scanned();
     // A program name a const or static holds, by the name it is bound to.
     let mut programs: BTreeMap<String, String> = BTreeMap::new();
     for (_, toks) in &scanned {
@@ -431,6 +438,28 @@ fn the_core_holds_no_harness_literal_outside_the_allowlist() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The features the shared code asks a session's registry row for are the
+/// ones `engine::UNANSWERED` lists, which the stub's borrowed row is held to.
+/// `harness-api` holds the rows, and `activation-core` asks for the feature an
+/// activation item names.
+#[test]
+fn unanswered_lists_every_feature_the_engine_asks_for() {
+    use harness_conformance::engine::UNANSWERED;
+    let tables = ["harness-api", "activation-core"].map(|c| tools().join(c));
+    let mut asked = std::collections::BTreeSet::new();
+    for (f, toks) in scanned().iter().filter(|(f, _)| !tables.iter().any(|t| f.starts_with(t))) {
+        for w in toks.windows(4) {
+            if let [Tok::Word(e), Tok::Punct(':'), Tok::Punct(':'), Tok::Word(name)] = w {
+                if e == "Facility" && name != "ALL" {
+                    let facility = harness_api::Facility::ALL.into_iter().find(|x| format!("{x:?}") == *name);
+                    asked.insert(facility.unwrap_or_else(|| panic!("{}: Facility::{name}", f.display())));
+                }
+            }
+        }
+    }
+    assert_eq!(asked, UNANSWERED.iter().copied().collect());
 }
 
 /// The scanner reads string literals only, skips comments and test
