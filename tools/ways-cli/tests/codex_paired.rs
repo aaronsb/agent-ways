@@ -959,6 +959,23 @@ fn a_check_matching_both_paths_of_a_patch_appears_once() {
     assert_eq!(f.check_count(&x, "paired/chk"), 1);
 }
 
+/// A Codex check thins out after a compaction as well: its last showing is
+/// stamped at the commit, and the next is measured from it.
+#[test]
+fn a_check_thins_out_after_a_compaction() {
+    let f = Fixture::new();
+    let x = session("check-windows-codex");
+    let mut patch: Value = serde_json::from_slice(&codex_payload(&f, "pre-apply-patch", &x)).unwrap();
+    patch["tool_input"]["command"] = json!("*** Begin Patch\n*** Add File: a.chk\n+a\n*** End Patch");
+    let patch = serde_json::to_vec(&patch).unwrap();
+    assert_eq!(count(&codex_context(&patch), CHECK), 1);
+    let mut compact: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
+    compact["source"] = json!("compact");
+    codex_context(&serde_json::to_vec(&compact).unwrap());
+    let shown: Vec<usize> = (0..4).map(|_| count(&codex_context(&patch), CHECK)).collect();
+    assert_eq!(shown, [1, 1, 0, 1]);
+}
+
 /// Two hooks of parallel tool calls can both show a way and its check
 /// before either records them; their commits record each once. A commit applied twice
 /// records nothing the second time.

@@ -771,16 +771,16 @@ pub fn way_scored(
     if !deferring {
         thread.show(id, shown_in);
     }
-    drop(thread);
+    let thread = thread.unlocked();
     let is_redisclosure = standing == Standing::Open;
 
     let epoch = if deferring { session::get_epoch(session_id) } else { stamp_disclosure(id, session_id, token_pos) };
 
     // Tree disclosure tracking
     let (tree_depth, parent_id, parent_epoch, epoch_from_parent) =
-        compute_tree_metrics(id, session_id);
+        compute_tree_metrics(id, session_id, &thread);
 
-    let (sibling_total, sibling_fired) = count_siblings(id, &project_dir, session_id);
+    let (sibling_total, sibling_fired) = count_siblings(id, &project_dir, session_id, &thread);
 
     // Metrics JSONL
     let agent_id = session::current_agent();
@@ -919,14 +919,25 @@ pub fn check_within(
         return Ok(String::new());
     }
 
-    // Epoch distance
+    // Epoch distance: from the parent way, where this window showed it. A
+    // parent the thread was shown in an earlier window is held and leaves no
+    // stamp here, so the window's first check stands at the full distance,
+    // with the anchor, and each next one is measured from the check before
+    // it. Without that every check would stand at the full distance.
+    //
+    // References:
+    // - ADR-715 item 2: a compaction does not show the parent again.
+    const FULL_DISTANCE: u64 = 30;
     let epoch = session::get_epoch(session_id);
     let way_has_fired = session::way_is_shown(id, session_id);
     let epoch_distance = if way_has_fired {
-        session::epoch_distance(id, session_id).min(30)
+        session::epoch_distance(id, session_id)
+    } else if shown::thread(session_id).showing(id).is_some() {
+        session::epochs_since_check(id, session_id, discarded.is_some()).unwrap_or(FULL_DISTANCE)
     } else {
-        30
-    };
+        FULL_DISTANCE
+    }
+    .min(FULL_DISTANCE);
 
     // Fire count
     let fire_count = match discarded {
@@ -1029,25 +1040,33 @@ pub fn check_within(
 
     // Log
     let anchored = if include_anchor { "true" } else { "false" };
-    let way_epoch = session::get_way_epoch(id, session_id);
-    session::log_event(&[
+    let counted = (fire_count + 1).to_string();
+    let (epoch, distance) = (epoch.to_string(), epoch_distance.to_string());
+    let (match_score, effective_score) = (format!("{match_score:.2}"), format!("{effective_score:.2}"));
+    // Whose fire count this is: check state is kept per agent.
+    let agent_id = session::current_agent();
+    // The parent's epoch, where this window showed it.
+    let way_epoch = session::way_is_shown(id, session_id).then(|| session::get_way_epoch(id, session_id).to_string());
+    let mut fields = vec![
         ("event", "check_fired"),
         ("check", id),
         ("domain", domain),
         ("trigger", trigger),
-        ("epoch", &epoch.to_string()),
-        ("way_epoch", &way_epoch.to_string()),
-        ("distance", &epoch_distance.to_string()),
-        ("fire_count", &(fire_count + 1).to_string()),
-        ("match_score", &format!("{match_score:.2}")),
-        ("effective_score", &format!("{effective_score:.2}")),
+        ("epoch", &epoch),
+        ("distance", &distance),
+        ("fire_count", &counted),
+        ("match_score", &match_score),
+        ("effective_score", &effective_score),
         ("anchored", anchored),
         ("scope", &scope),
         ("project", &project_dir),
         ("session", session_id),
-        // Whose fire count this is: check state is kept per agent.
-        ("agent_id", &session::current_agent()),
-    ]);
+        ("agent_id", &agent_id),
+    ];
+    if let Some(way_epoch) = &way_epoch {
+        fields.push(("way_epoch", way_epoch));
+    }
+    session::log_event(&fields);
 
     Ok(output)
 }

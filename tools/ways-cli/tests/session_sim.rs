@@ -1105,8 +1105,8 @@ fn scenario_15_file_lane_orders_by_specificity_and_skips_what_does_not_fit() {
         vec![("orderdomain/aa-glob".to_string(), "context_cap".to_string())]
     );
 
-    // The next matching edit delivers the skipped way; the others are inside
-    // held as shown.
+    // The next matching edit delivers the skipped way; the others were shown
+    // and are held.
     let out = scan_file_isolated(&session, "/work/notes.ordered", &home, &state);
     assert_pretooluse_envelope(&out, "# Marker aa-glob\n");
 
@@ -1508,6 +1508,119 @@ fn scenario_per_agent_check_decay() {
     assert_eq!((fires("aaa").as_str(), fires("abb").as_str()), ("2", "1"));
 
     clean_markers(&s);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A check thins out in every context window. In the first it is measured
+/// from its parent way's showing. In a later one the parent is held, so the
+/// first check comes with its anchor, and each next one is measured from the
+/// check before it.
+///
+/// References:
+/// - ADR-715 item 2: a compaction does not show the parent again.
+#[cfg(unix)]
+#[test]
+fn scenario_checks_thin_out_in_every_window() {
+    let (base, home, state, project) = per_agent_fixture("check-windows");
+    let s = format!("sim-check-windows-{}", std::process::id());
+    clean_markers(&s);
+    // The calls of a window that showed the check, 1-based, and of those the
+    // ones with the anchor.
+    let window = || {
+        let (mut shown, mut anchored) = (Vec::new(), Vec::new());
+        for call in 1..=12 {
+            let out = hook_bash(&home, &state, &project, &s, None, "npm install left-pad");
+            if out.contains("Package is maintained") {
+                shown.push(call);
+            }
+            if out.contains("Audit first.") {
+                anchored.push(call);
+            }
+        }
+        (shown, anchored)
+    };
+    assert_eq!(window(), (vec![1, 2, 3, 6, 11], vec![1, 6, 11]));
+    for later in ["the second window", "the third window"] {
+        hook_raw(&home, &state, &project, "session-start", &format!(r#"{{"session_id":"{s}","hook_event_name":"SessionStart","source":"compact"}}"#));
+        assert_eq!(window(), (vec![1, 2, 4, 9], vec![1, 9]), "{later}");
+    }
+    // A row names the parent's epoch only where the parent was shown in the
+    // row's own window.
+    let log = std::fs::read_to_string(state.join("agent-ways/events.jsonl")).unwrap();
+    let rows: Vec<serde_json::Value> = log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).filter(|v| v["event"] == "check_fired").collect();
+    let distances: Vec<&str> = rows[5..9].iter().map(|v| v["distance"].as_str().unwrap()).collect();
+    assert_eq!(distances, ["30", "1", "2", "5"]);
+    assert!(rows[..5].iter().all(|v| v["way_epoch"].is_string()) && rows[5..].iter().all(|v| v.get("way_epoch").is_none()), "{rows:#?}");
+
+    clean_markers(&s);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A child fired after a compaction still names its parent and depth, from
+/// the thread's record. The epochs since the parent fired belong to a window
+/// that is gone, so the row leaves them out.
+#[cfg(unix)]
+#[test]
+fn scenario_a_child_names_its_parent_after_a_compaction() {
+    let (base, home, state, project) = per_agent_fixture("tree-windows");
+    let s = format!("sim-tree-windows-{}", std::process::id());
+    clean_markers(&s);
+    let ways = home.join(".local/share/agent-ways/hooks/ways/agentdomain/w");
+    for child in ["early", "late"] {
+        std::fs::create_dir_all(ways.join(child)).unwrap();
+        std::fs::write(ways.join(child).join(format!("{child}.md")), format!("---\ndescription: child {child}\ncommands: ^{child}\\b\nscope: agent\nrefire: 0.15\n---\n# Marker {child}\n")).unwrap();
+    }
+    hook_command(&home, &state, &project, &s, None);
+    assert!(hook_bash(&home, &state, &project, &s, None, "early").contains("# Marker early"));
+    hook_raw(&home, &state, &project, "session-start", &format!(r#"{{"session_id":"{s}","hook_event_name":"SessionStart","source":"compact"}}"#));
+    assert!(hook_bash(&home, &state, &project, &s, None, "late").contains("# Marker late"));
+
+    let log = std::fs::read_to_string(state.join("agent-ways/events.jsonl")).unwrap();
+    let fired = |way: &str| log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).find(|v| v["event"] == "way_fired" && v["way"] == way).unwrap();
+    let (early, late) = (fired("agentdomain/w/early"), fired("agentdomain/w/late"));
+    for row in [&early, &late] {
+        assert_eq!((row["parent"].as_str(), row["tree_depth"].as_str()), (Some("agentdomain/w"), Some("1")), "{row}");
+    }
+    assert_eq!(early["epoch_distance"], "1");
+    assert!(late.get("epoch_distance").is_none(), "{late}");
+    // The window's metrics count the sibling shown before the compaction.
+    let metrics = std::fs::read_to_string(Path::new(&sessions_root()).join(&s).join("metrics.jsonl")).unwrap();
+    let row: serde_json::Value = serde_json::from_str(metrics.lines().last().unwrap()).unwrap();
+    assert_eq!((row["way"].as_str(), row["sibling_total"].as_u64(), row["sibling_fired"].as_u64()), (Some("agentdomain/w/late"), Some(2), Some(2)), "{row}");
+
+    clean_markers(&s);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Parallel hooks that show different ways of one thread all write the
+/// thread's one file. None may write back a copy read before another's
+/// showing, so after each round the record holds every way.
+#[test]
+fn scenario_parallel_hooks_on_different_ways_all_reach_the_record() {
+    const WAYS: usize = 8;
+    let base = std::env::temp_dir().join(format!("ways-sim-lost-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (home, state) = (base.join("home"), base.join("state"));
+    let root = home.join(".local/share/agent-ways/hooks/ways/lostdomain");
+    for i in 0..WAYS {
+        write_file_way(&root, &format!("w{i}"), &format!(r"\.lost{i}$"), 200);
+    }
+    for round in 0..6 {
+        let session = format!("sim-lost-{round}-{}", std::process::id());
+        clean_markers(&session);
+        let hooks: Vec<_> = (0..WAYS)
+            .map(|i| {
+                let (s, h, st) = (session.clone(), home.clone(), state.clone());
+                std::thread::spawn(move || scan_file_isolated(&s, &format!("/work/a.lost{i}"), &h, &st))
+            })
+            .collect();
+        for (i, hook) in hooks.into_iter().enumerate() {
+            assert!(hook.join().unwrap().contains(&format!("# Marker w{i}\n").replace('\n', "\\n")), "round {round}: way {i} was delivered");
+        }
+        let lost: Vec<usize> = (0..WAYS).filter(|i| !recorded_shown(&state, &session, "main", &format!("lostdomain/w{i}"))).collect();
+        assert!(lost.is_empty(), "round {round}: the record lost {lost:?}");
+        clean_markers(&session);
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 

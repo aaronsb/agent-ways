@@ -708,9 +708,25 @@ mod context_window_tests {
 
 // ── Check fire count ────────────────────────────────────────────
 
-/// Get and increment fire count for a check.
+/// Count one showing of a check, and stamp the epoch it was shown at, which
+/// [`epochs_since_check`] measures from.
 pub fn bump_check_fires(way_id: &str, session_id: &str) -> u64 {
+    stamp_check("check-epochs", way_id, session_id);
     bump_count(&check_count_path("check-fires", way_id, session_id))
+}
+
+/// The epochs since the check was last shown in this context window, `None`
+/// when it was not. `discarded` asks for the check of a switched-off way,
+/// stamped apart.
+pub fn epochs_since_check(way_id: &str, session_id: &str, discarded: bool) -> Option<u64> {
+    let path = check_count_path(if discarded { "discarded-check-epochs" } else { "check-epochs" }, way_id, session_id);
+    path.exists().then(|| get_epoch(session_id).saturating_sub(read_u64_path(&path)))
+}
+
+fn stamp_check(kind: &str, way_id: &str, session_id: &str) {
+    let path = check_count_path(kind, way_id, session_id);
+    ensure_parent(&path);
+    let _ = std::fs::write(&path, get_epoch(session_id).to_string());
 }
 
 /// Get current fire count without incrementing. In a deferred run the fires
@@ -722,6 +738,7 @@ pub fn get_check_fires(way_id: &str, session_id: &str) -> u64 {
 /// [`bump_check_fires`] for a check discarded with its switched-off way,
 /// which decays on its own count and leaves the real one untouched.
 pub fn bump_discarded_check_fires(way_id: &str, session_id: &str) -> u64 {
+    stamp_check("discarded-check-epochs", way_id, session_id);
     bump_count(&check_count_path("discarded-check-fires", way_id, session_id))
 }
 

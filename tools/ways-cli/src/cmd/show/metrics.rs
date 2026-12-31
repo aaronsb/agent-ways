@@ -7,12 +7,21 @@
 
 use std::path::Path;
 
-use crate::session;
+use crate::session::{self, shown::Thread};
+
+/// Whether the agent's thread was shown the way, in this context window or an
+/// earlier one.
+fn was_shown(way_id: &str, session_id: &str, thread: &Thread) -> bool {
+    thread.showing(way_id).is_some() || session::way_is_shown(way_id, session_id)
+}
 
 /// Walk up the way ID path to compute tree depth, parent, and epoch distance.
+/// The parent's epoch counts in the window that showed it, so a parent shown
+/// before a compaction has none here, and no distance.
 pub(crate) fn compute_tree_metrics(
     way_id: &str,
     session_id: &str,
+    thread: &Thread,
 ) -> (u32, Option<String>, Option<u64>, Option<u64>) {
     let mut depth = 0u32;
     let mut parent_id: Option<String> = None;
@@ -23,10 +32,13 @@ pub(crate) fn compute_tree_metrics(
     let mut path = way_id.to_string();
     while let Some(idx) = path.rfind('/') {
         path = path[..idx].to_string();
-        if session::way_is_shown(&path, session_id) {
+        if was_shown(&path, session_id, thread) {
             depth += 1;
             if parent_id.is_none() {
                 parent_id = Some(path.clone());
+                if !session::way_is_shown(&path, session_id) {
+                    continue;
+                }
                 let pe = session::get_way_epoch(&path, session_id);
                 parent_epoch = Some(pe);
                 epoch_from_parent = Some(current_epoch.saturating_sub(pe));
@@ -38,7 +50,7 @@ pub(crate) fn compute_tree_metrics(
 }
 
 /// Count sibling ways (total and fired) under the same parent path.
-pub(crate) fn count_siblings(way_id: &str, project_dir: &str, session_id: &str) -> (u32, u32) {
+pub(crate) fn count_siblings(way_id: &str, project_dir: &str, session_id: &str, thread: &Thread) -> (u32, u32) {
     let parent_path = match way_id.rfind('/') {
         Some(idx) => &way_id[..idx],
         None => return (0, 0),
@@ -51,7 +63,7 @@ pub(crate) fn count_siblings(way_id: &str, project_dir: &str, session_id: &str) 
     for sib_id in sibling_ids(&bases, parent_path) {
         if session::resolve_way_file(&sib_id, project_dir).is_some() {
             total += 1;
-            if session::way_is_shown(&sib_id, session_id) {
+            if was_shown(&sib_id, session_id, thread) {
                 fired += 1;
             }
         }
