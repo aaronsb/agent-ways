@@ -222,7 +222,7 @@ Matching has two channels: regex patterns for known keywords/commands/files, and
 
 `ways session` opens the session screen. Its timeline tab lists each way once per agent that fired it, with the epoch, the distance back, the trigger and what brings it back, and marks what happened to each way: injected, re-disclosed, or kept out by the judge. `ways session ways` prints the current session's list as text.
 
-<img src="docs/images/ways/session-timeline.png" alt="The ways session timeline in the Miami Nights theme, a violet ground with neon pink, cyan and mint text, at main's epoch 8 of a 200K-token session, matched view: an Agent column naming main, code-reviewer, a workflow member, two general-purpose subagents and one by id; ways marked as injected, re-disclosed, judge-blocked with P(yes) 0.050, held by the context cap and held in the refire window; and the context gauge at about 30% with a forecast of re-disclosures" width="800" />
+<img src="docs/images/ways/session-timeline.png" alt="The ways session timeline in the Miami Nights theme, a violet ground with neon pink, cyan and mint text, at main's epoch 8 of a 200K-token session, matched view: an Agent column naming main, code-reviewer, a workflow member, two general-purpose subagents and one by id; ways marked as injected, re-disclosed, judge-blocked with P(yes) 0.050, held by the context cap and held as already shown; a column saying what brings each way back; and the context gauge at about 30%" width="800" />
 
 <sub>Shown in Miami Nights. If you want it less neon, twelve other themes ship, from paper to nord; see [Configuration](#configuration).</sub>
 

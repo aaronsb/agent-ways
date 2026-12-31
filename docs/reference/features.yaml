@@ -233,7 +233,7 @@ features:
     feature: Shown once to each agent
     component: ways
     capability: disclosure
-    does: "Shows a way once to each agent thread, across compactions and resumes, and lets it return after the agent reads it again, on a back-off counted in compactions."
+    does: "Shows a way once to each agent thread, across compactions and resumes, and lets it return after the agent reads it again, on a back-off counted in compactions. Codex does not report reads yet, so there a shown way does not return."
     adrs: [711, 715]
     status: shipped
     relies_on: [hook:session-start, hook:post-tool]
@@ -399,7 +399,7 @@ features:
     feature: Ways lookup tools
     component: mcp
     capability: disclosure
-    does: "The agent-ways MCP server offers ways_search, ways_read, ways_neighbors and ways_status; reading a way through it marks the way as shown, so injection does not repeat it."
+    does: "The agent-ways MCP server offers ways_search, ways_read, ways_neighbors and ways_status; reading a way through it marks the way as shown, so injection does not repeat it. Codex does not report reads to the engine yet, so there a read marks nothing."
     adrs: [501, 701]
     status: shipped
     relies_on: [mcp, mcp-register, hook:post-tool]

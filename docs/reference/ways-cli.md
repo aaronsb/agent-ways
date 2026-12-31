@@ -295,7 +295,7 @@ ways session subagents off                          # this session's subagents g
 ways session reset --confirm
 ```
 
-![ways session ways: the fired ways with the context gauge and forecast](../images/ways-list-session.png)
+![ways session ways: the fired ways, what brings each back, and the context gauge](../images/ways-list-session.png)
 
 ### Session screen
 

@@ -165,7 +165,7 @@ The judge is the one place the system spends inference on detection. It was adde
 
 The system does two separable jobs, and they age differently as models improve:
 
-**Scheduling** — showing guidance again because its influence fades over token distance — compensates for a deficiency of current models (the forgetting curve applied to in-context instructions). Deficiencies get fixed, and this one shrank first: repeating ways on a schedule mostly returned instructions the agent had already taken in. A way is now shown once to each agent, and the agent asks for it again when a compaction took text it still needs.
+**Scheduling** — showing guidance again because its influence fades over token distance — compensates for a deficiency of current models (the forgetting curve applied to in-context instructions). Deficiencies get fixed, and this one may be smaller than it looked: an agent that was shown ways again in every window reported them as instructions it had already taken in. A way is now shown once to each agent, and the agent asks for it again when a compaction took text it still needs.
 
 **Routing** — delivering local norms just-in-time, matched to the action at hand — answers a structural problem, not a deficiency. No future model ships knowing this team's conventions; that information must either be front-loaded (paying context cost every session for guidance mostly irrelevant to the task) or retrieved at the moment of relevance. Better models don't change that trade. The ablation evidence confirms it: the approval-seeking behavior appears in every model tier, because its cause is missing information, not weak attention.
 

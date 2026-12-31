@@ -55,7 +55,7 @@ A way was shown to an agent thread for the first time.
 | `fire_score` | Semantic fires only: the score that decided the fire (the share for a late-interaction fire, the calibrated `g(s)` for a single-vector one; see [hooks-and-ways.md](../hooks-and-ways.md#telemetry)) |
 | `surface` | Semantic fires only: a snippet of the text that was matched |
 | `matched_span` | Keyword, command and file fires only: the text the pattern matched |
-| `parent`, `tree_depth`, `epoch_distance` | Ways inside a tree: the parent id, depth, and epochs since the parent fired |
+| `parent`, `tree_depth`, `epoch_distance` | Ways inside a tree: the parent id, depth, and epochs since the parent fired. `epoch_distance` is absent when the parent was shown in an earlier context window |
 | `team` | Teammate sessions: the team name |
 | `discarded` | Discarded fires only: an object naming what switched the way off. `filter` is `toggle`, `domain` or `project_off` (`enabled: false`); `toggle` is the winning toggle key when the filter is `toggle`; `scope` is the config layer that holds the switch, `user` or `project`, when known |
 | `lane` | Discarded fires only: the lane that would have fired the way: `prompt`, `command`, `file`, `tool`, `task`, `state`, `pull` or `subagent` |
@@ -79,6 +79,16 @@ A way or check matched and was not shown.
 | `reason` | `shown`: the thread was shown the way and has not read it in a later window, so no match brings it back. `waiting`: the agent read it, and `compactions_left` more compactions must pass. Both are logged once per way, agent and context window. `context_cap`: the per-invocation context budget was full. `deadline`: the hook was too near its deadline to show the way, so no fire was recorded. Rows from before a way was shown once say `refire`, with a token wait in `refire_threshold` and a fire count in `refire_n`. |
 | `token_position`, `compaction_epoch`, `reads`, `compactions_left` | On a way's row, as on `way_fired`. `compactions_left` is on `waiting` rows and counts from now |
 | `way`, `domain`, `trigger`, `scope`, `project`, `session`, `agent_id` | Common fields |
+
+### `shown_record_failed`
+
+The record of the ways an agent was shown could not serve. Logged once per fault, agent and context window. Until it is mended, the ways shown in this window stay held by the window's own markers, and one shown before it may fire once more.
+
+| Field | Meaning |
+|-------|---------|
+| `fault` | `unparsable`: the file is no record; it was moved to `<agent>.json.unparsable` and a new one started. `unreadable`: the file is there and does not read; it is left as it is, and nothing is recorded. `unwritable`: writing the file failed. |
+| `error` | The system's or the parser's message |
+| `session`, `agent_id` | Common fields |
 
 ### `way_pulled`
 
@@ -126,10 +136,11 @@ A check under a way was shown.
 |-------|---------|
 | `check` | Check id |
 | `domain`, `trigger`, `scope`, `project`, `session` | Common fields |
-| `epoch`, `way_epoch`, `distance` | Current epoch, the epoch the parent way last fired, and the distance between them |
+| `epoch`, `distance` | Current epoch, and the epochs since the parent way was shown in this context window. Where the parent was shown in an earlier window and is held, the window's first check has distance 30, and a later one counts from the last check shown in the window. At most 30 |
+| `way_epoch` | The epoch the parent way was shown at. Absent when this window did not show it |
 | `fire_count` | Times this check has fired in the session |
 | `match_score`, `effective_score` | The raw match score and the score after distance decay |
-| `anchored` | `true` when the check's `## anchor` section was included, which happens five or more epochs after the parent way fired |
+| `anchored` | `true` when the check's `## anchor` section was included, which happens at a distance of five or more |
 
 ### `injection_suppressed`
 
