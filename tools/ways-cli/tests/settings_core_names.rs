@@ -378,14 +378,16 @@ fn agents_shows_each_agents_value_source_and_support() {
         [&r["harness"], &r["value"], &r["layer"], &r["honours"]].map(|x| x.as_str().map_or(x.to_string(), str::to_string)).join(" ")
     };
     assert_eq!(row("attend.listening", 0), "claude-code active user yes");
-    assert_eq!(row("attend.listening", 1), "codex dormant default partly");
+    // Codex's idle wake runs on Linux alone.
+    let (short, long) = if cfg!(target_os = "linux") { ("partly", "partly") } else { ("no", "not") };
+    assert_eq!(row("attend.listening", 1), format!("codex dormant default {short}"));
     assert_eq!(row("attend.keepwarm", 0), "claude-code off user yes");
     assert_eq!(row("attend.keepwarm", 1), "codex on target no");
     assert_eq!(row("ways.enabled", 1), "codex true default yes", "the ways switch is apart from attend's");
     // The text form, by a former name too, and nothing for a key no agent shares.
     let (out, _, code) = f.run(&["settings", "agents", "mods.attend.listening"]);
     assert_eq!(code, 0);
-    assert!(out.starts_with("attend.listening\n  Claude Code (") && out.contains("    value    active\n    from     user ") && out.contains("    support  honoured\n") && out.contains("    support  partly honoured: "), "{out}");
+    assert!(out.starts_with("attend.listening\n  Claude Code (") && out.contains("    value    active\n    from     user ") && out.contains("    support  honoured\n") && out.contains(&format!("    support  {long} honoured: ")), "{out}");
     for k in ["attend.keepwarm", "attend.install", "attend.headless_poll", "attend.wake_on_cold", "attend.continuity.relay", "attend.continuity.windows"] {
         assert_eq!(v["options"][k][1]["honours"], "no", "{k}: what no Codex code reads is known, not unknown");
         assert!(f.run(&["settings", "agents", k]).0.contains("    support  not honoured: "));

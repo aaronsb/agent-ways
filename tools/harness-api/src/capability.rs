@@ -329,8 +329,13 @@ pub(crate) fn codex(f: Facility) -> Support {
         Facility::TokenPosition => {
             Support::Partial("Codex gives token counts only to a PostModelRequest hook, without the window's size, and agent-ways registers none; Codex says the format of the transcript, which holds both, may change")
         }
-        Facility::IdleWake => Support::Partial("the local app server's turn/start wakes an idle thread; agent-ways uses it on Linux, for one interactive terminal it can identify"),
-        Facility::MessageQueue => Support::Partial("the app server's thread/queue methods hold a message for a thread; Codex marks them experimental, and agent-ways does not use them"),
+        Facility::IdleWake if cfg!(target_os = "linux") => {
+            Support::Partial("the local app server's turn/start wakes an idle thread; agent-ways uses it on Linux, for one interactive terminal it can identify")
+        }
+        Facility::IdleWake => Support::Unsupported("agent-ways identifies the Codex terminal it may wake through /proc, which only Linux has"),
+        Facility::MessageQueue => {
+            Support::Partial("the app server's thread/queue methods, marked experimental, hold a message and start a turn for it once the thread is idle; attend keeps messages in its own inbox, since a queued one costs a turn of its own and the terminal does not show it")
+        }
         Facility::HookPreCompact => {
             Support::Partial("PreCompact honours systemMessage and can stop the compaction, but cannot supply the compaction instructions")
         }

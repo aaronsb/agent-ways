@@ -29,7 +29,7 @@ impl Module for Attend {
     }
 
     fn start(&self, _: Outbox, client: Option<crate::session::Client>) {
-        if let Some((kind, _)) = client.filter(|(kind, _)| kind.registered().scheduled_wake) {
+        if let Some((kind, _)) = client.filter(|(kind, _)| kind.registered().wakes_through_host()) {
             std::thread::spawn(move || {
                 if let Err(e) = ::attend::discover(kind) {
                     eprintln!("attend discovery failed for {kind}: {e}");

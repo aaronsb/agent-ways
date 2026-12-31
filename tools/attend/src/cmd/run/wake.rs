@@ -24,7 +24,7 @@ struct Schedule {
 }
 
 fn schedule(harness: harness_api::HarnessKind, dir: &Path) -> Option<Schedule> {
-    if !harness.registered().scheduled_wake {
+    if !harness.registered().wakes_through_host() {
         return None;
     }
     let read = |name: &str| crate::util::option(Some(harness), dir, name);
@@ -61,7 +61,7 @@ fn adapter(harness: harness_api::HarnessKind) -> Result<std::path::PathBuf> {
 /// chat roster can ask adapters for new terminals even when no server starts.
 /// Keep this work off the UI thread and out of dry-run snapshots.
 pub fn watch_startups() {
-    for d in harness_api::DESCRIPTORS.iter().filter(|d| d.scheduled_wake) {
+    for d in harness_api::DESCRIPTORS.iter().filter(|d| d.wakes_through_host()) {
         std::thread::spawn(move || {
             let Ok(path) = adapter(d.harness) else { return };
             let mut handled = std::collections::HashSet::<String>::new();
@@ -89,7 +89,7 @@ pub fn watch_startups() {
 fn probe(harness: harness_api::HarnessKind, cwd: &Path, pin: Option<&str>) -> Result<bool> {
     use agent_settings::writer::Lock;
     use attend_presence::registry::member_id;
-    if !cwd.is_absolute() || !harness.registered().scheduled_wake {
+    if !cwd.is_absolute() || !harness.registered().wakes_through_host() {
         return Ok(true);
     }
     let output = Command::new(adapter(harness)?).current_dir(cwd).arg("discover").args(pin).stdin(Stdio::null()).output()?;

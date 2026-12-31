@@ -197,6 +197,9 @@ mod tests {
         assert_eq!(j(&[(Facility::PromptCache, Support::Unknown), (Facility::Mod, Support::Unsupported("no module API"))]), Honours { answer: "no", why: Some("no module API".into()) });
     }
 
+    /// How Codex honours an option that needs an idle wake: Linux alone has one.
+    const IDLE_WAKE: &str = if cfg!(target_os = "linux") { "partly" } else { "no" };
+
     /// Claude Code honours every option attend has, and Codex the ones an
     /// idle wake and a Stop hook serve.
     #[test]
@@ -205,7 +208,7 @@ mod tests {
             assert_eq!(honours(HarnessKind::ClaudeCode, k.name).answer, "yes", "{}", k.name);
         }
         let codex = |n| honours(HarnessKind::Codex, n).answer;
-        assert_eq!((codex("attend.listening"), codex("attend.preamble_every_turns"), codex("attend.keepwarm")), ("partly", "yes", "no"));
+        assert_eq!((codex("attend.listening"), codex("attend.preamble_every_turns"), codex("attend.keepwarm")), (IDLE_WAKE, "yes", "no"));
         for k in ways_core::settings::SCHEMA.keys_of_section(ways_core::settings::ATTEND_SECTION) {
             assert_ne!(codex(k.name), "unknown", "{}: which options agent-ways reads in Codex is known", k.name);
         }

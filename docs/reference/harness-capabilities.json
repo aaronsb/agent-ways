@@ -245,7 +245,7 @@
         },
         "message-queue": {
           "support": "partial",
-          "reason": "the app server's thread/queue methods hold a message for a thread; Codex marks them experimental, and agent-ways does not use them"
+          "reason": "the app server's thread/queue methods, marked experimental, hold a message and start a turn for it once the thread is idle; attend keeps messages in its own inbox, since a queued one costs a turn of its own and the terminal does not show it"
         },
         "hook-background": {
           "support": "supported"

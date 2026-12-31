@@ -47,7 +47,7 @@ pub(crate) fn projects_dirs() -> Vec<std::path::PathBuf> {
 /// - ADR-420 item 4: the registry is the one record of every session.
 pub(crate) fn install_adapters() {
     let mut adapters: Vec<Box<dyn harness_api::Lifecycle>> = vec![Box::new(harness_claude::ClaudeSessions::user())];
-    for d in harness_api::DESCRIPTORS.iter().filter(|d| d.scheduled_wake) {
+    for d in harness_api::DESCRIPTORS.iter().filter(|d| d.wakes_through_host()) {
         adapters.push(Box::new(attend_presence::process::TerminalSessions(d.harness)));
     }
     attend_presence::presence::install(adapters);
