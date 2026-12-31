@@ -20,7 +20,7 @@
 //! removes the key from the place's file; `""` or `[]` writes an empty
 //! text or list, which overrides a lower layer. The picker and the dialog
 //! name the agents an option of attend's sessions reaches. A value that
-//! starts an agent, reaches more than one, or replaces a value one of them
+//! lets an agent start turns, reaches more than one, or replaces a value one of them
 //! had under a former name, asks first on the bottom bar, also with
 //! `attend.chat.confirm` off. The pick is written
 //! as `ways settings set` writes it, the bottom bar says where and names a

@@ -307,7 +307,7 @@ pub fn projects(dir: &Path, roots: &[String]) -> Vec<PathBuf> {
 
 /// `reach` as the chat says it before a write, short for the bottom bar:
 /// whose value it replaces, without the name the file has it under.
-/// `starts` says that the write starts an agent.
+/// `starts` says that the write lets an agent start turns.
 pub fn reach_text(reach: &ways_core::settings::Reach, starts: bool) -> String {
     let removes: Vec<String> = reach.removes.iter().map(|r| format!("{}'s {}", r.agent, r.value)).collect();
     let removes = if removes.is_empty() { String::new() } else { format!(" · replaces {}", removes.join(", ")) };
@@ -330,8 +330,8 @@ pub fn reach_of(name: &str, place: &Place) -> Option<ways_core::settings::Reach>
 }
 
 /// What to ask before `name` is written at `place`, with `raw` as its value
-/// or `None` to remove it: the write starts an agent, reaches more than one,
-/// or replaces a value one had under a former name. `None` where nothing
+/// or `None` to remove it: the write lets an agent start turns, reaches more
+/// than one, or replaces a value one had under a former name. `None` where nothing
 /// needs asking; an error for a value the schema refuses.
 pub fn to_ask(name: &str, raw: Option<&str>, place: &Place, dir: &Path) -> Result<Option<String>, String> {
     let key = Key::of(name).ok_or_else(|| format!("{name} is not a setting the chat lists"))?;
