@@ -17,7 +17,7 @@
 
 #![cfg(unix)]
 
-use harness_api::{Facility, HarnessKind, HookEvent, HookEventKind, Limit, NativeId, Over, Support, TextLimit, TextUnit};
+use harness_api::{Facility, HarnessKind, HookEvent, HookEventKind, Limit, NativeId, Over, StartSource, Support, TextLimit, TextUnit};
 use harness_conformance::engine::{self, Act, Scenario, When, CORE, CORE_BODY, SCENARIOS};
 use hook_host::{Deadline, Operation, Part};
 use serde_json::{json, Value};
@@ -34,7 +34,7 @@ struct Adapter {
     /// The most text one prompt hook may add, as the adapter reports it.
     text: Limit<TextLimit>,
     /// Delivers an event and returns the text the agent is given.
-    deliver: fn(&World, &HookEventKind) -> String,
+    deliver: fn(&World, &Event) -> String,
 }
 
 fn adapters() -> [Adapter; 3] {
@@ -57,6 +57,12 @@ fn adapters() -> [Adapter; 3] {
         },
         Adapter { name: "stub", kind: engine::STUB_KIND, support: engine::STUB.facilities, text: Limit::Unknown, deliver: stub },
     ]
+}
+
+/// What happened, and the subagent it happened in.
+struct Event {
+    agent: Option<&'static str>,
+    kind: HookEventKind,
 }
 
 /// One scenario's home and project for one adapter.
@@ -132,15 +138,26 @@ impl World {
         path
     }
 
-    /// The rows of the ways the log says fired, one a showing, a
-    /// switched-off way's discarded fires among them.
-    fn logged(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.home().join(".local/state/agent-ways/events.jsonl"))
+    /// The rows of the log `name` that `keep` takes, oldest first.
+    fn rows(&self, name: &str, keep: impl Fn(&Value) -> bool) -> Vec<Value> {
+        std::fs::read_to_string(self.home().join(format!(".local/state/agent-ways/{name}.jsonl")))
             .unwrap_or_default()
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .filter(|r| r["event"] == "way_fired" || r["event"] == "way_redisclosed")
+            .filter(keep)
             .collect()
+    }
+
+    /// The rows of the ways the log says fired, one a showing, a
+    /// switched-off way's discarded fires among them.
+    fn logged(&self) -> Vec<Value> {
+        self.rows("events", |r| r["event"] == "way_fired" || r["event"] == "way_redisclosed")
+    }
+
+    /// The token position a harness that reports one has for `agent`: a
+    /// subagent here has no transcript of its own.
+    fn position(&self, agent: Option<&str>) -> u64 {
+        if agent.is_some() { 0 } else { self.fill.unwrap_or(0) * 10_000 }
     }
 }
 
@@ -149,8 +166,10 @@ fn marker(id: &str) -> String {
 }
 
 /// The hooks Claude Code runs for `kind`, each with its own payload.
-fn claude(w: &World, kind: &HookEventKind) -> String {
+fn claude(w: &World, Event { agent, kind }: &Event) -> String {
     let (native, fields, hooks): (&str, Value, &[&str]) = match kind {
+        // The template registers the reset for every source but a resume.
+        HookEventKind::SessionStart { source: StartSource::Resume } => ("SessionStart", json!({ "source": "resume" }), &["state"]),
         HookEventKind::SessionStart { source } => ("SessionStart", json!({ "source": source }), &["session-start", "state"]),
         HookEventKind::PromptSubmit { prompt } => ("UserPromptSubmit", json!({ "prompt": prompt }), &["state", "prompt"]),
         HookEventKind::PreTool { tool_name, tool_input } => {
@@ -163,6 +182,9 @@ fn claude(w: &World, kind: &HookEventKind) -> String {
     };
     let mut payload = json!({ "session_id": SESSION, "cwd": w.project(), "hook_event_name": native, "transcript_path": w.transcript() });
     payload.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    if let Some(agent) = agent {
+        payload["agent_id"] = json!(agent);
+    }
     let run = |hook: &&str| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_ways"))
             .args(["hook", hook])
@@ -183,7 +205,7 @@ fn claude(w: &World, kind: &HookEventKind) -> String {
 }
 
 /// Codex's payload for `kind`, through its host.
-fn codex(w: &World, kind: &HookEventKind) -> String {
+fn codex(w: &World, Event { agent, kind }: &Event) -> String {
     fn ways(event: &HookEvent, deadline: &Deadline, budget: usize) -> Part {
         ways_hooks::inject(HarnessKind::Codex, &harness_codex::map_tools(event), deadline, budget)
     }
@@ -201,6 +223,9 @@ fn codex(w: &World, kind: &HookEventKind) -> String {
     };
     let mut payload = json!({ "session_id": SESSION, "cwd": w.project(), "hook_event_name": harness_codex::native_event_name(kind), "turn_id": "t" });
     payload.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    if let Some(agent) = agent {
+        payload["agent_id"] = json!(agent);
+    }
     let mut out = Vec::new();
     harness_codex::host().run(payload.to_string().as_bytes(), &mut out, &OPERATIONS).expect("the host answers");
     let out: Value = serde_json::from_slice(&out).unwrap_or_default();
@@ -208,14 +233,14 @@ fn codex(w: &World, kind: &HookEventKind) -> String {
 }
 
 /// The stub's payload for `kind`, through its host.
-fn stub(w: &World, kind: &HookEventKind) -> String {
+fn stub(w: &World, Event { agent, kind }: &Event) -> String {
     fn ways(event: &HookEvent, deadline: &Deadline, budget: usize) -> Part {
         ways_hooks::inject(engine::STUB_KIND, std::slice::from_ref(event), deadline, budget)
     }
     static OPERATIONS: [Operation; 1] = [ways];
     let event = HookEvent {
         session_id: NativeId::new(SESSION).unwrap(),
-        agent_id: None,
+        agent_id: agent.map(str::to_string),
         cwd: w.project().to_str().unwrap().into(),
         turn_id: None,
         kind: kind.clone(),
@@ -227,16 +252,18 @@ fn stub(w: &World, kind: &HookEventKind) -> String {
 }
 
 /// The event an act sends, `None` for one that runs no hook.
-fn event(w: &World, act: Act) -> Option<HookEventKind> {
+fn event(w: &World, act: Act) -> Option<Event> {
     let pre = |name: &str, tool_input| HookEventKind::PreTool { tool_name: name.into(), tool_input };
-    Some(match act {
+    let agent = if let Act::Subagent(id, _) = act { Some(id) } else { None };
+    let kind = match act {
         Act::Start(source) => HookEventKind::SessionStart { source },
         Act::Prompt(text) => HookEventKind::PromptSubmit { prompt: text.into() },
-        Act::Shell(command) => pre("Bash", json!({ "command": command })),
+        Act::Shell(command) | Act::Subagent(_, command) => pre("Bash", json!({ "command": command })),
         Act::Write(path) => pre("Write", json!({ "file_path": w.project().join(path) })),
         Act::Read(way) => HookEventKind::PostTool { tool_name: ways_hooks::READ_TOOL.into(), tool_input: json!({ "id": way }), failed: false },
-        Act::Fill(_) => return None,
-    })
+        Act::Fill(_) | Act::SilentCompaction => return None,
+    };
+    Some(Event { agent, kind })
 }
 
 /// What each act of `scenario` shows through `adapter`, and what its facts
@@ -246,18 +273,23 @@ fn play(scenario: &Scenario, index: usize, adapter: &Adapter) -> Result<(), Stri
     for (key, value) in w.env() {
         std::env::set_var(key, value);
     }
+    let reports = (adapter.support)(Facility::TokenPosition) == Support::Supported;
     let mut before = 0;
     for (n, (act, expected)) in scenario.steps.iter().enumerate() {
-        let text = match event(&w, *act) {
-            Some(kind) => (adapter.deliver)(&w, &kind),
-            None => String::new(),
-        };
+        let event = event(&w, *act);
+        let text = event.as_ref().map(|e| (adapter.deliver)(&w, e)).unwrap_or_default();
         if let Act::Fill(pct) = act {
             w.fill = Some(*pct);
         }
         let mut shown: BTreeSet<&str> = scenario.ways.iter().map(|(id, ..)| *id).filter(|id| text.contains(&marker(id))).collect();
         let log = w.logged();
         let (off, fired): (Vec<&Value>, Vec<&Value>) = log[before..].iter().partition(|r| r.get("discarded").is_some());
+        // A row carries the position the adapter reports, and none where it
+        // reports none.
+        let position = reports.then(|| json!(w.position(event.as_ref().and_then(|e| e.agent)).to_string()));
+        if let Some(row) = log[before..].iter().find(|r| r.get("token_position") != position.as_ref()) {
+            return Err(format!("{} / {} / step {} {act:?}: a row's position is not {position:?}: {row}", adapter.name, scenario.name, n + 1));
+        }
         before = log.len();
         let ids = |rows: &[&'_ Value]| -> BTreeSet<String> { rows.iter().filter_map(|r| r["way"].as_str().map(str::to_string)).collect() };
         let at = format!("{} / {} / step {} {act:?}", adapter.name, scenario.name, n + 1);
@@ -275,6 +307,10 @@ fn play(scenario: &Scenario, index: usize, adapter: &Adapter) -> Result<(), Stri
         if shown != want {
             return Err(format!("{at}: shown {shown:?}, and its facts give {want:?}"));
         }
+    }
+    let scans = w.rows("decisions", |r| r["kind"] == "scan");
+    if let Some(row) = scans.iter().find(|r| r["token_position"].is_null() == reports) {
+        return Err(format!("{} / {}: a scan's position is wrong: {row}", adapter.name, scenario.name));
     }
     Ok(())
 }

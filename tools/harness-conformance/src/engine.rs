@@ -39,8 +39,12 @@ pub enum Act {
     Write(&'static str),
     /// The agent has read a way with `ways_read`.
     Read(&'static str),
+    /// The subagent of this id is about to run this shell command.
+    Subagent(&'static str, &'static str),
     /// The context is this full, in percent, from here on. No hook runs.
     Fill(u64),
+    /// The harness compacts the context and runs no hook that says so.
+    SilentCompaction,
 }
 
 /// The fact that decides whether an adapter shows a way.
@@ -89,6 +93,7 @@ pub struct Scenario {
 
 const START: Act = Act::Start(StartSource::Startup);
 const COMPACT: Act = Act::Start(StartSource::Compact);
+const RESUME: Act = Act::Start(StartSource::Resume);
 const POSTURE: &[(&str, When)] = &[(CORE, When::Always)];
 const NOTHING: &[(&str, When)] = &[];
 const OFF_WORD: &[(&str, When)] = &[("c/word", When::Discarded)];
@@ -129,6 +134,50 @@ pub const SCENARIOS: &[Scenario] = &[
             (Act::Prompt("run the probe"), NOTHING),
             (COMPACT, POSTURE),
             (Act::Prompt("run the probe"), &[("c/read", When::Always)]),
+        ],
+    },
+    Scenario {
+        name: "a compaction no hook reports brings nothing back",
+        options: "",
+        ways: &[("c/read", "pattern: \\bprobe\\b", 40)],
+        steps: &[
+            (START, POSTURE),
+            (Act::Prompt("run the probe"), &[("c/read", When::Always)]),
+            (Act::SilentCompaction, NOTHING),
+            (Act::Read("c/read"), NOTHING),
+            (Act::SilentCompaction, NOTHING),
+            (Act::SilentCompaction, NOTHING),
+            (Act::Prompt("run the probe"), NOTHING),
+        ],
+    },
+    Scenario {
+        name: "a resume shows what its window lacks, and nothing again",
+        options: "",
+        ways: &[("c/state", "trigger: session-start", 40)],
+        steps: &[(RESUME, &[(CORE, When::Always), ("c/state", When::Always)]), (RESUME, NOTHING), (Act::Prompt("carry on"), NOTHING)],
+    },
+    Scenario {
+        name: "each subagent is shown a way of its own",
+        options: "",
+        ways: &[("c/shell", "commands: ^printenv\\b", 40)],
+        steps: &[
+            (START, POSTURE),
+            (Act::Fill(40), NOTHING),
+            (Act::Shell("printenv HOME"), &[("c/shell", When::Always)]),
+            (Act::Subagent("a1", "printenv HOME"), &[("c/shell", When::Always)]),
+            (Act::Subagent("a1", "printenv PATH"), NOTHING),
+            (Act::Subagent("a2", "printenv HOME"), &[("c/shell", When::Always)]),
+            (Act::Shell("printenv PATH"), NOTHING),
+        ],
+    },
+    Scenario {
+        name: "subagents switched off are shown nothing",
+        options: "subagents: false\n",
+        ways: &[("c/shell", "commands: ^printenv\\b", 40)],
+        steps: &[
+            (START, POSTURE),
+            (Act::Subagent("a1", "printenv HOME"), NOTHING),
+            (Act::Shell("printenv HOME"), &[("c/shell", When::Always)]),
         ],
     },
     Scenario {
