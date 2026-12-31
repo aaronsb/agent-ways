@@ -763,7 +763,7 @@ fn a_write_of_another_option_starts_no_agent() {
         f.write(&file, held);
         let o = f.root.join("o.yaml");
         f.write(&o, "attend: {quiet_minutes: 5}\n");
-        for (args, want) in [(vec!["set", "attend.quiet_minutes", "5"], 3), (vec!["unset", "attend.quiet_minutes"], 3), (vec!["apply", "--file", o.to_str().unwrap()], 5)] {
+        for (args, want) in [(vec!["set", "attend.quiet_minutes", "5"], 3), (vec!["unset", "attend.quiet_minutes"], 3), (vec!["apply", "--file", o.to_str().unwrap()], 3)] {
             let (out, err, code) = f.run(&[&["settings"][..], &args, at].concat());
             assert_eq!(code, want, "{args:?}: {out}{err}");
             let said = format!("{out}{err}");
@@ -801,6 +801,38 @@ fn a_write_of_another_option_turns_no_relay_on() {
     assert_eq!(f.run(&["settings", "unset", "attend.continuity.relay", "--project", "."]).2, 3);
     assert_eq!(f.run(&["settings", "set", "attend.continuity.relay", "on", "--project", "."]).2, 0);
     assert_eq!(relay(&f), "on");
+}
+
+/// `apply` checks every file before it writes one: a file that takes none of
+/// its keys refuses them, with or without `--dry-run`, each option whole,
+/// and the keys of the other files are written.
+#[test]
+fn apply_checks_every_file_before_it_writes() {
+    for dry in [&[][..], &["--dry-run"][..]] {
+        let f = Fx::new();
+        let homes = two_homes(&f);
+        // The Codex home's own file holds an active that a mended
+        // poll_seconds would let count.
+        let own = home_file(&f, &homes[1]);
+        let held = "attend:\n  listening: active\n  poll_seconds: 0\n";
+        f.write(&own, held);
+        let before = std::fs::read_to_string(f.user()).unwrap();
+        let o = f.root.join("o.yaml");
+        f.write(&o, &format!("attend: {{quiet_minutes: 4, poll_seconds: 9}}\nevent_retention_days: 9\n{CODEX_ENTRY}        poll_seconds: 7\n"));
+        let (out, err, code) = f.run(&[&["settings", "apply", "--file", o.to_str().unwrap()][..], dry].concat());
+        assert_eq!(code, 3, "{out}{err}");
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let mut accepted: Vec<&str> = v["accepted"].as_array().unwrap().iter().filter_map(|k| k.as_str()).collect();
+        accepted.sort();
+        assert_eq!(accepted, ["attend.quiet_minutes", "ways.event_retention_days"], "{out}");
+        assert!(v["error"].is_null() && v["rejected"].as_array().unwrap().iter().all(|r| r["key"] == "attend.poll_seconds"), "{out}");
+        assert!(out.contains("would let Codex start turns"), "{out}");
+        assert_eq!(v["written"].as_object().unwrap().len(), 1, "{out}");
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), held);
+        let user = std::fs::read_to_string(f.user()).unwrap();
+        assert!(!user.contains("poll_seconds") && user.contains("quiet_minutes: 4") == dry.is_empty(), "{user}");
+        assert_eq!(user == before, !dry.is_empty(), "{user}");
+    }
 }
 
 /// The attend mod's install and uninstall write through the same check. An

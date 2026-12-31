@@ -593,6 +593,15 @@ fn edit_within(
     .map_err(write_failed)
 }
 
+/// Why [`edit_checked`] would refuse `edits` of `path` as it is now; `None`
+/// where it would write them. Writes nothing.
+pub(super) fn edit_refused(path: &Path, sensor: bool, edits: &[(Vec<String>, Option<Value>)]) -> Result<Option<String>, Failure> {
+    let failed = |e| write_failed(agent_settings::writer::WriteError::Edit(path.to_path_buf(), e));
+    let text = std::fs::read(path).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+    let doc = Doc::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)).map_err(failed)?;
+    Ok(edited(path, sensor, edits, &doc, false).map_err(failed)?.err())
+}
+
 /// `d`, the document of `path`, with `edits` made, or why they are refused.
 fn edited(path: &Path, sensor: bool, edits: &[(Vec<String>, Option<Value>)], d: &Doc, uninstall: bool) -> Result<Result<Doc, String>, EditError> {
     // A key with another name is written under its present one, and cleared
