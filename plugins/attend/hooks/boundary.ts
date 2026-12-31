@@ -78,7 +78,7 @@ export const BRIEF_ARGV = [ATTEND, 'keepwarm', 'brief'] as const
 export const BOUNDARY_TOOL = {
   name: 'attend_boundary',
   description:
-    'Call this at the end of a wrap, after the handoff is written: `/wrap boundary` when a piece of work has landed, and a wrap whose next move is a compaction, in any turn, one the operator started included. A judge, a separate model call that reads only the handoff, the focus and the conditions the mod measures, decides whether the session stops, compacts or continues; the mod refuses some calls first (a stop while agents, shells or watchers are in flight; continue while the session drains). A compact call passes focus, the compact message of the wrap\'s closing `/compact` line. A compaction keeps the focus and the handoff, runs once the turn ends, and an operator prompt that comes first cancels it. A resume follows it only with mods.attend.continuity.relay on, the operator away, tasks open and room under max_relays; otherwise the session waits for the operator. A doubt arms the exit and sends the handoff to the operator over attend, and compacts only with relay on and the operator away. The result names the outcome and what to do next; act on it, not on your own call.',
+    'Call this at the end of a wrap, after the handoff is written: `/wrap boundary` when a piece of work has landed, and a wrap whose next move is a compaction, in any turn, one the operator started included. A judge, a separate model call that reads only the handoff, the focus and the conditions the mod measures, decides whether the session stops, compacts or continues; the mod refuses some calls first (a stop while agents, shells or watchers are in flight; continue while the session drains). A compact call passes focus, the compact message of the wrap\'s closing `/compact` line. A compaction keeps the focus and the handoff, runs once the turn ends, and an operator prompt that comes first cancels it. A resume follows it only with attend.continuity.relay on, the operator away, tasks open and room under max_relays; otherwise the session waits for the operator. A doubt arms the exit and sends the handoff to the operator over attend, and compacts only with relay on and the operator away. The result names the outcome and what to do next; act on it, not on your own call.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -780,7 +780,7 @@ function sentLine(s: HandoffSent): string {
 }
 
 const EXIT_ARMED = 'The exit is armed: idle ticks keep the cache warm while something is pending or the handoff holds detail, up to the price of what replaces the session, and otherwise let it lapse and mark the session finished.'
-const EXIT_IDLE = 'attend recorded the exit, but it does nothing while keepwarm is off (mods.attend.keepwarm), since no keepwarm tick runs to carry it out.'
+const EXIT_IDLE = 'attend recorded the exit, but it does nothing while keepwarm is off (attend.keepwarm), since no keepwarm tick runs to carry it out.'
 
 /** What follows a compaction: the resume, as relay `n + 1` of `max`; or
  *  none, and why (attend's `noResume`), where the session waits for the
