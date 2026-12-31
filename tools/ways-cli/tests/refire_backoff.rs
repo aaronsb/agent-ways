@@ -500,6 +500,28 @@ fn an_unreadable_record_is_never_written_over() {
     assert_eq!(s.faults(), ["unreadable", "unreadable"], "one event for each agent");
 }
 
+/// Each fault of the epoch file is logged at the compaction that meets it,
+/// apart from the record's own, and the count goes on.
+#[test]
+fn a_broken_epoch_file_is_logged_and_the_count_goes_on() {
+    let s = Sim::new("epoch-fault", None);
+    s.compact();
+    s.compact();
+    assert!(s.commit_at(None, 1_000));
+    let epoch = s.record_path("main").with_file_name("compactions");
+    std::fs::write(&epoch, "not a number").unwrap();
+    s.compact();
+    assert_eq!(std::fs::read_to_string(&epoch).unwrap(), "3", "2 is the last epoch the record holds");
+    assert!(!s.commit_at(None, 1_000));
+    std::fs::remove_file(&epoch).unwrap();
+    std::fs::create_dir(&epoch).unwrap();
+    s.compact();
+    assert!(epoch.is_dir(), "an unreadable epoch is not written over");
+    assert_eq!(s.faults(), ["unparsable", "unreadable"]);
+    let files: Vec<String> = s.events(|v| v["event"] == "shown_record_failed").iter().map(|v| v["file"].as_str().unwrap_or("").to_string()).collect();
+    assert_eq!(files, ["epoch", "epoch"]);
+}
+
 /// A record that cannot be written does not remove the gate in its window,
 /// and says so once.
 #[cfg(unix)]
