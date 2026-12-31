@@ -496,8 +496,11 @@ pub(crate) fn cmd_inbox_drain(format: &str, wake: bool) {
     // written, not even the heartbeat below. An enrollment this Claude Code
     // process made under its id before `/clear` counts, and moves here. So
     // is a session whose agent has attend switched off.
-    let on = crate::util::enabled(ident.harness, std::path::Path::new(&ident.origin_path));
-    if !on || !crate::util::adopt_previous_enrollment(&ident) {
+    let off = crate::util::switched_off(ident.harness, std::path::Path::new(&ident.origin_path));
+    if let Some(off) = &off {
+        off.warn();
+    }
+    if off.is_some() || !crate::util::adopt_previous_enrollment(&ident) {
         if mode == DrainMode::Json {
             print_drain_json("not_listening", &[], 0, None, None, false);
         }

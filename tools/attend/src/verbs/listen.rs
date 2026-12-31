@@ -42,13 +42,14 @@ pub struct Listening {
     /// When the session was marked finished, in seconds since the epoch;
     /// `None` while it is not.
     pub finished: Option<u64>,
-    /// The settings file that switches attend off for this session, which
-    /// then does not listen, whatever it was told.
+    /// What switches attend off for this session, which then does not
+    /// listen, whatever it was told: the option and its file, or what is
+    /// wrong with a settings file that closes every switch in it.
     ///
     /// References:
     /// - ADR-521 item 3: attend has its own switch.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub switched_off_by: Option<String>,
+    pub switched_off: Option<String>,
 }
 
 /// Why `on` or `off` changed nothing.
@@ -60,8 +61,8 @@ pub enum ListenError {
     Unresolved,
     /// The enrollment record could not be written.
     Unwritable { error: String },
-    /// `attend.enabled` is false in `file`, and only the operator changes it.
-    SwitchedOff { file: String },
+    /// attend is switched off, and only the operator changes that.
+    SwitchedOff { why: String },
 }
 
 impl std::fmt::Display for ListenError {
@@ -69,7 +70,7 @@ impl std::fmt::Display for ListenError {
         match self {
             Self::Unresolved => write!(f, "no Claude Code session owns this process, so there is no session to listen for"),
             Self::Unwritable { error } => write!(f, "could not record the listening state: {error}"),
-            Self::SwitchedOff { file } => write!(f, "attend is off, by attend.enabled in {file}; nothing was changed"),
+            Self::SwitchedOff { why } => write!(f, "attend is off: {why}; nothing was changed"),
         }
     }
 }
@@ -100,8 +101,8 @@ pub fn on(host: Option<Host>, unless_off: bool) -> Result<Listening, ListenError
     if !me.resolved() {
         return Err(ListenError::Unresolved);
     }
-    if let Some(file) = switched_off_by(&me) {
-        return Err(ListenError::SwitchedOff { file });
+    if let Some(why) = switched_off(&me) {
+        return Err(ListenError::SwitchedOff { why });
     }
     let enrolled = if unless_off { enroll_unless_off(&me, host) } else { enroll_as(&me, Source::Listen, host).map(|_| true) };
     if !enrolled.map_err(|e| ListenError::Unwritable { error: e.to_string() })? {
@@ -166,15 +167,15 @@ pub fn beat(mod_version: Option<&str>) -> Result<Listening, ListenError> {
     Ok(state(&me, listening))
 }
 
-/// The file that switches attend off for `me`, if one does.
-fn switched_off_by(me: &Session) -> Option<String> {
-    crate::util::switched_off(me.harness, std::path::Path::new(&me.origin_path)).map(|p| p.display().to_string())
+/// What switches attend off for `me`, if anything does.
+pub(crate) fn switched_off(me: &Session) -> Option<String> {
+    crate::util::switched_off(me.harness, std::path::Path::new(&me.origin_path)).filter(|_| me.resolved()).map(|o| o.why)
 }
 
 fn state(me: &Session, listening: bool) -> Listening {
     let resolved = me.resolved();
-    let switched_off_by = switched_off_by(me).filter(|_| resolved);
-    let listening = listening && switched_off_by.is_none();
+    let switched_off = switched_off(me);
+    let listening = listening && switched_off.is_none();
     Listening {
         session_id: me.session_id.clone(),
         resolved,
@@ -184,6 +185,6 @@ fn state(me: &Session, listening: bool) -> Listening {
         finished: enrollment::finished_since(&me.session_id)
             .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs()),
-        switched_off_by,
+        switched_off,
     }
 }

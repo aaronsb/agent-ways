@@ -36,12 +36,18 @@ struct Offers {
     // it to be delivered a second time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unanswered: Option<Unanswered>,
+    // Messages of a wake nobody can say arrived. They wait for the end of a
+    // turn, which delivers them with a word that they may be a repeat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unsure: Vec<String>,
 }
 
-/// The id a batch went out under, and the messages in it.
+/// The id a batch went out under, when, in Unix seconds, and its messages.
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 struct Unanswered {
     id: String,
+    #[serde(default)]
+    at: Option<u64>,
     batch: Vec<String>,
 }
 
@@ -70,7 +76,8 @@ pub(crate) fn hook() -> Result<()> {
     if !std::path::Path::new(&event.cwd).is_absolute() {
         return Err("relative session directory".into());
     }
-    if !crate::util::enabled(Some(harness), std::path::Path::new(&event.cwd)) {
+    if let Some(off) = crate::util::switched_off(Some(harness), std::path::Path::new(&event.cwd)) {
+        off.warn();
         send(None)?;
         return Ok(());
     }
@@ -79,7 +86,9 @@ pub(crate) fn hook() -> Result<()> {
     let sid = id.as_str();
     let path = attend_presence::cache::state_dir().join(format!("{sid}.offers"));
     let _lock = Lock::acquire(&path)?;
-    crate::cmd::run::wake::release(sid);
+    if matches!(event.kind, HookEventKind::Stop { .. }) {
+        crate::cmd::run::wake::release(sid);
+    }
     let native = event.session_id.as_str();
     let fresh = registry.read(sid).is_none();
     let (record, generation) = match event.kind {
@@ -176,21 +185,20 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
         sensor_trait::epoch_secs(),
     );
     // Ask what became of a wake that got no answer, before anything goes out
-    // again. A harness that cannot be asked keeps the wake waiting, while the
-    // end of a turn delivers: a message twice is better than one lost.
-    let mut repeat = Vec::new();
+    // again. One that cannot be reached is asked again at the next look; at the
+    // end of a turn, or where it says it does not know, the batch is in doubt.
     if let Some(sent) = offers.unanswered.clone() {
-        let arrived = match crate::cmd::run::wake::arrived(session, &sent.id) {
+        let arrived = match crate::cmd::run::wake::arrived(session, &sent.id, sent.at) {
             Err(e) if idle => return Err(e),
-            Err(_) => {
-                crate::cmd::run::wake::note(session, &format!("{} may be a repeat: it cannot be known whether the wake that carried it arrived", sent.id));
-                repeat.clone_from(&sent.batch);
-                false
-            }
+            Err(_) => None,
             Ok(arrived) => arrived,
         };
         offers.unanswered = None;
-        if arrived {
+        if arrived.is_none() {
+            crate::cmd::run::wake::note(session, &format!("{} may be a repeat: it cannot be known whether the wake that carried it arrived", sent.id));
+            offers.unsure.extend(sent.batch.iter().cloned());
+        }
+        if arrived == Some(true) {
             let batch: Vec<_> = scan.delivered.iter().filter(|d| sent.batch.contains(&d.id)).collect();
             super::Preamble::read(Some(session.harness), sid, std::path::Path::new(&session.origin)).record();
             remember_sender(sid, batch.iter().copied());
@@ -208,6 +216,13 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
     scan.delivered.retain(|d| {
         !offers.submitted.contains(&d.id) && !offers.offered.contains(&d.id) && !offers.attempts.contains_key(&d.id)
     });
+    // A message in doubt waits for the end of a turn, unread.
+    let mut waiting = std::collections::HashSet::new();
+    if idle {
+        scan.delivered.retain(|d| !offers.unsure.contains(&d.id) || !waiting.insert(d.key.clone()));
+    } else {
+        offers.unsure.retain(|id| scan.delivered.iter().any(|d| d.id == *id));
+    }
     if idle && !scan.delivered.iter().any(|d| d.wakes) {
         return Ok(());
     }
@@ -237,7 +252,7 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
     } else {
         (format!("{}\n{MOD_OPEN}\n", super::BRIEF), MOD_CLOSE.to_string())
     };
-    if scan.delivered.iter().any(|d| repeat.contains(&d.id)) {
+    if scan.delivered.iter().any(|d| offers.unsure.contains(&d.id)) {
         text.insert_str(text.len() - MOD_OPEN.len() - 1, REPEAT);
     }
     let mut remaining = budget.saturating_sub(text.len() + end.len());
@@ -277,7 +292,7 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
         }
         // The newest message names its batch.
         let id = format!("attend:{}", batch.last().expect("a batch that wakes"));
-        offers.unanswered = Some(Unanswered { id: id.clone(), batch: batch.clone() });
+        offers.unanswered = Some(Unanswered { id: id.clone(), at: Some(sensor_trait::epoch_secs()), batch: batch.clone() });
         write_atomic(&path, serde_json::to_vec(&offers)?)?;
         let taken = submit(&text, &id)?;
         if !taken {
@@ -303,12 +318,13 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
             offers.submitted = batch;
         } else {
             offers.last_turn = turn;
+            offers.unsure.retain(|id| !batch.contains(id));
             offers.offered = batch;
         }
         write_atomic(&path, serde_json::to_vec(&offers)?)?;
         cadence.record();
     }
-    scan.mark.retain(|k| !pending.contains(k));
+    scan.mark.retain(|k| !pending.contains(k) && !waiting.contains(k));
     if !store.baseline(scan.mark) {
         return Err("could not save delivery checkpoint".into());
     }

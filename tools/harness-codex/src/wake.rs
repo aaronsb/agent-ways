@@ -59,6 +59,12 @@ impl std::fmt::Display for Declined {
 
 impl std::error::Error for Declined {}
 
+/// The time Codex has for what it answers from memory, and for a list of
+/// turns, for which it may read a long thread from disk. A Stop hook that asks
+/// about a batch has 9 seconds in all.
+const CALL: Duration = Duration::from_secs(2);
+const TURNS: Duration = Duration::from_secs(4);
+
 struct Client {
     ws: WebSocket<UnixStream>,
     deadline: Instant,
@@ -81,12 +87,17 @@ impl Client {
         }
     }
 
+    /// Give what is asked next `limit` of its own.
+    fn limit(&mut self, limit: Duration) {
+        self.deadline = Instant::now() + limit;
+    }
+
     fn connect() -> Result<Self> {
         let home = PathBuf::from(std::env::var_os("HOME").ok_or("no home")?);
         let target = HarnessKind::Codex.registered().home_dir(&home, |k| std::env::var(k).ok()).ok_or("no target")?;
         let socket = target.join("app-server-control/app-server-control.sock");
         let stream = UnixStream::connect(socket)?;
-        let timeout = Duration::from_secs(2);
+        let timeout = CALL;
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(timeout))?;
         let (ws, _) = tungstenite::client("ws://localhost/", stream)?;
@@ -206,32 +217,43 @@ fn peer_born(socket: &UnixStream) -> Option<u64> {
     Some(born(&format!("{}:{start}", peer.pid))?.0)
 }
 
-/// Whether the user interrupted the thread's last turn. Codex gives that turn
-/// the status `interrupted`, and gives the same to one it ended itself: with
-/// an error that says why, or with no end time where a server died under it.
-/// One that ended before this terminal or this app server began may have been
-/// ended by either closing, so it is not known, and counts as no.
+/// When the turn ended that the user interrupted, while the user has started
+/// none since. Codex gives that turn the status `interrupted`, and gives the
+/// same to one it ended itself: with an error that says why, or with no end
+/// time where a server died under it. One that ended before this terminal or
+/// this app server began may have been ended by either closing, so it is not
+/// known, and counts as no.
+///
+/// `held` is the end an earlier answer gave. A rewind takes the interrupted
+/// turn out of the thread, so it holds until a turn ends later. `untouched`
+/// says the thread has no turn.
 ///
 /// References:
 /// - ADR-521 item 2: an adapter that cannot tell says so.
-fn user_interrupted(client: &mut Client, thread: &str, token: &str) -> Result<bool> {
+fn user_interrupted(client: &mut Client, thread: &str, token: &str, untouched: bool, held: Option<u64>) -> Result<Option<u64>> {
+    if untouched {
+        return Ok(held);
+    }
     let unknown = |why: &str| {
         eprintln!("wake: it cannot be known whether the user interrupted the last turn ({why}); it holds no message back");
-        Ok(false)
+        Ok(None)
     };
+    client.limit(TURNS);
     let page = match client.rpc(4, "thread/turns/list", json!({"threadId":thread,"limit":1,"sortDirection":"desc","itemsView":"summary"})) {
         Err(e) if e.is::<Declined>() => return unknown("this Codex does not list a thread's turns"),
+        Err(e) if timed_out(e.as_ref()) => return unknown("the list of its turns took too long"),
         page => page?,
     };
     let last = &page["data"][0];
-    if last["status"] != "interrupted" || !last["error"].is_null() {
-        return Ok(false);
+    let ended = last["completedAt"].as_u64();
+    if held.is_some_and(|h| last.is_null() || ended.is_some_and(|e| e <= h)) {
+        return Ok(held);
     }
-    let Some(ended) = last["completedAt"].as_u64() else { return Ok(false) };
+    let Some(ended) = ended.filter(|_| last["status"] == "interrupted" && last["error"].is_null()) else { return Ok(None) };
     let began = born(token).map(|(at, _)| at).zip(peer_born(client.ws.get_ref())).map(|(terminal, server)| terminal.max(server));
     match began {
         // The end is in whole seconds.
-        Some(began) if ended * 1000 + 999 >= began => Ok(true),
+        Some(began) if ended * 1000 + 999 >= began => Ok(Some(ended)),
         Some(_) => unknown("it ended before this terminal or its app server began"),
         None => unknown("the start of its terminal or app server cannot be read"),
     }
@@ -344,28 +366,92 @@ pub fn discover() -> Result<()> {
     Ok(())
 }
 
-/// Whether the user message `id` is in one of the thread's newest turns. A
-/// summary holds the message a turn started with; one that joined a running
-/// turn is among its items, which the second question asks for.
-fn arrived(thread: &str, id: &str) -> Result<bool> {
-    fn holds(v: &Value, id: &str) -> bool {
+/// What the thread says of a batch that went out.
+enum Found {
+    Yes,
+    No,
+    /// Codex cannot say, or not in time.
+    Unknown,
+}
+
+/// Whether the user message `id`, sent at `sent_at`, is in one of the
+/// thread's turns. Pages back, newest first, to a turn that began before it
+/// went out: that one may have been running then, and have taken it in, and
+/// none before can hold it. The summary of a turn names the message it began
+/// with and, in a Codex that reports them, those that joined it; the last page
+/// is read whole for one that does not.
+fn arrived(thread: &str, id: &str, sent_at: Option<u64>, limit: Duration) -> Result<Found> {
+    fn walk(v: &Value, seen: &mut dyn FnMut(&serde_json::Map<String, Value>)) {
         match v {
-            Value::Object(m) => m.get("clientId").is_some_and(|c| c == id) || m.values().any(|v| holds(v, id)),
-            Value::Array(a) => a.iter().any(|v| holds(v, id)),
-            _ => false,
+            Value::Object(m) => {
+                seen(m);
+                m.values().for_each(|v| walk(v, seen));
+            }
+            Value::Array(a) => a.iter().for_each(|v| walk(v, seen)),
+            _ => {}
         }
     }
     let mut client = Client::connect()?;
-    for (n, (view, limit)) in [("summary", 5), ("full", 2)].into_iter().enumerate() {
-        let page = client.rpc(2 + n as u32, "thread/turns/list", json!({"threadId":thread,"limit":limit,"sortDirection":"desc","itemsView":view}))?;
-        if holds(&page["data"], id) {
-            return Ok(true);
+    client.limit(limit);
+    let (mut held, mut messages, mut ids) = (false, false, false);
+    let (mut cursor, mut view) = (Value::Null, "summary");
+    for call in 2.. {
+        let params = json!({"threadId":thread,"limit":10,"cursor":cursor,"sortDirection":"desc","itemsView":view});
+        let page = match client.rpc(call, "thread/turns/list", params) {
+            // Codex lists no turns of a thread that has none.
+            Err(e) if e.is::<Declined>() => {
+                let read = client.rpc(call + 1, "thread/read", json!({"threadId":thread,"includeTurns":false}))?;
+                return Ok(if read["thread"]["preview"] == "" { Found::No } else { Found::Unknown });
+            }
+            Err(e) if timed_out(e.as_ref()) => return Ok(Found::Unknown),
+            page => page?,
+        };
+        walk(&page["data"], &mut |m| {
+            let client = m.get("clientId").filter(|c| !c.is_null());
+            ids |= client.is_some();
+            held |= client.is_some_and(|c| c == id);
+            messages |= m.get("type").is_some_and(|t| t == "userMessage");
+        });
+        if held {
+            return Ok(Found::Yes);
+        }
+        let turns = page["data"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let before = sent_at.is_some_and(|at| turns.iter().any(|t| t["startedAt"].as_u64().is_some_and(|s| s < at)));
+        match () {
+            _ if view == "full" => break,
+            _ if before || page["nextCursor"].is_null() => view = "full",
+            _ => cursor = page["nextCursor"].clone(),
         }
     }
-    Ok(false)
+    // An older Codex keeps no id with a message.
+    Ok(if messages && !ids { Found::Unknown } else { Found::No })
 }
 
-fn check(req: WakeRequest) -> Result<WakeResult> {
+/// Whether `e` is a read that ran out of time.
+fn timed_out(e: &(dyn std::error::Error + 'static)) -> bool {
+    let io = match e.downcast_ref::<tungstenite::Error>() {
+        Some(tungstenite::Error::Io(io)) => Some(io),
+        _ => e.downcast_ref::<io::Error>(),
+    };
+    io.is_some_and(|e| matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock))
+}
+
+/// The adapter's answer to `req`. An error means that nobody knows what came
+/// of it; one before the turn was asked for is certain, and answered so.
+fn answer(req: WakeRequest) -> Result<WakeResult> {
+    let sends = req.message.is_some();
+    let mut sent = false;
+    match check(req, &mut sent) {
+        Err(e) if sends && !sent => {
+            eprintln!("wake: {e}; nothing was sent");
+            Ok(WakeResult::Absent)
+        }
+        done => done,
+    }
+}
+
+/// `began` is set right before the turn is asked for.
+fn check(req: WakeRequest, began: &mut bool) -> Result<WakeResult> {
     let cwd = Path::new(&req.session.origin);
     if req.session.harness != HarnessKind::Codex {
         return Err("wrong harness".into());
@@ -373,9 +459,11 @@ fn check(req: WakeRequest) -> Result<WakeResult> {
     // A question about a batch needs no terminal: the thread keeps its turns
     // after the terminal closed.
     if let (None, Some(sent)) = (&req.message, &req.id) {
-        if arrived(req.session.native_id.as_str(), sent)? {
-            return Ok(WakeResult::Submitted);
-        }
+        return Ok(match arrived(req.session.native_id.as_str(), sent, req.sent_at, TURNS)? {
+            Found::Yes => WakeResult::Submitted,
+            Found::No => WakeResult::Absent,
+            Found::Unknown => WakeResult::Unknown,
+        });
     }
     let Some(token) = attachment(cwd, req.attachment.as_deref()) else { return Ok(WakeResult::Gone) };
     let id = req.session.native_id.as_str();
@@ -396,15 +484,16 @@ fn check(req: WakeRequest) -> Result<WakeResult> {
     if req.attachment.is_none() || attachment(cwd, Some(&token)).is_none() {
         return Ok(WakeResult::Gone);
     }
-    // Asked only with a message to send: Codex may read the whole thread. One
-    // that no user message opened has no turn to ask about.
-    if thread["preview"] != "" && user_interrupted(&mut client, id, &token)? {
-        return Ok(WakeResult::Interrupted(token));
+    // Asked only with a message to send: Codex may read the whole thread.
+    if let Some(end) = user_interrupted(&mut client, id, &token, thread["preview"] == "", req.held)? {
+        return Ok(WakeResult::Interrupted(end));
     }
     let mut params = json!({"threadId":id, "input":[{"type":"text","text":message}]});
     if let Some(sent) = &req.id {
         params["clientUserMessageId"] = json!(sent);
     }
+    client.limit(CALL);
+    *began = true;
     let answer = client.rpc(3, "turn/start", params);
     if let Ok(reply) = &answer {
         let turn = &reply["turn"];
@@ -413,8 +502,9 @@ fn check(req: WakeRequest) -> Result<WakeResult> {
         }
     }
     // Without that answer, only the thread can say whether the batch is in it.
-    // A Codex that cannot be asked leaves the answer as it is.
-    if req.id.as_ref().is_some_and(|sent| arrived(id, sent).unwrap_or(false)) {
+    // It would be in the newest turn, so a short look is enough here.
+    let newest = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if req.id.as_ref().is_some_and(|sent| matches!(arrived(id, sent, Some(newest), CALL), Ok(Found::Yes))) {
         return Ok(WakeResult::Submitted);
     }
     match answer {
@@ -426,7 +516,7 @@ fn check(req: WakeRequest) -> Result<WakeResult> {
 
 pub fn serve() -> Result<()> {
     let request = serde_json::from_reader(io::stdin().lock().take(128 * 1024))?;
-    serde_json::to_writer(io::stdout().lock(), &check(request)?)?;
+    serde_json::to_writer(io::stdout().lock(), &answer(request)?)?;
     Ok(())
 }
 

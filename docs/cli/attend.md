@@ -105,7 +105,7 @@ Turn listening on or off for this session without joining a channel, mark it fin
 
 * `on` — Listen: the drain delivers to this session. Messages addressed to its project while it was not listening are delivered by the next drain; older #open and channel backlog is held back. The Stop hook delivers only with `--host mod`
 * `off` — Stop listening: the drain delivers nothing and marks nothing read. Channel memberships are kept; a later join or `listen on` listens again
-* `status` — Print `listening` or `not listening`, and the settings file that switches attend off where one does (default)
+* `status` — Print `listening` or `not listening`, and why attend is off where it is (default)
 * `beat` — Mark a listening session alive: touch its heartbeat, deliver nothing. After a /clear it first takes over the enrollment the session's earlier id made, as the drain does. The attend mod runs it on a timer, through turns too, so the session stays within the liveness grace while it lives. A session that does not listen is written nothing
 * `finish` — Mark this session finished: peers see it finished, and attend refuses new messages to it. Its queued messages stay queued, and its Claude Code process runs on. `listen on` clears the mark; a beat leaves it
 
@@ -143,7 +143,7 @@ Stop listening: the drain delivers nothing and marks nothing read. Channel membe
 
 ## `attend listen status`
 
-Print `listening` or `not listening`, and the settings file that switches attend off where one does (default)
+Print `listening` or `not listening`, and why attend is off where it is (default)
 
 **Usage:** `attend listen status`
 

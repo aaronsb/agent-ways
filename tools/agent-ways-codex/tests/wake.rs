@@ -55,6 +55,10 @@ struct Server {
     last: Value,
     /// A Codex from before `thread/turns/list`.
     old: bool,
+    /// Whole seconds that pass before a list of turns is answered.
+    slow: u64,
+    /// The turns a lookup pages through, newest first; `last` when empty.
+    turns: Vec<Value>,
     /// The client id and text of each user message in a turn.
     taken: Vec<(Value, String)>,
     methods: Vec<String>,
@@ -142,6 +146,12 @@ fn serve(listener: UnixListener, server: Arc<Mutex<Server>>, project: String) {
                         ws.send(Message::text(why.to_string())).unwrap();
                         continue;
                     }
+                    "thread/turns/list" if !s.turns.is_empty() => {
+                        std::thread::sleep(std::time::Duration::from_secs(s.slow));
+                        let from = params["cursor"].as_str().map_or(0, |c| c.parse().unwrap());
+                        let to = (from + params["limit"].as_u64().unwrap() as usize).min(s.turns.len());
+                        json!({"data": s.turns[from..to], "nextCursor": (to < s.turns.len()).then(|| to.to_string())})
+                    }
                     // A summary leaves out a message that joined a running turn.
                     "thread/turns/list" => {
                         let summary = params["itemsView"] == "summary" && s.start == Start::Steers;
@@ -167,7 +177,7 @@ impl World {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&control).unwrap();
         let project = project.canonicalize().unwrap();
-        let server = Arc::new(Mutex::new(Server { start, status: "idle", source: "user", preview: "hello", last: Value::Null, old: false, taken: Vec::new(), methods: Vec::new() }));
+        let server = Arc::new(Mutex::new(Server { start, status: "idle", source: "user", preview: "hello", last: Value::Null, old: false, slow: 0, turns: Vec::new(), taken: Vec::new(), methods: Vec::new() }));
         // A socket's path has room for about 100 bytes, so the folder is
         // named by its descriptor here, and from `home` for the adapter.
         let folder = std::fs::File::open(&control).unwrap();
@@ -192,11 +202,20 @@ impl World {
 
     /// [`World::ask`], with what the adapter wrote to stderr.
     fn heard(&self, attachment: Option<&str>, message: Option<&str>, id: Option<&str>) -> (Option<WakeResult>, String) {
+        self.told(attachment, message, id, None, None)
+    }
+
+    /// Asks what became of the batch sent at `sent_at`.
+    fn asked(&self, sent_at: u64) -> Option<WakeResult> {
+        self.told(None, None, Some(SENT), Some(sent_at), None).0
+    }
+
+    fn told(&self, attachment: Option<&str>, message: Option<&str>, id: Option<&str>, sent_at: Option<u64>, held: Option<u64>) -> (Option<WakeResult>, String) {
         let native_id = NativeId::new(THREAD).unwrap();
         let member_id = MemberId::derive(HarnessKind::Codex, &native_id);
         let session = SessionRef { harness: HarnessKind::Codex, native_id, member_id, origin: self.project.to_str().unwrap().into() };
         let [attachment, message, id] = [attachment, message, id].map(|v| v.map(str::to_string));
-        let request = WakeRequest { session, attachment, message, id };
+        let request = WakeRequest { session, attachment, message, id, sent_at, held };
         let mut child = Command::new(env!("CARGO_BIN_EXE_agent-ways-codex"))
             .arg("wake").env_clear().env("HOME", &self.home).env("CODEX_HOME", "c").current_dir(&self.home)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
@@ -244,7 +263,7 @@ fn a_refusal_and_a_lost_request_are_told_apart() {
     assert_eq!(w.wake(), Some(WakeResult::Refused));
     let w = World::new(Start::ClosesBefore);
     assert_eq!(w.wake(), None, "nobody knows yet whether it will arrive");
-    assert!(matches!(w.ask(None, None, Some(SENT)), Some(WakeResult::Idle(_))), "asked later, it did not");
+    assert_eq!(w.ask(None, None, Some(SENT)), Some(WakeResult::Absent), "asked later, it did not");
     assert_eq!(w.taken(), 0);
 }
 
@@ -258,7 +277,8 @@ fn a_turn_the_user_interrupted_is_told_and_starts_nothing() {
     let w = World::new(Start::Answers);
     w.server.lock().unwrap().last = json!([{"id": "t", "status": "interrupted", "error": null, "completedAt": now() + 1, "items": []}]);
     let token = w.token();
-    assert_eq!(w.wake(), Some(WakeResult::Interrupted(token.clone())));
+    let end = w.server.lock().unwrap().last[0]["completedAt"].as_u64().unwrap();
+    assert_eq!(w.wake(), Some(WakeResult::Interrupted(end)));
     assert_eq!(w.taken(), 0);
     assert_eq!(w.ask(Some(&token), None, None), Some(WakeResult::Idle(token)), "a look alone asks for no turns");
 }
@@ -292,7 +312,7 @@ fn an_older_codex_is_woken_as_before() {
         let w = World::new(start);
         w.server.lock().unwrap().old = true;
         assert_eq!(w.wake(), want, "{start:?}");
-        assert_eq!(w.ask(None, None, Some(SENT)), None, "{start:?}");
+        assert_eq!(w.ask(None, None, Some(SENT)), Some(WakeResult::Unknown), "{start:?}");
     }
 }
 
@@ -304,7 +324,122 @@ fn a_thread_without_a_turn_is_woken_without_a_remark() {
     w.server.lock().unwrap().old = true;
     w.server.lock().unwrap().preview = "";
     let token = w.token();
+    assert_eq!(w.asked(now()), Some(WakeResult::Absent), "no turn, so none holds a batch");
     assert_eq!(w.heard(Some(&token), Some("the batch"), Some(SENT)), (Some(WakeResult::Submitted), String::new()));
+}
+
+fn turn(started: u64, client: Value) -> Value {
+    json!({"id": format!("t{started}"), "status": "completed", "startedAt": started, "completedAt": started + 5,
+        "items": [{"type": "userMessage", "clientId": client, "content": []}]})
+}
+
+/// Many turns may pass before the question. It pages back to the turn that
+/// ran when the batch went out, and no further.
+#[test]
+fn a_question_reaches_back_to_when_the_batch_went_out() {
+    let sent = 5000;
+    let later = (0..40).rev().map(|n| turn(sent + 100 + 10 * n, json!("the-user")));
+    for (at_sending, want) in [(SENT, WakeResult::Submitted), ("the-user", WakeResult::Absent)] {
+        let w = World::new(Start::Answers);
+        // A batch that joined a running turn sits in one that began before.
+        let mut turns: Vec<Value> = later.clone().chain([turn(sent - 30, json!(at_sending))]).collect();
+        turns.extend((0..100).map(|n| turn(sent - 1000 - n, json!("the-user"))));
+        w.server.lock().unwrap().turns = turns;
+        assert_eq!(w.asked(sent), Some(want), "{at_sending}");
+        let lists = w.server.lock().unwrap().methods.iter().filter(|m| *m == "thread/turns/list").count();
+        assert!(lists < 15, "{lists} pages: the turns before it were read as well");
+    }
+}
+
+/// Where the turns say nothing of ids, as an older Codex's do, or cannot be
+/// read in time, the answer is that nobody knows.
+#[test]
+fn a_question_the_turns_cannot_answer_is_unknown() {
+    let w = World::new(Start::Answers);
+    w.server.lock().unwrap().turns = vec![turn(6000, Value::Null), turn(4000, Value::Null)];
+    assert_eq!(w.asked(5000), Some(WakeResult::Unknown));
+    let w = World::new(Start::Answers);
+    w.server.lock().unwrap().turns = vec![turn(4000, json!("the-user"))];
+    w.server.lock().unwrap().slow = 6;
+    assert_eq!(w.asked(5000), Some(WakeResult::Unknown));
+}
+
+/// The list of turns takes longer than Codex's other answers, and does not
+/// use up the time the send has.
+#[test]
+fn a_slow_list_leaves_the_send_its_time() {
+    let w = World::new(Start::Answers);
+    w.server.lock().unwrap().turns = vec![turn(4000, json!("the-user"))];
+    w.server.lock().unwrap().slow = 3;
+    assert_eq!(w.wake(), Some(WakeResult::Submitted));
+}
+
+/// A rewind takes the interrupted turn away, and the user edits the prompt.
+/// The end attend noted holds until a turn ends later.
+#[test]
+fn a_rewind_does_not_end_the_hold() {
+    let esc = now() + 5;
+    let done = |at: u64| json!([{"id": "t", "status": "completed", "error": null, "completedAt": at, "items": []}]);
+    for (last, held, want) in [
+        (done(esc - 60), Some(esc), WakeResult::Interrupted(esc)),
+        (json!([]), Some(esc), WakeResult::Interrupted(esc)),
+        (done(esc + 60), Some(esc), WakeResult::Submitted),
+        (done(esc - 60), None, WakeResult::Submitted),
+    ] {
+        let w = World::new(Start::Answers);
+        w.server.lock().unwrap().last = last.clone();
+        let token = w.token();
+        assert_eq!(w.told(Some(&token), Some("the batch"), Some(SENT), None, held).0, Some(want), "{last} {held:?}");
+    }
+    // Rewound to the start, the thread has no turn at all.
+    let w = World::new(Start::Answers);
+    w.server.lock().unwrap().preview = "";
+    let token = w.token();
+    assert_eq!(w.told(Some(&token), Some("the batch"), Some(SENT), None, Some(esc)).0, Some(WakeResult::Interrupted(esc)));
+}
+
+/// Serves until it is killed, for the test below, which needs an app server
+/// younger than its terminal.
+#[test]
+#[ignore = "the app server's process, which another test starts"]
+fn app_server_process() {
+    let at = std::env::var("WAKE_TEST_SOCKET").unwrap();
+    let ended: u64 = std::env::var("WAKE_TEST_ENDED").unwrap().parse().unwrap();
+    let last = json!([{"id": "t", "status": "interrupted", "error": null, "completedAt": ended, "items": []}]);
+    let server = Server { start: Start::Answers, status: "idle", source: "user", preview: "hello", last, old: false, slow: 0, turns: Vec::new(), taken: Vec::new(), methods: Vec::new() };
+    let listener = UnixListener::bind(at).unwrap();
+    serve(listener, Arc::new(Mutex::new(server)), std::env::var("WAKE_TEST_PROJECT").unwrap());
+}
+
+/// The app server started anew under the open terminal: its shutdown may have
+/// ended the turn, so it is not known to be the user's doing.
+#[test]
+fn a_turn_that_ended_before_the_app_server_began_is_not_known_to_be_the_users() {
+    let w = World::new(Start::Answers);
+    let token = w.token();
+    let control = w.home.join("c/app-server-control");
+    std::fs::remove_file(control.join("app-server-control.sock")).unwrap();
+    let folder = std::fs::File::open(&control).unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let ended = now();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let mut server = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "app_server_process", "--ignored"])
+        .env("WAKE_TEST_SOCKET", format!("/proc/{}/fd/{}/app-server-control.sock", std::process::id(), folder.as_raw_fd()))
+        .env("WAKE_TEST_PROJECT", &w.project)
+        .env("WAKE_TEST_ENDED", ended.to_string())
+        .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    for _ in 0..200 {
+        if control.join("app-server-control.sock").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let (answer, said) = w.heard(Some(&token), Some("the batch"), Some(SENT));
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert_eq!(answer, Some(WakeResult::Submitted), "{said}");
+    assert!(said.contains("cannot be known whether the user interrupted"), "{said}");
 }
 
 /// A thread that is busy, compacting or failed takes no turn from attend,
@@ -336,7 +471,7 @@ fn an_absent_app_server_is_no_answer() {
     let socket = w.home.join("c/app-server-control/app-server-control.sock");
     let aside = w.home.join("aside");
     std::fs::rename(&socket, &aside).unwrap();
-    assert_eq!(w.ask(Some(&token), Some("the batch"), Some(SENT)), None);
+    assert_eq!(w.ask(Some(&token), Some("the batch"), Some(SENT)), Some(WakeResult::Absent), "nothing was sent");
     assert_eq!(w.ask(None, None, Some(SENT)), None);
     std::fs::rename(&aside, &socket).unwrap();
     assert_eq!(w.ask(Some(&token), Some("the batch"), Some(SENT)), Some(WakeResult::Submitted));

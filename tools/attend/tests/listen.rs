@@ -337,16 +337,41 @@ fn a_switched_off_session_does_not_say_it_listens() {
     let file = std::path::Path::new(&f.origin).join(".agents/ways.yaml");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "attend: {enabled: false}\n").unwrap();
-    let off = format!("not listening: attend is off, by attend.enabled in {}\n", file.display());
+    let why = format!("attend.enabled is false in {}", file.display());
+    let off = format!("not listening: attend is off: {why}\n");
     assert_eq!(f.ok(&["listen", "status"]), off);
     assert_eq!(f.ok(&["listen", "beat"]), off);
     let v = doc(&f, &["listen", "status", "--json"]);
-    assert_eq!((&v["listening"], &v["via"], &v["switched_off_by"]), (&json!(false), &json!([]), &json!(file.display().to_string())));
-    assert_eq!(doc(&f, &["message", "unread", "--json"])["listening"], json!(false));
+    assert_eq!((&v["listening"], &v["via"], &v["switched_off"]), (&json!(false), &json!([]), &json!(why)));
+    let v = doc(&f, &["message", "unread", "--json"]);
+    assert_eq!((&v["listening"], &v["switched_off"]), (&json!(false), &json!(why)));
+    assert!(f.ok(&["message", "unread"]).ends_with(&format!("  attend is off: {why}\n")));
     let out = f.attend(&["listen", "on", "--host", "mod"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("attend is off, by attend.enabled in {}", file.display())), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("attend is off: {why}")), "{out:?}");
     std::fs::remove_file(&file).unwrap();
     assert_eq!(f.ok(&["listen", "status"]), "listening\n");
-    assert!(doc(&f, &["listen", "status", "--json"]).get("switched_off_by").is_none());
+    assert!(doc(&f, &["listen", "status", "--json"]).get("switched_off").is_none());
+}
+
+/// A file that does not parse closes the switch too, and the answers name the
+/// file, the line and the error. A bad value of the switch itself does as well.
+#[test]
+fn an_unreadable_settings_file_is_named_as_what_switched_attend_off() {
+    let f = Fixture::new("listen-broken");
+    f.ok(&["listen", "on"]);
+    let file = std::path::Path::new(&f.origin).join(".agents/ways.yaml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    for (text, line, word) in [("attend:\n  listening: [active\n", 2, "does not parse"), ("attend:\n  enabled: perhaps\n", 2, "enabled")] {
+        std::fs::write(&file, text).unwrap();
+        let why = doc(&f, &["listen", "status", "--json"])["switched_off"].as_str().unwrap().to_string();
+        assert!(why.starts_with(&format!("{}:", file.display())) && why.contains(word), "{why}");
+        let at: usize = why[file.display().to_string().len() + 1..].split(':').next().unwrap().parse().unwrap();
+        assert!(at >= line, "{why}");
+        assert_eq!(f.ok(&["listen", "status"]), format!("not listening: attend is off: {why}\n"));
+        assert!(f.ok(&["message", "unread"]).contains(&format!("attend is off: {why}")));
+        let out = f.attend(&["message", "inbox", "--drain", "--format", "json"]);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(said.lines().filter(|l| l.contains("ways.yaml:")).count(), 1, "{said}");
+    }
 }

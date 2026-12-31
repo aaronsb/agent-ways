@@ -31,27 +31,33 @@ const THREAD: &str = "01a28fe8-550f-7ad1-8bef-60b072cd1f61";
 /// The adapter's stand-in. `state` is what the thread is doing (idle, busy,
 /// interrupted, gone, down), and `answer` what becomes of a wake: `ok`, `refused`, `lost`
 /// (nothing arrived and no answer came) or `arrived` (Codex took it and the
-/// answer was lost). A turn it takes is a line of `turns`, and `said` is what
+/// answer was lost), or `unsent` (it failed before it sent). `lookup` is how a
+/// question about a batch goes: `ok`, `error`, or `unknown`. A turn it takes is a line of `turns`, and `said` is what
 /// it writes to stderr.
 const ADAPTER: &str = r#"#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 req=$(cat)
 state=$(cat state)
 answer=$(cat answer)
+lookup=$(cat lookup)
 echo "$1 $req" >> requests
 cat said >&2
 [ "$state" = down ] && exit 1
 id=$(printf %s "$req" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
 case $req in
 *'"message":null'*)
-    if [ -n "$id" ] && grep -qF "\"id\":\"$id\"" turns; then echo '"submitted"'; exit; fi ;;
+    [ -n "$id" ] && [ "$lookup" = error ] && exit 1
+    [ -n "$id" ] && [ "$lookup" = unknown ] && { echo '"unknown"'; exit; }
+    if [ -n "$id" ] && grep -qF "\"id\":\"$id\"" turns; then echo '"submitted"'; exit; fi
+    [ -n "$id" ] && { echo '"absent"'; exit; } ;;
 *)
-    [ "$state" = interrupted ] && { echo '{"interrupted":"1:1"}'; exit; }
+    [ "$state" = interrupted ] && { echo '{"interrupted":100}'; exit; }
     if [ "$state" = idle ]; then
         case $answer in
         ok) echo "$req" >> turns; echo '"submitted"'; exit ;;
         refused) echo '"refused"'; exit ;;
         lost) exit 1 ;;
+        unsent) echo '"absent"'; exit ;;
         arrived) echo "$req" >> turns; exit 1 ;;
         esac
     fi ;;
@@ -67,6 +73,8 @@ struct Codex {
     member: String,
     generation: u64,
     host: Option<Child>,
+    /// What the last hook wrote to stderr.
+    stderr: std::cell::RefCell<String>,
 }
 
 impl Drop for Codex {
@@ -88,8 +96,8 @@ impl Codex {
         std::fs::write(&adapter, ADAPTER).unwrap();
         std::fs::set_permissions(&adapter, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::create_dir_all(PathBuf::from(&f.origin).join(".agents")).unwrap();
-        let mut c = Codex { f, app, member: String::new(), generation: 0, host: None };
-        for (name, text) in [("state", "idle"), ("answer", "ok"), ("turns", ""), ("requests", ""), ("said", "")] {
+        let mut c = Codex { f, app, member: String::new(), generation: 0, host: None, stderr: Default::default() };
+        for (name, text) in [("state", "idle"), ("answer", "ok"), ("turns", ""), ("requests", ""), ("said", ""), ("lookup", "ok")] {
             c.set(name, text);
         }
         // The host is this test's own child, so SessionStart starts none.
@@ -161,7 +169,7 @@ impl Codex {
     /// Runs the hook for `kind`, acknowledged as the hook host does once
     /// Codex has the text, and returns that text.
     fn hook(&self, kind: serde_json::Value, turn: Option<&str>) -> Option<String> {
-        let mut child = self.command().args(["session", "hook"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = self.command().args(["session", "hook"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let event = serde_json::json!({"session_id": THREAD, "cwd": self.f.origin, "turn_id": turn, "kind": kind});
         let mut stdin = child.stdin.take().unwrap();
         writeln!(stdin, "{}", serde_json::json!({"harness": "codex", "budget": 7500, "event": event})).unwrap();
@@ -169,7 +177,9 @@ impl Codex {
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
         stdin.write_all(b"offered\n").unwrap();
         drop(stdin);
-        assert!(child.wait().unwrap().success());
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        *self.stderr.borrow_mut() = String::from_utf8(out.stderr).unwrap();
         serde_json::from_str(&line).unwrap()
     }
 
@@ -312,6 +322,81 @@ fn a_batch_that_never_arrived_is_sent_again() {
     assert_eq!(c.turns().len(), 1);
 }
 
+/// The adapter failed before it sent: nothing is in doubt, so nothing is
+/// asked, and the batch goes out at the next look.
+#[test]
+fn a_wake_that_was_never_sent_is_tried_again_without_a_question() {
+    let mut c = Codex::new("unsent", ACTIVE);
+    c.set("answer", "unsent");
+    c.set("lookup", "error");
+    c.start_host();
+    c.send("first-message");
+    c.wait("the batch goes out", |c| c.tried() > 0);
+    c.set("answer", "ok");
+    c.wait("it is sent again", |c| c.turns().len() == 1);
+    assert!(!c.read("requests").lines().any(|l| l.contains("\"message\":null") && l.contains("\"id\":\"attend:")));
+    assert!(!c.stop("t1").contains("first-message"));
+}
+
+/// The question fails while the session idles: the batch waits, and the end
+/// of a turn delivers it with a word that it may be a repeat.
+#[test]
+fn a_question_that_fails_while_idle_sends_nothing_again() {
+    let mut c = Codex::new("ask-fails", ACTIVE);
+    c.set("answer", "arrived");
+    c.set("lookup", "error");
+    c.start_host();
+    c.send("in-doubt");
+    c.wait("the batch goes out", |c| c.turns().len() == 1);
+    c.set("answer", "ok");
+    c.host_ends("a host whose questions fail");
+    assert_eq!(c.turns().len(), 1, "{:?}", c.turns());
+    let text = c.stop("t1");
+    assert!(text.contains("in-doubt") && text.contains("may have reached you before"), "{text}");
+    assert_eq!(c.stop("t2"), "");
+}
+
+/// A Codex that can never say whether a batch arrived does not end the host:
+/// that batch waits for the end of a turn, and the next message still wakes.
+#[test]
+fn a_batch_nobody_can_know_about_waits_and_the_next_message_wakes() {
+    let mut c = Codex::new("ask-unknown", ACTIVE);
+    c.set("answer", "lost");
+    c.set("lookup", "unknown");
+    c.start_host();
+    c.send("in-doubt");
+    c.wait("the batch goes out", |c| c.tried() > 0);
+    c.set("answer", "ok");
+    c.polls(5);
+    assert_eq!(c.turns().len(), 0, "{:?}", c.turns());
+    c.send("a-later-one");
+    c.wait("the next message wakes the session", |c| c.turns().len() == 1);
+    assert!(!c.turns()[0].contains("in-doubt"));
+    assert!(c.notes().contains("may be a repeat"), "{}", c.notes());
+    let text = c.stop("t1");
+    assert!(text.contains("in-doubt") && !text.contains("a-later-one") && text.contains("may have reached you before"), "{text}");
+    assert_eq!(c.stop("t2"), "");
+}
+
+/// A wake settled before any delivery leaves the cold start its rule: what
+/// was in #open before the session listened stays held back.
+#[test]
+fn a_question_answered_on_a_cold_session_leaves_its_backlog_held_back() {
+    let mut c = Codex::new("ask-cold", ACTIVE);
+    c.f.put("_broadcast", "other-1-old-open", "old open talk", Duration::from_secs(600));
+    c.set("answer", "arrived");
+    c.start_host();
+    c.send("the-first");
+    c.wait("the batch goes out", |c| c.turns().len() == 1);
+    c.set("answer", "ok");
+    // The idle host asks, and delivers nothing that would settle the rest.
+    c.polls(4);
+    assert_eq!(c.turns().len(), 1);
+    for turn in ["t1", "t2"] {
+        assert_eq!(c.stop(turn), "", "nothing old is delivered as new");
+    }
+}
+
 #[test]
 fn a_refused_batch_stays_pending_for_the_end_of_a_turn() {
     let mut c = Codex::new("refused", ACTIVE);
@@ -350,10 +435,12 @@ fn after_esc_a_message_waits_for_the_users_next_turn() {
     c.send("after-esc");
     c.wait("a wake is tried", |c| c.tried() > 0);
     c.polls(5);
+    assert!(c.read("requests").lines().any(|l| l.contains("\"held\":100")), "the adapter is told which end holds the messages");
     c.stop_host();
+    c.set("requests", "");
     c.start_host();
-    let tried = c.tried();
-    c.wait("the new host tries too", |c| c.tried() > tried);
+    c.wait("the new host tries too", |c| c.tried() > 0);
+    assert!(c.read("requests").lines().filter(|l| !l.contains("\"message\":null")).all(|l| l.contains("\"held\":100")), "also by a new host");
     c.polls(3);
     assert_eq!(c.turns(), Vec::<String>::new());
     c.set("state", "busy");
@@ -363,9 +450,11 @@ fn after_esc_a_message_waits_for_the_users_next_turn() {
     c.set("state", "idle");
     c.polls(3);
     assert_eq!(c.turns().len(), 0, "{:?}", c.turns());
+    c.set("requests", "");
     c.send("a-later-one");
     c.wait("the next message wakes the session", |c| c.turns().len() == 1);
     assert!(!c.turns()[0].contains("after-esc"));
+    assert!(!c.read("requests").contains("\"held\":100"), "the end of the user's turn released it");
 }
 
 /// A hold ends although no poll saw the turn that ended it.
@@ -472,6 +561,26 @@ fn a_running_host_follows_the_switch() {
     c.project("attend: {enabled: false, listening: active, poll_seconds: 1}\n");
     c.set("state", "gone");
     c.host_ends("the host of a closed terminal");
+}
+
+/// A settings file that does not parse closes every switch in it, attend's
+/// among them. The hook says so in one line, and nothing is lost.
+#[test]
+fn a_file_that_does_not_parse_stops_delivery_and_says_so() {
+    let mut c = Codex::new("off-broken", ACTIVE);
+    c.start_host();
+    c.polls(1);
+    c.project("attend:\n  listening: [active\n");
+    c.send("behind-a-typo");
+    c.polls(3);
+    assert_eq!((c.tried(), c.stop("t1").as_str()), (0, ""));
+    let said = c.stderr.borrow().clone();
+    let lines: Vec<&str> = said.lines().filter(|l| l.contains("ways.yaml:")).collect();
+    assert_eq!(lines.len(), 1, "{said}");
+    assert!(lines[0].starts_with("[attend] settings: ") && lines[0].contains("/.agents/ways.yaml:"), "{said}");
+    assert_eq!(c.notes().matches("ways.yaml:").count(), 1, "{}", c.notes());
+    c.project(ACTIVE);
+    assert!(c.stop("t2").contains("behind-a-typo"));
 }
 
 /// A session that starts with attend off joins no roster and gets no host.

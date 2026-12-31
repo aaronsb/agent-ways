@@ -96,14 +96,14 @@ pub(crate) fn option(harness: Option<harness_api::HarnessKind>, cwd: &std::path:
     resolved(harness, cwd, name)?.0
 }
 
-/// [`option`], with the file that sets it; no file for a default.
-fn resolved(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path, name: &str) -> Option<(Option<serde_yaml::Value>, Option<std::path::PathBuf>)> {
+/// [`option`], with the layer that sets it; no layer for a default.
+fn resolved(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path, name: &str) -> Option<(Option<serde_yaml::Value>, Option<agent_settings::Layer>)> {
     use ways_core::settings;
     let key = agent_settings::Registry::new(vec![&settings::SCHEMA]).lookup(name)?;
     let root = settings::project_root(cwd);
-    let layers = settings::layers_for(harness.unwrap_or(ways_core::config::DEFAULT_HARNESS), root.as_deref().unwrap_or(cwd));
+    let mut layers = settings::layers_for(harness.unwrap_or(ways_core::config::DEFAULT_HARNESS), root.as_deref().unwrap_or(cwd));
     let r = agent_settings::load::resolve(key.spec, &key.bound, &layers);
-    Some((r.value, r.layer.and_then(|i| layers[i].path.clone())))
+    Some((r.value, r.layer.map(|i| layers.swap_remove(i))))
 }
 
 /// Whether attend runs in the sessions of `harness` under `cwd`: the option
@@ -116,11 +116,42 @@ pub(crate) fn enabled(harness: Option<harness_api::HarnessKind>, cwd: &std::path
     switched_off(harness, cwd).is_none()
 }
 
-/// The file that switches attend off for the sessions of `harness` under
-/// `cwd`; `None` where it is on.
-pub(crate) fn switched_off(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path) -> Option<std::path::PathBuf> {
-    let (value, file) = resolved(harness, cwd, ways_core::settings::ATTEND_SWITCH)?;
-    (value.and_then(|v| v.as_bool()) == Some(false)).then(|| file.unwrap_or_default())
+/// What switches attend off for a session.
+pub(crate) struct Off {
+    /// In one line: the option and its file, or what is wrong with the file.
+    pub(crate) why: String,
+    /// The line each load of a broken file prints: the file, the line, the
+    /// error and what it closes. `None` where the option itself says false.
+    ///
+    /// References:
+    /// - ADR-503, addendum: a file that does not parse fails closed, and each
+    ///   hook that reads it says so in one line on stderr.
+    pub(crate) diagnostic: Option<String>,
+}
+
+impl Off {
+    pub(crate) fn warn(&self) {
+        if let Some(line) = &self.diagnostic {
+            eprintln!("{line}");
+        }
+    }
+}
+
+/// What switches attend off for the sessions of `harness` under `cwd`;
+/// `None` where it is on.
+pub(crate) fn switched_off(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path) -> Option<Off> {
+    let (value, layer) = resolved(harness, cwd, ways_core::settings::ATTEND_SWITCH)?;
+    if value.and_then(|v| v.as_bool()) != Some(false) {
+        return None;
+    }
+    let layer = layer?;
+    let own = |f: &agent_settings::Finding| f.key.as_deref().is_some_and(|k| k == "enabled" || k.ends_with(".enabled"));
+    let broken = layer.findings.iter().find(|f| f.fallback && (f.is_parse_failure() || f.closed || own(f)));
+    let file = layer.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+    Some(match broken {
+        Some(f) => Off { why: f.to_string(), diagnostic: Some(f.diagnostic("attend")) },
+        None => Off { why: format!("{} is false in {file}", ways_core::settings::ATTEND_SWITCH), diagnostic: None },
+    })
 }
 
 /// Unread status and the wake drain must agree on whether a cold cache

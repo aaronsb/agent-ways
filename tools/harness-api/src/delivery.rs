@@ -44,7 +44,8 @@ pub struct TerminalProcess {
 ///
 /// A batch goes out under an `id` of attend's, which the harness keeps with
 /// the turn. An `id` with no `message` asks whether that batch arrived: the
-/// answer is [`WakeResult::Submitted`] when it did, else the session's state.
+/// answer is [`WakeResult::Submitted`], [`WakeResult::Absent`] or
+/// [`WakeResult::Unknown`].
 #[derive(Debug, Serialize, Deserialize)]
 pub struct WakeRequest {
     pub session: crate::SessionRef,
@@ -52,6 +53,14 @@ pub struct WakeRequest {
     pub message: Option<String>,
     #[serde(default)]
     pub id: Option<String>,
+    /// When the batch a question is about went out, in Unix seconds: no turn
+    /// that ended before holds it.
+    #[serde(default)]
+    pub sent_at: Option<u64>,
+    /// The end of the turn the user interrupted, as the last answer gave it.
+    /// Until a later turn ends, the user has started none.
+    #[serde(default)]
+    pub held: Option<u64>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -61,13 +70,19 @@ pub enum WakeResult {
     Gone,
     Busy(String),
     Idle(String),
-    /// Idle, and the user interrupted its last turn. A request that carries a
-    /// message is answered so, and starts nothing; a look says `Idle`.
-    Interrupted(String),
+    /// Idle, and the user interrupted its last turn, which ended then, in Unix
+    /// seconds. A request that carries a message is answered so, and starts
+    /// nothing; a look says `Idle`.
+    Interrupted(u64),
     /// The harness accepted a new turn containing this batch.
     Submitted,
     /// The harness answered that it takes no turn, and holds none of the batch.
     Refused,
+    /// The harness holds none of the batch: it was never sent, or no turn
+    /// that could hold it does.
+    Absent,
+    /// The harness cannot say whether it holds the batch.
+    Unknown,
 }
 
 /// The delivery state of one message to one session. A message moves

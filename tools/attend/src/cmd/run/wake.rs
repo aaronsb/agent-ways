@@ -177,14 +177,21 @@ fn launch(session: &SessionRef, generation: u64, attachment: Option<String>) -> 
     Ok(())
 }
 
-/// The mark that the user interrupted the session's last turn. The host makes
-/// it, and the hook takes it away at the end of a turn, which can come and go
-/// between two looks.
+/// The mark that the user interrupted the session's last turn, holding when it
+/// ended. The host makes it, and it stays, for a new host too, until a look
+/// sees a turn run, a turn ends, or the harness has one that ended later. The
+/// hook takes it away at the end of a turn, which can come and go between two
+/// looks.
 fn hold_mark(sid: &str) -> std::path::PathBuf {
     attend_presence::cache::state_dir().join(format!("{sid}.held"))
 }
 
-/// A turn of `sid` ended, so nothing holds its messages back.
+/// When the turn the user interrupted ended, while its mark stands.
+fn held_since(sid: &str) -> Option<u64> {
+    std::fs::read_to_string(hold_mark(sid)).ok()?.trim().parse().ok()
+}
+
+/// A turn of `sid` ran, so nothing holds its messages back.
 pub(crate) fn release(sid: &str) {
     let _ = std::fs::remove_file(hold_mark(sid));
 }
@@ -209,20 +216,33 @@ pub(crate) fn note(session: &SessionRef, line: &str) {
     let _ = agent_settings::writer::write_atomic(&path, format!("{kept}\n"));
 }
 
-/// Whether the harness holds the batch that went out as `id`. An error means
-/// it could not be asked.
+/// Whether the harness holds the batch that went out as `id` at `sent_at`;
+/// `None` when it answers that it cannot say. An error means it could not be
+/// asked.
 ///
 /// References:
 /// - ADR-420 item 5: a batch counts as delivered once the harness took it.
-pub(crate) fn arrived(session: &SessionRef, id: &str) -> Result<bool> {
-    Ok(invoke(session, None, None, Some(id))? == WakeResult::Submitted)
+pub(crate) fn arrived(session: &SessionRef, id: &str, sent_at: Option<u64>) -> Result<Option<bool>> {
+    let question = WakeRequest { session: session.clone(), attachment: None, message: None, id: Some(id.into()), sent_at, held: None };
+    Ok(match call(&question)? {
+        WakeResult::Submitted => Some(true),
+        WakeResult::Absent => Some(false),
+        _ => None,
+    })
 }
 
-fn invoke(session: &SessionRef, attachment: Option<&str>, message: Option<&str>, id: Option<&str>) -> Result<WakeResult> {
+/// Look at the session, or with `batch`, a framed text and its id, start a
+/// turn with it.
+fn invoke(session: &SessionRef, attachment: Option<&str>, batch: Option<(&str, &str)>) -> Result<WakeResult> {
+    let held = batch.and_then(|_| held_since(session.member_id.as_str()));
+    let (message, id) = batch.map(|(text, id)| (text.to_owned(), id.to_owned())).unzip();
+    call(&WakeRequest { session: session.clone(), attachment: attachment.map(str::to_owned), message, id, sent_at: None, held })
+}
+
+fn call(request: &WakeRequest) -> Result<WakeResult> {
+    let session = &request.session;
     let path = adapter(session.harness)?;
-    let [attachment, message, id] = [attachment, message, id].map(|v| v.map(str::to_owned));
-    let request = WakeRequest { session: session.clone(), attachment, message, id };
-    let bytes = serde_json::to_vec(&request)?;
+    let bytes = serde_json::to_vec(request)?;
     let mut child = Command::new(path).arg("wake").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let sent = child.stdin.take().unwrap().write_all(&bytes);
     let output = child.wait_with_output()?;
@@ -267,9 +287,9 @@ impl Driver {
         // A first hook can run while the app server is still bringing
         // up the thread. Retry a transport error, never an ambiguous TUI.
         let pin = std::env::var("ATTEND_WAKE_ATTACHMENT").ok();
-        let first = invoke(&session, pin.as_deref(), None, None).or_else(|_| {
+        let first = invoke(&session, pin.as_deref(), None).or_else(|_| {
             std::thread::sleep(Duration::from_secs(1));
-            invoke(&session, pin.as_deref(), None, None)
+            invoke(&session, pin.as_deref(), None)
         });
         let attachment = match first.ok()? {
             WakeResult::Busy(t) | WakeResult::Idle(t) => t,
@@ -317,20 +337,24 @@ impl Driver {
     fn check(&mut self, now: Instant) -> Result<bool> {
         let session = &self.session;
         let token = Some(self.attachment.as_str());
-        match invoke(session, token, None, None)? {
+        match invoke(session, token, None)? {
             WakeResult::Gone => return Ok(false),
             WakeResult::Busy(_) => {
                 self.activity = now;
                 self.batch = None;
                 self.held = None;
+                release(session.member_id.as_str());
                 return Ok(true);
             }
-            WakeResult::Idle(_) | WakeResult::Interrupted(_) => {}
-            WakeResult::Submitted | WakeResult::Refused => return Err("unexpected submission".into()),
+            WakeResult::Idle(_) => {}
+            WakeResult::Submitted | WakeResult::Refused | WakeResult::Absent | WakeResult::Unknown | WakeResult::Interrupted(_) => return Err("unexpected submission".into()),
         }
         // Switched off, attend still looks whether the terminal is there, so
         // its host ends with it, and sends nothing.
-        if !crate::util::enabled(Some(session.harness), Path::new(&session.origin)) {
+        if let Some(off) = crate::util::switched_off(Some(session.harness), Path::new(&session.origin)) {
+            if let Some(line) = &off.diagnostic {
+                note(session, line);
+            }
             self.batch = None;
             return Ok(true);
         }
@@ -344,15 +368,16 @@ impl Driver {
         // over the wait. A Stop in between owns what it already offered.
         let batch = self.batch.take();
         let mut live = true;
-        let mut refused = false;
+        let mut failed = None;
         crate::cmd::inbox::wake(session, self.generation, &mut |text, id| {
             let due = batch.unwrap_or(now + Duration::from_secs(2));
             if now < due {
                 self.batch = Some(due);
                 return Ok(false);
             }
-            match invoke(session, token, Some(text), Some(id))? {
+            match invoke(session, token, Some((text, id)))? {
                 WakeResult::Submitted => {
+                    release(session.member_id.as_str());
                     self.activity = now;
                     Ok(true)
                 }
@@ -361,19 +386,25 @@ impl Driver {
                     Ok(false)
                 }
                 // The messages stay pending, for the end of the user's next turn.
-                WakeResult::Interrupted(_) => {
-                    self.held = std::fs::write(hold_mark(session.member_id.as_str()), "").is_ok().then(|| now + self.schedule.slow);
+                WakeResult::Interrupted(end) => {
+                    self.held = std::fs::write(hold_mark(session.member_id.as_str()), end.to_string()).is_ok().then(|| now + self.schedule.slow);
                     Ok(false)
                 }
                 WakeResult::Refused => {
-                    refused = true;
+                    failed = Some("the harness refused the turn");
                     Ok(false)
                 }
+                // Nothing went out, so nothing is in doubt.
+                WakeResult::Absent => {
+                    failed = Some("the wake failed before it was sent");
+                    Ok(false)
+                }
+                WakeResult::Unknown => Err("nobody knows whether the wake arrived".into()),
                 _ => Ok(false),
             }
         })?;
-        if refused {
-            return Err("the harness refused the turn".into());
+        if let Some(why) = failed {
+            return Err(why.into());
         }
         Ok(live)
     }
