@@ -2206,7 +2206,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     mod.cwd = e.cwd
     mod.config = await readConfig($, e.cwd)
-    // attend.install false: the mod is unavailable, nothing is listed.
+    // attend.install or attend.enabled false: the mod is unavailable,
+    // nothing is listed.
     if (!mod.config.install) return next(e)
     mod.canPoll = e.isInteractive || mod.config.headlessPoll
     mod.isInteractive = e.isInteractive

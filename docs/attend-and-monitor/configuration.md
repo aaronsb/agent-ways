@@ -209,6 +209,19 @@ A lower row wins over a higher one. A project has no file for one agent. A home 
 
 `ways settings agents [option]` shows, for each agent, the value in force, the file it came from, and whether that harness can honour it. Codex honours `listening`, `poll_seconds`, `slow_poll_seconds` and `quiet_minutes` on Linux, and `preamble_every_turns`. The other options have no effect in Codex, and setting one says so.
 
+### Attend's switch
+
+`attend.enabled` says whether attend runs in an agent's sessions, and is on unless you set it. It is apart from `ways.enabled`, so either one runs without the other:
+
+```bash
+ways settings set attend.enabled false --target ~/.codex   # attend off in Codex, ways as before
+ways settings set ways.enabled false --target ~/.codex     # ways off in Codex, attend as before
+```
+
+With it off, attend delivers no message to a session, starts no turn in it and keeps no cache warm. Its hooks return nothing, and a session that starts then joins no roster. Messages wait unread in the inbox and arrive once it is on again. A running Codex session follows a change at its next look. In a running Claude Code session deliveries and cache wakes stop at once, and the attend mod itself goes, or comes back, with the next session. The commands and MCP tools still send and read when they are called.
+
+Off is more than dormant: a dormant Codex session still gets its messages at the end of a turn. `attend.install` is another matter: it says whether a repair installs the mod in Claude Code. An unset of `attend.enabled` that would let an `active` start an agent is refused, as for listening. `ways settings set attend.enabled true` says it by name, so it goes through.
+
 ### Former names
 
 Each harness had names of its own for these options. They are still read, for the agent they were for:

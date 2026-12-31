@@ -453,6 +453,17 @@ const KEYS: &[KeySpec] = &[
     agent_theme::settings::SHAPE,
     agent_theme::settings::WAYPOINTS,
     KeySpec {
+        name: "attend.enabled",
+        section: "attend.session",
+        fail_closed: Some(closed_off),
+        path: &["attend", "enabled"],
+        kind: Kind::Bool,
+        default: DefaultValue::Yaml("true"),
+        doc: "Whether attend runs in an agent's sessions at all.",
+        long: "false and attend delivers no message to a session, starts no turn in it and keeps no cache warm. Messages wait unread in the inbox and arrive once it is on again. It is apart from ways.enabled, and either runs without the other. Set it for one agent with --target <home>, or for a project's sessions in its .agents/ways.yaml. Off is more than dormant for attend.listening: a dormant Codex session still gets its messages at the end of a turn.",
+        ..BASE
+    },
+    KeySpec {
         name: "attend.listening",
         section: "attend.session",
         fail_closed: Some(closed_dormant),
@@ -1315,7 +1326,7 @@ pub fn needs(name: &str) -> &'static [harness_api::Facility] {
         Some("listening" | "poll_seconds" | "slow_poll_seconds" | "quiet_minutes") => &[IdleWake],
         Some("wake_on_cold") => &[IdleWake, PromptCache],
         Some("keepwarm") => &[PromptCache],
-        Some("preamble_every_turns") => &[HookStop],
+        Some("enabled" | "preamble_every_turns") => &[HookStop],
         Some("headless_poll" | "install") => &[Mod],
         Some(k) if k.starts_with("continuity.relay") || k.starts_with("continuity.after_wrap") => &[PromptCache, CompactionControl],
         Some("continuity.hard_at_pct" | "continuity.max_relays") => &[PromptCache, CompactionControl],
@@ -1393,15 +1404,23 @@ pub struct Started {
     pub scope: LayerScope,
 }
 
+/// Whether an edit that sets the option at `path` may start an agent: it
+/// says how a session listens, or switches attend itself.
+pub fn starts(path: &[String]) -> bool {
+    matches!(path, [top, key] if top == "attend" && (key == "listening" || key == "enabled"))
+}
+
 /// The agents that `texts`, each a settings file and the text it is to hold,
 /// would start, each once. Every enabled home counts, and every harness
 /// without one. An edit of a project's file is read in `project`, and any
 /// other in no project too, since other projects read it.
 ///
 /// Listening can start billed turns, so a repair or an unset, which name no
-/// such value, must not turn it on; only a write that says active may.
+/// such value, must not turn it on; only a write that says active, or that
+/// switches attend on ([`starts`]), may.
 pub fn started_by(texts: &[(PathBuf, String)], project: Option<&Path>) -> Vec<Started> {
-    let Some(spec) = SCHEMA.keys.iter().find(|k| k.name == "attend.listening") else { return Vec::new() };
+    let find = |name: &str| SCHEMA.keys.iter().find(|k| k.name == name);
+    let (Some(spec), Some(switch)) = (find("attend.listening"), find("attend.enabled")) else { return Vec::new() };
     let core: Vec<String> = spec.path.iter().map(|s| s.to_string()).collect();
     let user = Layer::read(&SCHEMA, "user", FILE, LayerScope::User, &crate::paths::user_config());
     let targets: Vec<crate::config::Target> = user
@@ -1423,7 +1442,9 @@ pub fn started_by(texts: &[(PathBuf, String)], project: Option<&Path>) -> Vec<St
                 let mut layers = layers_as_if(*harness, home.as_deref(), place.unwrap_or(Path::new("")), texts);
                 layers.retain(|l| place.is_some() || l.scope != LayerScope::Project);
                 let r = agent_settings::load::resolve(spec, &[], &layers);
-                let active = r.value.as_ref().and_then(Value::as_str) == Some("active");
+                // With attend switched off, active starts nothing.
+                let off = agent_settings::load::resolve(switch, &[], &layers).value == Some(Value::Bool(false));
+                let active = !off && r.value.as_ref().and_then(Value::as_str) == Some("active");
                 active.then(|| r.layer.and_then(|i| layers[i].path.clone().map(|p| (p, layers[i].scope)))).flatten()
             };
             let Some((file, scope)) = read(texts).filter(|_| read(&[]).is_none()) else { continue };
@@ -1866,7 +1887,7 @@ mod tests {
     #[test]
     fn the_table_of_former_names_covers_attend_s_section() {
         let names: Vec<&str> = SCHEMA.keys_of_section("attend.session").map(|k| k.name).collect();
-        assert_eq!(names.len(), 26);
+        assert_eq!(names.len(), 27);
         for n in &names {
             assert_eq!(n.split('.').collect::<Vec<_>>(), SCHEMA.keys.iter().find(|k| k.name == *n).unwrap().path, "a core option is named by its path");
             assert!(!needs(n).is_empty(), "{n}");

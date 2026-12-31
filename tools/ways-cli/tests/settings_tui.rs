@@ -1029,7 +1029,7 @@ fn the_review_names_the_agents_a_write_reaches_and_what_it_removes() {
     fx.file("proj/.agents/ways.yaml", held);
     let words = |s: String| s.split(['│', '\n']).map(str::trim).collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
     // The cursor opens on the group, and then on the option itself.
-    for keys in ["down enter up enter w", "down enter up enter w down down"] {
+    for keys in ["down down enter up enter w", "down down enter up enter w down down"] {
         let f = words(glyphs(&fx.snap("attend", keys, "160x40", "16")));
         assert!(f.contains("dormant → active"), "{keys}: {f}");
         assert!(f.contains("reaches Claude Code and Codex"), "{keys}: {f}");
@@ -1037,7 +1037,7 @@ fn the_review_names_the_agents_a_write_reaches_and_what_it_removes() {
     }
     assert_eq!(fx.read("proj/.agents/ways.yaml").as_deref(), Some(held), "a review writes nothing");
     // An option only one agent acts on says so.
-    let f = words(glyphs(&fx.snap("attend", "down down down enter down enter w", "160x40", "16")));
+    let f = words(glyphs(&fx.snap("attend", "down down down down enter down enter w", "160x40", "16")));
     assert!(f.contains("reaches Claude Code ") && !f.contains("and Codex") && !f.contains("removes"), "{f}");
 }
 

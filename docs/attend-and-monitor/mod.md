@@ -93,6 +93,7 @@ The settings are `attend.*`, in the ways config, and are the same for every agen
 
 | Key | Values | Default | Set at | Does |
 |---|---|---|---|---|
+| `enabled` | `true`, `false` | `true` | user, target, project | [Attend's switch](configuration.md#attends-switch); off, the mod lists nothing, as with `install: false` |
 | `listening` | `active`, `dormant` | `dormant` | user, target, project | How a session starts |
 | `keepwarm` | `on`, `off` | `on` | user, target, project | Whether the mod drives cache wakes at all: an active session's keepwarm check and the continuity policy's keepalives |
 | `install` | `true`, `false` | `true` | user, target | Whether `ways manage repair` installs the mod |
@@ -103,7 +104,7 @@ The settings are `attend.*`, in the ways config, and are the same for every agen
 | `headless_poll` | `true`, `false` | `false` | user, target, project | Whether a `-p` or SDK session may poll |
 | `continuity.*` | see [`keepwarm.md`](keepwarm.md#settings) | | user, target, project | The continuity policy: `keepalive`, `max_keepalives`, `margin_minutes`, `windows`, `timezone`, `operator_horizon`, `morning`, `wrap`, `wrap_file`, `wrap_to`, `after_wrap`, `after_wrap_keepalives`, `wrap_skill`, `relay`, `relay_at_pct`, `hard_at_pct`, `max_relays`. |
 
-A bad value in a switch reads as its quiet side: `listening` as dormant, `keepwarm` as off, `install` as false, `continuity.keepalive` as false, and settings ways cannot answer run no continuity policy. attend-chat's ☰ Settings lists the same keys and writes them per project or to the user file; a number, text or a list is typed in an entry dialog, a list's entries separated by commas. An empty entry removes the key from that file; `""` or `[]` writes an empty text or list.
+A bad value in a switch reads as its quiet side: `enabled` as false, `listening` as dormant, `keepwarm` as off, `install` as false, `continuity.keepalive` as false, and settings ways cannot answer run no continuity policy. attend-chat's ☰ Settings lists the same keys and writes them per project or to the user file; a number, text or a list is typed in an entry dialog, a list's entries separated by commas. An empty entry removes the key from that file; `""` or `[]` writes an empty text or list.
 
 ## Install, update and removal
 

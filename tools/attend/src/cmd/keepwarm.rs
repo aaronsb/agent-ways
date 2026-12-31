@@ -767,6 +767,9 @@ fn check(ident: &attend_presence::session::SessionIdentity, args: &KeepwarmCheck
     if !ident.session_resolved {
         return quiet("no Claude session owns this process, nothing to warm", None);
     }
+    if !crate::util::enabled(ident.harness, Path::new(&ident.origin_path)) {
+        return quiet("attend.enabled is off", None);
+    }
     let sid = ident.session_id.as_str();
     let now = sensor_trait::epoch_secs();
     let dir = keepwarm_dir();

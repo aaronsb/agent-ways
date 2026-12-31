@@ -898,6 +898,13 @@ describe('configuration', () => {
     expect(parseConfig(configJson({ listening: 'loud' })).listening).toBe('dormant')
   })
 
+  test('attend.enabled false leaves the mod unavailable, and an older ways without it does not', () => {
+    expect(parseConfig(configJson({ enabled: false, listening: 'active' })).install).toBe(false)
+    expect(parseConfig(configJson({ enabled: true })).install).toBe(true)
+    expect(parseConfig(configJson({ listening: 'active' })).install).toBe(true)
+    expect(parseConfig(configJson({ enabled: true, install: false })).install).toBe(false)
+  })
+
   test('a ways from before the core names answers under the former name', () => {
     const old = JSON.stringify({ keys: { 'mods.attend.listening': { value: 'active' }, 'mods.attend.continuity.relay': { value: 'on' } } })
     expect(parseConfig(old).listening).toBe('active')

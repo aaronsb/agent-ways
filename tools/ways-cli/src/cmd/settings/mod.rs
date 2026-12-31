@@ -557,7 +557,7 @@ pub(super) fn write_file_checked(
 /// ([`attend_config::sensors::file_at`]), and an edit that would make its
 /// sensor invalid writes nothing, the reason coming back as the inner error
 /// ([`attend_config::sensors::check_edit`]). So does an edit that would start
-/// an agent without setting `attend.listening` ([`would_start`]).
+/// an agent without setting an option that may ([`would_start`]).
 pub(super) fn edit_checked(
     path: &Path,
     sensor: bool,
@@ -578,9 +578,10 @@ pub(super) fn edit_checked(
         true => edits.to_vec(),
         false => edits.iter().flat_map(|(k, v)| ways_core::settings::SCHEMA.edits(ways_core::settings::FILE, k, v.clone())).collect(),
     };
-    // An edit that sets listening may start an agent; any other only by the
-    // way, uncovering an active or repairing the section that holds one.
-    let sets_listening = edits.iter().any(|(k, v)| v.is_some() && *k == ["attend", "listening"]);
+    // An edit that sets listening or attend's switch may start an agent; any
+    // other only by the way, uncovering an active or repairing the section
+    // that holds one.
+    let may_start = edits.iter().any(|(k, v)| v.is_some() && ways_core::settings::starts(k));
     agent_settings::writer::edit_file_within(path, header_for(path), wait, |d| {
         if let Err(e) = check(d) {
             return Ok(Err(e));
@@ -596,7 +597,7 @@ pub(super) fn edit_checked(
             if let Err(e) = attend_config::sensors::check_edit(path, &after.text()) {
                 return Ok(Err(e));
             }
-        } else if !sets_listening {
+        } else if !may_start {
             if let Some(why) = would_start(&[(path.to_path_buf(), after.text())], project_of(path).as_deref()) {
                 return Ok(Err(format!("this {why}; nothing written")));
             }
@@ -683,7 +684,7 @@ fn project_of(path: &Path) -> Option<PathBuf> {
 }
 
 /// What is wrong with writing `texts`, each a settings file and the text it
-/// is to hold, by an edit that does not set listening: `would start <the
+/// is to hold, by an edit that names no such option: `would start <the
 /// agents>`, then the value that would come into force and the command that
 /// takes it out. `None` where they start no agent.
 pub(super) fn would_start(texts: &[(PathBuf, String)], project: Option<&Path>) -> Option<String> {

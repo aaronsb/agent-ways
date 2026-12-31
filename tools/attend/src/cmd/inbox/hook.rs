@@ -54,6 +54,10 @@ pub(crate) fn hook() -> Result<()> {
     if !std::path::Path::new(&event.cwd).is_absolute() {
         return Err("relative session directory".into());
     }
+    if !crate::util::enabled(Some(harness), std::path::Path::new(&event.cwd)) {
+        send(None)?;
+        return Ok(());
+    }
     let registry = Registry::user();
     let id = member_id(harness, &event.session_id)?;
     let sid = id.as_str();

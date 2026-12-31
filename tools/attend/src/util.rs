@@ -100,6 +100,16 @@ pub(crate) fn option(harness: Option<harness_api::HarnessKind>, cwd: &std::path:
     agent_settings::load::resolve(key.spec, &key.bound, &layers).value
 }
 
+/// Whether attend runs in the sessions of `harness` under `cwd`: the option
+/// `attend.enabled`. With it off attend delivers nothing to a session, starts
+/// no turn in it and marks nothing read.
+///
+/// References:
+/// - ADR-521 item 3: attend has its own switch, and each of its hooks checks it.
+pub(crate) fn enabled(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path) -> bool {
+    option(harness, cwd, "attend.enabled").and_then(|v| v.as_bool()) != Some(false)
+}
+
 /// Unread status and the wake drain must agree on whether a cold cache
 /// holds the batch. Only check this after finding a qualifying message.
 pub(crate) fn held_for_cache(ident: &Session) -> bool {

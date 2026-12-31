@@ -747,7 +747,8 @@ export type ModConfig = {
   listening: 'active' | 'dormant'
   /** Whether an active session runs attend's keepwarm check (ADR-182). */
   keepwarm: 'on' | 'off'
-  /** false: the mod is unavailable, nothing is listed. */
+  /** false: the mod is unavailable, nothing is listed. `attend.install` or
+   *  `attend.enabled` false. */
   install: boolean
   /** The poll interval while awake, in seconds. */
   pollSeconds: number
@@ -830,7 +831,11 @@ export function parseConfig(stdout: string): ModConfig {
   return {
     listening: v('listening') === 'active' ? 'active' : 'dormant',
     keepwarm: v('keepwarm') === 'off' ? 'off' : 'on',
-    install: bool('install', DEFAULT_CONFIG.install),
+    // attend's switch, off, leaves the mod as one that is not installed.
+    //
+    // References:
+    // - ADR-521 item 3: attend has its own switch, and its hooks check it.
+    install: bool('install', DEFAULT_CONFIG.install) && bool('enabled', true),
     pollSeconds: num('poll_seconds', DEFAULT_CONFIG.pollSeconds),
     slowPollSeconds: num('slow_poll_seconds', DEFAULT_CONFIG.slowPollSeconds),
     quietMinutes: num('quiet_minutes', DEFAULT_CONFIG.quietMinutes),

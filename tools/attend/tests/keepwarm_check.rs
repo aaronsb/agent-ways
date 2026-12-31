@@ -227,6 +227,15 @@ fn the_check_is_off_where_attend_keepwarm_is_off() {
             assert!(said.contains("attend.keepwarm is off"), "{args:?}: {said}");
         }
     }
+    // attend's own switch, off, turns it off too.
+    w.settings(r#"{"attend.continuity.keepalive":{"value":true},"attend.keepwarm":{"value":"on"}}"#);
+    let project = std::path::Path::new(&w.f.origin).join(".agents");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("ways.yaml"), "attend: {enabled: false}\n").unwrap();
+    for _ in 0..2 {
+        let out = w.run(&["keepwarm", "check"]);
+        assert!(out.stdout.is_empty() && String::from_utf8_lossy(&out.stderr).contains("attend.enabled is off"), "{out:?}");
+    }
     let on = Warm::new("kw-config-on");
     on.settings(r#"{"attend.keepwarm":{"value":"on"}}"#);
     on.reading(&[(51 * MIN, 200_000, 500)]);

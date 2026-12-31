@@ -97,7 +97,9 @@ fn a_config_from_before_the_core_names_resolves_as_it_did() {
         want.extend(c["claude"].as_object().unwrap().clone());
         let (old, new) = (f.run(&["settings", "list", "mods.attend", "--json", "--effective"]), f.run(&["settings", "list", "attend.session", "--json", "--effective"]));
         let keys = |o: &(String, String, i32)| serde_json::from_str::<Value>(&o.0).unwrap_or_else(|e| panic!("{name}: {e}: {}", o.1))["keys"].as_object().unwrap().clone();
-        let (old, new) = (keys(&old), keys(&new));
+        let (mut old, mut new) = (keys(&old), keys(&new));
+        // attend's own switch came after the core names.
+        assert!(old.remove("mods.attend.enabled").is_some() && new.remove("attend.enabled").is_some());
         assert_eq!((old.len(), new.len()), (want.len(), want.len()), "{name}");
         for (k, w) in &want {
             for (at, k) in [(&old, k.clone()), (&new, k.replacen("mods.", "", 1))] {
@@ -468,7 +470,7 @@ fn codexs_former_name_keeps_the_four_options_it_had() {
     let options = options["keys"].as_object().unwrap();
     let four = ["listening", "poll_seconds", "slow_poll_seconds", "quiet_minutes"];
     let others: Vec<(&str, String)> = options.iter().map(|(k, v)| (k.strip_prefix("attend.").unwrap(), v["default"].to_string())).filter(|(o, _)| !four.contains(o) && *o != "install").collect();
-    assert_eq!(others.len(), 21);
+    assert_eq!(others.len(), 22);
     for (o, default) in others {
         // A value the option takes, so the name alone is what is refused.
         f.write(&f.user(), &held(&match o.split_once('.') {
@@ -769,4 +771,48 @@ fn a_write_of_another_option_starts_no_agent() {
         assert_eq!(f.run(&[&["settings", "apply", "--file", o.to_str().unwrap()][..], at].concat()).2, 0);
         assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("active", "active"));
     }
+}
+
+/// attend's own switch: one name for every agent, on by default, apart from
+/// the ways switch, and set for one agent alone in its home's settings.
+#[test]
+fn attend_has_its_own_switch_for_every_agent_and_for_one() {
+    let f = Fx::new();
+    let homes = two_homes(&f);
+    let codex = homes[1].to_str().unwrap();
+    let get = |k: &str, h: &str| f.run(&["settings", "get", k, "--harness", h]).0.trim().to_string();
+    let both = |k: &str| (get(k, "claude-code"), get(k, "codex"));
+    let is = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(both("attend.enabled"), is("true", "true"));
+    assert_eq!(f.run(&["settings", "set", "attend.enabled", "false", "--target", codex]).2, 0);
+    assert_eq!((both("attend.enabled"), both("ways.enabled")), (is("true", "false"), is("true", "true")));
+    assert_eq!(f.run(&["settings", "set", "ways.enabled", "false", "--target", codex]).2, 0);
+    assert_eq!(f.run(&["settings", "set", "attend.enabled", "true", "--target", codex]).2, 0);
+    assert_eq!((both("attend.enabled"), both("ways.enabled")), (is("true", "true"), is("true", "false")));
+    let (out, err, code) = f.run(&["settings", "agents", "attend.enabled"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.matches("support  honoured\n").count(), 2, "{out}");
+    // A value that is no switch reads as off, and leaves the ways switch.
+    f.write(&f.overlay(), "attend: {enabled: perhaps}\n");
+    assert_eq!((both("attend.enabled"), get("ways.enabled", "claude-code").as_str()), (is("false", "false"), "true"));
+}
+
+/// Switching attend on says what it starts, so it may. An unset that would
+/// uncover it, and a repair, may not.
+#[test]
+fn attends_switch_comes_back_on_only_by_name() {
+    let f = Fx::new();
+    let homes = two_homes(&f);
+    let list = std::fs::read_to_string(f.user()).unwrap();
+    let codex = homes[1].to_str().unwrap();
+    f.write(&f.user(), &format!("{list}attend:\n  listening: active\n"));
+    assert_eq!(f.run(&["settings", "set", "attend.enabled", "false", "--target", codex]).2, 0);
+    let (_, err, code) = f.run(&["settings", "unset", "attend.enabled", "--target", codex]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("would start Codex") && !err.contains("Claude Code"), "{err}");
+    let (_, err, code) = f.run(&["settings", "set", "attend.enabled", "true", "--target", codex]);
+    assert_eq!(code, 0, "{err}");
+    f.write(&f.user(), &format!("{list}attend:\n  listening: active\n  enabled: perhaps\n"));
+    let (_, err, _) = f.run(&["settings", "fix", "attend.session"]);
+    assert_eq!(f.run(&["settings", "get", "attend.enabled", "--harness", "claude-code"]).0, "false\n", "{err}");
 }

@@ -954,8 +954,11 @@ impl Ways {
                     actions.push(enroll(label, super::homes::force_command(&arg, kind), &warning).key('F'));
                 }
                 actions.push(Action::new("preview", format!("{preview} --what-if")).reads().reports().key('p').doc("Show what installation would change."));
-                if row.enabled == Some(true) {
-                    if let Some(Value::String(mode)) = self.value("attend.listening", &home_layers(kind, &row.dir, user)) {
+                let layers = home_layers(kind, &row.dir, user);
+                if row.enabled == Some(true) && self.value("attend.enabled", &layers) == Some(Value::Bool(false)) {
+                    doc.push_str("\nAttend · switched off in this home (attend.enabled is false). Its messages wait in the inbox.");
+                } else if row.enabled == Some(true) {
+                    if let Some(Value::String(mode)) = self.value("attend.listening", &layers) {
                         let (label, next) = if mode == "active" { ("pause listening", "dormant") } else { ("start listening", "active") };
                         doc.push_str(&format!("\nAttend · {mode} in this home. L changes it for this home, in the home's own settings. Projects may override it. Active listening can start billable turns."));
                         actions.push(

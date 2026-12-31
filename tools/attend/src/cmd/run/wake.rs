@@ -28,7 +28,7 @@ fn schedule(harness: harness_api::HarnessKind, dir: &Path) -> Option<Schedule> {
         return None;
     }
     let read = |name: &str| crate::util::option(Some(harness), dir, name);
-    if read("attend.listening")?.as_str()? != "active" {
+    if !crate::util::enabled(Some(harness), dir) || read("attend.listening")?.as_str()? != "active" {
         return None;
     }
     let seconds = |name: &str| read(name)?.as_u64();
@@ -89,7 +89,7 @@ pub fn watch_startups() {
 fn probe(harness: harness_api::HarnessKind, cwd: &Path, pin: Option<&str>) -> Result<bool> {
     use agent_settings::writer::Lock;
     use attend_presence::registry::member_id;
-    if !cwd.is_absolute() || !harness.registered().wakes_through_host() {
+    if !cwd.is_absolute() || !harness.registered().wakes_through_host() || !crate::util::enabled(Some(harness), cwd) {
         return Ok(true);
     }
     let output = Command::new(adapter(harness)?).current_dir(cwd).arg("discover").args(pin).stdin(Stdio::null()).output()?;
@@ -244,6 +244,9 @@ impl Driver {
             return true;
         }
         self.next = now + self.schedule.normal;
+        if !crate::util::enabled(Some(self.session.harness), Path::new(&self.session.origin)) {
+            return true;
+        }
         match self.check(now) {
             Ok(false) => {
                 let _ = registry.end(self.session.harness, self.session.native_id.as_str(), Some(self.generation));
