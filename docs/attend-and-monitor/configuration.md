@@ -221,15 +221,35 @@ Each harness had names of its own for these options. They are still read, for th
 Every agent reads `preamble_every_turns` and `wake_on_cold` under Claude Code's former names too, as it did before. `ways settings help <option>` lists an option's former names.
 
 - Within one file, the core name wins over a former one. Across files, the higher file wins, whichever name it uses.
-- `set` and `unset` take any of the names. They write the core name, remove the former ones from that file, both agents' among them, and say what they removed. So a value set by a former name holds for every agent.
+- `set` by the core name writes the user file, or with `--project` the project's, for every agent. It removes the former names from that file and says which went, since one of them could be another agent's value.
+- `set` by a former name reaches the one agent that had it. It writes the core name in the settings of that agent's home, as `--target` does, and names the command that sets every agent. Where that home is not a target, or with `--project`, it writes nothing and says what to run. The two names every agent read are written for every agent.
+- `unset` by the core name removes the option from the file under every name. By a former name it removes that agent's own value alone, from the user file and from its home's settings, or with `--project` from that file. A value for every agent stays, and exit 4 names the command that removes it.
 - Where one file holds two names with different values, `ways settings` and `ways settings lint` say which is read.
-- An attend, attend-chat or ways from before the core names does not read them. It ignores `attend:` in a file and uses the values under the former names, or the defaults. A session keeps the binary and the mod it started with, so restart sessions after an update. After going back to an older release, set the values again under the former names.
+- An attend or attend-chat that was running through an update knows the former names alone. Restart sessions after an update.
+
+#### Going back to an older version
+
+A `ways` from before the core names ignores everything under `attend:`. Two of the values it then reads can start turns, which are billed:
+
+- `attend.keepwarm: off` reads as on, and `attend.continuity.keepalive: false` as true, so an idle Claude Code session is kept warm again.
+- `attend.listening: dormant` is not read. A former name that still says `active` in another file counts again.
+
+Before you go back, `ways settings list attend.session --json` prints what your files set. Close your sessions. After you go back, run these first, before you start an agent:
+
+```bash
+ways settings set mods.attend.keepwarm off
+ways settings set mods.attend.continuity.keepalive false
+ways settings set mods.attend.listening dormant
+ways settings set harnesses.codex.extensions.attend.listening dormant
+```
+
+A command that exits 4 names the file that still decides the option. For a project's file, run it again with `--project <dir>`; edit any other by hand. Then set the other values again, under `mods.attend` for Claude Code. When you update again, a file that holds both names is read by the core one, and `ways settings lint` lists each pair that differs.
 
 ## The retired `attend_mod` section
 
-The section of these options was `attend_mod` first, then `mods.attend`, and is `attend` now, under the same key names. Nothing reads `attend_mod`, so until a file is moved its values are not read: a project that set `listening: active` starts its sessions dormant, and each other value reads as its default.
+The section of these options was `attend_mod` first, then `mods.attend`, and is `attend` now. Nothing reads `attend_mod`: a project that set `listening: active` there starts its sessions dormant, and each other value reads as its default.
 
-`ways settings lint` names each file that holds it, with the command that moves it, and changes none of them. So do `ways manage update --what-if` and `ways manage update --commit` once this release is installed. The update that installs this release runs the previous release's updater, which does not know the section is retired and reports neither. Run `ways settings lint` after that update to see every file:
+`ways settings lint` names each file that holds it, with the command that clears it, and changes none of them. So do `ways manage update --what-if` and `ways manage update --commit` once this release is installed. The update that installs this release runs the previous release's updater, which does not know the section is retired and reports neither. Run `ways settings lint` after that update to see every file:
 
 ```bash
 ways settings fix attend.session                   # the user config
@@ -237,7 +257,7 @@ ways settings fix attend.session --target <dir>    # a target's own config
 ways settings fix attend.session --project <dir>   # a project's .agents/ways.yaml
 ```
 
-Where the file has no `attend` section, fix renames the block in place: `attend_mod:` becomes `attend:`, and every line under it, comments included, stays with its value. Where the file holds these options already, each value is written under `attend` one by one and the old block is removed with the comments inside it, which fix says. A value the file already holds, under the core name or a former one, stays, and so does a value of another shape where a section was expected; fix names each old value it dropped and why. Comments outside the block stay.
+fix removes the section with the comments inside it, and writes none of its values, since a forgotten one could start turns. It names each value it dropped, with the `ways settings set` command that sets it now. Comments outside the section stay.
 
 ## Related
 
