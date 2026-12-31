@@ -29,9 +29,9 @@ basis:
     via: "the same chat, 2026-12-31, on asking a fork of the conversation; the reason item 3 asks inside the session"
   - evidence: "the same Codex session, over 19 compactions: the first request after a compaction had a median input of 49,508 tokens, 9,856 of them cached. One question to a copy of the conversation after each would send about 940,000 input tokens; the ways text injected in the session was about 512,000, estimated as characters / 4"
   - evidence: "a Codex session's own report to the operator, 2026-12-27, read from Codex's local history: ways is \"useful, but currently too intrusive\"; among what gets in the way it lists \"Repeated instructions I've already internalized\""
-  - evidence: "way_fired rows in the events log from 2026-12-21 to 2026-12-30, grouped by session, agent and way. Codex main threads: 175 first fires, 605 repeats that follow a compaction, 0 counted repeats inside one window. Claude Code main threads: 345, 567 and 13. Claude Code subagent threads: 1,607, 1,671 and 3"
+  - evidence: "way_fired and way_redisclosed rows that carry a compaction epoch, in the events log and its rotated files from 2026-12-21 to 2026-12-30, grouped by session, agent and way. Codex main threads, 11 sessions: 480 first fires, 1,084 repeats that follow a compaction, 101 repeats inside one window. Claude Code main threads, 30 sessions: 906, 2,639 and 569. Claude Code subagent threads, 10 sessions: 3,944, 5,837 and 903"
   - evidence: "one way in the longest Codex session of that period fired in each of its 18 context windows. By its 14th fire the back-off of ADR-711 had reached 245,760,001 tokens, and the clock it is measured from had been cleared 13 times"
-  - evidence: "a replay of the same rows that carry a compaction epoch, one possible fire per way, thread and window. Today's rule: 780 fires in Codex main threads, 848 in Claude Code main threads. Every way on the compaction back-off of item 3: 350 and 462. Every way once per thread: 175 and 281"
+  - evidence: "a replay of the same rows, one possible fire per way, thread and window. Today's rule: 1,564 fires in Codex main threads, 3,545 in Claude Code main threads, 9,781 in Claude Code subagent threads. Every way on the compaction back-off of item 3: 813, 1,496 and 6,070. Every way once per thread: 480, 906 and 3,944"
   - evidence: "tools/ways-cli/src/cmd/hook/neutral.rs, reset, clears the session's runtime folder at a compaction and at a Claude Code resume; tools/ways-cli/src/session/refire_count.rs keeps the fire counts and the compaction epoch outside that folder. The epoch is written to log rows and no firing decision reads it"
   - precedent: ADR-711
   - precedent: ADR-126
@@ -41,7 +41,7 @@ observable:
   - "run: a way the agent reads through `ways_read` after a compaction may fire on a match in a later window, 2 compactions after that read at the default back-off factor, then 4, then 8"
   - "run: two subagents of one session each get their own first fire of the same way"
   - "run: resuming a session fires no way its thread was already shown"
-  - "run: the replay of the recorded Codex rows gives 175 fires with no reads"
+  - "run: the replay of the recorded main-thread rows gives 480 fires for Codex and 906 for Claude Code with no reads"
 agent:
   name: Claude
   model: claude-opus-5-6
@@ -74,9 +74,11 @@ related:
 
 ADR-711 made each refire wait twice as long as the last, counted in tokens, and granted one fire after each compaction because the compaction removed the text. The operator agreed at the time that a new window means the text is lost.
 
-The grant cancels the back-off in a session that compacts often. A compaction clears the clock the wait is measured from, so the wait never applies, and a way that keeps matching returns in every window. Nearly every repeat in the log follows a compaction. The session ADR-711 modelled as its compaction-heavy example had compacted 7 times. A Codex session since then compacted 17 times in about a day.
+The grant cancels the back-off in a session that compacts often. A compaction clears the clock the wait is measured from, so the wait never applies, and a way that keeps matching returns in every window. Most repeats in the log follow a compaction: 91% in Codex main threads, 82% in Claude Code main threads and 87% in Claude Code subagents. The session ADR-711 modelled as its compaction-heavy example had compacted 7 times. A Codex session since then compacted 17 times in about a day.
 
 Two assumptions failed. Losing the text is not the same as losing the lesson: an agent reported instructions it had already taken in as noise. And tokens are not a clock every harness has: Codex gives its hooks no token position, so a wait counted in tokens cannot elapse there. Every harness that compacts can report that it did.
+
+> Edited 2026-12-31, before this record was published: the counts of fires first came from the current events log alone and missed the files it had rotated out, so every total was too low, and repeats inside one window looked almost absent. The figures in the evidence, the observables, this section, the consequences and the alternatives are corrected. The decision is the same.
 
 ## Decision
 
@@ -114,7 +116,7 @@ Before the default changes, disposable sessions of each harness are shown a set 
 
 ### Positive
 
-- On the recorded rows, 78% fewer fires in Codex main threads and 67% fewer in Claude Code main threads, before any reads.
+- On the recorded rows, 69% fewer fires in Codex main threads, 74% fewer in Claude Code main threads and 60% fewer in Claude Code subagents, counting one fire per window as today's rule and before any reads.
 - The question costs one line in text that is sent anyway, and no model call.
 - A read is evidence of need, taken from what the agent did and not from what it claims.
 - A resume no longer brings every way back.
@@ -136,7 +138,7 @@ Before the default changes, disposable sessions of each harness are shown a set 
 - **Ask through MCP sampling.** Not relied on. Secondary sources report it deprecated in the 2026-07-28 specification, and it does not promise that the model sees the agent's conversation.
 - **Compare the compaction summary with the ways shown.** A small model or an embedding could find what was lost. Claude Code gives its PostCompact hook the summary. In the Codex rollouts examined the summary text is empty and the compacted item is opaque, so this cannot be the shared rule.
 - **Let a way's author mark it as returning.** The first draft of this record. Set aside: it guesses before the session what the agent can show during it.
-- **Put every way on the compaction back-off.** Saves 55% and 46% on the same rows. Not chosen, because most repeats were of ways the agent had taken in.
+- **Put every way on the compaction back-off.** Saves 48% in Codex main threads, 58% in Claude Code main threads and 38% in Claude Code subagents on the same rows. Not chosen, because most repeats were of ways the agent had taken in.
 - **Once per session with no exception.** Simpler, and what remains if the trial fails.
 
 ## References
