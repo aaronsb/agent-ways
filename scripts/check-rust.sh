@@ -15,7 +15,7 @@
 
 set -u
 MIN_MAJOR=1
-# 1.89: the ways binary locks per-way engagement state with std::fs::File::lock
+# 1.89: the ways binary locks each agent thread's record with std::fs::File::lock
 # (stable since 1.89) so parallel hooks cannot both fire one way (#528).
 MIN_MINOR=89
 

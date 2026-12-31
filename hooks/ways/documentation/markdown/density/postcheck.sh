@@ -50,9 +50,9 @@ STATE_DIR="${WAYS_SESSION_DIR:-${WAYS_SESSIONS_ROOT:?}/${session}}/markdown-dens
 SEEN="${STATE_DIR}/seen"
 PENDING="${STATE_DIR}/pending"
 
-# Already surfaced this file this session — stay quiet. `refire` keys on the
-# way, not the file, so without this a permissive cadence re-nags about prose
-# the operator deliberately kept.
+# Already surfaced this file in this context window — stay quiet. The gate
+# keeps a record of the way, not of the file. It holds the way once shown, so
+# this saves a request on every later edit of prose the operator kept.
 [[ -f "$SEEN" ]] && grep -qxF "$path" "$SEEN" 2>/dev/null && exit 1
 
 # Inspect the text just written, not the file on disk. Reading the file would

@@ -1,6 +1,6 @@
 ---
-description: setting a way's firing cadence with the refire field — how soon a way re-discloses after it fires, as a fraction of the context window or a named preset
-vocabulary: refire cadence redisclose re-disclosure half-life preset once rare normal frequent refire_presets window fraction fire-bearing fire-time exempt refusal portability
+description: the refire field of a way and when a way already shown fires again — once to each agent, then only after a ways_read and a number of compactions
+vocabulary: refire refire_backoff refire_presets re-disclosure redisclose re-injected ways_read compactions preset once rare normal frequent fraction frontmatter fire-bearing exempt missing refusal
 scope: agent, subagent
 refire: 0.15
 ---
@@ -32,7 +32,7 @@ The built-in presets are `once` (1.0), `rare` (0.4), `normal` (0.15) and `freque
 
 ## Missing `refire:`
 
-Missing `refire:` on a way that fires means the firing gate refuses it, so it never reaches the agent; only a Task dispatch to a subagent bypasses the gate. `ways author lint` reports it as an error, and rejects a preset name the config does not define. Check files and `trigger: attend` handlers are exempt (checks ride on parent way firing; attend handlers are signal-triggered).
+Missing `refire:` on a way that fires means the firing gate refuses it, so it never reaches the agent; only a Task dispatch to a subagent bypasses the gate. `ways author lint` reports it as an error, and rejects a preset name the config does not define. A `trigger: attend` handler needs the field as well: `ways show attend` goes through the same gate, and shows the handler once to each agent. Lint does not report a handler without it. Check files need none; they ride on their parent way.
 
 The legacy `curve:` block is no longer part of the schema. Writing `curve:` in new ways will trigger a lint UNKNOWN/foreign-field warning.
 
