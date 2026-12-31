@@ -205,7 +205,7 @@ fn collect_queued(content: &str, mark: Option<&str>) -> QueuedScan {
 /// should not be matched as intent. Covers the harness's own tags and the
 /// openings of attend's deliveries: the drain's header (ADR-172) and the
 /// silence line every delivery now leads with (ADR-406 item 4).
-pub(super) fn is_system_envelope(s: &str) -> bool {
+pub(crate) fn is_system_envelope(s: &str) -> bool {
     // The prompt lane hands over lowercased text and the queued lane raw
     // content; fold case here so neither caller carries the dependency.
     let t = s.trim_start().to_ascii_lowercase();

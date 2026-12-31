@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 pub mod deferred;
 pub mod judge_jobs;
 mod log;
+pub mod request;
 pub mod shown;
 
 pub use log::{harness_of_session, hook_harness, log_decision, log_event, log_event_with, record_hook_markers, recorded_harness, recorded_native, set_hook_harness};
@@ -783,6 +784,25 @@ pub fn stamp_core(session_id: &str) {
 
 pub fn core_is_shown(session_id: &str) -> bool {
     session_dir(session_id).join("core").exists()
+}
+
+/// Record the ways the core posture's line listed for the current agent in
+/// this context window. The file goes with the runtime folder at the next
+/// compaction, so it speaks for one window.
+pub fn stamp_listed(session_id: &str, ways: &[String]) {
+    if ways.is_empty() {
+        return;
+    }
+    let path = agent_state_dir(session_id).join("listed");
+    ensure_parent(&path);
+    let _ = std::fs::write(&path, ways.join("\n"));
+}
+
+/// Whether this window's line listed the way for the current agent; `None`
+/// when the window has had no line.
+pub fn was_listed(session_id: &str, way_id: &str) -> Option<bool> {
+    let listed = std::fs::read_to_string(agent_state_dir(session_id).join("listed")).ok()?;
+    Some(listed.lines().any(|way| way == way_id))
 }
 
 // ── Scope detection ─────────────────────────────────────────────

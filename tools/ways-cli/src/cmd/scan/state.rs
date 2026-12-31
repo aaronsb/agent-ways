@@ -79,6 +79,14 @@ pub fn state(
             context.push_str(&out);
             context.push_str("\n\n");
             budget.charge("\n\n");
+            // After a compaction the posture ends in one line that names the
+            // ways the thread was shown, in the room the posture left.
+            if let Some(line) = crate::cmd::show::recall_line(session_id, &project_dir, &scope, |text| budget.fits(text)) {
+                budget.admit(&line);
+                context.push_str(&line);
+                context.push_str("\n\n");
+                budget.charge("\n\n");
+            }
         }
     }
 

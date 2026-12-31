@@ -7,10 +7,10 @@
 //! Serving and stamping are two steps, because only the second needs to know
 //! which agent asked. [`read`] returns the body as injection renders it and
 //! changes nothing: the MCP server is shared by a session's subagents and
-//! cannot tell them from main. [`stamp`] runs from the PostToolUse hook on
-//! `ways_read` (`ways hook pull`), whose payload names the calling agent, and
-//! records the disclosure for that agent as injection does, so the next scan
-//! does not repeat the way. Every pull the hook sees, stamped or refused, also
+//! cannot tell them from main. [`stamp`] runs from the hook that follows a
+//! finished `ways_read` (ways-hooks' read lane, in every harness), whose
+//! payload names the calling agent, and records the disclosure for that agent
+//! as injection does, so the next scan does not repeat the way. Every pull the hook sees, stamped or refused, also
 //! writes a decision record that joins its turn's scan (ADR-701 §2).
 //!
 //! A pull needs no match, no judge and no scope, and the thread's record of
@@ -116,6 +116,11 @@ fn resolve(id: &str, project_dir: &str) -> Result<(PathBuf, bool)> {
         return Err(refuse("outside roots", format!("way {id} resolves outside the ways roots")));
     }
     Ok((file, local))
+}
+
+/// Whether [`read`] would serve `id`: it is on and resolves.
+pub(super) fn serves(id: &str, project_dir: &str) -> bool {
+    resolve(id, project_dir).is_ok()
 }
 
 /// Whether `file`, links resolved, sits under one of the ways roots, links resolved.
@@ -285,6 +290,11 @@ fn log_pulled(p: &Pulled) {
         fields.push(("reason", r));
     }
     let mut extra = vec![("out_of_band", json!(p.out_of_band)), ("stamped", json!(p.stamped))];
+    // Whether the line after a compaction named the way in this window, where
+    // the window had one: a read that followed a line.
+    if let Some(listed) = session::was_listed(p.session_id, p.id) {
+        extra.push(("listed", json!(listed)));
+    }
     if let Some(d) = p.epoch_distance {
         extra.push(("epoch_distance", json!(d)));
     }

@@ -89,7 +89,54 @@ pub(super) fn targets() -> Result<Vec<Target>, String> {
     Ok(homes.iter().filter_map(resolve).collect())
 }
 
+/// Whether the harness this process serves a hook of is known to offer its
+/// sessions the MCP tool `tool`: the home's own settings register the
+/// server, and no rule there takes the tool away. The descriptor says where
+/// each harness keeps that. False for anything missing or unreadable, so
+/// text that tells an agent to call the tool is left out when in doubt. A
+/// server that is registered and fails to start is not seen here, nor is a
+/// rule in a project's settings.
+///
+/// References:
+/// - ADR-521 item 2: the engine asks for a reported fact, and unknown is an
+///   answer that means the quieter choice.
+pub(crate) fn offered(tool: &str) -> bool {
+    let Some(kind) = crate::session::hook_harness() else { return false };
+    let Some((policy, dir)) = kind.registered().approvals.zip(crate::config::current_home(kind)) else { return false };
+    let home = Target { kind, path: dir.join(policy.file), dir, policy };
+    let Ok((_, doc)) = home.read_doc() else { return false };
+    let registered = match policy.registration {
+        ToolRegistration::Enabled(enabled) => doc.get(enabled) == Some(Value::Bool(true)),
+        // Any `ways-mcp`, such as a checkout's: a grant asks for the
+        // installed one, and this only asks whether the tools are there.
+        ToolRegistration::UserServer => crate::config::default_home(kind).is_some_and(|d| crate::cmd::mcp_register::runs_ways_mcp(&home.dir, &d)),
+    };
+    registered && home.offers(&doc, tool)
+}
+
+/// Whether a permission rule covers the tool `name`: by its name, by its
+/// server's, or by a glob.
+fn covers(rule: &str, name: &str, prefix: &str) -> bool {
+    rule == name || rule == prefix.trim_end_matches("__") || (rule.contains('*') && glob::Pattern::new(rule).is_ok_and(|p| p.matches(name)))
+}
+
 impl Target {
+    /// Whether nothing in `doc` keeps `tool` from the harness's sessions.
+    fn offers(&self, doc: &Doc, tool: &str) -> bool {
+        match self.policy.storage {
+            ToolStorage::Fields { server, .. } => {
+                let names = |key: &str| doc.get(&format!("{server}/{key}")).map(|v| v.as_array().is_some_and(|a| a.iter().any(|t| t == tool)));
+                doc.get(&format!("{server}/enabled")) != Some(Value::Bool(false))
+                    && names("enabled_tools") != Some(false)
+                    && names("disabled_tools") != Some(true)
+            }
+            ToolStorage::Rules { prefix, deny, .. } => {
+                let name = format!("{prefix}{tool}");
+                self.rules(doc, deny).is_ok_and(|rules| !rules.iter().filter_map(Value::as_str).any(|r| covers(r, &name, prefix)))
+            }
+        }
+    }
+
     fn selected(&self) -> Result<(), String> {
         if !targets()?.iter().any(|t| t.kind == self.kind && t.dir == self.dir) {
             return Err(format!("{} is no longer enabled", self.dir.display()));
@@ -115,10 +162,17 @@ impl Target {
         format!("--harness {} --target {}", self.kind, agent_tui::tree::quote(&self.dir.display().to_string()))
     }
 
-    fn load(&self) -> Result<(String, Doc), String> {
+    fn read_doc(&self) -> Result<(String, Doc), String> {
         let path = &self.path;
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let doc = Doc::parse(self.policy.format, &text, path).map_err(|_| format!("Cannot parse {}", path.display()))?;
+        Ok((text, doc))
+    }
+
+    /// The home's settings, once they show the installed server registered.
+    fn load(&self) -> Result<(String, Doc), String> {
+        let path = &self.path;
+        let (text, doc) = self.read_doc()?;
         match self.policy.registration {
             ToolRegistration::Enabled(enabled) if doc.get(enabled) != Some(Value::Bool(true)) => {
                 return Err(format!("Enable agent-ways in {} first", path.display()))
@@ -180,9 +234,7 @@ impl Target {
                         let pattern = rule.as_str().unwrap();
                         if pattern == name {
                             mode = choice;
-                        } else if pattern == prefix.trim_end_matches("__")
-                            || (pattern.contains('*') && glob::Pattern::new(pattern).is_ok_and(|p| p.matches(&name)))
-                        {
+                        } else if covers(pattern, &name, prefix) {
                             return Ok("covered".into());
                         }
                     }

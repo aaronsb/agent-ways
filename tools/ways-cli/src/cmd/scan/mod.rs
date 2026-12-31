@@ -49,9 +49,15 @@ pub use state::state;
 pub use command::command;
 pub use file::file;
 pub use prompt::{attend_stop, messages, prompt};
+pub(crate) use prompt::is_system_envelope;
 pub use task::task;
 pub use tool::tool;
 pub(crate) use judged::{post_tool as judge_postchecks, run_detached};
+
+/// Whether a judge is set up, in either mode, so a lane may ask it.
+pub(crate) fn judge_configured() -> bool {
+    judged::configured() != judged::Config::Off
+}
 
 use anyhow::Result;
 use regex::Regex;
@@ -64,7 +70,7 @@ use candidates::{check_when, collect_candidates};
 use scoring::EmbedScores;
 use command::{command_hits, CommandSurface, ShellCommand};
 use matching::PromptMatch;
-use prompt::{is_system_envelope, prompt_outcome, PromptSurface};
+use prompt::{prompt_outcome, PromptSurface};
 
 pub(crate) struct WayCandidate {
     pub id: String,

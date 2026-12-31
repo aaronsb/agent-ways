@@ -12,10 +12,13 @@
 //! runtime directory, so it lives under the durable state root:
 //!
 //! ```text
-//! $XDG_STATE_HOME/agent-ways/refire-counts/<member>/<agent>.json            {"<way>": {"reads": 0, "epoch": 3}, ...}
+//! $XDG_STATE_HOME/agent-ways/refire-counts/<member>/<agent>.json            {"<way>": {"reads": 0, "epoch": 3, "order": 7}, ...}
 //! $XDG_STATE_HOME/agent-ways/refire-counts/<member>/discarded/<agent>.json  the same, for switched-off ways
 //! $XDG_STATE_HOME/agent-ways/refire-counts/<member>/compactions             a number
 //! ```
+//!
+//! [`super::request`] keeps a thread's last request in a directory beside
+//! these, so it lives and goes with them.
 //!
 //! A way with an entry was shown; one without was not. The directory keeps
 //! the name it had when its files held fire counts, `{"<way>": n}`. Such an
@@ -61,6 +64,11 @@ pub struct Showing {
     pub reads: u64,
     /// The compaction epoch of the last showing or counted read.
     pub epoch: u64,
+    /// The place of the last showing or read among the thread's, so ways of
+    /// one epoch still sort by when they came. An entry from before the
+    /// field has 0 and sorts after the others of its epoch.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    order: u64,
     /// The epoch whose `way_suppressed` row is already logged, so a way that
     /// keeps matching logs one row a window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,6 +76,10 @@ pub struct Showing {
 }
 
 type Ways = BTreeMap<String, Showing>;
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
 
 /// Whether a way may fire in a thread now, and if not, what it waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,7 +153,7 @@ fn backoff() -> f64 {
 /// a count of 0 and for anything else.
 fn entry(v: serde_json::Value) -> Option<Showing> {
     match v.as_u64() {
-        Some(fires) => (fires > 0).then_some(Showing { reads: 0, epoch: 0, held: None }),
+        Some(fires) => (fires > 0).then_some(Showing { reads: 0, epoch: 0, order: 0, held: None }),
         None => serde_json::from_value(v).ok(),
     }
 }
@@ -430,6 +442,20 @@ impl Thread {
         self.ways.keys().map(String::as_str)
     }
 
+    /// The ways the thread was last shown or last read in an earlier context
+    /// window, the latest first: what a compaction may have taken. None
+    /// before the first compaction.
+    pub fn from_earlier_windows(&self) -> Vec<&str> {
+        let mut ways: Vec<(&String, &Showing)> = self.ways.iter().filter(|(_, s)| s.epoch < self.epoch).collect();
+        ways.sort_by_key(|(id, s)| (std::cmp::Reverse((s.epoch, s.order)), *id));
+        ways.into_iter().map(|(id, _)| id.as_str()).collect()
+    }
+
+    /// The place of a showing or read made now: after every other.
+    fn next_order(&self) -> u64 {
+        self.ways.values().map(|s| s.order).max().unwrap_or(0).saturating_add(1)
+    }
+
     /// Whether the way matched in this window, was held, and is logged so.
     pub fn held_here(&self, way_id: &str) -> bool {
         self.showing(way_id).is_some_and(|s| s.held == Some(self.epoch))
@@ -444,23 +470,26 @@ impl Thread {
         if before.is_some_and(|s| s.epoch >= epoch) {
             return false;
         }
-        self.put(way_id, Showing { reads: before.map_or(0, |s| s.reads), epoch, held: None });
+        self.put(way_id, Showing { reads: before.map_or(0, |s| s.reads), epoch, order: self.next_order(), held: None });
         true
     }
 
     /// Record that the agent read the way. A way not yet shown is shown by
     /// the read. A read in a later epoch than the last showing or counted
-    /// read counts one and moves the epoch; one in the same epoch changes
-    /// nothing, since the text is still in context.
+    /// read counts one and moves the epoch; one in the same epoch counts
+    /// nothing, since the text is still in context, and only makes the way
+    /// the thread's latest.
     pub fn read(&mut self, way_id: &str) {
         match self.showing(way_id) {
             None => {
                 self.show(way_id, self.epoch);
             }
             Some(s) if self.epoch > s.epoch => {
-                self.put(way_id, Showing { reads: s.reads.saturating_add(1), epoch: self.epoch, ..s });
+                self.put(way_id, Showing { reads: s.reads.saturating_add(1), epoch: self.epoch, order: self.next_order(), ..s });
             }
-            Some(_) => {}
+            Some(s) => {
+                self.put(way_id, Showing { order: self.next_order(), ..s });
+            }
         }
     }
 
@@ -496,7 +525,7 @@ impl Thread {
         let showing = match self.showing(way_id) {
             Some(s) if s.held == Some(self.epoch) => return false,
             Some(s) => s,
-            None if self.marked_here(way_id) => Showing { reads: 0, epoch: self.epoch, held: None },
+            None if self.marked_here(way_id) => Showing { reads: 0, epoch: self.epoch, order: self.next_order(), held: None },
             None => return false,
         };
         self.put(way_id, Showing { held: Some(self.epoch), ..showing })
@@ -551,7 +580,7 @@ pub fn discard_open(session_id: &str, way_id: &str) -> bool {
 pub fn claim_discard(session_id: &str, way_id: &str) -> bool {
     let mut discards = open_live(session_id, Kind::Discarded);
     let reads = discards.showing(way_id).map_or(0, |s| s.reads);
-    discards.standing(way_id).may_fire() && discards.put(way_id, Showing { reads, epoch: discards.epoch, held: None })
+    discards.standing(way_id).may_fire() && discards.put(way_id, Showing { reads, epoch: discards.epoch, order: 0, held: None })
 }
 
 /// The session's compaction epoch: how many compactions it has had.
@@ -624,7 +653,7 @@ mod tests {
     }
 
     fn seen(reads: u64, epoch: u64) -> Option<Showing> {
-        Some(Showing { reads, epoch, held: None })
+        Some(Showing { reads, epoch, order: 0, held: None })
     }
 
     /// The gate's whole contract, from the record, the epoch and g alone: a
@@ -702,6 +731,33 @@ mod tests {
         assert_eq!(s.at("s1", "main", "d/w"), Some((2, 2)));
     }
 
+    /// The ways of earlier windows come latest first: by epoch, then by the
+    /// order they were shown or read in, a read in the same window included.
+    /// Those of the window in progress are left out, so a thread that has
+    /// not compacted has none. Entries from before the order sort last in
+    /// their epoch, by name.
+    #[test]
+    fn the_ways_of_earlier_windows_come_latest_first() {
+        let s = Scratch::new("order");
+        let path = s.0.path("s1", "main", Kind::Shown).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"d/old":3,"d/older":{"reads":0,"epoch":0}}"#).unwrap();
+        for way in ["d/z", "d/a", "d/m"] {
+            s.open("s1", "main").show(way, 0);
+        }
+        s.open("s1", "main").read("d/z");
+        let earlier = || s.open("s1", "main").from_earlier_windows().join(" ");
+        assert_eq!(earlier(), "", "before the first compaction");
+        s.0.bump_epoch("s1");
+        assert_eq!(earlier(), "d/z d/m d/a d/old d/older");
+        s.open("s1", "main").read("d/old");
+        s.open("s1", "main").show("d/new", 1);
+        assert_eq!(earlier(), "d/z d/m d/a d/older", "a way shown or read in this window is in context");
+        s.0.bump_epoch("s1");
+        assert_eq!(earlier(), "d/new d/old d/z d/m d/a d/older");
+        assert!(s.open("s1", "asub").from_earlier_windows().is_empty(), "another thread was shown nothing");
+    }
+
     /// A window logs a way's first hold and no other, and a way never shown
     /// has nothing to hold.
     #[test]
@@ -746,7 +802,7 @@ mod tests {
         assert_eq!((at("d/a"), at("d/b"), at("d/c"), at("d/d")), (Some((0, 0)), Some((0, 0)), None, None));
         s.open("s1", "main").show("d/new", 0);
         let shown = r#"{"reads":0,"epoch":0}"#;
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!(r#"{{"d/a":{shown},"d/b":{shown},"d/new":{shown}}}"#));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!(r#"{{"d/a":{shown},"d/b":{shown},"d/new":{{"reads":0,"epoch":0,"order":1}}}}"#));
     }
 
     /// A file that does not parse, such as one cut short, reads as nothing
@@ -782,7 +838,7 @@ mod tests {
         let (mut thread, fault) = s.0.open("s1", "main", Kind::Shown);
         assert_eq!(fault.map(|f| f.what), Some("unreadable"));
         thread.show("d/w", 0);
-        assert!(!thread.put("d/w", Showing { reads: 0, epoch: 0, held: None }), "nothing was written");
+        assert!(!thread.put("d/w", Showing { reads: 0, epoch: 0, order: 0, held: None }), "nothing was written");
         drop(thread);
         assert_eq!(s.0.bump_epoch("s1"), 0);
         assert!(dir.join("main.json/keep").is_dir() && dir.join("compactions/keep").is_dir());

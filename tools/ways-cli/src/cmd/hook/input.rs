@@ -118,11 +118,9 @@ impl HookInput {
         self.v.pointer(pointer).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
     }
 
-    /// Whether the tool's own response reports a failure: `isError: true`, or
-    /// an `error` key at the top or in its structured content.
+    /// Whether the tool's own response reports a failure.
     fn tool_failed(&self) -> bool {
-        self.flag("/tool_response/isError")
-            || ["/tool_response/error", "/tool_response/structuredContent/error"].iter().any(|p| self.v.pointer(p).is_some())
+        self.v.get("tool_response").is_some_and(harness_api::tool_result_failed)
     }
 
     fn flag(&self, pointer: &str) -> bool {
@@ -235,6 +233,7 @@ impl HookInput {
         };
         Some(harness_api::HookEvent {
             session_id: harness_api::NativeId::new(session).ok()?,
+            agent_id: self.text("/agent_id"),
             cwd: self.cwd().unwrap_or_default(),
             turn_id: None,
             kind,

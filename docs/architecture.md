@@ -14,7 +14,7 @@ Two names recur below:
 | App | `$XDG_DATA_HOME/agent-ways` | The source checkout, the built binaries, and the shipped ways under `hooks/ways/`. Replaced on update. |
 | Projection | `~/.claude` (and each extra target) | `skills`, `agents` and `commands` are linked from the app. `ways manage repair` three-way merges the repo's `settings.json` hooks block into the target's `settings.json`, each command naming the app's `bin/ways` or a script in the app by its absolute path. |
 | User config | `$XDG_CONFIG_HOME/agent-ways` | `config.yaml`, your own ways under `ways/`, the judge settings in `agent.yaml`, and per-target `targets/<key>/config.yaml`. Survives updates. |
-| State | `$XDG_STATE_HOME/agent-ways` | `events.jsonl`, the work-boundary judge's records under `briefs/`, and per session, each named by its member id: the subagent switch under `subagent-switch/`, the record of the ways each agent was shown under `refire-counts/`, and the judge state under `judge/`. |
+| State | `$XDG_STATE_HOME/agent-ways` | `events.jsonl`, the work-boundary judge's records under `briefs/`, and per session, each named by its member id: the subagent switch under `subagent-switch/`, the record of the ways each agent was shown under `refire-counts/` (with each agent's last request, where the harness has no transcript agent-ways can read), and the judge state under `judge/`. |
 | Cache | `$XDG_CACHE_HOME/agent-ways/user` | The embedding corpora (`ways-corpus-en.jsonl`, `ways-corpus-multi.jsonl`), `embed-manifest.json` with the calibration, and the GGUF models. Regenerable. |
 | Session | `{SESSIONS_ROOT}/{member_id}` | Markers, per-agent firing state, the subagent stash, the last response. Cleared on SessionStart startup, compact and clear. |
 
@@ -78,7 +78,7 @@ sequenceDiagram
         Note over U,S: Auto-compact
         C->>W: SessionStart:compact → ways hook session-start
         W->>W: clear {SESSIONS_ROOT}/{member_id}/, keep the record of shown ways
-        W-->>C: core.md again from the state scan
+        W-->>C: core.md again from the state scan, with a line naming the ways shown
         Note right of C: a way already shown stays quiet until the agent reads it (ways_read)
     end
 ```

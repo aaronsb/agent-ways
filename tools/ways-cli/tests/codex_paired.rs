@@ -173,6 +173,36 @@ impl Fixture {
             .collect()
     }
 
+    /// The `event` rows about `session`, oldest first.
+    fn events(&self, event: &str, session: &str) -> Vec<Value> {
+        self.rows("events", session).into_iter().filter(|r| r["event"] == event).collect()
+    }
+
+    /// Registers the MCP server with both harnesses, each in its own file,
+    /// as their activations leave it.
+    fn offer_the_tools(&self) {
+        let home = self.base.join("home");
+        let server = home.join(".local/share/agent-ways/bin").join(format!("ways-mcp{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(home.join(".claude.json"), json!({"mcpServers": {"agent-ways": {"command": server}}}).to_string()).unwrap();
+        self.claude_settings("{}");
+        self.codex_settings("");
+    }
+
+    fn claude_settings(&self, text: &str) {
+        let dir = self.base.join("home/.claude");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), text).unwrap();
+    }
+
+    /// Codex's settings with the plugin on, and `server` in the table of its
+    /// MCP server.
+    fn codex_settings(&self, server: &str) {
+        let dir = self.base.join("home/codex-work");
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!("[plugins.\"agent-ways@agent-ways\"]\nenabled = true\n[plugins.\"agent-ways@agent-ways\".mcp_servers.agent-ways]\n{server}\n");
+        std::fs::write(dir.join("config.toml"), text).unwrap();
+    }
+
     /// The store `name` under the state root, such as `refire-counts`.
     fn state(&self, name: &str) -> PathBuf {
         self.base.join("home/.local/state/agent-ways").join(name)
@@ -415,7 +445,7 @@ fn ways_switch_off_for_one_agent_and_stay_on_for_the_other() {
     assert!(!codex_start("switch-codex-still-off").contains("CORE-SHOWN"));
 }
 
-/// The shipped core posture, padded to within 100 bytes of Codex's 7,500,
+/// The shipped core posture, padded to within 100 bytes of Codex's 9,500,
 /// reaches Codex whole, as Claude Code shows it. The padding is part of the
 /// core's body, written here, so the test runs where no macro does.
 #[test]
@@ -423,7 +453,7 @@ fn the_shipped_core_posture_reaches_codex_whole() {
     let f = Fixture::with_core(&shipped_core(), None);
     // The output without padding, measured on a session of its own.
     let base = codex_context(&codex_payload(&f, "session-start", &session("shipped-measure"))).len();
-    let target = harness_codex::BUDGET_BYTES - 50;
+    let target = harness_codex::START_BUDGET_BYTES - 50;
     assert!(base < target, "the shipped core alone takes {base} bytes");
     f.write_core(&format!("{}{}", shipped_core(), padding(target - base)));
     let (c, x) = (session("shipped-claude"), session("shipped-codex"));
@@ -432,7 +462,7 @@ fn the_shipped_core_posture_reaches_codex_whole() {
     let codex = codex_context(&codex_payload(&f, "session-start", &x));
     assert!(codex.contains("# Core Ways of Working") && !codex.contains(CUT_NOTE), "{codex}");
     let len = codex.len();
-    assert!((harness_codex::BUDGET_BYTES - 100..=harness_codex::BUDGET_BYTES).contains(&len), "{len} bytes, not within 100 of the budget");
+    assert!((harness_codex::START_BUDGET_BYTES - 100..=harness_codex::START_BUDGET_BYTES).contains(&len), "{len} bytes, not within 100 of the budget");
     assert_eq!(codex, claude);
 }
 
@@ -440,12 +470,12 @@ fn the_shipped_core_posture_reaches_codex_whole() {
 /// recorded as shown, so the next event does not try it again.
 #[test]
 fn a_core_posture_over_the_budget_is_cut_and_recorded() {
-    let f = Fixture::with_core(&format!("{}{}", shipped_core(), padding(3_000)), None);
+    let f = Fixture::with_core(&format!("{}{}", shipped_core(), padding(5_000)), None);
     let x = session("over-codex");
     let start = codex_context(&codex_payload(&f, "session-start", &x));
     assert!(start.starts_with("# Core Ways of Working"), "{start}");
     assert!(start.ends_with(CUT_NOTE) && count(&start, CUT_NOTE) == 1, "{start}");
-    assert!(start.len() <= harness_codex::BUDGET_BYTES, "{} bytes", start.len());
+    assert!(start.len() <= harness_codex::START_BUDGET_BYTES, "{} bytes", start.len());
     let prompt = codex_context(&codex_payload(&f, "prompt-submit", &x));
     assert!(!prompt.contains("# Core Ways of Working"), "core was recorded: {prompt}");
     assert_eq!(count(&prompt, &marker("paired/probe")), 1, "the prompt has the room: {prompt}");
@@ -987,6 +1017,7 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
         protocol: ways_hooks::PROTOCOL,
         harness: harness_api::HarnessKind::Codex,
         session_id: x.clone(),
+        agent_id: None,
         project: f.project.to_str().unwrap().to_string(),
         lanes: vec![ways_hooks::Lane::File { path: f.project.join("a.chk").to_str().unwrap().to_string() }],
         budget_bytes: harness_codex::BUDGET_BYTES,
@@ -1001,7 +1032,7 @@ fn overlapping_injects_and_a_replayed_commit_record_once() {
     commit(&first);
     commit(&second);
     let record = || std::fs::read_to_string(f.state("refire-counts").join(member(&x)).join("main.json")).unwrap();
-    let once = r#"{"paired/chk":{"reads":0,"epoch":0}}"#;
+    let once = r#"{"paired/chk":{"reads":0,"epoch":0,"order":1}}"#;
     assert_eq!(record(), once, "the way is recorded as shown once");
     assert_eq!(f.check_count(&x, "paired/chk"), 1, "and the check's");
     commit(&first);
@@ -1035,34 +1066,360 @@ fn a_commit_from_an_older_engine_records_its_way() {
     assert_eq!(count(&codex_context(&codex_payload(&f, "prompt-submit", &x)), &marker("paired/probe")), 0);
 }
 
-/// The engine counts a read for a Codex session by the compactions that
-/// session had, though it gives no token position: the way returns two
-/// compactions after a read in a later window than its showing. This is the
-/// engine's half. Codex's host runs no lane for a finished tool, so it sends
-/// the engine no read yet. The test calls `ways hook pull`, a Claude Code
-/// hook, with the member id, which names the session's stores under any
-/// harness.
-#[test]
-fn a_read_recorded_for_a_codex_session_opens_the_way_to_return() {
-    let f = Fixture::new();
-    let x = session("read-codex");
-    let prompt = codex_payload(&f, "prompt-submit", &x);
+/// The payload of a finished `ways_read` of `way` in Codex thread `session`.
+/// Its shape is read in Codex 0.180.0's source and not captured: the tool's
+/// name as `harness_codex::TOOLS` explains, the arguments as `tool_input`,
+/// and the MCP result as `tool_response`.
+fn codex_read(f: &Fixture, session: &str, way: &str, is_error: bool) -> Value {
+    let mut v: Value = serde_json::from_slice(&codex_payload(f, "post-exec-command", session)).unwrap();
+    v["tool_name"] = json!("mcp__agent_ways__ways_read");
+    v["tool_input"] = json!({ "id": way });
+    v["tool_response"] = json!({ "content": [{ "type": "text", "text": "{}" }], "structuredContent": { "body": marker(way) }, "isError": is_error });
+    v
+}
+
+/// The same read as Claude Code reports it.
+fn claude_read(f: &Fixture, session: &str, way: &str) {
+    let read = json!({ "hook_event_name": "PostToolUse", "tool_name": "mcp__agent-ways__ways_read", "tool_input": { "id": way }, "tool_response": { "structuredContent": { "body": "x" } } });
+    assert_eq!(claude_hook(f, "pull", claude_payload(f, session, read)), "");
+}
+
+fn read_in_codex(f: &Fixture, session: &str, way: &str) {
+    assert_eq!(codex(&serde_json::to_vec(&codex_read(f, session, way, false)).unwrap()), "", "a read adds no text");
+}
+
+/// A SessionStart that follows a compaction, through each host.
+fn compact_both(f: &Fixture, c: &str, x: &str) -> (String, String) {
+    let start = json!({ "hook_event_name": "SessionStart", "source": "compact" });
+    let claude = claude(f, &[("session-start", claude_payload(f, c, start.clone())), ("state", claude_payload(f, c, start))]);
+    let mut v: Value = serde_json::from_slice(&codex_payload(f, "session-start", x)).unwrap();
+    v["source"] = json!("compact");
+    (claude, codex_context(&serde_json::to_vec(&v).unwrap()))
+}
+
+/// Whether the probe prompt shows its way, through each host.
+fn probe_both(f: &Fixture, c: &str, x: &str) -> (usize, usize) {
     let probe = marker("paired/probe");
-    let compact = || {
-        let mut v: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
-        v["source"] = json!("compact");
-        codex_context(&serde_json::to_vec(&v).unwrap());
+    let prompt = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "probe" });
+    (count(&claude_hook(f, "prompt", claude_payload(f, c, prompt)), &probe), count(&codex_context(&codex_payload(f, "prompt-submit", x)), &probe))
+}
+
+/// A read in a later window than the way's showing opens it to return, two
+/// compactions on, then four after a second read, then eight, by the same
+/// count in both hosts.
+#[test]
+fn each_read_opens_the_way_to_return_in_both_hosts() {
+    let f = Fixture::new();
+    let (c, x) = (session("read-claude"), session("read-codex"));
+    assert_eq!(probe_both(&f, &c, &x), (1, 1));
+    for wait in [2, 4, 8] {
+        compact_both(&f, &c, &x);
+        claude_read(&f, &c, "paired/probe");
+        read_in_codex(&f, &x, "paired/probe");
+        for passed in 0..wait {
+            assert_eq!(probe_both(&f, &c, &x), (0, 0), "{passed} of {wait} compactions after the read");
+            compact_both(&f, &c, &x);
+        }
+        assert_eq!(probe_both(&f, &c, &x), (1, 1), "{wait} compactions after the read");
+    }
+    for (session, harness, id) in [(&c, "claude-code", c.clone()), (&x, "codex", member(&x))] {
+        let rows = f.events("way_pulled", session);
+        assert_eq!(rows.iter().map(|r| &r["reads"]).collect::<Vec<_>>(), ["1", "2", "3"]);
+        for r in rows {
+            assert_eq!((&r["harness"], &r["member_id"], &r["agent_id"]), (&json!(harness), &json!(id), &json!("main")), "{r}");
+            assert_eq!((&r["stamped"], &r["window"]), (&json!(true), &json!("suppressed")), "{r}");
+        }
+    }
+}
+
+/// A way the agent read before its first match is not shown on that match.
+#[test]
+fn a_read_before_the_first_match_stands_for_the_showing_in_both_hosts() {
+    let f = Fixture::new();
+    let (c, x) = (session("early-claude"), session("early-codex"));
+    claude_read(&f, &c, "paired/probe");
+    read_in_codex(&f, &x, "paired/probe");
+    assert_eq!(probe_both(&f, &c, &x), (0, 0));
+    assert!(f.shown(&x, "paired/probe"));
+}
+
+/// A read that failed, one of no way, and one with ways switched off record
+/// nothing, so the way still gets its showing. The first two are logged.
+#[test]
+fn a_codex_read_that_delivered_nothing_does_not_count() {
+    let f = Fixture::new();
+    let x = session("failed-codex");
+    codex(&serde_json::to_vec(&codex_read(&f, &x, "paired/probe", true)).unwrap());
+    read_in_codex(&f, &x, "paired/absent");
+    let reasons: Vec<Value> = f.events("way_pulled", &x).iter().map(|r| json!([r["reason"], r["stamped"]])).collect();
+    assert_eq!(reasons, [json!(["read failed", false]), json!(["not found", false])]);
+    std::fs::write(f.project.join(".agents/ways.yaml"), "enabled: false\n").unwrap();
+    read_in_codex(&f, &x, "paired/probe");
+    std::fs::write(f.project.join(".agents/ways.yaml"), "").unwrap();
+    assert!(!f.shown(&x, "paired/probe"));
+    assert_eq!(count(&codex_context(&codex_payload(&f, "prompt-submit", &x)), &marker("paired/probe")), 1);
+}
+
+/// Codex names the root thread as the session of a subagent's events and the
+/// subagent in `agent_id`. Its showings and its reads are its own, and main
+/// and another subagent each still get their first.
+#[test]
+fn each_codex_subagent_keeps_its_own_record() {
+    let f = Fixture::new();
+    let x = session("agents-codex");
+    let from = |mut v: Value, agent: Option<&str>| {
+        if let Some(agent) = agent {
+            v["agent_id"] = json!(agent);
+        }
+        serde_json::to_vec(&v).unwrap()
     };
-    assert_eq!(count(&codex_context(&prompt), &probe), 1);
-    compact();
-    engine("pull", &serde_json::to_vec(&json!({"session_id": member(&x), "cwd": f.project, "hook_event_name": "PostToolUse", "tool_name": "mcp__agent-ways__ways_read", "tool_input": {"id": "paired/probe"}})).unwrap());
-    assert_eq!(count(&codex_context(&prompt), &probe), 0, "in the window of the read");
-    compact();
-    assert_eq!(count(&codex_context(&prompt), &probe), 0, "one compaction after it");
-    compact();
-    assert_eq!(count(&codex_context(&prompt), &probe), 1, "two compactions after it");
-    compact();
-    assert_eq!(count(&codex_context(&prompt), &probe), 0, "and it waits again");
+    let command = |agent: Option<&str>| {
+        let v = serde_json::from_slice(&codex_payload(&f, "pre-exec-command", &x)).unwrap();
+        count(&codex_context(&from(v, agent)), &marker("paired/printenv"))
+    };
+    codex(&from(codex_read(&f, &x, "paired/printenv", false), Some("sub-read")));
+    assert_eq!(command(Some("sub-read")), 0, "the subagent that read it");
+    for agent in [Some("sub-1"), Some("sub-2"), None] {
+        assert_eq!((command(agent), command(agent)), (1, 0), "{agent:?}: once each");
+    }
+    let record = |agent: &str| f.state("refire-counts").join(member(&x)).join(format!("{agent}.json")).is_file();
+    assert!(["main", "sub-1", "sub-2", "sub-read"].into_iter().all(record));
+}
+
+/// With ways switched off for subagents, by the setting or for the session, a
+/// subagent is given none in either host, and the log says so once for each
+/// agent. Its reads still count, and the main agent keeps its ways.
+#[test]
+fn a_subagent_switch_holds_in_both_hosts_and_spares_main() {
+    let f = Fixture::new();
+    for switch in ["config", "session"] {
+        let (c, x) = (session(&format!("off-{switch}-claude")), session(&format!("off-{switch}-codex")));
+        // Each session's first hook names its harness, so the command finds it.
+        assert_eq!(probe_both(&f, &c, &x), (1, 1));
+        if switch == "config" {
+            std::fs::write(f.project.join(".agents/ways.yaml"), "subagents: false\n").unwrap();
+        } else {
+            std::fs::write(f.project.join(".agents/ways.yaml"), "").unwrap();
+            for id in [&c, &x] {
+                let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(["session", "subagents", "off", "--session", id]).output().unwrap();
+                assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            }
+        }
+        let from = |mut v: Value, agent: Option<&str>| {
+            if let Some(agent) = agent {
+                v["agent_id"] = json!(agent);
+            }
+            v
+        };
+        let printenv = |agent: Option<&str>| {
+            let bash = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "printenv" } });
+            let claude = claude_hook(&f, "command", from(claude_payload(&f, &c, bash), agent));
+            let codex = serde_json::from_slice(&codex_payload(&f, "pre-exec-command", &x)).unwrap();
+            (claude, codex_context(&serde_json::to_vec(&from(codex, agent)).unwrap()))
+        };
+        for agent in ["sub-1", "sub-1", "sub-2"] {
+            assert_eq!(printenv(Some(agent)), (String::new(), String::new()), "{switch}: {agent}");
+        }
+        let (in_claude, in_codex) = printenv(None);
+        let main = marker("paired/printenv");
+        assert_eq!((count(&in_claude, &main), count(&in_codex, &main)), (1, 1), "{switch}: main");
+
+        let read = json!({ "hook_event_name": "PostToolUse", "tool_name": "mcp__agent-ways__ways_read", "tool_input": { "id": "paired/one" }, "tool_response": {} });
+        claude_hook(&f, "pull", from(claude_payload(&f, &c, read), Some("sub-1")));
+        codex(&serde_json::to_vec(&from(codex_read(&f, &x, "paired/one", false), Some("sub-1"))).unwrap());
+        for id in [&c, &x] {
+            let held: Vec<Value> = f.events("injection_suppressed", id).iter().map(|r| json!([r["agent"], r["lane"], r["switch"], r["reason"], r["scope"]])).collect();
+            let row = |agent: &str| json!([agent, "command", switch, "subagents_off", "subagent"]);
+            assert_eq!(held, [row("sub-1"), row("sub-2")], "{switch}");
+            let pulls = f.events("way_pulled", id);
+            assert_eq!((pulls.len(), &pulls[0]["agent_id"], &pulls[0]["stamped"]), (1, &json!("sub-1"), &json!(true)), "{switch}");
+        }
+    }
+}
+
+/// What the line after a compaction opens with.
+const LINE: &str = "Ways shown to you earlier, latest first: ";
+
+/// The line in `text`, whole, or `None`.
+fn line_in(text: &str) -> Option<&str> {
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains(LINE)).collect();
+    assert!(lines.len() < 2, "more than one line: {text}");
+    lines.first().copied()
+}
+
+/// After a compaction the core posture ends in one line that names the ways
+/// the thread was shown, latest first, by the same text in both hosts. A
+/// start before any compaction has none. Each line is a log row, and a read
+/// of a way it named says so.
+#[test]
+fn a_compaction_adds_the_line_in_both_hosts() {
+    let f = Fixture::new();
+    f.offer_the_tools();
+    let (c, x) = (session("line-claude"), session("line-codex"));
+    let start = json!({ "hook_event_name": "SessionStart", "source": "startup" });
+    let first = claude(&f, &[("session-start", claude_payload(&f, &c, start.clone())), ("state", claude_payload(&f, &c, start))]);
+    assert_eq!((line_in(&first), line_in(&codex_context(&codex_payload(&f, "session-start", &x)))), (None, None));
+    let bare = compact_both(&f, &c, &x);
+    assert_eq!((line_in(&bare.0), line_in(&bare.1)), (None, None), "a thread that was shown nothing");
+
+    probe_both(&f, &c, &x);
+    let bash = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "printenv" } });
+    claude_hook(&f, "command", claude_payload(&f, &c, bash));
+    codex_context(&codex_payload(&f, "pre-exec-command", &x));
+    let (claude, codex) = compact_both(&f, &c, &x);
+    let want = format!("{LINE}paired/printenv, paired/probe. If the work at hand needs one that is no longer in context, read it with `ways_read`.");
+    assert_eq!(line_in(&claude), Some(want.as_str()), "{claude}");
+    assert_eq!(codex, claude);
+    assert!(codex.find(CORE) < codex.find(LINE) && codex.ends_with(&want), "it ends the posture: {codex}");
+    let prompt = codex_context(&codex_payload(&f, "prompt-submit", &x));
+    assert_eq!(line_in(&prompt), None, "once a window");
+
+    claude_read(&f, &c, "paired/probe");
+    claude_read(&f, &c, "paired/one");
+    read_in_codex(&f, &x, "paired/probe");
+    read_in_codex(&f, &x, "paired/one");
+    for session in [&c, &x] {
+        let sent = f.events("ways_listed", session);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["ways"], json!(["paired/printenv", "paired/probe"]));
+        assert_eq!((&sent[0]["omitted"], &sent[0]["compaction_epoch"], &sent[0]["agent_id"]), (&json!("0"), &json!("2"), &json!("main")));
+        let listed: Vec<Value> = f.events("way_pulled", session).iter().map(|r| r["listed"].clone()).collect();
+        assert_eq!(listed, [json!(true), json!(false)], "a read of a way the line named, and one of another");
+    }
+    let (claude, codex) = compact_both(&f, &c, &x);
+    let latest = format!("{LINE}paired/one, paired/probe, paired/printenv. If");
+    assert!(claude.contains(&latest) && codex == claude, "a read makes its way the latest: {claude}");
+}
+
+/// A handler the agent asked for by its attend signal was read, so the line
+/// names it as it names any other, and asking again makes it the latest.
+#[test]
+fn an_attend_handler_the_agent_asked_for_is_in_the_line() {
+    let f = Fixture::new();
+    f.offer_the_tools();
+    let handler = f.base.join("home/.local/share/agent-ways/hooks/ways/paired/handler");
+    std::fs::create_dir_all(&handler).unwrap();
+    let text = format!("---\ndescription: handler\ntrigger:\n  type: attend\n  signals:\n    - pressure\nscope: agent\nrefire: 0.15\n---\n{}\n", marker("paired/handler"));
+    std::fs::write(handler.join("handler.md"), text).unwrap();
+    let (c, x) = (session("signal-claude"), session("signal-codex"));
+    let ask = || {
+        for id in [&c, &x] {
+            let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(["show", "attend", "pressure", "--session", id]).current_dir(&f.project).output().unwrap();
+            assert!(String::from_utf8_lossy(&out.stdout).contains(&marker("paired/handler")), "{out:?}");
+        }
+    };
+    // Each session's first hook names its harness, as in a real one.
+    probe_both(&f, &c, &x);
+    ask();
+    let (claude, codex) = compact_both(&f, &c, &x);
+    assert!(claude.contains(&format!("{LINE}paired/handler, paired/probe. If")), "{claude}");
+    assert_eq!(codex, claude);
+    claude_read(&f, &c, "paired/probe");
+    read_in_codex(&f, &x, "paired/probe");
+    ask();
+    let (claude, codex) = compact_both(&f, &c, &x);
+    assert!(claude.contains(&format!("{LINE}paired/handler, paired/probe. If")), "{claude}");
+    assert_eq!(codex, claude);
+    for session in [&c, &x] {
+        let rows: Vec<Value> = f.events("way_pulled", session).iter().map(|r| json!([r["trigger"], r["listed"], r["reads"]])).collect();
+        assert_eq!(rows, [json!(["attend:pressure", null, "0"]), json!([null, true, "1"]), json!(["attend:pressure", true, "1"])]);
+    }
+}
+
+/// The line names only ways a read would serve, and only where the harness
+/// is known to offer the tool that reads them.
+#[test]
+fn the_line_is_left_out_where_it_would_be_no_use() {
+    let f = Fixture::new();
+    let (c, x) = (session("useless-claude"), session("useless-codex"));
+    probe_both(&f, &c, &x);
+    let lines = || {
+        let (claude, codex) = compact_both(&f, &c, &x);
+        assert!(claude.contains(CORE) && codex.contains(CORE));
+        (line_in(&claude).is_some(), line_in(&codex).is_some())
+    };
+    assert_eq!(lines(), (false, false), "no server is registered");
+    f.offer_the_tools();
+    assert_eq!(lines(), (true, true));
+    for rule in ["mcp__agent-ways__ways_read", "mcp__agent-ways", "mcp__agent-ways__*"] {
+        f.claude_settings(&json!({"permissions": {"deny": [rule]}}).to_string());
+        assert_eq!(lines(), (false, true), "denied in Claude Code by {rule}");
+    }
+    f.claude_settings(r#"{"permissions":{"allow":["mcp__agent-ways__*"],"deny":["mcp__agent-ways__attend_send"]}}"#);
+    for server in ["enabled = false", "disabled_tools = [\"ways_read\"]", "enabled_tools = [\"ways_search\"]"] {
+        f.codex_settings(server);
+        assert_eq!(lines(), (true, false), "withheld in Codex by {server}");
+    }
+    f.codex_settings("enabled_tools = [\"ways_read\"]");
+    assert_eq!(lines(), (true, true));
+    let user = f.base.join("home/.claude.json");
+    std::fs::write(&user, json!({"mcpServers": {"agent-ways": {"command": "/elsewhere/other-server"}}}).to_string()).unwrap();
+    assert_eq!(lines(), (false, true), "the user's own server has the name");
+    std::fs::write(&user, json!({"mcpServers": {"agent-ways": {"command": "/a/checkout/bin/ways-mcp"}}}).to_string()).unwrap();
+    assert_eq!(lines(), (true, true), "a checkout's server");
+    std::fs::write(f.project.join(".agents/ways.yaml"), "ways:\n  paired/probe: false\n").unwrap();
+    assert_eq!(lines(), (false, false), "its one way is switched off");
+    std::fs::write(f.project.join(".agents/ways.yaml"), "").unwrap();
+    std::fs::remove_dir_all(f.base.join("home/.local/share/agent-ways/hooks/ways/paired/probe")).unwrap();
+    assert_eq!(lines(), (false, false), "its one way is gone");
+}
+
+/// The line names at most 20 ways, and in Codex as many as the shipped
+/// posture leaves bytes for, and says how many it left out.
+#[test]
+fn the_line_is_capped_by_count_and_by_the_bytes_left() {
+    let f = Fixture::with_core(&shipped_core(), None);
+    f.offer_the_tools();
+    let (c, x) = (session("cap-claude"), session("cap-codex"));
+    let ids: Vec<String> = (0..25).map(|n| format!("paired/a-way-with-a-longer-name-{n:02}")).collect();
+    for id in &ids {
+        let dir = f.base.join("home/.local/share/agent-ways/hooks/ways").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.md", id.rsplit('/').next().unwrap())), "---\ndescription: x\nrefire: 0.15\n---\nbody\n").unwrap();
+        claude_read(&f, &c, id);
+        read_in_codex(&f, &x, id);
+    }
+    let named = |text: &str| ids.iter().filter(|id| text.contains(id.as_str())).count();
+    let (claude, codex) = compact_both(&f, &c, &x);
+    let line = line_in(&codex).unwrap();
+    assert_eq!((named(line), line_in(&claude)), (20, Some(line)), "the count is the same in both");
+    assert!(line.contains(", and 5 more. If") && line.contains(&format!("{LINE}{}, {}", ids[24], ids[23])), "{line}");
+
+    // A posture that leaves room for the line and some of the ways.
+    const BUDGET: usize = harness_codex::START_BUDGET_BYTES;
+    let base = codex.find(LINE).unwrap();
+    f.write_core(&format!("{}{}", shipped_core(), padding(BUDGET - 400 - base)));
+    let codex = compact_both(&f, &c, &x).1;
+    let line = line_in(&codex).unwrap();
+    let n = named(line);
+    assert!((1..20).contains(&n) && line.contains(&format!(", and {} more. If", 25 - n)), "{line}");
+    assert!(codex.len() <= BUDGET && !codex.contains(CUT_NOTE), "{} bytes", codex.len());
+    assert!(codex.len() + ids[0].len() + 2 > BUDGET, "one more would have fitted in {} bytes", codex.len());
+    assert_eq!(f.events("ways_listed", &x).last().unwrap()["omitted"], json!((25 - n).to_string()));
+
+    f.write_core(&format!("{}{}", shipped_core(), padding(BUDGET - 20 - base)));
+    let codex = compact_both(&f, &c, &x).1;
+    assert_eq!(line_in(&codex), None, "no room for one way");
+    assert!(!codex.contains(CUT_NOTE), "and the posture is whole: {codex}");
+}
+
+/// A line the host failed to write is sent again with the posture, and no
+/// read is taken to follow it until then.
+#[test]
+fn a_line_that_was_not_written_is_sent_again() {
+    let f = Fixture::new();
+    f.offer_the_tools();
+    let (c, x) = (session("lost-claude"), session("lost-codex"));
+    probe_both(&f, &c, &x);
+    let mut v: Value = serde_json::from_slice(&codex_payload(&f, "session-start", &x)).unwrap();
+    v["source"] = json!("compact");
+    let full: &mut [u8] = &mut [];
+    assert!(harness_codex::host().run(&serde_json::to_vec(&v).unwrap()[..], full, &OPERATIONS).is_err());
+    read_in_codex(&f, &x, "paired/probe");
+    assert!(f.events("way_pulled", &x)[0].get("listed").is_none(), "no line reached the agent");
+    compact_both(&f, &c, &x);
+    read_in_codex(&f, &x, "paired/probe");
+    assert_eq!(f.events("way_pulled", &x)[1]["listed"], json!(true));
 }
 
 /// A detached judge a Codex hook starts runs with no hook of its own and no
