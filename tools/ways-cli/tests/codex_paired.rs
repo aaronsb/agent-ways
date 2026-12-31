@@ -1444,6 +1444,37 @@ fn the_line_is_capped_by_count_and_by_the_bytes_left() {
     assert!(!codex.contains(CUT_NOTE), "and the posture is whole: {codex}");
 }
 
+/// An index that just fits beside the posture gives way to the line, by as
+/// much as the line needs. One that leaves the line its room is whole.
+#[cfg(unix)]
+#[test]
+fn an_index_that_just_fits_is_cut_for_the_line() {
+    let f = Fixture::with_core(&shipped_core(), None);
+    f.offer_the_tools();
+    let (c, x) = (session("just-claude"), session("just-codex"));
+    probe_both(&f, &c, &x);
+    let (alone, _) = compact_both(&f, &c, &x);
+    let posture = alone.find(LINE).unwrap();
+    let line = line_in(&alone).unwrap().to_string();
+    // `free`: what the index and the posture leave of each host's limit.
+    for (free, cut) in [(20, true), (90, true), (line.len() + 20, false)] {
+        for (host, limit) in [("claude", 10_000), ("codex", harness_codex::START_BUDGET_BYTES)] {
+            let index = limit - free - posture;
+            let listed = f.base.join("index.txt");
+            std::fs::write(&listed, padding(index).replace('p', "m")).unwrap();
+            f.write_macro(&format!("cat '{}'", listed.display()));
+            let index = |text: &str| text.split("# Core Ways of Working").next().unwrap().matches('m').count();
+            let (claude, codex) = compact_both(&f, &c, &x);
+            let text = if host == "claude" { claude } else { codex };
+            let at = format!("{host}, {free} left: {} bytes", text.len());
+            assert_eq!(line_in(&text), Some(line.as_str()), "{at}");
+            assert!(text.len() <= limit && text.contains("documentation/markdown gives the reasons."), "{at}");
+            assert_eq!(text.contains(CUT_NOTE), cut, "{at}");
+            assert!(index(&text) > 1_000, "the index keeps what the line leaves: {at}");
+        }
+    }
+}
+
 /// A line the host failed to write is sent again with the posture, and no
 /// read is taken to follow it until then.
 #[test]

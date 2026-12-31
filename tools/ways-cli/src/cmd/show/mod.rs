@@ -187,9 +187,9 @@ impl ContextBudget {
     /// then `posture`, its own text, and the line that follows a compaction.
     /// `line` gives that line within the units it is offered, or `None`.
     ///
-    /// Where index and posture fit, they are whole and the line gets what is
-    /// left. Where they do not, the index gives way first, then the line down
-    /// to the room beside a whole posture. A posture that does not fit alone
+    /// The index gives way first: it is cut where it does not fit beside the
+    /// posture and the line. Then the line names fewer ways, down to none, so
+    /// that a posture that fits alone stays whole. A posture that does not fit alone
     /// is cut, and the line has its room before that cut, up to half of it.
     /// A cut is at a line break and ends in [`CUT_NOTE`]. The agent can search
     /// for a way it was not told of, and not for a rule. Charges nothing.
@@ -201,9 +201,8 @@ impl ContextBudget {
         let room = self.room();
         let whole = format!("{index}{posture}");
         let (size, own) = (self.measure(&whole), self.measure(posture));
-        if size <= room {
-            let line = if size > 0 { line(room.saturating_sub(size + GAP)) } else { None };
-            return (whole, line);
+        if size == 0 {
+            return (whole, None);
         }
         let beside = if own <= room { room - own } else { room / 2 };
         if own > room && self.cut(posture, room - beside).is_empty() {
@@ -211,6 +210,9 @@ impl ContextBudget {
         }
         let line = line(beside.saturating_sub(GAP));
         let left = room - line.as_deref().map_or(0, |l| self.measure(l) + GAP);
+        if size <= left {
+            return (whole, line);
+        }
         let Some(rest) = left.checked_sub(own) else { return (self.cut(posture, left), line) };
         let index = self.cut(index, rest.saturating_sub(GAP));
         let gap = if index.is_empty() { "" } else { "\n\n" };
