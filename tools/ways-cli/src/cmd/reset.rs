@@ -18,7 +18,7 @@
 //! counts survive a compaction or a resume.
 //!
 //! References:
-//! - ADR-711 §1: the fire count lives outside the session directory so the
+//! - ADR-711 item 1: the record lives outside the session directory so the
 //!   compaction reset does not erase it.
 //! - ADR-519 item 4: each session's state is keyed by member id.
 
