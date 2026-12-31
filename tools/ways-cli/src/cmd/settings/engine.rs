@@ -46,23 +46,12 @@ pub fn write_mod_install(path: &Path, name: &str, value: Option<bool>) -> Result
 /// [`write_mod_install`], waiting at most `wait` for the file's lock.
 fn write_mod_install_within(path: &Path, name: &str, value: Option<bool>, wait: Option<Duration>) -> Result<bool, String> {
     let key: Vec<String> = ways_core::settings::mod_install_key(name).split('.').map(str::to_string).collect();
-    match value {
-        Some(v) => write_file_checked(path, false, &[(key, Value::Bool(v))], wait, |_| Ok(())).map_err(|f| f.message)?,
-        None if !path.is_file() => Ok(false),
-        None => agent_settings::writer::edit_file_within(path, header_for(path), wait, |d| {
-            // Under every name it has or had.
-            //
-            // References:
-            // - ADR-520 item 4: a mod's key reads under both names.
-            // - ADR-521 item 1: the attend mod's is a core option.
-            for (k, _) in ways_core::settings::SCHEMA.edits(ways_core::settings::FILE, &key, None) {
-                d.unset(&k)?;
-            }
-            Ok(())
-        })
-            .map(|(_, changed)| changed)
-            .map_err(|e| write_failed(e).message),
+    if value.is_none() && !path.is_file() {
+        return Ok(false);
     }
+    // An off goes through also where it mends the section around it: with the
+    // mod gone, a listening it uncovers starts nothing.
+    edit_within(path, false, &[(key, value.map(Value::Bool))], wait, |_| Ok(()), value == Some(false)).map_err(|f| f.message)?
 }
 
 /// Write the judge engine: `Some(profile)` sets `gate.engine`, `None` clears

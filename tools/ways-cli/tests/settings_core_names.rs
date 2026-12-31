@@ -340,6 +340,12 @@ fn two_homes(f: &Fx) -> [PathBuf; 2] {
     homes
 }
 
+/// The settings file of the home `dir`, as `set --target` names it.
+fn home_file(f: &Fx, dir: &std::path::Path) -> PathBuf {
+    let (_, err, _) = f.run(&["settings", "set", "attend.quiet_minutes", "9", "--target", dir.to_str().unwrap()]);
+    err.lines().find_map(|l| l.split_once(": ").map(|(_, p)| PathBuf::from(p)).filter(|p| p.is_file())).unwrap_or_else(|| panic!("{err}"))
+}
+
 /// A value for one agent goes in its home's settings file, under the core
 /// name, and reaches that agent alone.
 #[test]
@@ -584,7 +590,7 @@ fn fix_starts_no_agent() {
                 let text = std::fs::read_to_string(&file).unwrap();
                 assert!(text.contains("listening: active"), "the entry is left as it is: {text}");
                 if by == "attend.session" {
-                    assert!(err.contains(&format!("left as it is, since the repair would start {agents}")), "{err}");
+                    assert!(err.contains(&format!("left as it is, since the repair would let {agents} start turns")), "{err}");
                     assert!(err.contains("`ways settings unset ") && err.contains("listening: active in "), "{err}");
                 }
             }
@@ -724,14 +730,14 @@ fn unset_starts_no_agent() {
     for args in [vec!["settings", "unset", CODEX], vec!["settings", "unset", "attend.listening", "--target", codex]] {
         let (_, err, code) = f.run(&args);
         assert_eq!(code, 3, "{args:?}: {err}");
-        assert!(err.contains("would start Codex") && err.contains("nothing written"), "{args:?}: {err}");
+        assert!(err.contains("would let Codex start turns") && err.contains("nothing written"), "{args:?}: {err}");
         assert!(err.contains(&format!("attend.listening: active in {}", f.user().display())) && err.contains("`ways settings unset attend.listening`"), "{args:?}: {err}");
         assert_eq!(listening(&f, "codex"), "dormant");
     }
     f.write(&f.overlay(), "attend:\n  listening: dormant\n");
     let (_, err, code) = f.run(&["settings", "unset", "attend.listening", "--project", "."]);
     assert_eq!(code, 3, "{err}");
-    assert!(err.contains("would start Claude Code") && !err.contains("Codex"), "Codex's home still says dormant: {err}");
+    assert!(err.contains("would let Claude Code start turns") && !err.contains("Codex"), "Codex's home still says dormant: {err}");
     assert_eq!(listening(&f, "claude-code"), "dormant");
     // The value beneath is one agent's own.
     f.write(&f.user(), &format!("{list}mods:\n  attend:\n    listening: active\n"));
@@ -761,10 +767,11 @@ fn a_write_of_another_option_starts_no_agent() {
         f.write(&file, held);
         let o = f.root.join("o.yaml");
         f.write(&o, "attend: {quiet_minutes: 5}\n");
-        for (args, want) in [(vec!["set", "attend.quiet_minutes", "5"], 3), (vec!["unset", "attend.quiet_minutes"], 3), (vec!["apply", "--file", o.to_str().unwrap()], 5)] {
+        for (args, want) in [(vec!["set", "attend.quiet_minutes", "5"], 3), (vec!["unset", "attend.quiet_minutes"], 3), (vec!["apply", "--file", o.to_str().unwrap()], 3)] {
             let (out, err, code) = f.run(&[&["settings"][..], &args, at].concat());
             assert_eq!(code, want, "{args:?}: {out}{err}");
-            assert!(err.contains("would start Claude Code and Codex") && err.contains("`ways settings unset attend.listening"), "{args:?}: {err}");
+            let said = format!("{out}{err}");
+            assert!(said.contains("would let Claude Code and Codex start turns") && said.contains("`ways settings unset attend.listening"), "{args:?}: {said}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), held, "{args:?}");
         }
         f.write(&o, "attend: {listening: active, quiet_minutes: 5}\n");
@@ -809,10 +816,122 @@ fn attends_switch_comes_back_on_only_by_name() {
     assert_eq!(f.run(&["settings", "set", "attend.enabled", "false", "--target", codex]).2, 0);
     let (_, err, code) = f.run(&["settings", "unset", "attend.enabled", "--target", codex]);
     assert_eq!(code, 3, "{err}");
-    assert!(err.contains("would start Codex") && !err.contains("Claude Code"), "{err}");
+    assert!(err.contains("would let Codex start turns") && !err.contains("Claude Code"), "{err}");
     let (_, err, code) = f.run(&["settings", "set", "attend.enabled", "true", "--target", codex]);
     assert_eq!(code, 0, "{err}");
     f.write(&f.user(), &format!("{list}attend:\n  listening: active\n  enabled: perhaps\n"));
     let (_, err, _) = f.run(&["settings", "fix", "attend.session"]);
     assert_eq!(f.run(&["settings", "get", "attend.enabled", "--harness", "claude-code"]).0, "false\n", "{err}");
+}
+
+/// Relay starts turns too, so no write, unset or repair of another option
+/// turns it on either.
+#[test]
+fn a_write_of_another_option_turns_no_relay_on() {
+    let held = "attend:\n  quiet_minutes: 0\n  continuity:\n    relay: 'on'\n";
+    let relay = |f: &Fx| f.run(&["settings", "get", "attend.continuity.relay", "--harness", "claude-code"]).0.trim().to_string();
+    for args in [&["set", "attend.quiet_minutes", "5"][..], &["unset", "attend.quiet_minutes"], &["fix", "attend.session"], &["set", "attend.listening", "active"]] {
+        let f = Fx::new();
+        // Naming listening does not name relay.
+        let held = if args[1] == "attend.listening" { held.replace("quiet_minutes: 0", "listening: on") } else { held.to_string() };
+        f.write(&f.user(), &held);
+        assert_eq!(relay(&f), "off");
+        let (_, err, code) = f.run(&[&["settings"][..], args].concat());
+        assert_eq!((code, relay(&f).as_str()), (3, "off"), "{args:?}: {err}");
+        assert!(err.contains("would let Claude Code start turns. attend.continuity.relay: on in "), "{args:?}: {err}");
+        assert!(err.contains("`ways settings unset attend.continuity.relay` turns it off; then run this again"), "{args:?}: {err}");
+        assert_eq!(std::fs::read_to_string(f.user()).unwrap(), held, "{args:?}");
+    }
+    // An unset that uncovers it, and a write that names it.
+    let f = Fx::new();
+    f.write(&f.user(), "attend:\n  continuity:\n    relay: 'on'\n");
+    f.write(&f.overlay(), "attend:\n  continuity:\n    relay: 'off'\n");
+    assert_eq!(f.run(&["settings", "unset", "attend.continuity.relay", "--project", "."]).2, 3);
+    assert_eq!(f.run(&["settings", "set", "attend.continuity.relay", "on", "--project", "."]).2, 0);
+    assert_eq!(relay(&f), "on");
+}
+
+/// `apply` checks every file before it writes one: a file that takes none of
+/// its keys refuses them, with or without `--dry-run`, each option whole,
+/// and the keys of the other files are written.
+#[test]
+fn apply_checks_every_file_before_it_writes() {
+    for dry in [&[][..], &["--dry-run"][..]] {
+        let f = Fx::new();
+        let homes = two_homes(&f);
+        // The Codex home's own file holds an active that a mended
+        // poll_seconds would let count.
+        let own = home_file(&f, &homes[1]);
+        let held = "attend:\n  listening: active\n  poll_seconds: 0\n";
+        f.write(&own, held);
+        let before = std::fs::read_to_string(f.user()).unwrap();
+        let o = f.root.join("o.yaml");
+        f.write(&o, &format!("attend: {{quiet_minutes: 4, poll_seconds: 9}}\nevent_retention_days: 9\n{CODEX_ENTRY}        poll_seconds: 7\n"));
+        let (out, err, code) = f.run(&[&["settings", "apply", "--file", o.to_str().unwrap()][..], dry].concat());
+        assert_eq!(code, 3, "{out}{err}");
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let mut accepted: Vec<&str> = v["accepted"].as_array().unwrap().iter().filter_map(|k| k.as_str()).collect();
+        accepted.sort();
+        assert_eq!(accepted, ["attend.quiet_minutes", "ways.event_retention_days"], "{out}");
+        assert!(v["error"].is_null() && v["rejected"].as_array().unwrap().iter().all(|r| r["key"] == "attend.poll_seconds"), "{out}");
+        assert!(out.contains("would let Codex start turns"), "{out}");
+        assert_eq!(v["written"].as_object().unwrap().len(), 1, "{out}");
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), held);
+        let user = std::fs::read_to_string(f.user()).unwrap();
+        assert!(!user.contains("poll_seconds") && user.contains("quiet_minutes: 4") == dry.is_empty(), "{user}");
+        assert_eq!(user == before, !dry.is_empty(), "{user}");
+    }
+}
+
+/// The attend mod's install and uninstall write through the same check. An
+/// off goes through, since the mod that would listen goes with it.
+#[test]
+fn installing_the_mod_starts_no_agent() {
+    let held = "attend:\n  install: nope\n  listening: active\n";
+    let f = Fx::new();
+    let homes = two_homes(&f);
+    let home = homes[0].to_str().unwrap();
+    std::fs::create_dir_all(&homes[0]).unwrap();
+    let own = home_file(&f, &homes[0]);
+    f.write(&own, held);
+    let (out, err, code) = f.run(&["manage", "mod", "install", "attend", "--commit"]);
+    assert_eq!(listening(&f, "claude-code"), "dormant", "{out}{err}");
+    assert_ne!(code, 0, "{out}{err}");
+    assert!(err.contains("would let Claude Code start turns") && err.contains("then run this again"), "{out}{err}");
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), held);
+    let (out, err, _) = f.run(&["manage", "mod", "uninstall", "attend", "--target", home, "--commit"]);
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "attend:\n  install: false\n  listening: active\n", "{out}{err}");
+    // Installed again, the active that stayed is named.
+    let (out, err, _) = f.run(&["manage", "mod", "install", "attend", "--commit"]);
+    assert!(err.contains("attend can start turns in ") && err.contains("attend.listening: active in "), "{out}{err}");
+    // In the user file the off would start Codex, which has no mod.
+    f.write(&own, "");
+    let list = std::fs::read_to_string(f.user()).unwrap();
+    let list = &list[..list.find("attend:").unwrap_or(list.len())];
+    f.write(&f.user(), &format!("{list}{held}"));
+    let (out, err, _) = f.run(&["manage", "mod", "uninstall", "attend", "--commit"]);
+    assert!(err.contains("would let Codex start turns"), "{out}{err}");
+    assert_eq!(listening(&f, "codex"), "dormant");
+}
+
+/// Adding or enabling a home whose settings already let attend start turns
+/// says so.
+#[test]
+fn adding_a_home_says_what_starts_turns_there() {
+    let f = Fx::new();
+    two_homes(&f);
+    let other = f.root.join("home/.claude-too");
+    std::fs::create_dir_all(&other).unwrap();
+    let list = std::fs::read_to_string(f.user()).unwrap();
+    f.write(&f.user(), &format!("{list}  - path: {}\n    harness: claude-code\n", other.display()));
+    f.write(&home_file(&f, &other), "attend:\n  listening: active\n");
+    f.write(&f.user(), &list);
+    let (out, err, _) = f.run(&["manage", "target", "add", other.to_str().unwrap(), "--harness", "claude-code", "--commit"]);
+    let said = |err: &str| err.lines().filter(|l| l.contains("attend can start turns in ") && l.contains("attend.listening: active in ")).count();
+    assert_eq!(said(&err), 1, "{out}{err}");
+    // So does enabling it, and disabling it does not.
+    for (verb, times) in [("disable", 0), ("enable", 1)] {
+        let (out, err, _) = f.run(&["manage", "target", verb, other.to_str().unwrap(), "--commit"]);
+        assert_eq!(said(&err), times, "{verb}: {out}{err}");
+    }
 }

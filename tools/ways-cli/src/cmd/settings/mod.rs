@@ -39,11 +39,13 @@ pub use property::{bare, get, list, set, unset};
 
 use agent_settings::exit;
 use agent_settings::load::{resolve, Layer, Resolved};
+use agent_settings::yaml_edit::{Doc, EditError};
 use agent_settings::{Bound, Former, Kind, LayerScope, Registry, Scope};
 use harness_api::HarnessKind;
 use serde_json::json;
 use serde_yaml::Value;
 use std::path::{Path, PathBuf};
+use ways_core::settings::Starts;
 
 /// A failure carrying its exit code and the one stderr line.
 pub struct Failure {
@@ -556,18 +558,52 @@ pub(super) fn write_file_checked(
 /// edits are sensor keys: `path` must then be a sensor file
 /// ([`attend_config::sensors::file_at`]), and an edit that would make its
 /// sensor invalid writes nothing, the reason coming back as the inner error
-/// ([`attend_config::sensors::check_edit`]). So does an edit that would start
-/// an agent without setting an option that may ([`would_start`]).
+/// ([`attend_config::sensors::check_edit`]). So does an edit that would let
+/// an agent start turns by an option it does not set ([`would_start`]).
 pub(super) fn edit_checked(
     path: &Path,
     sensor: bool,
     edits: &[(Vec<String>, Option<Value>)],
     wait: Option<std::time::Duration>,
-    check: impl FnOnce(&agent_settings::yaml_edit::Doc) -> Result<(), String>,
+    check: impl FnOnce(&Doc) -> Result<(), String>,
+) -> Result<Result<bool, String>, Failure> {
+    edit_within(path, sensor, edits, wait, check, false)
+}
+
+/// [`edit_checked`]. `uninstall` says that the attend mod goes with the edit,
+/// so an agent that runs attend by it starts no turn.
+fn edit_within(
+    path: &Path,
+    sensor: bool,
+    edits: &[(Vec<String>, Option<Value>)],
+    wait: Option<std::time::Duration>,
+    check: impl FnOnce(&Doc) -> Result<(), String>,
+    uninstall: bool,
 ) -> Result<Result<bool, String>, Failure> {
     if sensor && attend_config::sensors::file_at(path).is_none() {
         return Err(fail(exit::USAGE, format!("{} is not a sensor file; nothing written", path.display())));
     }
+    agent_settings::writer::edit_file_within(path, header_for(path), wait, |d| {
+        if let Err(e) = check(d) {
+            return Ok(Err(e));
+        }
+        edited(path, sensor, edits, d, uninstall).map(|r| r.map(|after| *d = after))
+    })
+    .map(|(r, changed)| r.map(|()| changed))
+    .map_err(write_failed)
+}
+
+/// Why [`edit_checked`] would refuse `edits` of `path` as it is now; `None`
+/// where it would write them. Writes nothing.
+pub(super) fn edit_refused(path: &Path, sensor: bool, edits: &[(Vec<String>, Option<Value>)]) -> Result<Option<String>, Failure> {
+    let failed = |e| write_failed(agent_settings::writer::WriteError::Edit(path.to_path_buf(), e));
+    let text = std::fs::read(path).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+    let doc = Doc::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)).map_err(failed)?;
+    Ok(edited(path, sensor, edits, &doc, false).map_err(failed)?.err())
+}
+
+/// `d`, the document of `path`, with `edits` made, or why they are refused.
+fn edited(path: &Path, sensor: bool, edits: &[(Vec<String>, Option<Value>)], d: &Doc, uninstall: bool) -> Result<Result<Doc, String>, EditError> {
     // A key with another name is written under its present one, and cleared
     // under every other, so the file holds it once.
     //
@@ -578,35 +614,22 @@ pub(super) fn edit_checked(
         true => edits.to_vec(),
         false => edits.iter().flat_map(|(k, v)| ways_core::settings::SCHEMA.edits(ways_core::settings::FILE, k, v.clone())).collect(),
     };
-    // An edit that sets listening or attend's switch may start an agent; any
-    // other only by the way, uncovering an active or repairing the section
-    // that holds one.
-    let may_start = edits.iter().any(|(k, v)| v.is_some() && ways_core::settings::starts(k));
-    agent_settings::writer::edit_file_within(path, header_for(path), wait, |d| {
-        if let Err(e) = check(d) {
-            return Ok(Err(e));
+    let mut after = d.clone();
+    for (k, v) in &edits {
+        match v {
+            Some(v) => after.set(k, v)?,
+            None => after.unset(k).map(|_| ())?,
         }
-        let mut after = d.clone();
-        for (k, v) in &edits {
-            match v {
-                Some(v) => after.set(k, v)?,
-                None => after.unset(k).map(|_| ())?,
-            }
-        }
-        if sensor {
-            if let Err(e) = attend_config::sensors::check_edit(path, &after.text()) {
-                return Ok(Err(e));
-            }
-        } else if !may_start {
-            if let Some(why) = would_start(&[(path.to_path_buf(), after.text())], project_of(path).as_deref()) {
-                return Ok(Err(format!("this {why}; nothing written")));
-            }
-        }
-        *d = after;
-        Ok(Ok(()))
+    }
+    if sensor {
+        return Ok(attend_config::sensors::check_edit(path, &after.text()).map(|_| after));
+    }
+    let meant = |s: &Starts| uninstall && s.mod_off || edits.iter().any(|(k, v)| v.is_some() && [s.option, ways_core::settings::ATTEND_SWITCH].contains(&k.join(".").as_str()));
+    let refused = would_start(&[(path.to_path_buf(), after.text())], project_of(path).as_deref(), meant);
+    Ok(match refused {
+        Some(why) => Err(format!("nothing written, since this {why}")),
+        None => Ok(after),
     })
-    .map(|(r, changed)| r.map(|()| changed))
-    .map_err(write_failed)
 }
 
 pub(super) fn header_for(path: &Path) -> Option<&'static str> {
@@ -684,11 +707,12 @@ fn project_of(path: &Path) -> Option<PathBuf> {
 }
 
 /// What is wrong with writing `texts`, each a settings file and the text it
-/// is to hold, by an edit that names no such option: `would start <the
-/// agents>`, then the value that would come into force and the command that
-/// takes it out. `None` where they start no agent.
-pub(super) fn would_start(texts: &[(PathBuf, String)], project: Option<&Path>) -> Option<String> {
-    let started = ways_core::settings::started_by(texts, project);
+/// is to hold: `would let <the agents> start turns`, then each value that
+/// would come into force and the command that takes it out. `meant` passes
+/// over one the caller names itself. `None` where nothing is left.
+pub(super) fn would_start(texts: &[(PathBuf, String)], project: Option<&Path>, meant: impl Fn(&Starts) -> bool) -> Option<String> {
+    let started: Vec<Starts> = ways_core::settings::started_by(texts, project).into_iter().filter(|s| !meant(s)).collect();
+    let mut agents: Vec<HarnessKind> = Vec::new();
     let mut takes_over: Vec<String> = Vec::new();
     for s in &started {
         let at = match s.scope {
@@ -696,13 +720,16 @@ pub(super) fn would_start(texts: &[(PathBuf, String)], project: Option<&Path>) -
             LayerScope::Target => retired::targets().iter().find(|t| t.config_path() == s.file).map(|t| format!(" --target {}", word(&t.dir()))).unwrap_or_default(),
             LayerScope::User => String::new(),
         };
-        let line = format!("{}: active in {} would take over, and `ways settings unset {}{at}` turns it off", s.name, s.file.display(), s.name);
+        let line = format!("{}: {} in {} would take over, and `ways settings unset {}{at}` turns it off", s.name, s.value, s.file.display(), s.name);
         if !takes_over.contains(&line) {
             takes_over.push(line);
         }
+        if !agents.contains(&s.harness) {
+            agents.push(s.harness);
+        }
     }
-    let agents = ways_core::settings::harness_list(started.iter().map(|s| s.harness));
-    (!started.is_empty()).then(|| format!("would start {agents}. {}", takes_over.join("; ")))
+    let agents = ways_core::settings::harness_list(agents);
+    (!started.is_empty()).then(|| format!("would let {agents} start turns. {}; then run this again", takes_over.join("; ")))
 }
 
 #[cfg(test)]

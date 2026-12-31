@@ -117,21 +117,49 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
             }
         }
     }
+    // Every file is checked before the first is written. One that takes none
+    // of its keys refuses them, and each such option whole: its values for
+    // other files go too, and those files are checked again without them.
+    let mut error = None;
+    let edits_of = |list: &Accepted| list.iter().map(|(b, v, _)| (file_key(b), Some(v.clone()))).collect::<Vec<_>>();
+    let mut at = 0;
+    while let Some((path, _, list)) = by_file.get(at) {
+        at += 1;
+        let why = match edit_refused(path, list.iter().any(|(b, _, _)| is_sensor_key(b)), &edits_of(list)) {
+            Ok(None) => continue,
+            Ok(Some(why)) => why,
+            Err(f) => {
+                error = Some(f.message);
+                break;
+            }
+        };
+        let names: Vec<String> = list.iter().map(|(b, _, _)| b.name()).collect();
+        for name in &names {
+            findings.retain(|f| f["key"] != json!(name));
+            findings.push(json!({ "key": name, "ok": false, "message": why }));
+            rejected.push(json!({ "key": name, "message": why }));
+        }
+        for (_, _, list) in &mut by_file {
+            list.retain(|(b, _, _)| !names.contains(&b.name()));
+        }
+        by_file.retain(|(_, _, list)| !list.is_empty());
+        at = 0;
+    }
     let mut written = serde_json::Map::new();
     let mut accepted_names = Vec::new();
-    let mut error = None;
     for (path, scope, list) in &by_file {
+        if error.is_some() {
+            break;
+        }
         let mut fragment = json!({});
         for (b, v, _) in list {
             insert_path(&mut fragment, &file_key(b), to_json(v));
-            accepted_names.push(b.name());
         }
         if !dry_run {
-            let edits: Vec<(Vec<String>, Option<Value>)> = list.iter().map(|(b, v, _)| (file_key(b), Some(v.clone()))).collect();
-            match edit_checked(path, list.iter().any(|(b, _, _)| is_sensor_key(b)), &edits, None, |_| Ok(())) {
+            match edit_checked(path, list.iter().any(|(b, _, _)| is_sensor_key(b)), &edits_of(list), None, |_| Ok(())) {
                 Ok(Ok(_)) => {}
                 Ok(Err(e)) => {
-                    error = Some(format!("{}; nothing written to {}", e.trim_end_matches("; nothing written"), path.display()));
+                    error = Some(format!("{}: {e}", path.display()));
                     break;
                 }
                 Err(f) => {
@@ -140,13 +168,14 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
                 }
             }
         }
+        accepted_names.extend(list.iter().map(|(b, _, _)| b.name()));
         touched(*scope, path, dry_run);
         written.insert(path.display().to_string(), fragment);
     }
     if let (Some((b, v, _)), None) = (&engine, &error) {
-        accepted_names.push(b.name());
         match engine_write(v, dry_run) {
             Ok(files) => {
+                accepted_names.push(b.name());
                 for (scope, path, fragment) in files {
                     touched(scope, &path, dry_run);
                     let key = path.display().to_string();

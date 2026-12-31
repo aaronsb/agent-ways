@@ -442,7 +442,14 @@ pub fn install(name: &str, target: Option<&str>, mode: Mode) -> Result<()> {
             plan.writes.push((t.config.clone(), Some(true), format!("write {key}: true in {}", t.config.display())));
         }
     }
-    run(&m, &format!("ways manage mod install {name}{}", target.map(|t| format!(" --target {t}")).unwrap_or_default()), &targets, plan, mode)
+    run(&m, &format!("ways manage mod install {name}{}", target.map(|t| format!(" --target {t}")).unwrap_or_default()), &targets, plan, mode)?;
+    // The mod back, a listening that stayed active counts again.
+    if m.name == "attend" && mode == Mode::Commit {
+        for t in &targets {
+            super::target::say_starts(harness_api::HarnessKind::ClaudeCode, &t.dir);
+        }
+    }
+    Ok(())
 }
 
 /// `ways manage mod uninstall <mod>`.
@@ -464,7 +471,9 @@ pub fn uninstall(name: &str, target: Option<&str>, mode: Mode) -> Result<()> {
         (Some(_), Some(t)) => plan.writes.push((t.config.clone(), Some(false), format!("write {key}: false in {}", t.config.display()))),
         _ => {
             let user = ways_core::paths::user_config();
-            if ways_core::settings::mod_install_in_user(name) != Some(false) {
+            // A bad value reads as off but is none that repair acts on, so
+            // false is written over it.
+            if ways_core::settings::mod_install_in_user(name) != Some(false) || ways_core::settings::mod_entry_ignored(name, &user).is_some() {
                 plan.writes.push((user.clone(), Some(false), format!("write {key}: false in {}", user.display())));
             }
         }

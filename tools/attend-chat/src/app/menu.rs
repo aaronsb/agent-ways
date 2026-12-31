@@ -157,9 +157,9 @@ pub(super) enum Step {
     Delete(String),
     /// Take a member out of the channel (`/kick`).
     Remove(String, Member),
-    /// Write a setting ([`super::settings_view`]) that starts an agent,
-    /// reaches more than one, or takes out a value one of them had. Asked
-    /// also with `attend.chat.confirm` off.
+    /// Write a setting ([`super::settings_view`]) that lets an agent
+    /// start turns, reaches more than one, or takes out a value one of them
+    /// had. Asked also with `attend.chat.confirm` off.
     Setting { name: String, place: crate::settings_edit::Place, value: String, reach: String },
 }
 

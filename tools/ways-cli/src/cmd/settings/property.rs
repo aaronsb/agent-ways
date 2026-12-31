@@ -268,8 +268,8 @@ fn unset_for(b: &Bound, key: &str, harness: HarnessKind, project: Option<&Path>)
             texts.push((path.clone(), doc.text()));
         }
     }
-    if let Some(why) = would_start(&texts, project_dir(project).as_deref()) {
-        return Err(fail(exit::REJECTED, format!("{key}: this {why}; nothing written")));
+    if let Some(why) = would_start(&texts, project_dir(project).as_deref(), |_| false) {
+        return Err(fail(exit::REJECTED, format!("{key}: nothing written, since this {why}")));
     }
     for (path, scope, names) in &files {
         // A missing file has nothing to take out, and is not made.

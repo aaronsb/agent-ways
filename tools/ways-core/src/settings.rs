@@ -1392,36 +1392,69 @@ pub fn reach(name: &str, targets: &[crate::config::Target], doc: &Value) -> Opti
     Some(Reach { agents, several, removes: held.collect() })
 }
 
-/// An agent an edit would start: dormant with the files as they are, and
-/// listening with the edit made.
+/// The values that let attend start turns nobody asked for, which are billed:
+/// each option, and the value of it that does.
+pub const STARTS_TURNS: [(&str, &str); 2] = [("attend.listening", "active"), ("attend.continuity.relay", "on")];
+
+/// attend's own switch. A write that turns it on by name may bring a value of
+/// [`STARTS_TURNS`] into force.
+///
+/// References:
+/// - ADR-521 item 3: attend has a switch of its own.
+pub const ATTEND_SWITCH: &str = "attend.enabled";
+
+/// A value of [`STARTS_TURNS`] in force for an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Started {
+pub struct Starts {
     pub harness: harness_api::HarnessKind,
-    /// The name of the option in the file that then decides it, that file,
-    /// and its layer.
+    /// The option and its value.
+    pub option: &'static str,
+    pub value: &'static str,
+    /// The name the file that decides it has it under, that file, and its
+    /// layer.
     pub name: String,
     pub file: PathBuf,
     pub scope: LayerScope,
+    /// The agent runs attend by a mod, and `attend.install` says false.
+    pub mod_off: bool,
 }
 
-/// Whether an edit that sets the option at `path` may start an agent: it
-/// says how a session listens, or switches attend itself.
-pub fn starts(path: &[String]) -> bool {
-    matches!(path, [top, key] if top == "attend" && (key == "listening" || key == "enabled"))
+/// What lets attend start turns for `harness` in its home `home`, read in
+/// `project` or in none, with each file `texts` names holding that text.
+pub fn starts_turns(harness: harness_api::HarnessKind, home: Option<&Path>, project: Option<&Path>, texts: &[(PathBuf, String)]) -> Vec<Starts> {
+    let mut layers = layers_as_if(harness, home, project.unwrap_or(Path::new("")), texts);
+    layers.retain(|l| project.is_some() || l.scope != LayerScope::Project);
+    let resolved = |name: &str| SCHEMA.keys.iter().find(|k| k.name == name).map(|spec| (spec, agent_settings::load::resolve(spec, &[], &layers)));
+    // With attend switched off, none of them starts anything.
+    if resolved(ATTEND_SWITCH).is_some_and(|(_, r)| r.value == Some(Value::Bool(false))) {
+        return Vec::new();
+    }
+    let read = |name: &str| harness.registered().unread(name).is_none();
+    let mod_off = read("attend.install") && resolved("attend.install").is_some_and(|(_, r)| r.value == Some(Value::Bool(false)));
+    let in_force = |&(option, value): &(&'static str, &'static str)| {
+        let (spec, r) = resolved(option).filter(|_| read(option))?;
+        let layer = r.layer.map(|i| &layers[i]).filter(|_| r.value.as_ref().and_then(Value::as_str) == Some(value))?;
+        let file = layer.path.clone()?;
+        let text = texts.iter().find(|(p, _)| resolved_file(p) == resolved_file(&file)).map(|(_, t)| t.clone());
+        let text = text.unwrap_or_else(|| std::fs::read(&file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default());
+        let doc = agent_settings::load::parse_text(&text, None).unwrap_or_default();
+        let core: Vec<String> = spec.path.iter().map(|s| s.to_string()).collect();
+        let olds = FORMER.iter().filter(|f| f.agent == harness.as_str()).filter_map(|f| f.former_form(&core));
+        let name = std::iter::once(core.clone()).chain(olds).find(|p| agent_settings::yaml_edit::value_at(&doc, p).is_some()).unwrap_or_else(|| core.clone());
+        Some(Starts { harness, option, value, name: name.join("."), scope: layer.scope, file, mod_off })
+    };
+    STARTS_TURNS.iter().filter_map(in_force).collect()
 }
 
-/// The agents that `texts`, each a settings file and the text it is to hold,
-/// would start, each once. Every enabled home counts, and every harness
-/// without one. An edit of a project's file is read in `project`, and any
-/// other in no project too, since other projects read it.
+/// The values of [`STARTS_TURNS`] that `texts`, each a settings file and the
+/// text it is to hold, would bring into force for an agent, each once. Every
+/// enabled home counts, and every harness without one. An edit of a
+/// project's file is read in `project`, and any other in no project too,
+/// since other projects read it.
 ///
-/// Listening can start billed turns, so a repair or an unset, which name no
-/// such value, must not turn it on; only a write that says active, or that
-/// switches attend on ([`starts`]), may.
-pub fn started_by(texts: &[(PathBuf, String)], project: Option<&Path>) -> Vec<Started> {
-    let find = |name: &str| SCHEMA.keys.iter().find(|k| k.name == name);
-    let (Some(spec), Some(switch)) = (find("attend.listening"), find("attend.enabled")) else { return Vec::new() };
-    let core: Vec<String> = spec.path.iter().map(|s| s.to_string()).collect();
+/// A repair, an unset or a write of another option must bring none of them
+/// into force; only a write that names the option, or [`ATTEND_SWITCH`], may.
+pub fn started_by(texts: &[(PathBuf, String)], project: Option<&Path>) -> Vec<Starts> {
     let user = Layer::read(&SCHEMA, "user", FILE, LayerScope::User, &crate::paths::user_config());
     let targets: Vec<crate::config::Target> = user
         .get(&["targets".into()])
@@ -1435,28 +1468,16 @@ pub fn started_by(texts: &[(PathBuf, String)], project: Option<&Path>) -> Vec<St
     }
     let in_project = project.is_some_and(|p| texts.iter().any(|(f, _)| resolved_file(f) == resolved_file(&project_file(p))));
     let places: Vec<Option<&Path>> = if in_project { vec![project] } else { vec![None, project] };
-    let mut out: Vec<Started> = Vec::new();
+    let mut out: Vec<Starts> = Vec::new();
     for (harness, home) in &homes {
         for place in &places {
-            let read = |texts: &[(PathBuf, String)]| {
-                let mut layers = layers_as_if(*harness, home.as_deref(), place.unwrap_or(Path::new("")), texts);
-                layers.retain(|l| place.is_some() || l.scope != LayerScope::Project);
-                let r = agent_settings::load::resolve(spec, &[], &layers);
-                // With attend switched off, active starts nothing.
-                let off = agent_settings::load::resolve(switch, &[], &layers).value == Some(Value::Bool(false));
-                let active = !off && r.value.as_ref().and_then(Value::as_str) == Some("active");
-                active.then(|| r.layer.and_then(|i| layers[i].path.clone().map(|p| (p, layers[i].scope)))).flatten()
-            };
-            let Some((file, scope)) = read(texts).filter(|_| read(&[]).is_none()) else { continue };
-            if out.iter().any(|s| s.harness == *harness) {
-                continue;
+            let before = starts_turns(*harness, home.as_deref(), *place, &[]);
+            for s in starts_turns(*harness, home.as_deref(), *place, texts) {
+                let known = |o: &Starts| (o.harness, o.option, o.mod_off) == (s.harness, s.option, s.mod_off);
+                if !before.iter().any(|b| b.option == s.option) && !out.iter().any(known) {
+                    out.push(s);
+                }
             }
-            let text = texts.iter().find(|(p, _)| resolved_file(p) == resolved_file(&file)).map(|(_, t)| t.clone());
-            let text = text.unwrap_or_else(|| std::fs::read(&file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default());
-            let doc = agent_settings::load::parse_text(&text, None).unwrap_or_default();
-            let olds = FORMER.iter().filter(|f| f.agent == harness.as_str()).filter_map(|f| f.former_form(&core));
-            let name = std::iter::once(core.clone()).chain(olds).find(|p| agent_settings::yaml_edit::value_at(&doc, p).is_some()).unwrap_or_else(|| core.clone());
-            out.push(Started { harness: *harness, name: name.join("."), file, scope });
         }
     }
     out

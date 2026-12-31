@@ -345,8 +345,8 @@ fn carries(covered: &[Covered]) -> Vec<&'static retired::Move> {
 /// file already holds one there or under a former name, which stays; fix
 /// names each value it dropped, and removes the old section.
 ///
-/// No repair starts an agent: where a section or entry, once repaired, would
-/// turn listening on for one that is dormant, it stays as it is, and the
+/// No repair lets an agent start turns: where a section or entry, once
+/// repaired, would turn listening or relay on for one, it stays as it is, and the
 /// command that takes the value out is named.
 ///
 /// An entry's name the section refuses is not repaired: it closes its
@@ -430,7 +430,7 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
             // One section or entry after another, then the moves, each kept
             // only where it starts no agent.
             let (mut carried, mut held) = (Vec::new(), Vec::new());
-            let starts = |d: &Doc| would_start(&[(path.clone(), d.text())], project_dir(project).as_deref());
+            let starts = |d: &Doc| would_start(&[(path.clone(), d.text())], project_dir(project).as_deref(), |_| false);
             let checked = agent_settings::load::check(schema, file, scope, d.value(), Some(&names));
             let mut units: Vec<Vec<String>> = Vec::new();
             for (sec, key) in checked.failing() {
@@ -479,7 +479,7 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
             _ => String::new(),
         };
         for (unit, why) in &held {
-            eprintln!("{unit} in {}: left as it is, since the repair {why}. Then run fix again", path.display());
+            eprintln!("{unit} in {}: left as it is, since the repair {why}", path.display());
         }
         for (_, c) in &carried {
             for d in &c.dropped {

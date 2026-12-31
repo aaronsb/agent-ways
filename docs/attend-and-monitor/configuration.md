@@ -205,7 +205,14 @@ attend:
 
 A lower row wins over a higher one. A project has no file for one agent. A home whose settings file is the user file, or is another agent's too, has none either: `--target` refuses attend's options there until the home has a file of its own.
 
-`attend.listening: active` lets messages start turns, which are billed, so an agent starts only when you set that value. `ways settings set`, `unset` or `apply` of another option, an `unset` that would uncover an `active` in a file beneath, and `ways settings fix` write nothing where they would start an agent. They name the value that would take over and the command that takes it out.
+Two values let attend start turns, which are billed: `attend.listening: active` and `attend.continuity.relay: on`. A `ways settings` command that does not set the option itself brings neither into force. These write nothing where they would, and name that value and the command that takes it out:
+
+- `ways settings set`, `apply` and the settings screens, for another option in a section that a bad value kept from being read. `apply` refuses the keys of that file and writes the others.
+- `ways settings unset`, also where it would uncover the value in a file beneath.
+- `ways settings fix`, which leaves that entry and repairs the others.
+- `ways manage mod install attend` and `uninstall attend`. An uninstall goes through where the only agent the value would reach runs attend by the mod it removes.
+
+attend-chat asks before such a write. No other option is guarded: `keepwarm` and `continuity.keepalive` are on by default, so an `unset` of their off turns them on again. An edit by hand is not checked. `ways manage target add <dir> --commit` and `ways manage mod install attend --commit` name each of the two values already in force in the home they add to.
 
 `ways settings agents [option]` shows, for each agent, the value in force, the file it came from, and whether that harness can honour it. Codex honours `listening`, `poll_seconds`, `slow_poll_seconds` and `quiet_minutes` on Linux, and `preamble_every_turns`. The other options have no effect in Codex, and setting one says so.
 
@@ -240,7 +247,7 @@ Every agent reads `preamble_every_turns` and `wake_on_cold` under Claude Code's 
 - `ways settings set` by the core name writes the user file, or with `--project` the project's, for every agent. It removes the former names from that file and says which went, since one of them could be another agent's value.
 - `ways settings set` by a former name reaches the one agent that had it. It writes the core name in the settings of that agent's home, as `--target` does, and names the command that sets every agent. Where that home is not a target or its settings file is another agent's too, or with `--project`, it writes nothing and says what to run. The two names every agent read are written for every agent.
 - `ways settings apply` holds each key of its object to the same rules, and refuses an option the object gives two values for one file. Where one value of an option is refused, no value of it is written.
-- The settings screens and attend-chat know the core names alone, so they write for every agent. The review names the agents an option reaches and the former values the write removes. attend-chat names them on its bottom line and asks before it writes, where an agent would start, more than one is reached or a value is replaced, also with `attend.chat.confirm` off. The home rows of the install tab set one home.
+- The settings screens and attend-chat know the core names alone, so they write for every agent. The review names the agents an option reaches and the former values the write removes. attend-chat names them on its bottom line and asks before it writes, where an agent could then start turns, more than one is reached or a value is replaced, also with `attend.chat.confirm` off. The home rows of the install tab set one home.
 - `ways settings unset` by the core name removes the option from the file under every name. By a former name it removes that agent's own value alone, from the user file and from its home's settings, or with `--project` from that file. A value for every agent stays, and exit 4 says what is in force and names the command that removes it.
 - `ways settings fix` by a former name repairs that agent's own entry. `ways settings fix attend.session` covers the options under every name.
 - `ways settings lint` names each file that holds the `mods.attend.keepalive` section, and `ways settings fix attend.session`, with `--project <dir>` or `--target <home>` for another file than the user's, moves it. A value the file already holds stays, and fix says what it dropped.
@@ -249,12 +256,15 @@ Every agent reads `preamble_every_turns` and `wake_on_cold` under Claude Code's 
 
 #### Updating from 2.3.0
 
-2.3.0 ignored two places that count now. An `active` there starts turns, which are billed, once this release is installed:
+2.3.0 ignored these, and they count now. `listening: active` and `continuity.relay: on` among them start turns, which are billed, once this release is installed:
 
-- `attend.listening` written by hand under `attend:` in the ways config or a project's `.agents/ways.yaml`. It holds for every agent.
-- `harnesses.codex.extensions.attend.listening` in the settings file of the Codex home itself. It holds for that home.
+- Every option written by hand under `attend:` in the ways config or a project's `.agents/ways.yaml`. It holds for every agent. Look for `continuity.relay: on` first, since relay starts turns nobody watches.
+- Every option under `attend:` in the settings file of an agent's home. It holds for that home.
+- `harnesses.codex.extensions.attend.*` in the settings file of the Codex home itself. It holds for that home.
 
-Run `ways settings agents attend.listening` after the update. It shows the value each agent reads and the file it came from.
+One place counted and does not now: a Codex value, such as `listening: dormant`, in the settings file of a Claude Code home. Codex then reads what lies beneath, so an `active` in the user file counts for it. `ways settings lint` names each such value, with the command that sets it where it counts.
+
+After the update, run `ways settings lint`, then `ways settings agents attend.listening` and `ways settings agents attend.continuity.relay`. `agents` shows the value each agent reads and the file it came from, for the project you run it in alone. Run it in each project whose `.agents/ways.yaml` sets either option.
 
 #### Going back to an older version
 

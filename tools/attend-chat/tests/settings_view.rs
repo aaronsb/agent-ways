@@ -222,6 +222,9 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     click_on(&mut c, "attend.continuity.relay =");
     click_on(&mut c, "project ~/work/proj:");
     click_on(&mut c, "   on ");
+    // Relay starts turns, so it asks as listening does.
+    assert!(shown(&mut c).contains("attend.continuity.relay = on? may start turns in Claude Code"), "{}", shown(&mut c));
+    keys(&mut c, &[KeyCode::Char('y')]);
     assert!(read(&file).contains("relay: on"), "{}", read(&file));
 
     // A number out of range is refused inside the dialog, which keeps it.
