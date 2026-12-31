@@ -79,7 +79,9 @@ In Codex those assumptions failed without an error. The clock read 0. A script o
 ### 1. Core options are the same for every agent
 
 - Each option has one name, one meaning and one default. `attend.listening` means the same in every harness.
-- A value resolves from the harness override, then the shared value, then the default: `harnesses.<kind>.<option>`, then `<option>`. The override uses the option's own path, so any option can be set for one agent and none is special to it.
+- A value for one agent goes in the settings file of that agent's home, which ADR-184 gave every target, under the option's own name. So any option can be set for one agent and none is special to it. `ways settings set <option> <value> --target <home>` writes it. The layers are the default, the user's file, the agent home's, then the project's.
+
+  > Edited 2026-12-31, before this record was published: it first named a second override, `harnesses.<kind>.<option>`. The settings file of a target already did this for every option in the ways file, and lacked only a command that writes it.
 - Defaults do not differ by harness. When one is wrong for a harness, the engine derives a better one from a limit that harness reports, or the default changes for all.
 - `ways settings` shows, for each agent, the value in force, where it came from, and whether that harness can honour it.
 - `mods.attend.*` and `harnesses.codex.extensions.attend.*` are read as their core names. New writes use the core name.
