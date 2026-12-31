@@ -706,7 +706,7 @@ impl Harness {
             }
         };
         let mut restarts = 0;
-        start().map_err(&fail)?;
+        start().map_err(fail)?;
 
         // setsid -f returns before tmux has made the session. Wait until the
         // session is up and tagged (the same command list tags it) or has
@@ -742,7 +742,7 @@ impl Harness {
                     )));
                 }
                 restarts += 1;
-                start().map_err(&fail)?;
+                start().map_err(fail)?;
             }
             let tagged = session_owner(&tmux_name).flatten().as_deref() == Some(root_tag.as_str());
             let taken = !env_file.exists();
