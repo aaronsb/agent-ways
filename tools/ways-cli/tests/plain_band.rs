@@ -242,6 +242,27 @@ fn forced_colour_on_a_pipe_paints_no_band() {
     assert!(language.starts_with("Language Coverage Report\n=======================\n"), "{language:?}");
 }
 
+/// End what still waits to read `fifo`. The `ways` that `script` started has
+/// a session of its own, so killing `script` leaves it: a writer that comes
+/// and goes gives its read an end, and it exits. An open for writing that
+/// does not wait fails where nothing reads.
+#[cfg(unix)]
+fn release(fifo: &Path) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut quiet = 0;
+    for _ in 0..500 {
+        quiet = match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo) {
+            Ok(_) => 0,
+            Err(_) => quiet + 1,
+        };
+        if quiet == 10 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("a process still reads {}", fifo.display());
+}
+
 #[test]
 fn a_piped_hook_command_under_forced_colour_reads_no_theme() {
     // The active theme's file is a FIFO: opening it to read blocks until a
@@ -267,6 +288,8 @@ fn a_piped_hook_command_under_forced_colour_reads_no_theme() {
     if have_script() {
         let args = show("tty");
         let blocked = !exits_within(tty(&home, &args.each_ref().map(String::as_str)), Duration::from_secs(2));
+        #[cfg(unix)]
+        release(&fifo);
         assert!(blocked, "on a terminal ways reads the active theme, so the FIFO holds it");
     }
 }
