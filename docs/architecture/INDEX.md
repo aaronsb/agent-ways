@@ -247,7 +247,7 @@ _The ways engine, continued after the full 100-199 band: matching, disclosure an
 | [ADR-712](./engine/ADR-712-every-injection-candidate-in-every-lane-and-agent-thread-is-judged-after-the-refire-check-and-before-the-fire.md) | Every injection candidate in every lane and agent thread is judged, after the refire check and before the fire | accepted |
 | [ADR-713](./engine/ADR-713-the-relevance-judge-runs-on-claude-haiku-5-5-with-structured-output-and-low-effort.md) | The relevance judge runs on Claude Haiku 5.5 with structured output and low effort | accepted |
 | [ADR-714](./engine/ADR-714-gen2-judges-ways-in-agent-ways-and-calls-the-model-through-a-declared-engine-either-agent-ways-api-keys-or-a-harness-s-subscription.md) | gen2 judges ways in agent-ways and calls the model through a declared engine, either agent-ways' API keys or a harness's subscription | accepted |
-| [ADR-715](./engine/ADR-715-shown-once-per-thread-returning-ways-back-off-by-compaction.md) | A way is shown once to each agent thread, and one marked as returning comes back on a back-off counted in compactions | proposed |
+| [ADR-715](./engine/ADR-715-shown-once-per-thread-returns-when-the-agent-reads-it-again.md) | A way is shown once to each agent thread, and comes back only after the agent reads it again | proposed |
 
 ## Archived
 
