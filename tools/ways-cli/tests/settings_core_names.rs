@@ -284,6 +284,32 @@ fn unset_by_one_agents_name_never_changes_another() {
     }
 }
 
+/// A retired `attend_mod` block, which nothing reads, starts nothing when it
+/// is fixed: it goes, and each value it held is named with the command that
+/// sets it.
+#[test]
+fn fix_drops_a_retired_block_and_never_revives_it() {
+    let block = "# mine\nattend_mod:\n  # why\n  listening: active\n  wake_on_cold: true\n  keepalive:\n    enabled: true\n    windows: ['Sat 10:00-14:00']\n  typo: 1\n";
+    for args in [&[][..], &["--project", "."][..]] {
+        let f = Fx::new();
+        let file = if args.is_empty() { f.user() } else { f.overlay() };
+        f.write(&file, &format!("{block}mods:\n  attend:\n    keepwarm: 'off'\n"));
+        let (_, err, code) = f.run(&[&["settings", "fix", "attend.session"][..], args].concat());
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# mine\nmods:\n  attend:\n    keepwarm: 'off'\n");
+        for h in ["claude-code", "codex"] {
+            assert_eq!(listening(&f, h), "dormant");
+            assert_eq!(f.run(&["settings", "get", "attend.wake_on_cold", "--harness", h]).0, "false\n");
+        }
+        let at = if args.is_empty() { String::new() } else { format!(" --project {}", std::fs::canonicalize(f.root.join("proj")).unwrap().display()) };
+        for (name, set) in [("listening: active", "attend.listening active"), ("wake_on_cold: true", "attend.wake_on_cold true"), ("keepalive.enabled: true", "attend.continuity.keepalive true")] {
+            assert!(err.contains(&format!("dropped attend_mod.{name}, which nothing read; `ways settings set {set}{at}` sets it for every agent\n")), "{name}: {err}");
+        }
+        assert!(err.contains("dropped attend_mod.typo: 1, which nothing read\n"), "{err}");
+        assert_eq!(f.run(&["settings", "lint"]).2, 0);
+    }
+}
+
 /// A file with two spellings that disagree is named by every reader, on
 /// stderr, and by lint; setting the option leaves one.
 #[test]

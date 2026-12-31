@@ -288,8 +288,9 @@ fn carries(covered: &[Covered]) -> Vec<&'static retired::Move> {
 ///
 /// `fix attend.session` covers attend's options under every name a file may
 /// hold them, and so do their former names, such as `fix mods.attend`. It
-/// first moves a retired `attend_mod` section to `attend`, then an old
-/// `mods.attend.keepalive` section to `attend.continuity` with `enabled`
+/// first removes a retired `attend_mod` section, which nothing read, and
+/// names each value it held; then it moves an old `mods.attend.keepalive`
+/// section to `attend.continuity` with `enabled`
 /// renamed `keepalive`. Each value is written under the new name unless the
 /// file already holds one there or under a former name, which stays; fix
 /// names each value it dropped, and removes the old section.
@@ -307,6 +308,7 @@ fn carries(covered: &[Covered]) -> Vec<&'static retired::Move> {
 pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
     let project = resolve_project(project)?;
     let project = project.as_deref();
+    let target_dir = target;
     let target = target.map(target_config).transpose()?;
     let reg = registry();
     let sections = with_former_names(&reg, sections_for(&reg, section));
@@ -438,9 +440,14 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
             ));
         }
         touched(scope, path, false);
+        let at = match (scope, project, target_dir) {
+            (LayerScope::Project, Some(p), _) => format!(" --project {}", word(p)),
+            (LayerScope::Target, _, Some(t)) => format!(" --target {}", word(t)),
+            _ => String::new(),
+        };
         for (_, c) in &carried {
             for d in &c.dropped {
-                eprintln!("{}", d.line(path));
+                eprintln!("{}", d.line(path, &at));
             }
             for (old, into) in &c.comments_dropped {
                 eprintln!("dropped the comments inside {old} in {}: the file already has the section {into}, so the values moved one by one", path.display());

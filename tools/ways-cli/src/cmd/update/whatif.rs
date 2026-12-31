@@ -894,7 +894,7 @@ mod tests {
         assert!(text.contains("    ways-v1.41.0\n      ### Added\n      - a thing (#5)\n"), "{text}");
         assert!(!text.contains("Pre-built"), "the CI tail is dropped");
         assert!(!text.contains("ways-v1.40.0"), "the installed release is not repeated");
-        assert!(text.contains("⚠ /p/.agents/ways.yaml:3 holds attend_mod, now attend; nothing reads it: `ways settings fix attend.session --project /p` moves it"), "{text}");
+        assert!(text.contains("⚠ /p/.agents/ways.yaml:3 holds attend_mod, now attend; nothing reads it: `ways settings fix attend.session --project /p` removes it and names its values"), "{text}");
         assert!(
             text.contains("⚠ /p/.agents/ways.yaml:7 holds mods.attend.keepalive, now attend.continuity; it is still read: `ways settings fix attend.session --project /p` moves it"),
             "{text}"

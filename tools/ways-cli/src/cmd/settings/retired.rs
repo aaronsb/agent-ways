@@ -4,8 +4,9 @@
 
 //! Settings sections a rename moved, in one table ([`MOVES`]):
 //!
-//! - `attend_mod`, now `attend`. Nothing configures anything from the old
-//!   section.
+//! - `attend_mod`, whose options are under `attend` now. Nothing reads the
+//!   old section, so a fix removes it and names what it held: moved, a
+//!   forgotten value could start turns.
 //! - `mods.attend.keepalive`, now `attend.continuity` with `enabled` renamed
 //!   `keepalive`. The old keys are still read during the dual-read
 //!   period, so a file holding them loads.
@@ -46,7 +47,8 @@ pub struct Move {
     /// The argument `ways settings fix` takes to move it.
     pub fix: &'static str,
     /// Whether the old section is still read. A file holding one that is
-    /// read loads as written, so `lint` reports it as a warning.
+    /// read loads as written, so `lint` reports it as a warning, and a fix
+    /// moves it. One that is not read is removed, never revived.
     pub read: bool,
     /// The message `lint` prints, naming `ways settings fix <fix>`, which
     /// each file's own command replaces.
@@ -189,7 +191,8 @@ impl Held {
             Kind::User => format!("ways settings fix {fix}"),
             Kind::Target(dir) => format!("ways settings fix {fix} --target {}", quote(dir)),
             Kind::Project(dir) => format!("ways settings fix {fix} --project {}", quote(dir)),
-            Kind::Other => format!("moving {} to {} by hand", self.moved.old_name(), self.moved.new_name()),
+            Kind::Other if self.moved.read => format!("moving {} to {} by hand", self.moved.old_name(), self.moved.new_name()),
+            Kind::Other => format!("removing {} by hand", self.moved.old_name()),
         }
     }
 
@@ -203,8 +206,8 @@ impl Held {
     /// is still read, and the command that moves it.
     pub fn moved_line(&self) -> String {
         let at = self.line.map(|l| format!(":{l}")).unwrap_or_default();
-        let read = if self.moved.read { "it is still read" } else { "nothing reads it" };
-        format!("{}{at} holds {}, now {}; {read}: `{}` moves it", self.path.display(), self.moved.old_name(), self.moved.new_name(), self.fix())
+        let (read, does) = if self.moved.read { ("it is still read", "moves it") } else { ("nothing reads it", "removes it and names its values") };
+        format!("{}{at} holds {}, now {}; {read}: `{}` {does}", self.path.display(), self.moved.old_name(), self.moved.new_name(), self.fix())
     }
 
     /// The finding as `lint` prints it: the file, the line, the key, and the
@@ -331,16 +334,26 @@ pub enum Why {
     /// A part of the new path holds a value that is not a mapping, which
     /// stays: its dotted name and the value, shown.
     Shape(String, String),
+    /// Nothing read the section: the value, and the option it is for now,
+    /// where there is one.
+    Retired(String, Option<String>),
 }
 
 impl Dropped {
-    /// The line `fix` prints for it, naming the file it worked on.
-    pub fn line(&self, file: &Path) -> String {
+    /// The line `fix` prints for it, naming the file it worked on. `at` is
+    /// what `ways settings set` takes to write there, such as
+    /// ` --project <dir>`.
+    pub fn line(&self, file: &Path, at: &str) -> String {
         let file = file.display();
         match &self.why {
             Why::Held(to) => format!("dropped {}: {to} already holds a value in {file}, which stays", self.name),
             Why::NotMapping(v) => format!("dropped {}: it is `{v}`, not a section of keys, so nothing moved from {file}", self.name),
             Why::Shape(at, v) => format!("dropped {}: {at} is `{v}` in {file}, not a section of keys, and it stays", self.name),
+            Why::Retired(v, None) => format!("dropped {}: {v}, which nothing read", self.name),
+            Why::Retired(v, Some(now)) => {
+                let v_word = crate::cmd::lifecycle::shell_word(v);
+                format!("dropped {}: {v}, which nothing read; `ways settings set {now} {v_word}{at}` sets it for every agent", self.name)
+            }
         }
     }
 }
@@ -452,16 +465,17 @@ fn moved_block(text: &str, r: std::ops::Range<usize>, m: &Move, old: &[String]) 
     Doc::parse(&out).ok()
 }
 
-/// Move the old section of `m` to its new name in `d`.
+/// Move the old section of `m` to its new name in `d`, or remove it where
+/// nothing read it ([`drop_unread`]).
 ///
 /// Where the file has nothing at the new section's first new key, the
-/// block is renamed in place, or moved to the end of the file where the new
-/// section is in another place: its header takes the new name, the lines
-/// under it move with it, and the keys `m` renames take their new names, so
-/// its comments, inline ones included, stay with their values. Otherwise each value is written under the new name unless
-/// the file already holds one there, or a part of the new path holds a
-/// value that is not a mapping, and the old block goes with the comments
-/// inside it. Returns what was dropped and why.
+/// block moves to the end of the file: its header takes the new name, the
+/// lines under it move with it, and the keys `m` renames take their new
+/// names, so its comments, inline ones included, stay with their values.
+/// Otherwise each value is written under the new name unless the file
+/// already holds one there, or a part of the new path holds a value that is
+/// not a mapping, and the old block goes with the comments inside it.
+/// Returns what was dropped and why.
 ///
 /// Where the file already sets one of the options, under the core name or a
 /// former one, that value stays: it was the one read.
@@ -469,21 +483,11 @@ fn moved_block(text: &str, r: std::ops::Range<usize>, m: &Move, old: &[String]) 
 /// References:
 /// - ADR-521 item 1: new writes use the core name.
 pub fn carry(d: &mut Doc, m: &Move) -> Result<Carried, EditError> {
-    let mut out = carry_one(d, m)?;
-    // `attend_mod` can hold the keepalive section, which it has moved to a
-    // place no key has.
-    if *m == ATTEND_MOD {
-        let c = carry_one(d, &Move { from: &["attend", "keepalive"], ..KEEPALIVE })?;
-        out.dropped.extend(c.dropped);
-        out.comments_dropped.extend(c.comments_dropped);
-    }
-    Ok(out)
-}
-
-/// [`carry`] of the one section `m` names.
-fn carry_one(d: &mut Doc, m: &Move) -> Result<Carried, EditError> {
     let Some(key) = m.old_path_in(d) else { return Ok(Carried::default()) };
     let old = d.get(&key).cloned().expect("held");
+    if !m.read {
+        return drop_unread(d, m, &key, &old);
+    }
     let mut out = Carried::default();
     if !matches!(old, Value::Mapping(_) | Value::Null) {
         out.dropped.push(Dropped { name: m.old_name(), why: Why::NotMapping(shown(&old)) });
@@ -495,24 +499,12 @@ fn carry_one(d: &mut Doc, m: &Move) -> Result<Carried, EditError> {
     let want = m.moved_value(&old);
     let text = d.text();
     let range = d.line_of(&key).and_then(|l| block(&text, l - 1, &key[key.len() - 1]));
-    // Renamed in place, when the old section sits one key past the part of
-    // the path it shares with the new one, there is nothing to merge into
-    // under either name, and the renamed text reads back as the same values.
-    let sibling = m.split(&key).0 + 1 == key.len();
     let merge_into = m.merge_target_from(&key);
     let other_names = former_names(&to);
     let empty = d.get(&merge_into).is_none() && other_names.iter().all(|p| *p == key || d.get(p).is_none());
-    if let (true, true, Some(r)) = (sibling, empty, range.clone()) {
-        if let Ok(renamed) = Doc::parse(&splice(&text, r.clone(), &renamed_block(&text, r, m, &key))) {
-            if renamed.get(&key).is_none() && value_at(renamed.value(), &to) == Some(&want) {
-                *d = renamed;
-                return Ok(out);
-            }
-        }
-    }
-    // Cut out and put at the end of the file, for a section that moves to
-    // another place, under the same conditions.
-    if let (false, true, Some(r)) = (sibling, empty, range.clone()) {
+    // The block whole, where there is nothing to merge into under any name
+    // and the moved text reads back as the same values.
+    if let (true, Some(r)) = (empty, range.clone()) {
         if let Some(moved) = moved_block(&text, r, m, &key) {
             if moved.get(&key).is_none() && value_at(moved.value(), &to) == Some(&want) {
                 *d = moved;
@@ -568,6 +560,35 @@ fn carry_one(d: &mut Doc, m: &Move) -> Result<Carried, EditError> {
     Ok(out)
 }
 
+/// Remove the section at `key`, holding `old`, which nothing read: each
+/// value is named, with the option it is for now, and none is written.
+fn drop_unread(d: &mut Doc, m: &Move, key: &[String], old: &Value) -> Result<Carried, EditError> {
+    let mut leaves = Vec::new();
+    leaves_of(old, &mut Vec::new(), &mut leaves);
+    if !matches!(old, Value::Mapping(_) | Value::Null) {
+        leaves.push((Vec::new(), old.clone()));
+    }
+    let now = |rel: &[String]| {
+        let former: Vec<String> = ["mods", "attend"].iter().map(|s| s.to_string()).chain(rel.iter().cloned()).collect();
+        let keys = ways_core::settings::SCHEMA.keys.iter();
+        let core = agent_settings::Former::core_of(ways_core::settings::FORMER, &former);
+        keys.into_iter().find(|k| k.is_was_path(&former) || core.as_ref().is_some_and(|c| k.match_path(c).is_some())).map(|k| k.name.to_string())
+    };
+    let dropped = leaves
+        .into_iter()
+        .map(|(rel, v)| Dropped { name: std::iter::once(m.old_name()).chain(rel.iter().cloned()).collect::<Vec<_>>().join("."), why: Why::Retired(super::plain(Some(&v)), now(&rel)) })
+        .collect();
+    let text = d.text();
+    match d.line_of(key).and_then(|l| block(&text, l - 1, &key[key.len() - 1])) {
+        Some(r) => *d = Doc::parse(&splice(&text, r, &[]))?,
+        None => {
+            d.unset(key)?;
+        }
+    }
+    prune_empty_parents(d, key)?;
+    Ok(Carried { dropped, comments_dropped: Vec::new() })
+}
+
 /// The other names Claude Code read the option or section at `core` under:
 /// what the old sections held was its own.
 fn former_names(core: &[String]) -> Vec<Vec<String>> {
@@ -621,10 +642,6 @@ mod tests {
         (d.text(), c)
     }
 
-    fn carried(text: &str) -> (String, Carried) {
-        carried_by(&ATTEND_MOD, text)
-    }
-
     fn names(c: &Carried) -> Vec<&str> {
         c.dropped.iter().map(|d| d.name.as_str()).collect()
     }
@@ -637,41 +654,37 @@ mod tests {
         serde_yaml::from_str(text).unwrap()
     }
 
+    /// The retired section goes whole, its comments with it, and nothing it
+    /// held is written: each value is named, with the option it is for now.
     #[test]
-    fn the_section_moves_under_its_new_name() {
-        assert_eq!(carried("attend_mod:\n  listening: active\n"), ("attend:\n  listening: active\n".to_string(), Carried::default()));
-        let (text, c) = carried("# mine\nattend_mod:\n  continuity:\n    windows: [\"Sat 10:00-14:00\"]\n    keepalive: false\n");
-        assert!(c.dropped.is_empty());
-        assert!(text.starts_with("# mine\n"), "{text}");
+    fn a_section_nothing_read_is_removed_and_its_values_named() {
+        let (text, c) = carried_by(&ATTEND_MOD, "# mine\nattend_mod:\n  # why\n  listening: active\n  keepalive:\n    enabled: true\n  continuity:\n    windows: [\"Sat 10:00-14:00\"]\n  typo: 1\n# about other\nother: 1\n");
+        assert_eq!(text, "# mine\n# about other\nother: 1\n");
+        let got: Vec<(&str, &Why)> = c.dropped.iter().map(|d| (d.name.as_str(), &d.why)).collect();
+        let was = |v: &str, now: Option<&str>| Why::Retired(v.into(), now.map(str::to_string));
         assert_eq!(
-            yaml(&text),
-            yaml("attend: {continuity: {windows: [\"Sat 10:00-14:00\"], keepalive: false}}")
+            got,
+            [
+                ("attend_mod.listening", &was("active", Some("attend.listening"))),
+                ("attend_mod.keepalive.enabled", &was("true", Some("attend.continuity.keepalive"))),
+                ("attend_mod.continuity.windows", &was("[\"Sat 10:00-14:00\"]", Some("attend.continuity.windows"))),
+                ("attend_mod.typo", &was("1", None)),
+            ]
         );
+        for (text, left) in [("attend_mod: true\n", ""), ("attend_mod: {listening: active}\nother: 1\n", "other: 1")] {
+            let (text, c) = carried_by(&ATTEND_MOD, text);
+            assert_eq!((text.trim(), c.dropped.len()), (left, 1));
+        }
     }
 
-    /// Review finding 4: renamed in place, every comment stays with its value.
-    #[test]
-    fn a_section_renamed_in_place_keeps_its_comments() {
-        let input = "# top\nattend_mod:\n  # why active\n  listening: active # inline\n  continuity:\n    # weekdays only\n    windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n";
-        let (text, c) = carried(input);
-        assert_eq!(
-            text,
-            input.replace("attend_mod:", "attend:")
-        );
-        assert_eq!(c, Carried::default());
-    }
-
-    /// Review finding 4: merged into an existing section, the old block goes
-    /// whole, its comments with it, and the caller is told.
+    /// Merged into an existing section, the old block goes whole, its
+    /// comments with it, and the caller is told.
     #[test]
     fn merged_into_an_existing_section_the_comments_go_with_the_block() {
-        let (text, c) = carried("attend:\n  keepwarm: 'off'\nattend_mod:\n  # why active\n  listening: active\n# about other\nother: 1\n");
-        assert!(!text.contains("# why active") && text.contains("# about other\nother: 1"), "{text}");
-        assert_eq!(c.comments_dropped, [("attend_mod".to_string(), "attend".to_string())]);
-        assert_eq!(
-            yaml(&text),
-            yaml("{attend: {keepwarm: 'off', listening: active}, other: 1}")
-        );
+        let (text, c) = carried_by(&KEEPALIVE, "attend:\n  continuity:\n    relay: 'off'\nmods:\n  attend:\n    keepalive:\n      # why\n      wrap: send\n# about other\nother: 1\n");
+        assert!(!text.contains("# why") && text.contains("# about other\nother: 1"), "{text}");
+        assert_eq!(c.comments_dropped, [("mods.attend.keepalive".to_string(), "attend".to_string())]);
+        assert_eq!(yaml(&text), yaml("{attend: {continuity: {relay: 'off', wrap: send}}, other: 1}"));
     }
 
     /// A fix writes the core name, so a file that held only the old sections
@@ -682,17 +695,9 @@ mod tests {
     /// - ADR-521 item 1: new writes use the core name.
     #[test]
     fn a_fixed_file_holds_no_mods_key() {
-        let (text, c) = carried("attend_mod:\n  listening: active\n");
-        assert!(c.dropped.is_empty() && !text.contains("mods:"), "{text}");
         let (text, c) = carried_by(&KEEPALIVE, "mods:\n  attend:\n    keepalive:\n      enabled: true\n      wrap: send\nother: 1\n");
         assert!(c.dropped.is_empty() && !text.contains("mods:"), "{text}");
         assert_eq!(yaml(&text), yaml("{other: 1, attend: {continuity: {keepalive: true, wrap: send}}}"));
-        let mut d = Doc::parse("attend_mod:\n  keepalive:\n    enabled: false\n").unwrap();
-        for m in MOVES {
-            carry(&mut d, m).unwrap();
-        }
-        assert!(!d.text().contains("mods:"), "{}", d.text());
-        assert_eq!(yaml(&d.text()), yaml("attend: {continuity: {keepalive: false}}"));
         let (text, c) = carried_by(&KEEPALIVE, "mods:\n  attend:\n    keepalive:\n      # on here\n      enabled: true # inline\n    keepwarm: on\nother: 1\n");
         assert_eq!((text.as_str(), c), ("mods:\n  attend:\n    keepwarm: on\nother: 1\nattend:\n  continuity:\n    # on here\n    keepalive: true # inline\n", Carried::default()));
     }
@@ -702,32 +707,30 @@ mod tests {
     #[test]
     fn a_value_already_under_any_name_is_kept_and_the_old_one_named() {
         for (at, held) in [
-            ("attend", "attend:\n  listening: dormant\n"),
-            ("mods.attend", "mods:\n  attend:\n    listening: dormant\n"),
-            ("harnesses.claude-code.extensions.attend", &*format!("{HC}      attend:\n        listening: dormant\n")),
+            ("attend", "attend:\n  continuity:\n    wrap: file\n"),
+            ("harnesses.claude-code.extensions.attend", &*format!("{HC}      attend:\n        continuity:\n          wrap: file\n")),
         ] {
-            let (text, c) = carried(&format!("{held}attend_mod:\n  listening: active\n  keepwarm: off\n"));
-            assert_eq!(names(&c), ["attend_mod.listening"], "{text}");
-            assert_eq!(c.dropped[0].why, Why::Held(format!("{at}.listening")));
-            assert!(!text.contains("active") && text.starts_with(held), "{text}");
-            assert!(text.contains("keepwarm: 'off'") || text.contains("keepwarm: off"), "{text}");
+            let (text, c) = carried_by(&KEEPALIVE, &format!("{held}mods:\n  attend:\n    keepalive:\n      wrap: send\n      enabled: false\n"));
+            assert_eq!(names(&c), ["mods.attend.keepalive.wrap"], "{text}");
+            assert_eq!(c.dropped[0].why, Why::Held(format!("{at}.continuity.wrap")));
+            assert!(!text.contains("send") && text.contains("wrap: file") && text.contains("keepalive: false"), "{text}");
         }
     }
 
-    /// Review findings 6 and 7: each dropped value says why.
+    /// Each dropped value says why.
     #[test]
     fn each_dropped_value_has_its_reason() {
-        let (text, c) = carried("attend_mod: true\n");
+        let (text, c) = carried_by(&KEEPALIVE, "mods:\n  attend:\n    keepalive: true\n");
         assert_eq!(text.trim(), "");
-        assert_eq!(c.dropped, [Dropped { name: "attend_mod".into(), why: Why::NotMapping("true".into()) }]);
-        let (text, c) = carried("mods:\n  attend:\n    continuity: off\nattend_mod:\n  continuity:\n    keepalive: true\n");
+        assert_eq!(c.dropped, [Dropped { name: "mods.attend.keepalive".into(), why: Why::NotMapping("true".into()) }]);
+        let (text, c) = carried_by(&KEEPALIVE, "mods:\n  attend:\n    continuity: off\n    keepalive:\n      enabled: true\n");
         assert_eq!(yaml(&text), yaml("mods: {attend: {continuity: 'off'}}"), "the value the file holds stays");
         assert_eq!(c.dropped[0].why, Why::Shape("mods.attend.continuity".into(), "off".into()));
     }
 
     #[test]
     fn a_file_without_the_section_is_left_as_it_is() {
-        assert_eq!(carried("mods:\n  attend:\n    listening: active\n"), ("mods:\n  attend:\n    listening: active\n".to_string(), Carried::default()));
+        assert_eq!(carried_by(&ATTEND_MOD, "mods:\n  attend:\n    listening: active\n"), ("mods:\n  attend:\n    listening: active\n".to_string(), Carried::default()));
     }
 
     /// The keepalive section moves with its comments from under either

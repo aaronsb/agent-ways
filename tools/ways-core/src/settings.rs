@@ -223,7 +223,7 @@ pub const COPY_AS_RETIRED: &str = "`mods.ways-theme.copy_as` was retired by ADR-
 
 /// What a file that still holds `attend_mod` is told: nothing reads it, and
 /// the command that moves its values (ADR-512 item 2).
-pub const ATTEND_MOD_RETIRED: &str = "`attend_mod` is retired and ignored; its keys are now under `attend`, for every agent, and `ways settings fix attend.session` moves them";
+pub const ATTEND_MOD_RETIRED: &str = "`attend_mod` is retired and ignored; `ways settings fix attend.session` removes it, and names each value it held with the command that sets it";
 
 /// The mods agent-ways ships to Claude Code, by the name of their entry
 /// under `mods`, with the doc of that entry. The plugins
