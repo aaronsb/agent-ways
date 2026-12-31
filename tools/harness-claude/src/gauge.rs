@@ -28,12 +28,12 @@ pub struct UsageEntry {
 /// inside one sensor poll interval still fits with room to spare.
 pub const USAGE_TAIL_LEN: usize = 32;
 
-/// The transcript `ways context` reads: that of `session_id`, else the
-/// session Claude Code names in this shell, else the newest of
-/// `project_dir` or the caller's project.
-pub fn locate(project_dir: Option<&str>, session_id: Option<&str>) -> Result<PathBuf> {
+/// The transcript `ways context` reads for a shell no session is known for:
+/// the newest of `project_dir`, or without one that of the session Claude
+/// Code names in this shell, else the newest of the caller's project.
+pub fn locate(project_dir: Option<&str>) -> Result<PathBuf> {
     let var = harness_api::HarnessKind::ClaudeCode.registered().session_var;
-    resolve_transcript(project_dir, session_id, std::env::var(var).ok().as_deref(), &crate::transcripts_root())
+    resolve_transcript(project_dir, None, std::env::var(var).ok().as_deref(), &crate::transcripts_root())
 }
 
 /// The last [`USAGE_TAIL_LEN`] turns' usage in the transcript at `path`,

@@ -11,11 +11,13 @@
 use anyhow::Result;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use harness_api::{HarnessKind, Owner, WindowSource};
-use harness_claude::gauge;
+use crate::cmd::harness;
+use harness_api::{HarnessKind, Owner, Thread, Usage, WindowSource};
 use ways_core::context_fill::ContextFill;
 
 pub struct ContextInfo {
+    /// The harness whose adapter gave the figures.
+    harness: HarnessKind,
     pub tokens_used: u64,
     pub tokens_total: u64,
     pub tokens_remaining: u64,
@@ -32,55 +34,67 @@ pub struct ContextInfo {
     pub transcript: String,
 }
 
-/// Get context info for the current session. Used by `ways context` and `ways session ways`.
-///
-/// When `session_id` is provided, the transcript is located by scanning
-/// `~/.claude/projects/*/<session_id>.jsonl` — this is robust against
-/// cwd/project mismatches (e.g. a session rooted in `~/.claude` while the
-/// shell cwd is elsewhere). Falls back to `project_dir` + newest-transcript
-/// lookup when no session id is given.
-pub fn get_context(project_dir: Option<&str>) -> Result<ContextInfo> {
-    get_context_inner(project_dir, None)
+/// The figures of the newest session `harness` has in `project_dir`, or in
+/// the caller's project: for a shell that no session is known for.
+fn context_near(harness: HarnessKind, project_dir: Option<&str>) -> Result<ContextInfo> {
+    let usage = reader(harness)?;
+    context_in(harness, usage.as_ref(), harness::newest_record(harness, project_dir)?)
 }
 
-/// Like `get_context`, but pinned to a known session id. Locates the
-/// transcript by session id across all project dirs rather than guessing
-/// the project from cwd.
+/// The figures of session `session_id`, from its own harness's adapter. The
+/// record is found by session id across all projects, so a session rooted in
+/// one folder is found from a shell in another.
 pub fn get_context_for_session(session_id: &str) -> Result<ContextInfo> {
-    reports_usage(crate::session::harness_of_session(session_id))?;
-    get_context_inner(None, Some(session_id))
+    context_of(crate::session::harness_of_session(session_id), session_id)
 }
 
-/// Like `get_context`, but reads one named transcript file. This is the path
-/// a hook payload hands over as `transcript_path`: authoritative for the
-/// invoking agent (a subagent's own transcript, not its parent's) and free of
-/// the directory walk the session-id lookup pays.
+fn context_of(harness: HarnessKind, session_id: &str) -> Result<ContextInfo> {
+    let usage = reader(harness)?;
+    let record = usage.record(&Thread { session_id, ..Thread::default() });
+    context_in(harness, usage.as_ref(), record.ok_or_else(|| anyhow::anyhow!("No transcript found for session: {session_id}"))?)
+}
+
+/// The figures of one named record. This is the path a hook payload hands
+/// over as `transcript_path`: authoritative for the invoking agent (a
+/// subagent's own transcript, not its parent's) and free of the directory
+/// walk the session-id lookup pays.
 pub fn get_context_for_transcript(transcript: &str) -> Result<ContextInfo> {
     let path = PathBuf::from(transcript);
     if !path.is_file() {
         anyhow::bail!("No transcript at: {transcript}");
     }
-    context_from_transcript(path)
+    let usage = reader(harness::here())?;
+    context_in(harness::here(), usage.as_ref(), path)
 }
 
-/// The project heuristic for a session already known by id: the newest
-/// transcript of `project_dir`, for a Claude Code session whose own is not
-/// found. An error for a session of another harness, whose figures no Claude
-/// Code transcript holds.
+/// The project heuristic for a session already known by id: the newest record
+/// of `project_dir`, for a session whose own is not found. An error for a
+/// harness whose newest agent-ways cannot tell.
 pub fn get_context_near_session(session_id: &str, project_dir: &str) -> Result<ContextInfo> {
-    reports_usage(crate::session::harness_of_session(session_id))?;
-    get_context(Some(project_dir))
+    context_near(crate::session::harness_of_session(session_id), Some(project_dir))
 }
 
-/// Refuse a harness whose usage is unknown: any figure the gauge gave would
-/// be another session's.
-fn reports_usage(harness: HarnessKind) -> Result<()> {
-    if crate::cmd::harness::usage(harness).is_none() {
+/// The usage reader of `harness`, or why its figures are unknown.
+fn reader(harness: HarnessKind) -> Result<Box<dyn Usage>> {
+    harness::usage(harness).ok_or_else(|| {
         let row = harness.registered();
         let why = row.support(harness_api::Facility::TokenPosition).reason().unwrap_or("agent-ways knows no way to read its token counts");
-        anyhow::bail!("context usage is unavailable for a {} session: {why}", row.name);
-    }
-    Ok(())
+        anyhow::anyhow!("context usage is unavailable for a {} session: {why}", row.name)
+    })
+}
+
+/// The token count and the window of session `session_id`, in thousands, each
+/// `None` when unknown, both from one answer of its harness's adapter. With
+/// nothing on record they are `position` and the window the harness is assumed
+/// to have before a first turn.
+pub(crate) fn gauge_k(harness: HarnessKind, session_id: &str, position: Option<u64>) -> (Option<u64>, Option<u64>) {
+    let thread = Thread { session_id, ..Thread::default() };
+    let seen = harness::usage(harness).and_then(|u| u.usage(&thread, Owner::Own).known());
+    let (tokens, window) = match seen {
+        Some(u) => (Some(u.context_tokens), u.window.known().map(|w| w.tokens)),
+        None => (position, position.and(harness::assumed_window(harness).known())),
+    };
+    (tokens.map(|t| t / 1000), window.map(|w| w / 1000))
 }
 
 /// Accurate context-fill percentage (0–100) from a transcript file path.
@@ -102,25 +116,31 @@ pub fn pct_used_from_transcript(transcript: &str) -> Option<u64> {
 /// The fill the record at `path` reports for the caller's own session, read
 /// by the adapter of the harness this process serves; `None` when unknown.
 fn fill_in(path: &Path) -> Option<ContextFill> {
-    crate::cmd::harness::own_usage()?.read(path, Owner::Own).known().and_then(ContextFill::from_usage)
+    fill_of(harness::usage(harness::here())?.as_ref(), path)
 }
 
-fn get_context_inner(project_dir: Option<&str>, session_id: Option<&str>) -> Result<ContextInfo> {
-    context_from_transcript(gauge::locate(project_dir, session_id)?)
+fn fill_of(usage: &dyn Usage, path: &Path) -> Option<ContextFill> {
+    usage.read(path, Owner::Own).known().and_then(ContextFill::from_usage)
 }
 
-/// Read one transcript file into a `ContextInfo`: model, window, usage.
-fn context_from_transcript(transcript: PathBuf) -> Result<ContextInfo> {
+/// What `usage` reads in one record, as a `ContextInfo`: model, window, usage.
+fn context_in(harness: HarnessKind, usage: &dyn Usage, transcript: PathBuf) -> Result<ContextInfo> {
     let session = transcript
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_string();
 
-    let fill = fill_in(&transcript).ok_or_else(|| anyhow::anyhow!("No usage could be read from: {}", transcript.display()))?;
+    let Some(fill) = fill_of(usage, &transcript) else {
+        // A reader answers unknown for a file it cannot read. Say why it
+        // could not, where that is the cause.
+        std::fs::read_to_string(&transcript)?;
+        anyhow::bail!("No usage could be read from: {}", transcript.display());
+    };
     let pct_used = fill.pct_used();
 
     Ok(ContextInfo {
+        harness,
         tokens_used: fill.tokens_used,
         tokens_total: fill.window.tokens,
         tokens_remaining: fill.tokens_remaining(),
@@ -137,17 +157,23 @@ fn context_from_transcript(transcript: PathBuf) -> Result<ContextInfo> {
 pub fn run(project: Option<&str>, session: Option<&str>, json_out: bool) -> Result<()> {
     let ctx = match (session, project) {
         (Some(sid), _) => get_context_for_session(sid)?,
-        (None, Some(_)) => get_context(project)?,
-        (None, None) => {
-            if let Some((harness, _)) = crate::session::caller() {
-                reports_usage(harness)?;
+        (None, Some(_)) => context_near(harness::here(), project)?,
+        (None, None) => match crate::session::caller() {
+            Some((harness, bound)) => {
+                // The shell's own variable first: it names the session this
+                // command was typed in.
+                let named = std::env::var(harness.registered().session_var).ok().filter(|s| !s.is_empty());
+                match named.or(bound) {
+                    Some(id) => context_of(harness, &id)?,
+                    None => context_near(harness, None)?,
+                }
             }
-            get_context(None)?
-        }
+            None => context_near(harness::here(), None)?,
+        },
     };
 
     if json_out {
-        let usage_tail = gauge::usage_tail(Path::new(&ctx.transcript));
+        let usage_tail = harness::usage_tail(ctx.harness, Path::new(&ctx.transcript));
         let output = json!({
             "tokens_used": ctx.tokens_used,
             "tokens_remaining": ctx.tokens_remaining,
@@ -234,6 +260,7 @@ use agent_theme::{paint, Role, Style};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use harness_api::{ContextWindow, CountSource, Limit, TurnUsage};
     use std::io::Write;
 
     #[test]
@@ -251,5 +278,39 @@ mod tests {
         let pct = pct_used_from_transcript(path.to_str().unwrap());
         let _ = std::fs::remove_file(&path);
         assert_eq!(pct, Some(50));
+    }
+
+    /// An adapter that has a record of every session, at 42,000 tokens of a
+    /// window it does not know for the session `windowless`.
+    struct Reporting;
+
+    impl Usage for Reporting {
+        fn record(&self, thread: &Thread<'_>) -> Option<PathBuf> {
+            Some(Path::new("/reporting").join(thread.session_id))
+        }
+
+        fn read(&self, path: &Path, _: Owner) -> Limit<TurnUsage> {
+            let window = ContextWindow { tokens: 100_000, source: WindowSource::ModelTable };
+            let window = if path.ends_with("windowless") { Limit::Unknown } else { Limit::Known(window) };
+            Limit::Known(TurnUsage { context_tokens: 42_000, model: Some("m".into()), source: CountSource::Reported, window })
+        }
+    }
+
+    /// A session's figures come from its own harness's adapter: another
+    /// harness that reports usage is not answered with Claude Code's.
+    #[test]
+    fn a_sessions_figures_come_from_its_own_adapter() {
+        harness::with_usage(HarnessKind::Codex, || Box::new(Reporting), || {
+            let ctx = context_of(HarnessKind::Codex, "s").unwrap();
+            assert_eq!((ctx.tokens_used, ctx.tokens_total, ctx.transcript.as_str()), (42_000, 100_000, "/reporting/s"));
+            assert!(context_of(HarnessKind::Codex, "windowless").is_err(), "a fill needs a window");
+            assert_eq!(gauge_k(HarnessKind::Codex, "s", None), (Some(42), Some(100)));
+            assert_eq!(gauge_k(HarnessKind::Codex, "windowless", None), (Some(42), None), "and the count stands without one");
+            // The project's newest is Claude Code's to find.
+            assert!(context_near(HarnessKind::Codex, Some("/p")).is_err());
+        });
+        assert!(context_of(HarnessKind::Codex, "s").is_err(), "without a reader it is unavailable");
+        assert_eq!(gauge_k(HarnessKind::Codex, "s", None), (None, None));
+        assert_eq!(gauge_k(HarnessKind::ClaudeCode, "no-such-session", Some(0)), (Some(0), Some(200)));
     }
 }

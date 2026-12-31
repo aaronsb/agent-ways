@@ -11,7 +11,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::cmd::{context, harness};
+use crate::cmd::context;
 use crate::cmd::render::{self, WayRow};
 use crate::session::{self, shown::Standing};
 
@@ -117,12 +117,8 @@ pub fn run(session: Option<&str>, sort: &str, json_out: bool, matched: bool) -> 
     // the session's project (e.g. a session rooted in ~/.claude while the
     // shell has cd'd elsewhere) — otherwise the cwd-walk can land on
     // ~/.claude (global config) and miss the real transcript.
-    let (current_tokens_k, context_window_k) = match context::get_context_for_session(&session_id) {
-        Ok(ctx) => (Some(ctx.tokens_used / 1000), Some(ctx.tokens_total / 1000)),
-        // Nothing on record: the position, where the harness reports one, in
-        // its assumed window, else both unknown.
-        Err(_) => session::token_position(&session_id).map(|tokens| (tokens / 1000, harness::ASSUMED_WINDOW / 1000)).unzip(),
-    };
+    let harness = session::harness_of_session(&session_id);
+    let (current_tokens_k, context_window_k) = context::gauge_k(harness, &session_id, session::token_position(&session_id));
 
     // Collect metrics from JSONL (has trigger, depth, parent)
     let metrics = load_metrics(&session_id);
