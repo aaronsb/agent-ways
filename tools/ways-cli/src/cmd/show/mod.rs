@@ -156,7 +156,8 @@ impl ContextBudget {
         })
     }
 
-    fn measure(&self, text: &str) -> usize {
+    /// The size of `text` in this budget's units.
+    pub fn measure(&self, text: &str) -> usize {
         self.limit.measure(text)
     }
 
@@ -182,36 +183,38 @@ impl ContextBudget {
         }
     }
 
-    /// `text` cut to the room left, for a unit that must reach the agent even
-    /// when it does not fit whole, such as the core posture. Where an output
-    /// over the limit is dropped it is the head of `text` up to the last line
-    /// break that fits, followed by [`CUT_NOTE`], or nothing when not even the
-    /// note fits; as a harness that previews keeps the head itself. Otherwise,
-    /// and when `text` fits, `text` as it is. Charges nothing.
-    pub fn cut_to_fit(&self, text: &str) -> String {
-        if self.limit.over == Over::Preview || self.measure(text) <= self.room() {
-            return text.to_string();
-        }
-        self.cut(text, self.room())
-    }
-
     /// The core posture in the room left: `index`, the ways its macro lists,
-    /// then `posture`, its own text. Where both do not fit, the index is cut
-    /// first, at a line break, and ends in [`CUT_NOTE`]: the agent can search
-    /// for a way it was not told of, and not for a rule. A posture that does
-    /// not fit alone goes without the index, through
-    /// [`ContextBudget::cut_to_fit`]. Charges nothing.
-    pub fn fit_core(&self, index: &str, posture: &str) -> String {
+    /// then `posture`, its own text, and the line that follows a compaction.
+    /// `line` gives that line within the units it is offered, or `None`.
+    ///
+    /// Where index and posture fit, they are whole and the line gets what is
+    /// left. Where they do not, the index gives way first, then the line down
+    /// to the room beside a whole posture. A posture that does not fit alone
+    /// is cut, and the line has its room before that cut, up to half of it.
+    /// A cut is at a line break and ends in [`CUT_NOTE`]. The agent can search
+    /// for a way it was not told of, and not for a rule. Charges nothing.
+    ///
+    /// References:
+    /// - ADR-715 item 3: the line after a compaction.
+    pub fn fit_core(&self, index: &str, posture: &str, line: impl FnOnce(usize) -> Option<String>) -> (String, Option<String>) {
+        const GAP: usize = 2;
+        let room = self.room();
         let whole = format!("{index}{posture}");
-        if self.measure(&whole) <= self.room() {
-            return whole;
+        let (size, own) = (self.measure(&whole), self.measure(posture));
+        if size <= room {
+            let line = if size > 0 { line(room.saturating_sub(size + GAP)) } else { None };
+            return (whole, line);
         }
-        let Some(left) = self.room().checked_sub(self.measure(posture)) else { return self.cut_to_fit(posture) };
-        let index = self.cut(index, left.saturating_sub(2));
-        if index.is_empty() {
-            return posture.to_string();
+        let beside = if own <= room { room - own } else { room / 2 };
+        if own > room && self.cut(posture, room - beside).is_empty() {
+            return (String::new(), None);
         }
-        format!("{index}\n\n{posture}")
+        let line = line(beside.saturating_sub(GAP));
+        let left = room - line.as_deref().map_or(0, |l| self.measure(l) + GAP);
+        let Some(rest) = left.checked_sub(own) else { return (self.cut(posture, left), line) };
+        let index = self.cut(index, rest.saturating_sub(GAP));
+        let gap = if index.is_empty() { "" } else { "\n\n" };
+        (format!("{}{gap}{posture}", index.trim_start()), line)
     }
 
     /// The units left in this invocation.
@@ -271,7 +274,7 @@ impl ContextBudget {
     }
 }
 
-/// What ends a unit [`ContextBudget::cut_to_fit`] cut short.
+/// What ends a text [`ContextBudget::fit_core`] cut short.
 pub const CUT_NOTE: &str = "\n\n[Cut to fit this hook's size limit.]";
 
 /// The byte cap the hook budgets of a [`with_byte_cap`] run take; 0 outside

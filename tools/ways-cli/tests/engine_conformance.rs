@@ -327,35 +327,66 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
     held
 }
 
-/// Where the core posture and the index its macro prints do not both fit, the
-/// index gives way first, in every harness and under an unknown limit too.
-#[test]
-fn a_long_index_gives_way_to_the_posture() {
+/// The core posture agent-ways ships.
+fn shipped_posture() -> String {
+    std::fs::read_to_string(format!("{}/../../hooks/ways/core.md", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+/// What a long index leaves, for a posture of `posture` text. In every
+/// harness, and under an unknown limit too, the posture's own text comes
+/// before any of the index; after a compaction the line that names the ways
+/// shown is there as well; and no prompt repeats a posture that was cut.
+fn play_a_long_index(index: usize, adapter: &Adapter, posture: &str) {
     use std::os::unix::fs::PermissionsExt;
+    let scenario = Scenario { name: "index", options: "", ways: &[("c/word", "pattern: \\bprobe\\b", 40)], steps: &[] };
+    let w = World::new(&scenario, index, adapter.name);
+    let corpus = w.home().join(".local/share/agent-ways/hooks/ways");
+    let script = corpus.join("macro.sh");
+    std::fs::write(&script, "#!/bin/sh\ni=1; while [ $i -le 400 ]; do echo \"| way/number-$i | what it is about |\"; i=$((i+1)); done\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(corpus.join("core.md"), posture).unwrap();
+    // Each harness offers the tool the line names.
+    let server = w.home().join(".local/share/agent-ways/bin/ways-mcp");
+    std::fs::write(w.home().join(".claude.json"), json!({ "mcpServers": { "agent-ways": { "command": server } } }).to_string()).unwrap();
+    std::fs::create_dir_all(w.home().join(".claude")).unwrap();
+    std::fs::write(w.home().join(".claude/settings.json"), "{}").unwrap();
+    std::fs::create_dir_all(w.home().join(".codex")).unwrap();
+    std::fs::write(w.home().join(".codex/config.toml"), "[plugins.\"agent-ways@agent-ways\"]\nenabled = true\n").unwrap();
+    for (key, value) in w.env() {
+        std::env::set_var(key, value);
+    }
+    let limit = match adapter.name {
+        "claude-code" => harness_claude::limits::HOOK_TEXT.max,
+        "codex" => harness_codex::START_BUDGET_BYTES,
+        _ => hook_host::QUIET_BYTES,
+    };
+    let own: Vec<&str> = posture.split_once("\n---\n").unwrap().1.trim().lines().collect();
+    let whole = own.join("\n");
+    let send = |act| (adapter.deliver)(&w, &event(&w, act).unwrap());
+    let start = |source, line: bool| {
+        let text = send(Act::Start(source));
+        let at = format!("{}, {source:?}: {text}", adapter.name);
+        assert!(text.encode_utf16().count() <= limit, "{} of {limit}: {at}", text.len());
+        assert!(text.contains(own[0]) && text.contains("[Cut to fit this hook's size limit.]"), "{at}");
+        assert!(text.contains(&whole) || !text.contains("way/number-"), "an index beside a posture that is not whole: {at}");
+        assert_eq!(text.contains(&whole), whole.len() + 400 < limit, "the posture is whole where there is room: {at}");
+        assert_eq!(text.lines().last().unwrap().starts_with("Ways shown to you earlier, latest first: c/word. "), line, "{at}");
+    };
+    start(StartSource::Startup, false);
+    let prompt = send(Act::Prompt("run the probe"));
+    assert!(prompt.contains(&marker("c/word")) && !prompt.contains(own[0]), "{}: {prompt}", adapter.name);
+    start(StartSource::Compact, true);
+    assert_eq!(send(Act::Prompt("carry on")), "", "{}: nothing is repeated", adapter.name);
+}
+
+#[test]
+fn a_long_index_gives_way_to_the_posture_and_to_the_line_after_a_compaction() {
     let _held = alone();
-    let scenario = Scenario { name: "index", options: "", ways: &[], steps: &[] };
-    for a in adapters() {
-        let w = World::new(&scenario, 99, a.name);
-        let script = w.home().join(".local/share/agent-ways/hooks/ways/macro.sh");
-        std::fs::write(&script, "#!/bin/sh\ni=1; while [ $i -le 400 ]; do echo \"| way/number-$i | what it is about |\"; i=$((i+1)); done\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let long = "A line of the posture; eighteen of them take most of the room of 2,000 bytes.\n".repeat(18);
-        let core = w.home().join(".local/share/agent-ways/hooks/ways/core.md");
-        std::fs::write(core, format!("---\nname: core\n---\n{CORE_BODY}\n{long}The posture's last line.\n")).unwrap();
-        for (key, value) in w.env() {
-            std::env::set_var(key, value);
+    let short = format!("---\nname: core\n---\n{CORE_BODY}\n{}The posture's last line.\n", "A line of the posture, one of twelve.\n".repeat(12));
+    for (index, posture) in [(98, short), (99, shipped_posture())] {
+        for adapter in adapters() {
+            play_a_long_index(index, &adapter, &posture);
         }
-        let text = (a.deliver)(&w, &event(&w, Act::Start(StartSource::Startup)).unwrap());
-        let limit = match a.name {
-            "claude-code" => harness_claude::limits::HOOK_TEXT.max,
-            "codex" => harness_codex::START_BUDGET_BYTES,
-            _ => hook_host::QUIET_BYTES,
-        };
-        assert!(text.len() <= limit, "{}: {} bytes", a.name, text.len());
-        let (index, posture) = text.split_once(CORE_BODY).unwrap_or_else(|| panic!("{}: no posture: {text}", a.name));
-        assert!(posture.contains(&long) && posture.contains("The posture's last line.") && posture.contains("Ways version"), "{}: {posture}", a.name);
-        assert!(index.contains("way/number-1 ") && index.contains("[Cut to fit this hook's size limit.]"), "{}: {index}", a.name);
-        assert!(!text.contains("way/number-400 "), "{}", a.name);
     }
 }
 

@@ -65,20 +65,16 @@ pub fn state(
         // Core is the first unit. Where it does not fit, its index of the
         // ways is cut before its own text, and it is cut rather than dropped,
         // so the session never goes without it; a core cut to nothing is not
-        // recorded as shown.
-        let out = budget.fit_core(&index, &posture);
-        budget.admit(&out);
+        // recorded as shown. After a compaction it ends in one line that
+        // names the ways the thread was shown.
+        let line = |room| crate::cmd::show::recall_line(session_id, &project_dir, &scope, |text| budget.measure(text) <= room);
+        let (out, line) = budget.fit_core(&index, &posture, line);
         if out.is_empty() {
             session::deferred::truncate(mark);
         } else {
-            context.push_str(&out);
-            context.push_str("\n\n");
-            budget.charge("\n\n");
-            // After a compaction the posture ends in one line that names the
-            // ways the thread was shown, in the room the posture left.
-            if let Some(line) = crate::cmd::show::recall_line(session_id, &project_dir, &scope, |text| budget.fits(text)) {
-                budget.admit(&line);
-                context.push_str(&line);
+            for text in std::iter::once(out).chain(line) {
+                budget.admit(&text);
+                context.push_str(&text);
                 context.push_str("\n\n");
                 budget.charge("\n\n");
             }
