@@ -448,6 +448,7 @@ The config files layer in this order, each overriding the one before: the user `
 
 ```bash
 ways settings set ways.enabled false            # --project for this project's .agents/ways.yaml
+ways settings set ways.enabled false --target ~/.codex   # one agent only; the others keep theirs
 ways settings set ways.subagents false
 ways settings set ways.disabled_domains ea,itops
 ways settings set ways.project.itops/incident false

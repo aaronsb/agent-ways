@@ -382,6 +382,39 @@ fn each_host_reads_only_its_own_target_and_language_settings() {
     assert!(x.contains("must be in Japanese"), "{x}");
 }
 
+/// One option, `enabled`, set for one agent: the settings file of its home.
+/// Attend's half of the Codex host reads no ways switch, so it still runs.
+#[test]
+fn ways_switch_off_for_one_agent_and_stay_on_for_the_other() {
+    let f = Fixture::with_core("---\nname: core\n---\nCORE-SHOWN\n", None);
+    let config = f.base.join("home/.config/agent-ways");
+    std::fs::create_dir_all(&config).unwrap();
+    let targets = json!({"targets":[
+        {"path":"~/.claude", "config":"~/.config/agent-ways/claude.yaml"},
+        {"path":"~/codex-work", "harness":"codex", "config":"~/.config/agent-ways/codex.yaml"}
+    ]});
+    let codex_start = |name: &str| codex(&codex_payload(&f, "session-start", &session(name)));
+    let claude_start = |name: &str| {
+        let payload = claude_payload(&f, &session(name), json!({"hook_event_name":"SessionStart", "source":"startup"}));
+        claude(&f, &[("session-start", payload.clone()), ("state", payload)])
+    };
+    std::fs::write(config.join("config.yaml"), targets.to_string()).unwrap();
+    assert!(codex_start("switch-codex-on").contains("CORE-SHOWN"));
+
+    std::fs::write(config.join("codex.yaml"), "enabled: false\n").unwrap();
+    let off = codex_start("switch-codex-off");
+    assert!(!off.contains("CORE-SHOWN"), "{off}");
+    assert!(claude_start("switch-claude-on").contains("CORE-SHOWN"));
+
+    // The other way round: off for everyone, on for one agent.
+    let mut all_off = targets.clone();
+    all_off["enabled"] = json!(false);
+    std::fs::write(config.join("config.yaml"), all_off.to_string()).unwrap();
+    std::fs::write(config.join("claude.yaml"), "enabled: true\n").unwrap();
+    assert!(claude_start("switch-claude-only").contains("CORE-SHOWN"));
+    assert!(!codex_start("switch-codex-still-off").contains("CORE-SHOWN"));
+}
+
 /// The shipped core posture, padded to within 100 bytes of Codex's 7,500,
 /// reaches Codex whole, as Claude Code shows it. The padding is part of the
 /// core's body, written here, so the test runs where no macro does.

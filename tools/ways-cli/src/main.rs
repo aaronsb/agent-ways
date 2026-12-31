@@ -1011,14 +1011,20 @@ enum SettingsCommand {
         #[arg(allow_hyphen_values = true)]
         value: String,
         /// Write the project's .agents/ways.yaml instead of the user file
-        #[arg(long)]
+        #[arg(long, conflicts_with = "target")]
         project: Option<PathBuf>,
+        /// Write the settings of one agent's home, such as ~/.codex, instead of the user file
+        #[arg(long)]
+        target: Option<PathBuf>,
     },
     /// Remove a key, so the layer below applies
     Unset {
         key: String,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "target")]
         project: Option<PathBuf>,
+        /// Remove it from the settings of one agent's home instead of the user file
+        #[arg(long)]
+        target: Option<PathBuf>,
     },
     /// key=value lines for every key under a prefix
     List {
@@ -1775,8 +1781,8 @@ fn run() -> Result<()> {
                 Some(SettingsCommand::Statusline(args)) => st::statusline::run(args),
                 Some(SettingsCommand::Approvals(args)) => st::approvals::run(args),
                 Some(SettingsCommand::Get { key, json, file, project }) => st::get(&key, json, file.as_deref(), project.as_deref()),
-                Some(SettingsCommand::Set { key, value, project }) => st::set(&key, &value, project.as_deref()),
-                Some(SettingsCommand::Unset { key, project }) => st::unset(&key, project.as_deref()),
+                Some(SettingsCommand::Set { key, value, project, target }) => st::set(&key, &value, project.as_deref(), target.as_deref()),
+                Some(SettingsCommand::Unset { key, project, target }) => st::unset(&key, project.as_deref(), target.as_deref()),
                 Some(SettingsCommand::List { prefix, json, effective, file, project }) => {
                     st::list(prefix.as_deref(), json, effective, file.as_deref(), project.as_deref())
                 }
