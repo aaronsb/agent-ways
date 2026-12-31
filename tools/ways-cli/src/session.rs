@@ -124,6 +124,9 @@ fn compute_fallback_root() -> String {
         }
     });
     let root = fallback_sessions_root(&uid);
+    // The unit tests make theirs in the temp directory, not beside live sessions.
+    #[cfg(test)]
+    let root = root.replace("/tmp/", &format!("{}/test-", std::env::temp_dir().display()));
     #[cfg(unix)]
     if let Err(e) = private_root(&root) {
         eprintln!("ways: refusing the session state folder: {e}");
