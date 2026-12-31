@@ -1237,7 +1237,7 @@ fn check_targets(v: &Value) -> Result<(), String> {
 
 pub static SCHEMA: Schema = Schema {
     component: "ways",
-    files: &[FileSpec { id: FILE, retired: RETIRED, explain: None, aliases: ALIASES }],
+    files: &[FileSpec { id: FILE, retired: RETIRED, explain: None, aliases: ALIASES, former: &[] }],
     sections: SECTIONS,
     keys: KEYS,
 };

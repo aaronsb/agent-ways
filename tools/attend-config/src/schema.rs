@@ -429,7 +429,7 @@ fn closed_off(v: &Value) -> Option<Value> {
 
 pub static SCHEMA: Schema = Schema {
     component: "attend",
-    files: &[FileSpec { id: FILE, retired: RETIRED, explain: Some(explain_sensors), aliases: &[] }, FileSpec { id: SENSOR_FILE, retired: &[], explain: None, aliases: &[] }],
+    files: &[FileSpec { id: FILE, retired: RETIRED, explain: Some(explain_sensors), aliases: &[], former: &[] }, FileSpec { id: SENSOR_FILE, retired: &[], explain: None, aliases: &[], former: &[] }],
     sections: SECTIONS,
     keys: KEYS,
 };

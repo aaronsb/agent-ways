@@ -363,7 +363,7 @@ fn key_presence(bound: &[String]) -> Value {
 
 pub static SCHEMA: Schema = Schema {
     component: "ways-agent",
-    files: &[FileSpec { id: FILE, retired: &[], explain: None, aliases: &[] }, FileSpec { id: "keys", retired: &[], explain: None, aliases: &[] }],
+    files: &[FileSpec { id: FILE, retired: &[], explain: None, aliases: &[], former: &[] }, FileSpec { id: "keys", retired: &[], explain: None, aliases: &[], former: &[] }],
     sections: SECTIONS,
     keys: KEYS,
 };

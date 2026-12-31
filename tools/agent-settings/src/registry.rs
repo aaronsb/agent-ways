@@ -6,7 +6,7 @@
 //! (ADR-503 §1), and the canonical or effective fragments emitted from it (§2).
 
 use crate::load::{bindings, resolve, Layer};
-use crate::schema::{Kind, KeySpec, Schema, SectionSpec};
+use crate::schema::{Former, Kind, KeySpec, Schema, SectionSpec};
 use serde_yaml::{Mapping, Value};
 
 /// A key found by name, with its wildcards bound.
@@ -75,11 +75,27 @@ impl Registry {
             return Some(Bound { schema, spec, bound: vec![] });
         }
         let parts: Vec<String> = name.split('.').map(str::to_string).collect();
+        // A former name of a core option names the option, before a pattern
+        // that would also match it.
+        //
+        // References:
+        // - ADR-521 item 1: former names are read as their core names.
+        if let Some(b) = self.former(name).and_then(|(_, core)| self.lookup(&core)) {
+            return Some(b);
+        }
         let aliased = self.schemas.iter().flat_map(|s| s.files.iter()).flat_map(|f| f.aliases.iter()).find_map(|a| a.old_form(&parts));
         if let Some(b) = aliased.and_then(|old| self.lookup(&old.join("."))) {
             return Some(b);
         }
         self.lookup_pattern(name)
+    }
+
+    /// The row of a file's table of former names that `name` falls under,
+    /// and the name now: `mods.attend.listening` is `attend.listening`. A
+    /// core option is named by its path, so the table's paths are names.
+    pub fn former(&self, name: &str) -> Option<(&'static Former, String)> {
+        let parts: Vec<String> = name.split('.').map(str::to_string).collect();
+        self.schemas.iter().flat_map(|s| s.files).flat_map(|f| f.former).find_map(|f| Some((f, f.core_form(&parts)?.join("."))))
     }
 
     /// The pattern key `name` matches that binds the fewest segments.
@@ -95,7 +111,26 @@ impl Registry {
     }
 
     /// A key by the file kind and key path it is stored at.
+    ///
+    /// A former name's path finds the core option.
     pub fn lookup_path(&self, file: &str, path: &[String]) -> Option<Bound> {
+        let core = self.schemas.iter().filter_map(|s| s.file(file)).find_map(|f| Former::core_of(f.former, path));
+        if let Some(b) = core.and_then(|c| self.stored_at(file, &c)) {
+            return Some(b);
+        }
+        self.stored_at(file, path)
+    }
+
+    /// Whether a key of file kind `file` is stored below `path`, under the
+    /// name it has or a former one.
+    pub fn stores_below(&self, file: &str, path: &[String]) -> bool {
+        let former = || self.schemas.iter().filter_map(|s| s.file(file)).flat_map(|f| f.former);
+        let below = |kp: &[&str], path: &[String]| kp.len() > path.len() && kp.iter().zip(path).all(|(p, s)| *p == "*" || p == s);
+        let core = former().find_map(|f| f.core_form(path));
+        self.keys().any(|(_, k)| k.file == file && (below(k.path, path) || core.as_ref().is_some_and(|c| below(k.path, c)))) || former().any(|f| below(f.path, path))
+    }
+
+    fn stored_at(&self, file: &str, path: &[String]) -> Option<Bound> {
         self.keys()
             .filter(|(_, k)| k.file == file && k.computed.is_none())
             .find_map(|(schema, spec)| spec.match_path(path).map(|bound| Bound { schema, spec, bound }))
@@ -191,7 +226,7 @@ mod tests {
     };
     static SCHEMA: Schema = Schema {
         component: "t",
-        files: &[FileSpec { id: "cfg", retired: &[], explain: None, aliases: &[] }, FileSpec { id: "agent", retired: &[], explain: None, aliases: &[] }],
+        files: &[FileSpec { id: "cfg", retired: &[], explain: None, aliases: &[], former: &[] }, FileSpec { id: "agent", retired: &[], explain: None, aliases: &[], former: &[] }],
         sections: &[
             SectionSpec { per_entry: false, units: &[], entry: None, repair: None, name: "matching", file: "cfg", top: &["prob", "presets"], columns: None, doc: "" },
             SectionSpec { per_entry: false, units: &[], entry: None, repair: None, name: "gate", file: "agent", top: &["mode"], columns: None, doc: "" },
@@ -228,6 +263,49 @@ mod tests {
             let b = r.lookup("gate.profiles.my.fast.model").unwrap();
             assert_eq!((b.spec.name, b.bound.clone()), (MODEL.name, vec!["my.fast".to_string()]));
         }
+    }
+
+    /// A key and the two names two agents had for it: each agent's layer
+    /// holds the value its own name gave, the key's own name wins, and every
+    /// name finds the key and writes it at its path.
+    #[test]
+    fn a_former_name_is_read_for_its_agent_and_written_as_the_core_name() {
+        const PROB: KeySpec = KeySpec { name: "core.prob", section: "core", path: &["core", "prob"], ..BASE };
+        const EVERY: KeySpec = KeySpec { name: "core.shared", path: &["core", "shared"], ..PROB };
+        static S: Schema = Schema {
+            files: &[FileSpec {
+                id: "cfg",
+                retired: &[],
+                explain: None,
+                aliases: &[],
+                former: &[
+                    Former { path: &["a"], core: &["core"], agent: "a", every: &["shared"] },
+                    Former { path: &["b", "x"], core: &["core"], agent: "b", every: &[] },
+                ],
+            }],
+            sections: &[
+                SectionSpec { name: "core", top: &["core"], ..SCHEMA.sections[0] },
+                SectionSpec { name: "olds", top: &["a", "b"], ..SCHEMA.sections[0] },
+            ],
+            keys: &[PROB, EVERY],
+            ..SCHEMA
+        };
+        let r = Registry::new(vec![&S]);
+        let value = |agent: &str, name: &str, text: &str| {
+            let l = Layer::from_text_for(&S, "user", "cfg", LayerScope::User, None, text, Some(agent));
+            let b = r.lookup(name).unwrap();
+            resolve(b.spec, &b.bound, &[l]).value.and_then(|v| v.as_f64())
+        };
+        let each = "a: {prob: 0.1, shared: 0.2}\nb: {x: {prob: 0.3}}\n";
+        for name in ["core.prob", "a.prob", "b.x.prob"] {
+            assert_eq!((value("a", name, each), value("b", name, each)), (Some(0.1), Some(0.3)), "{name}");
+        }
+        assert_eq!((value("a", "core.shared", each), value("b", "core.shared", each)), (Some(0.2), Some(0.2)), "read for every agent");
+        assert_eq!(value("b", "core.prob", "core: {prob: 0.4}\nb: {x: {prob: 0.3}}\n"), Some(0.4));
+        assert_eq!(value("b", "core.prob", "b: {x: {prob: 7}}\n"), Some(0.5), "held to the key's type: the default");
+        let path = |p: &str| p.split('.').map(str::to_string).collect::<Vec<_>>();
+        let v = Some(Value::from(1));
+        assert_eq!(S.edits("cfg", &path("b.x.prob"), v.clone()), [(path("core.prob"), v), (path("a.prob"), None), (path("b.x.prob"), None)]);
     }
 
     #[test]
