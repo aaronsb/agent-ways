@@ -197,8 +197,9 @@ pub(super) fn lint_file(
     // eligibility (which frontmatter fields count as firing channels) is
     // declared in `frontmatter::FIRE_BEARING_FIELDS` so adding a new channel
     // flows through automatically. Check files and attend signal handlers
-    // are exempt — checks ride on their parent way's firing, and attend
-    // handlers are triggered by signal name.
+    // are exempt — checks ride on their parent way's firing, and an attend
+    // handler is printed whenever the agent asks for its signal, past the
+    // firing gate (show::attend).
     let has_refire = has_field(&fm_str, "refire");
     let is_fire_bearing =
         !is_check && !is_attend && crate::frontmatter::fires_on_something(&fm_str);

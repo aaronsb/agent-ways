@@ -143,7 +143,7 @@ The **event log** (`$XDG_STATE/agent-ways/events.jsonl`) is the durable record o
 
 **What was understood** persists in the repository, not in a session-side store. Decisions go into ADRs, working knowledge into ways, open work into GitHub issues, and change history into commit messages and PR descriptions. Claude Code's auto-memory (`MEMORY.md`) loads at every session start, so `ways init` seeds it with routing guidance that sends project knowledge to those artifacts and keeps memory for short cross-project facts about the user ([ADR-128](architecture/practice/ADR-128-memory-as-repo-portable-ways-seed-routing-over-accumulated-snapshots.md)). Those artifacts travel with the repository, pass review and lint, and are read by teammates and CI as well as by later sessions.
 
-Before compaction, the awareness layer prompts the capture. At 90% context, attend's context sensor points Claude at `ways show attend context-pressure`, which lists four steps for before the window closes: capture decisions and the approaches tried, update tasks, save to memory anything useful across conversations, and commit work. Memory there is read through the routing above: project knowledge goes to repo artifacts.
+Before compaction, the awareness layer prompts the capture. At 85% context and again at 90%, attend's context sensor points Claude at `ways show attend context-pressure`, in every context window that fills that far. The command prints its guidance each time it is run. It lists four steps for before the window closes: capture decisions and the approaches tried, update tasks, save to memory anything useful across conversations, and commit work. Memory there is read through the routing above: project knowledge goes to repo artifacts.
 
 The **forgetting principle** is the counterpart. Most of what passes through a session is not worth keeping. What Claude writes into a repo artifact persists; everything else ends with the session. The event log keeps only the record of what fired, not the reasoning around it.
 
@@ -206,7 +206,7 @@ sequenceDiagram
         M-->>C: delivered at the turn's end or the next turn
         C->>C: read, recognize stakes, decide to engage
         C->>W: ways show attend/<signal>
-        W->>W: render the way, record the fire
+        W->>W: render the way, record the read
         W-->>C: way body injected
         C->>C: integrate guidance, act
     end

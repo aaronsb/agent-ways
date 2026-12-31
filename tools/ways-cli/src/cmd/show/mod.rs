@@ -1132,6 +1132,14 @@ pub fn core(session_id: &str) -> Result<String> {
 
 // ── ways show attend/<signal> ──────────────────────────────────
 
+/// The first eligible way that handles `signal`, for the agent that ran
+/// `ways show attend`. The agent asked for it, so it is a read, as
+/// `ways_read` is: the text is always printed, and the thread's record counts
+/// it as one. A switched-off handler, one scoped to another kind of agent and
+/// one whose `when:` block fails are passed over.
+///
+/// References:
+/// - ADR-715 item 3: a read delivers the text, whatever was shown before.
 pub fn attend(signal: &str, session_id: &str) -> Result<String> {
     // Every root the engine reads, project first: the first eligible way wins.
     let project_dir = crate::util::project_dir();
@@ -1143,22 +1151,27 @@ pub fn attend(signal: &str, session_id: &str) -> Result<String> {
         return Ok(format!("No way handles attend signal '{signal}'.\n"));
     }
 
-    // Show first matching way through the standard disclosure pipeline
-    let mut output = String::new();
+    let scope = session::detect_scope(session_id);
     for id in &matched_ids {
         // A signal names a way by id, past the scan lanes that check `when:`.
         if !when_holds(id, &project_dir) {
             continue;
         }
-        let trigger = format!("attend:{signal}");
-        let result = way(id, session_id, &trigger)?;
-        if !result.is_empty() {
-            output.push_str(&result);
-            break; // First eligible way wins
+        let read = match pull::read(id, Some(session_id)) {
+            Err(e) if pull::reason_of(&e) == "disabled" => continue,
+            read => read?,
+        };
+        if !session::scope_matches(&read.scope, &scope) {
+            continue;
         }
+        let trigger = format!("attend:{signal}");
+        pull::stamp_as(id, session_id, Some(&trigger))?;
+        // `ways session ways` names a row's trigger from the metrics.
+        session::append_metric(session_id, &json!({"way": id, "trigger": trigger, "agent_id": session::current_agent()}));
+        return Ok(read.body);
     }
 
-    Ok(output)
+    Ok(String::new())
 }
 
 /// Whether way `id`'s `when:` block holds in `project_dir`. The scan lanes

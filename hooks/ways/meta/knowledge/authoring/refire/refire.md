@@ -32,7 +32,7 @@ The built-in presets are `once` (1.0), `rare` (0.4), `normal` (0.15) and `freque
 
 ## Missing `refire:`
 
-Missing `refire:` on a way that fires means the firing gate refuses it, so it never reaches the agent; only a Task dispatch to a subagent bypasses the gate. `ways author lint` reports it as an error, and rejects a preset name the config does not define. A `trigger: attend` handler needs the field as well: `ways show attend` goes through the same gate, and shows the handler once to each agent. Lint does not report a handler without it. Check files need none; they ride on their parent way.
+Missing `refire:` on a way that fires means the firing gate refuses it, so it never reaches the agent; only a Task dispatch to a subagent bypasses the gate. `ways author lint` reports it as an error, and rejects a preset name the config does not define. A `trigger: attend` handler needs none: `ways show attend` is the agent asking, so it prints the handler every time. With the field, each showing also counts as a read. Check files need none either; they ride on their parent way.
 
 The legacy `curve:` block is no longer part of the schema. Writing `curve:` in new ways will trigger a lint UNKNOWN/foreign-field warning.
 
