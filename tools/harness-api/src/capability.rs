@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 ///
 /// References:
 /// - ADR-520 item 7: the capability declaration.
+/// - ADR-521 item 2: the last five rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Facility {
     HookSessionStart,
@@ -44,11 +45,16 @@ pub enum Facility {
     TaskList,
     MemoryDir,
     HarnessTools,
+    CompactionSignal,
+    TokenPosition,
+    IdleWake,
+    MessageQueue,
+    HookBackground,
 }
 
 impl Facility {
     /// Every facility, in the order `features.yaml` lists them.
-    pub const ALL: [Facility; 28] = [
+    pub const ALL: [Facility; 33] = [
         Facility::HookSessionStart,
         Facility::HookPrompt,
         Facility::HookPreTool,
@@ -77,6 +83,11 @@ impl Facility {
         Facility::TaskList,
         Facility::MemoryDir,
         Facility::HarnessTools,
+        Facility::CompactionSignal,
+        Facility::TokenPosition,
+        Facility::IdleWake,
+        Facility::MessageQueue,
+        Facility::HookBackground,
     ];
 
     /// The facility's key in `features.yaml`, such as `hook:prompt`.
@@ -110,6 +121,11 @@ impl Facility {
             Facility::TaskList => "task-list",
             Facility::MemoryDir => "memory-dir",
             Facility::HarnessTools => "harness-tools",
+            Facility::CompactionSignal => "compaction-signal",
+            Facility::TokenPosition => "token-position",
+            Facility::IdleWake => "idle-wake",
+            Facility::MessageQueue => "message-queue",
+            Facility::HookBackground => "hook-background",
         }
     }
 
@@ -145,6 +161,11 @@ impl Facility {
             Facility::TaskList => "a task list",
             Facility::MemoryDir => "a memory folder",
             Facility::HarnessTools => "the built-in tools a skill names",
+            Facility::CompactionSignal => "a report that a session was compacted",
+            Facility::TokenPosition => "the session's token count",
+            Facility::IdleWake => "a way to start a turn in an idle session",
+            Facility::MessageQueue => "a queue for a busy or closed session",
+            Facility::HookBackground => "a hook that does not hold up the tool",
         }
     }
 }
@@ -258,7 +279,14 @@ pub(crate) fn claude_code(f: Facility) -> Support {
         | Facility::Statusline
         | Facility::TaskList
         | Facility::MemoryDir
-        | Facility::HarnessTools => Support::Supported,
+        | Facility::HarnessTools
+        | Facility::CompactionSignal
+        | Facility::TokenPosition
+        | Facility::IdleWake
+        | Facility::HookBackground => Support::Supported,
+        Facility::MessageQueue => {
+            Support::Partial("Claude Code holds what the operator types during a turn; no way is known to add a message to that queue or to leave one for a closed session")
+        }
     }
 }
 
@@ -298,7 +326,12 @@ pub(crate) fn codex(f: Facility) -> Support {
         | Facility::ThemesDir
         | Facility::TaskList
         | Facility::MemoryDir
-        | Facility::HarnessTools => Support::Unknown,
+        | Facility::HarnessTools
+        | Facility::CompactionSignal
+        | Facility::TokenPosition
+        | Facility::IdleWake
+        | Facility::MessageQueue
+        | Facility::HookBackground => Support::Unknown,
     }
 }
 

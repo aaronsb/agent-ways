@@ -27,7 +27,12 @@
     "statusline",
     "task-list",
     "memory-dir",
-    "harness-tools"
+    "harness-tools",
+    "compaction-signal",
+    "token-position",
+    "idle-wake",
+    "message-queue",
+    "hook-background"
   ],
   "harnesses": [
     {
@@ -116,6 +121,22 @@
           "support": "supported"
         },
         "harness-tools": {
+          "support": "supported"
+        },
+        "compaction-signal": {
+          "support": "supported"
+        },
+        "token-position": {
+          "support": "supported"
+        },
+        "idle-wake": {
+          "support": "supported"
+        },
+        "message-queue": {
+          "support": "partial",
+          "reason": "Claude Code holds what the operator types during a turn; no way is known to add a message to that queue or to leave one for a closed session"
+        },
+        "hook-background": {
           "support": "supported"
         }
       }
@@ -207,6 +228,21 @@
           "support": "unknown"
         },
         "harness-tools": {
+          "support": "unknown"
+        },
+        "compaction-signal": {
+          "support": "unknown"
+        },
+        "token-position": {
+          "support": "unknown"
+        },
+        "idle-wake": {
+          "support": "unknown"
+        },
+        "message-queue": {
+          "support": "unknown"
+        },
+        "hook-background": {
           "support": "unknown"
         }
       }

@@ -71,6 +71,11 @@ Each row's Relies on column names facilities from this list. The Features column
 | `task-list` | The harness's task list and the files it keeps it in | 4 |
 | `memory-dir` | The harness's per-project auto-memory folder and its MEMORY.md index | 1 |
 | `harness-tools` | Built-in tools and commands of the harness that a skill or mod names, such as Agent, AskUserQuestion, Monitor, ScheduleWakeup, Workflow, /goal and /compact | 6 |
+| `compaction-signal` | The harness reports that a session was compacted, so its context starts over | 0 |
+| `token-position` | The harness records the token count of a session's newest turn where agent-ways can read it | 0 |
+| `idle-wake` | A turn can be started in an idle session from outside it | 0 |
+| `message-queue` | The harness holds a message for a busy or closed session and gives it to a later turn | 0 |
+| `hook-background` | A hook can run without holding up the tool call or turn that triggered it | 0 |
 | `none` | The feature needs no harness facility; it runs as a plain command | 9 |
 
 ## Ways engine
