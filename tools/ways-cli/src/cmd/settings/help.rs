@@ -71,8 +71,7 @@ pub fn help_text(topic: Option<&str>) -> Result<String, Failure> {
             let _ = writeln!(out, "  was:     {}", olds.join("\n           "));
             for d in harness_api::REGISTRY {
                 let h = super::agents::honours(d.harness, &b.name());
-                let why = h.why.map(|w| format!(": {w}")).unwrap_or_default();
-                let _ = writeln!(out, "{}", wrap_at(&format!("{} {}{why}", d.name, h.answer), 65, "  honours: ", "           "));
+                let _ = writeln!(out, "{}", wrap_at(&format!("{}: {}", d.name, h.text()), 65, "  support: ", "           "));
             }
         }
         if s.computed.is_none() {

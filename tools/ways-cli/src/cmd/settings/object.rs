@@ -8,8 +8,9 @@ use super::*;
 
 // ── object mode ────────────────────────────────────────────────
 
-/// The accepted keys bound for one file, with their values.
-type Accepted = Vec<(Bound, Value)>;
+/// The accepted keys bound for one file, with their values, and for a key
+/// given by a name one agent had, that agent.
+type Accepted = Vec<(Bound, Value, Option<HarnessKind>)>;
 
 /// `apply`: write a settings object. Prints a JSON report of what each key
 /// did and the fragment written; exits 3 when any key is rejected, 4 when an
@@ -45,7 +46,7 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
         layers.push(Layer::from_text(schema, "apply", ways_agent_core::settings::FILE, LayerScope::User, None, &text));
     }
     let mut findings = Vec::new();
-    let mut accepted: Vec<(Bound, Value)> = Vec::new();
+    let mut accepted: Accepted = Vec::new();
     let mut rejected = Vec::new();
     for doc in &docs {
         let m = doc.as_mapping().expect("mappings only");
@@ -61,10 +62,10 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
     }
     // The engine is written through the engine choice, with the judge mod's
     // wanted state (ADR-512 item 4), after the rest.
-    let mut engine = accepted.iter().position(|(b, _)| b.name() == "gate.engine").map(|i| accepted.remove(i));
+    let mut engine = accepted.iter().position(|(b, _, _)| b.name() == "gate.engine").map(|i| accepted.remove(i));
     // The engine in effect, set again (an emit then apply round trip),
     // changes nothing and is no new choice.
-    if let Some((_, v)) = &engine {
+    if let Some((_, v, _)) = &engine {
         use ways_agent_core::profile::{user_layer_path, UserLayer};
         let now = UserLayer::load(&user_layer_path()).ok().and_then(|u| u.engine);
         if now.as_deref() == v.as_str() {
@@ -74,11 +75,11 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
     }
     // Group the accepted keys by the file they are written to.
     let mut by_file: Vec<(PathBuf, LayerScope, Accepted)> = Vec::new();
-    for (b, v) in accepted {
-        match target_file(&b, project) {
+    for (b, v, only) in accepted {
+        match destination(&b, only, project) {
             Ok((p, scope)) => match by_file.iter_mut().find(|(f, _, _)| *f == p) {
-                Some((_, _, list)) => list.push((b, v)),
-                None => by_file.push((p, scope, vec![(b, v)])),
+                Some((_, _, list)) => list.push((b, v, only)),
+                None => by_file.push((p, scope, vec![(b, v, only)])),
             },
             Err(e) => {
                 rejected.push(json!({ "key": b.name(), "message": e.message }));
@@ -90,13 +91,13 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
     let mut error = None;
     for (path, scope, list) in &by_file {
         let mut fragment = json!({});
-        for (b, v) in list {
+        for (b, v, _) in list {
             insert_path(&mut fragment, &file_key(b), to_json(v));
             accepted_names.push(b.name());
         }
         if !dry_run {
-            let edits: Vec<(Vec<String>, Option<Value>)> = list.iter().map(|(b, v)| (file_key(b), Some(v.clone()))).collect();
-            match edit_checked(path, list.iter().any(|(b, _)| is_sensor_key(b)), &edits, None, |_| Ok(())) {
+            let edits: Vec<(Vec<String>, Option<Value>)> = list.iter().map(|(b, v, _)| (file_key(b), Some(v.clone()))).collect();
+            match edit_checked(path, list.iter().any(|(b, _, _)| is_sensor_key(b)), &edits, None, |_| Ok(())) {
                 Ok(Ok(_)) => {}
                 Ok(Err(e)) => {
                     error = Some(format!("{e}; nothing written to {}", path.display()));
@@ -111,7 +112,7 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
         touched(*scope, path, dry_run);
         written.insert(path.display().to_string(), fragment);
     }
-    if let (Some((b, v)), None) = (&engine, &error) {
+    if let (Some((b, v, _)), None) = (&engine, &error) {
         accepted_names.push(b.name());
         match engine_write(v, dry_run) {
             Ok(files) => {
@@ -135,8 +136,8 @@ pub fn apply(file: Option<&Path>, dry_run: bool, project: Option<&Path>) -> Out 
     let mut over = Vec::new();
     if !dry_run && error.is_none() {
         for (path, _, list) in &by_file {
-            for (b, _) in list {
-                if let Some(why) = overridden(b, path, project) {
+            for (b, _, only) in list {
+                if let Some(why) = overridden(b, path, project, only.unwrap_or_else(ways_core::config::current_harness)) {
                     over.push(json!({ "key": b.name(), "why": why }));
                 }
             }
@@ -208,18 +209,19 @@ fn merge_json(a: &mut serde_json::Value, b: serde_json::Value) {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn walk(
+fn walk(
     reg: &Registry,
     layers: &[Layer],
     file: &str,
     path: &mut Vec<String>,
     v: &Value,
-    accepted: &mut Vec<(Bound, Value)>,
+    accepted: &mut Accepted,
     rejected: &mut Vec<serde_json::Value>,
     findings: &mut Vec<serde_json::Value>,
     project: Option<&Path>,
 ) -> Result<(), Failure> {
     if let Some(b) = reg.lookup_path(file, path) {
+        let only = agent_named(reg, &path.join("."));
         refuse_mixed_wildcard(&b)?;
         let name = b.name();
         // The user config's judge install follows the engine. An object
@@ -240,11 +242,11 @@ pub(super) fn walk(
             _ => b.spec.check_value_in(v, Some(layers), &b.bound),
         }
         .and_then(|_| super::engine::refuse(&name).map_err(|f| f.message))
-        .and_then(|_| target_file(&b, project).map(|_| ()).map_err(|f| f.message));
+        .and_then(|_| destination(&b, only, project).map(|_| ()).map_err(|f| f.message));
         match verdict {
             Ok(()) => {
                 findings.push(json!({ "key": name, "ok": true }));
-                accepted.push((b, v.clone()));
+                accepted.push((b, v.clone(), only));
             }
             Err(m) => {
                 findings.push(json!({ "key": name, "ok": false, "message": m }));

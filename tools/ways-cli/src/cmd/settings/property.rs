@@ -86,8 +86,9 @@ fn agent_file(b: &Bound, dir: &Path) -> Result<PathBuf, Failure> {
 /// agent home `target`. A write for an agent home reports no override: the
 /// layers this process reads may be another agent's.
 ///
-/// A key given by a former name is written by its core name, and what the
-/// write says on stderr names both ([`renamed`]).
+/// A key given by a former name is written by its core name. Where that name
+/// was one agent's, the write goes to that agent's home, so it reaches no
+/// other ([`destination`]).
 pub fn set(key: &str, value: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
     let project = resolve_project(project)?;
     let project = project.as_deref();
@@ -100,33 +101,87 @@ pub fn set(key: &str, value: &str, project: Option<&Path>, target: Option<&Path>
         .spec
         .parse_cli(value, &layers, &b.bound)
         .map_err(|m| fail(exit::REJECTED, format!("{key}: {m}; `ways settings help {key}`")))?;
-    if let Some(dir) = target {
-        let path = agent_file(&b, dir)?;
-        let gone = held_elsewhere(&b, &path);
-        write_file(&path, false, &[(file_key(&b), v)]).map_err(|f| fail(f.code, format!("{key}: {}", f.message)))?;
-        touched(LayerScope::Target, &path, false);
-        renamed(&reg, key, &b, &gone, LayerScope::Target);
-        super::agents::unavailable(&b.name(), Some(dir));
-        return Ok(());
-    }
-    let (path, scope) = target_file(&b, project)?;
+    let only = agent_named(&reg, key);
     if b.name() == "gate.engine" {
         // The engine and the judge mod's wanted state, in their order
         // (ADR-512 item 4).
         super::engine::report(&super::write_engine(Some(value))?);
-    } else {
-        let gone = held_elsewhere(&b, &path);
-        write_file(&path, is_sensor_key(&b), &[(file_key(&b), v)]).map_err(|f| fail(f.code, format!("{key}: {}", f.message)))?;
-        touched(scope, &path, false);
-        renamed(&reg, key, &b, &gone, scope);
-        super::agents::unavailable(&b.name(), None);
+        return report_override(&b, key, &target_file(&b, project)?.0, project, ways_core::config::current_harness());
     }
-    if let Some(why) = overridden(&b, &path, project) {
-        return Err(fail(exit::OVERRIDDEN, format!("{key} written to {}, but {why}", path.display())));
+    let (path, scope) = match target {
+        Some(dir) => {
+            refuse_other_agent(&b, key, only, dir)?;
+            (agent_file(&b, dir)?, LayerScope::Target)
+        }
+        None => destination(&b, only, project).map_err(|f| fail(f.code, format!("{key}: {}", f.message.replace("<value>", &crate::cmd::lifecycle::shell_word(value)))))?,
+    };
+    let gone = held_elsewhere(&b, &path);
+    write_file(&path, is_sensor_key(&b), &[(file_key(&b), v)]).map_err(|f| fail(f.code, format!("{key}: {}", f.message)))?;
+    touched(scope, &path, false);
+    if reg.former(key).is_some() {
+        let name = b.name();
+        let all = format!("`ways settings set {name} {}` sets it for every agent", crate::cmd::lifecycle::shell_word(value));
+        match (only, target) {
+            (Some(h), None) => eprintln!("{key} is now {name}, set for {} in this home alone{}; {all}", h.registered().name, other_homes(h)),
+            (_, Some(_)) => eprintln!("{key} is now {name}, set for this home alone; {all}"),
+            (None, None) => eprintln!("{key} is now {name}, which every agent reads"),
+        }
     }
-    Ok(())
+    say_removed(&b, &gone);
+    let home = own_home_dir(only).or(target.map(Path::to_path_buf));
+    super::agents::unavailable(&b.name(), home.as_deref());
+    match target {
+        Some(_) => Ok(()),
+        None => report_override(&b, key, &path, project, only.unwrap_or_else(ways_core::config::current_harness)),
+    }
 }
 
+/// Exit 4 where the value just written to `path` is not the one `harness`
+/// reads.
+fn report_override(b: &Bound, key: &str, path: &Path, project: Option<&Path>, harness: HarnessKind) -> Out {
+    match overridden(b, path, project, harness) {
+        Some(why) => Err(fail(exit::OVERRIDDEN, format!("{key} written to {}, but {why}", path.display()))),
+        None => Ok(()),
+    }
+}
+
+fn own_home_dir(only: Option<HarnessKind>) -> Option<PathBuf> {
+    only.and_then(|h| own_home(h).ok()).map(|(dir, _)| dir)
+}
+
+/// What a write to one home of `harness` says of its other homes.
+fn other_homes(harness: HarnessKind) -> String {
+    let own = own_home_dir(Some(harness)).unwrap_or_default();
+    let others: Vec<String> =
+        super::retired::targets().iter().filter(|t| t.harness_kind() == Some(harness) && !t.matches_dir(&own)).map(|t| t.dir().display().to_string()).collect();
+    match others.is_empty() {
+        true => String::new(),
+        false => format!(" and not in {} (`--target <home>` sets it there)", others.join(", ")),
+    }
+}
+
+/// Refuse a name that was one agent's for the home `dir` of another.
+fn refuse_other_agent(b: &Bound, key: &str, only: Option<HarnessKind>, dir: &Path) -> Out {
+    let home = super::retired::targets().iter().find(|t| t.matches_dir(dir)).and_then(|t| t.harness_kind());
+    match (only, home) {
+        (Some(h), Some(at)) if h != at => Err(fail(
+            exit::USAGE,
+            format!(
+                "{key}: that name is {}'s, and {} is a {} home; nothing written. Name the option {} to change it there",
+                h.registered().name,
+                dir.display(),
+                at.registered().name,
+                b.name()
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Removes `key` from the user file, from `project`'s, or from the settings
+/// of the agent home `target`, under every name the file may hold it, which
+/// the layer would otherwise still be read by. By a former name that was one
+/// agent's, only what that agent alone reads goes ([`unset_for`]).
 pub fn unset(key: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
     let project = resolve_project(project)?;
     let project = project.as_deref();
@@ -136,19 +191,22 @@ pub fn unset(key: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
         return Err(fail(exit::REJECTED, format!("{key} is changed by its action command; `ways settings help {key}`")));
     }
     super::engine::refuse(&b.name())?;
-    let (path, scope) = match target {
-        Some(dir) => (agent_file(&b, dir)?, LayerScope::Target),
-        None => target_file(&b, project)?,
+    let only = agent_named(&reg, key);
+    let (path, scope) = match (target, only) {
+        (Some(dir), _) => {
+            refuse_other_agent(&b, key, only, dir)?;
+            (agent_file(&b, dir)?, LayerScope::Target)
+        }
+        (None, Some(harness)) => return unset_for(&b, key, harness, project),
+        (None, None) => target_file(&b, project)?,
     };
     if b.name() == "gate.engine" {
         super::engine::report(&super::write_engine(None)?);
     } else {
-        // The edit clears every name the file may hold the key under, which
-        // the layer would otherwise still be read by.
         let gone = held_elsewhere(&b, &path);
         edit_checked(&path, is_sensor_key(&b), &[(file_key(&b), None)], None, |_| Ok(()))?.map_err(|e| fail(exit::REJECTED, format!("{key}: {e}")))?;
         touched(scope, &path, false);
-        renamed(&reg, key, &b, &gone, scope);
+        say_removed(&b, &gone);
     }
     if target.is_some() {
         return Ok(());
@@ -163,6 +221,73 @@ pub fn unset(key: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
     Ok(())
 }
 
+/// Take out what `harness` alone reads of `b`: its own former names in the
+/// user file, or with `project` in that one, and without it the option in
+/// the settings of the agent's home. A value under the core name is every
+/// agent's, so it stays, and where it still decides the option, exit 4 names
+/// it. So no other agent is switched on or off.
+fn unset_for(b: &Bound, key: &str, harness: HarnessKind, project: Option<&Path>) -> Out {
+    let schema = &ways_core::settings::SCHEMA;
+    let core = file_key(b);
+    let olds = schema.spellings(b.spec.file, &core).map(|(_, olds)| olds).unwrap_or_default();
+    let own: Vec<Vec<String>> = olds
+        .iter()
+        .filter(|p| ways_core::settings::FORMER.iter().any(|f| f.agent == harness.as_str() && f.core_form(p).is_some()))
+        .cloned()
+        .collect();
+    let (shared, scope) = match project {
+        Some(p) => (ways_core::settings::project_file(p), LayerScope::Project),
+        None => (ways_core::paths::user_config(), LayerScope::User),
+    };
+    let mut files = vec![(shared, scope, own)];
+    if let (None, Ok((_, t))) = (project, own_home(harness)) {
+        files.push((t.config_path(), LayerScope::Target, std::iter::once(core).chain(olds).collect()));
+    }
+    for (path, scope, names) in &files {
+        // A missing file has nothing to take out, and is not made.
+        if !path.is_file() {
+            continue;
+        }
+        let (gone, changed) = agent_settings::writer::edit_file(path, header_for(path), |d| {
+            let mut gone = Vec::new();
+            for n in names {
+                if let Some(v) = d.get(n).cloned() {
+                    d.unset(n)?;
+                    gone.push((n.join("."), v));
+                }
+            }
+            Ok(gone)
+        })
+        .map_err(write_failed)?;
+        if changed {
+            touched(*scope, path, false);
+        }
+        for (n, v) in gone {
+            eprintln!("removed {n} ({})", plain(Some(&v)));
+        }
+    }
+    let name = harness.registered().name;
+    let layers = live_layers_for(harness, project_dir(project).as_deref());
+    let r = resolve(b.spec, &b.bound, &layers);
+    let Some(l) = r.layer.map(|i| &layers[i]) else { return Ok(()) };
+    let written = files.iter().any(|(p, _, _)| l.path.as_deref() == Some(p));
+    let above = files.iter().any(|(p, _, _)| l.path.as_deref().is_some_and(|at| is_higher(&layers, at, p)));
+    if !(written || above) {
+        return Ok(());
+    }
+    let at = match l.scope {
+        LayerScope::Project => project_dir(project).map(|p| format!(" --project {}", word(&p))).unwrap_or_default(),
+        LayerScope::Target => own_home_dir(Some(harness)).map(|p| format!(" --target {}", word(&p))).unwrap_or_default(),
+        LayerScope::User => String::new(),
+    };
+    let whom = if l.scope == LayerScope::Target { "" } else { " for every agent" };
+    let file = l.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+    Err(fail(
+        exit::OVERRIDDEN,
+        format!("{key}: {} is still {} for {name}, from {file}; `ways settings unset {}{at}` removes it{whom}", r.name, plain(r.value.as_ref()), r.name),
+    ))
+}
+
 /// What the file at `path` holds for `b` under another name than the one a
 /// write uses: each name with its value.
 fn held_elsewhere(b: &Bound, path: &Path) -> Vec<(String, Value)> {
@@ -175,25 +300,11 @@ fn held_elsewhere(b: &Bound, path: &Path) -> Vec<(String, Value)> {
     olds.into_iter().filter_map(|p| Some((p.join("."), agent_settings::yaml_edit::value_at(&doc, &p)?.clone()))).collect()
 }
 
-/// Say on stderr that `key`, a former name, is `b` now, and which former
-/// names the write took out of the file. A core option holds for every
-/// agent, so either can change what another agent reads.
-///
-/// References:
-/// - ADR-521 item 1: new writes use the core name, and a value for one
-///   agent goes in the settings file of its home.
-fn renamed(reg: &Registry, key: &str, b: &Bound, gone: &[(String, Value)], scope: LayerScope) {
-    let name = b.name();
-    if reg.former(key).is_some() {
-        let whom = match scope {
-            LayerScope::Target => "",
-            LayerScope::Project => ", which every agent reads in this project",
-            LayerScope::User => ", which every agent reads; `--target <home>` sets it for one",
-        };
-        eprintln!("{key} is now {name}{whom}");
-    }
+/// Say on stderr which former names a write of `b` for every agent took out
+/// of the file: each could be another agent's value.
+fn say_removed(b: &Bound, gone: &[(String, Value)]) {
     for (old, v) in gone {
-        eprintln!("removed {old} ({}), which {name} replaces", plain(Some(v)));
+        eprintln!("removed {old} ({}), which {} replaces", plain(Some(v)), b.name());
     }
 }
 

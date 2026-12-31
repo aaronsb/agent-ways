@@ -644,6 +644,13 @@ impl Former {
         swap(p, self.core, self.path)
     }
 
+    /// The one agent that read the option at `core` under this name; `None`
+    /// for an option every agent read there.
+    pub fn only(&self, core: &[String]) -> Option<&'static str> {
+        let every = core.get(self.core.len()).is_some_and(|k| self.every.contains(&k.as_str()));
+        (!every).then_some(self.agent)
+    }
+
     /// The core path of `p`, when a row of `table` holds it.
     pub fn core_of(table: &[Former], p: &[String]) -> Option<Vec<String>> {
         table.iter().find_map(|f| f.core_form(p))

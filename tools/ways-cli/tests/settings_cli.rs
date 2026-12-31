@@ -1455,7 +1455,7 @@ fn run_from(f: &Fx, dir: &str, args: &[&str], input: Option<&str>) -> (String, S
 #[test]
 fn project_dot_from_a_subdirectory_is_the_project_root() {
     let f = Fx::new();
-    let obj = r#"{"mods":{"attend":{"keepwarm":"off"}}}"#;
+    let obj = r#"{"attend":{"keepwarm":"off"}}"#;
     let (out, err, code) = run_from(&f, "proj/tools", &["settings", "apply", "--dry-run", "--project", "."], Some(obj));
     assert_eq!(code, 0, "{err}");
     let report: serde_json::Value = serde_json::from_str(&out).unwrap();

@@ -74,10 +74,6 @@ impl Drop for Fx {
     }
 }
 
-fn parsed(text: &str) -> serde_yaml::Value {
-    serde_yaml::from_str(text).unwrap()
-}
-
 /// Config files that use the former names give each agent the values they
 /// gave it before the core names. `settings-former-names.json` holds the
 /// answers `ways` gave at 6dfb3297, the commit before them: a full list
@@ -116,53 +112,175 @@ fn a_config_from_before_the_core_names_resolves_as_it_did() {
     }
 }
 
-/// `set` by any name writes the core name, clears every former name the file
-/// holds, and says both. What was not set stays, comments included.
+/// `set` by the core name writes it for every agent and clears every former
+/// name the file holds, saying which went. What was not set stays, comments
+/// included.
 #[test]
-fn set_writes_the_core_name_whatever_name_it_is_given() {
+fn set_by_the_core_name_writes_for_every_agent() {
     let f = Fx::new();
     let before = "# mine\nmods:\n  attend:\n    listening: active # why\n    keepwarm: 'off' # keep\nharnesses:\n  codex:\n    extensions:\n      attend:\n        listening: active\n        poll_seconds: 3\n";
     f.write(&f.user(), before);
-    let (out, err, code) = f.run(&["settings", "set", "mods.attend.listening", "dormant"]);
+    let (out, err, code) = f.run(&["settings", "set", "attend.listening", "dormant"]);
     assert_eq!((out.as_str(), code), ("", 0), "{err}");
     assert_eq!(
         std::fs::read_to_string(f.user()).unwrap(),
         "# mine\nmods:\n  attend:\n    keepwarm: 'off' # keep\nharnesses:\n  codex:\n    extensions:\n      attend:\n        poll_seconds: 3\nattend:\n  listening: dormant\n"
     );
-    assert!(err.contains("mods.attend.listening is now attend.listening, which every agent reads; `--target <home>` sets it for one\n"), "{err}");
     assert!(err.contains("removed harnesses.codex.extensions.attend.listening (active), which attend.listening replaces\n"), "{err}");
     assert!(err.contains("removed mods.attend.listening (active), which attend.listening replaces\n"), "{err}");
-    // Codex's name for it does the same, and the core name says nothing of names.
-    let (_, err, _) = f.run(&["settings", "set", "harnesses.codex.extensions.attend.listening", "active"]);
-    assert!(err.contains("harnesses.codex.extensions.attend.listening is now attend.listening") && !err.contains("removed"), "{err}");
     let (_, err, _) = f.run(&["settings", "set", "attend.listening", "active"]);
-    assert!(!err.contains("is now") && !err.contains("removed"), "{err}");
+    assert!(!err.contains("removed"), "{err}");
     for h in ["claude-code", "codex"] {
-        assert_eq!(f.run(&["settings", "get", "attend.listening", "--harness", h]).0, "active\n");
+        assert_eq!(listening(&f, h), "active");
     }
-    // `apply` takes an object from before, and writes the core names too.
-    f.write(&f.root.join("o.yaml"), "mods: {attend: {continuity: {relay: 'on'}}}\nharnesses: {codex: {extensions: {attend: {quiet_minutes: 4}}}}\n");
-    let (out, err, code) = f.run(&["settings", "apply", "--file", f.root.join("o.yaml").to_str().unwrap()]);
-    assert_eq!(code, 0, "{out}{err}");
-    let doc = parsed(&std::fs::read_to_string(f.user()).unwrap());
-    assert_eq!(doc["attend"], parsed("{listening: active, continuity: {relay: 'on'}, quiet_minutes: 4}"));
 }
 
-/// `unset` by any name leaves no spelling behind to come back, and never
-/// touches another file.
+fn listening(f: &Fx, harness: &str) -> String {
+    f.run(&["settings", "get", "attend.listening", "--harness", harness]).0.trim().to_string()
+}
+
+const CLAUDE: &str = "mods.attend.listening";
+const CLAUDE_TOO: &str = "harnesses.claude-code.extensions.attend.listening";
+const CODEX: &str = "harnesses.codex.extensions.attend.listening";
+
+/// A name one agent had means that agent: `set` by it writes the core name
+/// in the settings of that agent's home, where no other agent reads it, and
+/// says how to set it for all.
+///
+/// References:
+/// - ADR-521 item 1: a value for one agent goes in the settings file of its
+///   home.
 #[test]
-fn unset_leaves_no_former_name_to_come_back() {
+fn set_by_one_agents_name_reaches_that_agent_alone() {
+    for (by, own, other) in [(CLAUDE, "claude-code", "codex"), (CLAUDE_TOO, "claude-code", "codex"), (CODEX, "codex", "claude-code")] {
+        let f = Fx::new();
+        two_homes(&f);
+        let user = std::fs::read_to_string(f.user()).unwrap();
+        let (out, err, code) = f.run(&["settings", "set", by, "active"]);
+        assert_eq!((out.as_str(), code), ("", 0), "{err}");
+        assert_eq!((listening(&f, own).as_str(), listening(&f, other).as_str()), ("active", "dormant"), "{by}");
+        assert_eq!(std::fs::read_to_string(f.user()).unwrap(), user, "the file every agent reads is left alone");
+        assert!(err.starts_with("target: ") && err.contains(&format!("{by} is now attend.listening")), "{err}");
+        assert!(err.contains("`ways settings set attend.listening active` sets it for every agent"), "{err}");
+    }
+    // The two options every agent read under Claude Code's names are for all.
     let f = Fx::new();
-    for by in ["attend.listening", "mods.attend.listening", "harnesses.codex.extensions.attend.listening"] {
-        f.write(&f.user(), "mods:\n  attend:\n    listening: active\n");
-        let all = "attend:\n  listening: dormant\nmods:\n  attend:\n    listening: active\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n  codex:\n    extensions:\n      attend:\n        listening: active\n";
-        f.write(&f.overlay(), all);
-        let (_, err, code) = f.run(&["settings", "unset", by, "--project", "."]);
+    two_homes(&f);
+    assert_eq!(f.run(&["settings", "set", "mods.attend.wake_on_cold", "true"]).2, 0);
+    for h in ["claude-code", "codex"] {
+        assert_eq!(f.run(&["settings", "get", "attend.wake_on_cold", "--harness", h]).0, "true\n");
+    }
+}
+
+/// Where a name's agent has no home to write, or the write is for a project,
+/// whose file has no value for one agent, or for another agent's home,
+/// nothing is written, and the message says what to run.
+#[test]
+fn set_by_one_agents_name_writes_nothing_where_it_would_reach_another() {
+    let f = Fx::new();
+    f.write(&f.user(), "targets:\n  - path: ~/.claude\n");
+    let all = |f: &Fx| [f.user(), f.overlay()].map(|p| std::fs::read_to_string(p).unwrap_or_default());
+    let before = all(&f);
+    let (_, err, code) = f.run(&["settings", "set", CODEX, "active"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("nothing written") && err.contains("--harness codex") && err.contains("`ways settings set attend.listening active`"), "{err}");
+    for by in [CLAUDE, CODEX] {
+        let (_, err, code) = f.run(&["settings", "set", by, "active", "--project", "."]);
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains("nothing written") && err.contains("`ways settings set attend.listening active --project "), "{err}");
+    }
+    assert_eq!(all(&f), before);
+    let homes = two_homes(&f);
+    let before = all(&f);
+    let (_, err, code) = f.run(&["settings", "set", CLAUDE, "active", "--target", homes[1].to_str().unwrap()]);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!((all(&f), listening(&f, "codex").as_str()), (before, "dormant"));
+    // An object is held to the same, key by key.
+    f.write(&f.root.join("o.yaml"), "mods: {attend: {listening: active}}\nattend: {quiet_minutes: 4}\n");
+    let o = f.root.join("o.yaml");
+    let (out, _, code) = f.run(&["settings", "apply", "--file", o.to_str().unwrap(), "--project", "."]);
+    assert_eq!(code, 3, "{out}");
+    assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("dormant", "dormant"));
+    f.write(&f.overlay(), "");
+    let (out, err, code) = f.run(&["settings", "apply", "--file", o.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("active", "dormant"));
+}
+
+/// A core write of one option starts no agent through another: an old name
+/// beside it that says active for one agent still says it for that one.
+#[test]
+fn a_core_write_leaves_the_other_options_with_the_agents_they_had() {
+    for (held, own, other) in [
+        ("mods:\n  attend:\n    listening: active\n", "claude-code", "codex"),
+        ("harnesses:\n  codex:\n    extensions:\n      attend:\n        listening: active\n", "codex", "claude-code"),
+    ] {
+        let f = Fx::new();
+        for (file, args) in [(f.user(), &["--"][..0]), (f.overlay(), &["--project", "."][..])] {
+            f.write(&f.user(), "");
+            f.write(&file, held);
+            for (k, v) in [("attend.poll_seconds", "9"), ("attend.keepwarm", "off"), ("attend.continuity.relay", "off")] {
+                assert_eq!(f.run(&[&["settings", "set", k, v][..], args].concat()).2, 0);
+            }
+            f.run(&[&["settings", "unset", "attend.keepwarm"][..], args].concat());
+            f.run(&[&["settings", "fix", "attend.session"][..], args].concat());
+            assert_eq!((listening(&f, own).as_str(), listening(&f, other).as_str()), ("active", "dormant"), "{held}");
+        }
+    }
+}
+
+/// `unset` by the core name leaves no spelling behind to come back, and
+/// touches no other file.
+#[test]
+fn unset_by_the_core_name_leaves_no_former_name_to_come_back() {
+    let f = Fx::new();
+    f.write(&f.user(), "mods:\n  attend:\n    listening: active\n");
+    f.write(&f.overlay(), ALL_NAMES);
+    let (_, err, code) = f.run(&["settings", "unset", "attend.listening", "--project", "."]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(std::fs::read_to_string(f.overlay()).unwrap().trim(), "");
+    assert_eq!((listening(&f, "claude-code").as_str(), listening(&f, "codex").as_str()), ("active", "dormant"), "the user's file, as each agent reads it");
+    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "mods:\n  attend:\n    listening: active\n");
+}
+
+const ALL_NAMES: &str = "attend:\n  listening: dormant\nmods:\n  attend:\n    listening: active\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n  codex:\n    extensions:\n      attend:\n        listening: active\n";
+
+/// `unset` by one agent's name takes out that agent's value, under its own
+/// names and in its home's settings, and changes nothing for another agent.
+/// A value for every agent stays, and is named.
+#[test]
+fn unset_by_one_agents_name_never_changes_another() {
+    let each = "mods:\n  attend:\n    listening: active\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n  codex:\n    extensions:\n      attend:\n        listening: active\n";
+    for (by, own, other) in [(CLAUDE, "claude-code", "codex"), (CLAUDE_TOO, "claude-code", "codex"), (CODEX, "codex", "claude-code")] {
+        let f = Fx::new();
+        two_homes(&f);
+        let list = std::fs::read_to_string(f.user()).unwrap();
+        // The agent's own names in the user's file.
+        f.write(&f.user(), &format!("{list}{each}"));
+        let (_, err, code) = f.run(&["settings", "unset", by]);
         assert_eq!(code, 0, "{err}");
-        assert_eq!(std::fs::read_to_string(f.overlay()).unwrap().trim(), "", "{by}");
-        let get = |h: &str| f.run(&["settings", "get", "attend.listening", "--harness", h]).0;
-        assert_eq!((get("claude-code").as_str(), get("codex").as_str()), ("active\n", "dormant\n"), "the user's file, as each agent reads it");
-        assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "mods:\n  attend:\n    listening: active\n");
+        assert_eq!((listening(&f, own).as_str(), listening(&f, other).as_str()), ("dormant", "active"), "{by}: {err}");
+        // Its home's settings.
+        f.run(&["settings", "set", by, "active"]);
+        assert_eq!(listening(&f, own), "active");
+        assert_eq!(f.run(&["settings", "unset", by]).2, 0);
+        assert_eq!((listening(&f, own).as_str(), listening(&f, other).as_str()), ("dormant", "active"), "{by}");
+        // Its own names in a project's file.
+        f.write(&f.user(), &list);
+        f.write(&f.overlay(), each);
+        assert_eq!(f.run(&["settings", "unset", by, "--project", "."]).2, 0);
+        assert_eq!((listening(&f, own).as_str(), listening(&f, other).as_str()), ("dormant", "active"), "{by}");
+        // A core value is every agent's: it stays, and the command that
+        // removes it is named.
+        f.write(&f.overlay(), ALL_NAMES);
+        let (_, err, code) = f.run(&["settings", "unset", by, "--project", "."]);
+        assert_eq!(code, 4, "{err}");
+        assert!(err.contains("attend.listening is still dormant") && err.contains("`ways settings unset attend.listening --project "), "{err}");
+        assert_eq!((listening(&f, own).as_str(), listening(&f, other).as_str()), ("dormant", "dormant"));
+        // No file is made to take a value out of.
+        let bare = Fx::new();
+        assert_eq!(bare.run(&["settings", "unset", by]).2, 0);
+        assert!(!bare.user().exists());
     }
 }
 
@@ -201,11 +319,11 @@ fn a_value_for_one_home_reaches_that_agent_alone() {
     let f = Fx::new();
     let homes = two_homes(&f);
     let get = |h: &str| f.run(&["settings", "get", "attend.listening", "--harness", h]).0;
-    for (i, by) in ["attend.listening", "mods.attend.listening"].iter().enumerate() {
+    for (i, by) in ["attend.listening", CODEX].iter().enumerate() {
         let at = homes[1].to_str().unwrap();
         let (_, err, code) = f.run(&["settings", "set", by, "active", "--target", at]);
         assert_eq!(code, 0, "{err}");
-        assert_eq!(err.contains("is now attend.listening\n"), i == 1, "{err}");
+        assert_eq!(err.contains("is now attend.listening"), i == 1, "{err}");
         assert_eq!((get("claude-code").as_str(), get("codex").as_str()), ("dormant\n", "active\n"));
         assert_eq!(f.run(&["settings", "unset", by, "--target", at]).2, 0);
         assert_eq!(get("codex"), "dormant\n");
@@ -225,7 +343,7 @@ fn agents_shows_each_agents_value_source_and_support() {
     f.write(&f.user(), &format!("{user}mods:\n  attend:\n    listening: active\n    keepwarm: 'off'\n"));
     let (_, err, code) = f.run(&["settings", "set", "attend.keepwarm", "on", "--target", homes[1].to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
-    assert!(err.contains("attend.keepwarm is not available in Codex: nobody has checked Codex for a prompt cache"), "{err}");
+    assert!(err.contains("attend.keepwarm is not honoured in Codex: only the attend mod in Claude Code"), "{err}");
     let (out, err, code) = f.run(&["settings", "agents", "--json"]);
     assert_eq!(code, 0, "{err}");
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -236,12 +354,16 @@ fn agents_shows_each_agents_value_source_and_support() {
     assert_eq!(row("attend.listening", 0), "claude-code active user yes");
     assert_eq!(row("attend.listening", 1), "codex dormant default partly");
     assert_eq!(row("attend.keepwarm", 0), "claude-code off user yes");
-    assert_eq!(row("attend.keepwarm", 1), "codex on target unknown");
+    assert_eq!(row("attend.keepwarm", 1), "codex on target no");
     assert_eq!(row("ways.enabled", 1), "codex true default yes", "the ways switch is apart from attend's");
     // The text form, by a former name too, and nothing for a key no agent shares.
     let (out, _, code) = f.run(&["settings", "agents", "mods.attend.listening"]);
     assert_eq!(code, 0);
-    assert!(out.starts_with("attend.listening\n  Claude Code (") && out.contains("    value    active\n    from     user ") && out.contains("    honours  partly: "), "{out}");
+    assert!(out.starts_with("attend.listening\n  Claude Code (") && out.contains("    value    active\n    from     user ") && out.contains("    support  honoured\n") && out.contains("    support  partly honoured: "), "{out}");
+    for k in ["attend.keepwarm", "attend.install", "attend.headless_poll", "attend.wake_on_cold", "attend.continuity.relay", "attend.continuity.windows"] {
+        assert_eq!(v["options"][k][1]["honours"], "no", "{k}: what no Codex code reads is known, not unknown");
+        assert!(f.run(&["settings", "agents", k]).0.contains("    support  not honoured: "));
+    }
     let (_, err, code) = f.run(&["settings", "agents", "mods.images"]);
     assert_eq!(code, 2, "{err}");
     // `help` is the one place that lists each option's former names.

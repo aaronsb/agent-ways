@@ -57,6 +57,15 @@ pub struct Descriptor {
     /// function with one exhaustive match, so a new facility forces an
     /// answer from every harness at compile time.
     pub facilities: fn(Facility) -> Support,
+    /// The options every agent shares that agent-ways has no reader for in
+    /// this harness, each a name or a prefix ending in a dot, with why. The
+    /// facility table says what the harness offers; this says what
+    /// agent-ways does with it there.
+    ///
+    /// References:
+    /// - ADR-521 item 1: `ways settings` shows whether a harness can honour
+    ///   an option.
+    pub unread_options: &'static [(&'static str, &'static str)],
 }
 
 /// The MCP client's name at initialize and the key in tools/call's
@@ -150,6 +159,12 @@ impl Home {
 }
 
 impl Descriptor {
+    /// Why agent-ways reads the option `name` nowhere in this harness, where
+    /// it does not.
+    pub fn unread(&self, name: &str) -> Option<&'static str> {
+        self.unread_options.iter().find(|(o, _)| name == *o || o.ends_with('.') && name.starts_with(o)).map(|(_, why)| *why)
+    }
+
     /// This harness's support for `f`.
     pub fn support(&self, f: Facility) -> Support {
         (self.facilities)(f)
@@ -240,7 +255,19 @@ const CLAUDE_CODE: Descriptor = Descriptor {
     host: Some("ways"),
     scheduled_wake: false,
     facilities: capability::claude_code,
+    unread_options: &[],
 };
+
+/// attend's options that only the attend mod in Claude Code acts on, or that
+/// the wake in Codex never asks for.
+const CODEX_UNREAD: &[(&str, &str)] = &[
+    ("attend.keepwarm", KEEPWARM_ONLY),
+    ("attend.continuity.", KEEPWARM_ONLY),
+    ("attend.headless_poll", "only the attend mod in Claude Code polls in a run without a terminal"),
+    ("attend.install", "it installs the attend mod in Claude Code; in Codex attend comes with the agent-ways plugin"),
+    ("attend.wake_on_cold", "attend's wake in Codex holds nothing back for a cold prompt cache"),
+];
+const KEEPWARM_ONLY: &str = "only the attend mod in Claude Code keeps a session's prompt cache warm";
 
 const CODEX: Descriptor = Descriptor {
     harness: HarnessKind::Codex,
@@ -279,6 +306,7 @@ const CODEX: Descriptor = Descriptor {
     host: Some("agent-ways-codex"),
     scheduled_wake: cfg!(target_os = "linux"),
     facilities: capability::codex,
+    unread_options: CODEX_UNREAD,
 };
 
 /// Every harness agent-ways knows, one row each, in [`HarnessKind::ALL`]'s

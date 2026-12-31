@@ -43,10 +43,27 @@ pub(super) struct Honours {
     pub why: Option<String>,
 }
 
-/// What `harness` can do with the option `name`: the worst answer of its
-/// facility table for what the option needs.
+impl Honours {
+    /// As the text view says it.
+    pub fn text(&self) -> String {
+        let said = match self.answer {
+            "yes" => "honoured",
+            "partly" => "partly honoured",
+            "no" => "not honoured",
+            other => other,
+        };
+        self.why.as_ref().map_or(said.to_string(), |w| format!("{said}: {w}"))
+    }
+}
+
+/// What `harness` can do with the option `name`: nothing where agent-ways
+/// has no reader of it there, else the worst answer of its facility table
+/// for what the option needs.
 pub(super) fn honours(harness: HarnessKind, name: &str) -> Honours {
     let d = harness.registered();
+    if let Some(why) = d.unread(name) {
+        return Honours { answer: "no", why: Some(why.to_string()) };
+    }
     judge(d.name, ways_core::settings::needs(name).iter().map(|f| (*f, d.support(*f))))
 }
 
@@ -77,7 +94,7 @@ fn judge(harness: &str, needs: impl Iterator<Item = (Facility, Support)>) -> Hon
 ///
 /// References:
 /// - ADR-521, observable: setting an option whose feature a harness lacks
-///   reports `not available in <harness>` with the reason.
+///   reports it with the reason.
 pub(super) fn unavailable(name: &str, target: Option<&Path>) {
     let mut said = Vec::new();
     for t in retired::targets().iter().filter(|t| target.map_or(t.enabled, |d| t.matches_dir(d))) {
@@ -85,7 +102,7 @@ pub(super) fn unavailable(name: &str, target: Option<&Path>) {
         said.push(harness);
         let h = honours(harness, name);
         if let ("unknown" | "no", Some(why)) = (h.answer, h.why) {
-            eprintln!("{name} is not available in {}: {why}", harness.registered().name);
+            eprintln!("{name} is not honoured in {}: {why}", harness.registered().name);
         }
     }
 }
@@ -151,11 +168,10 @@ pub fn agents(prefix: Option<&str>, as_json: bool, project: Option<&Path>) -> Ou
         for (a, value, layer, file, h) in rows {
             let home = a.home.as_ref().map_or("no home enrolled".to_string(), |h| h.display().to_string());
             let from = file.map_or(layer.clone(), |f| format!("{layer} {f}"));
-            let why = h.why.map(|w| format!(": {w}")).unwrap_or_default();
             println!("  {} ({home})", a.harness.registered().name);
             println!("    value    {}", plain(value.as_ref()));
             println!("    from     {from}");
-            println!("    honours  {}{why}", h.answer);
+            println!("    support  {}", h.text());
         }
     }
     if as_json {
@@ -189,7 +205,10 @@ mod tests {
             assert_eq!(honours(HarnessKind::ClaudeCode, k.name).answer, "yes", "{}", k.name);
         }
         let codex = |n| honours(HarnessKind::Codex, n).answer;
-        assert_eq!((codex("attend.listening"), codex("attend.preamble_every_turns"), codex("attend.keepwarm")), ("partly", "yes", "unknown"));
+        assert_eq!((codex("attend.listening"), codex("attend.preamble_every_turns"), codex("attend.keepwarm")), ("partly", "yes", "no"));
+        for k in ways_core::settings::SCHEMA.keys_of_section(ways_core::settings::ATTEND_SECTION) {
+            assert_ne!(codex(k.name), "unknown", "{}: which options agent-ways reads in Codex is known", k.name);
+        }
         assert_eq!(codex("ways.enabled"), "yes");
     }
 }

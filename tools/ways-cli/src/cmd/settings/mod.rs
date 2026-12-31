@@ -418,6 +418,57 @@ pub(super) fn options_json(spec: &agent_settings::KeySpec, layers: &[Layer], bou
     })
 }
 
+/// The one agent a key typed as `typed` names: the one that alone read the
+/// option under that former name. `None` for a core name, and for the
+/// options every agent read under it.
+pub(super) fn agent_named(reg: &Registry, typed: &str) -> Option<HarnessKind> {
+    let (f, core) = reg.former(typed)?;
+    let core: Vec<String> = core.split('.').map(str::to_string).collect();
+    f.only(&core)?.parse().ok()
+}
+
+/// The home of `harness` that this command's environment names, when it is
+/// a target: its directory and the target.
+pub(super) fn own_home(harness: HarnessKind) -> Result<(PathBuf, ways_core::config::Target), String> {
+    let name = harness.registered().name;
+    let dir = ways_core::config::current_home(harness).ok_or_else(|| format!("{name} has no home here"))?;
+    match retired::targets().into_iter().find(|t| t.harness_kind() == Some(harness) && t.matches_dir(&dir)) {
+        Some(t) => Ok((dir, t)),
+        None => Err(format!("{} is not a target; `ways manage target add {} --harness {harness} --commit` enrolls it", dir.display(), word(&dir))),
+    }
+}
+
+pub(super) fn word(p: &Path) -> String {
+    crate::cmd::lifecycle::shell_word(&p.display().to_string())
+}
+
+/// Where a write of `b` goes: the user's or the project's file
+/// ([`target_file`]), or for the one agent `only`, the settings of its home,
+/// which no other agent reads. A project's file has no value for one agent,
+/// so there the write is refused.
+///
+/// References:
+/// - ADR-521 item 1: a value for one agent goes in the settings file of its
+///   home, under the option's own name.
+pub(super) fn destination(b: &Bound, only: Option<HarnessKind>, project: Option<&Path>) -> Result<(PathBuf, LayerScope), Failure> {
+    let Some(harness) = only else { return target_file(b, project) };
+    let (key, name) = (b.name(), harness.registered().name);
+    if let Some(p) = project {
+        return Err(fail(
+            exit::USAGE,
+            format!(
+                "that name is {name}'s, and a project's file sets {key} for every agent; nothing written. \
+                 `ways settings set {key} <value> --project {}` sets it for all of them there, and `--target <home>` for {name} in every project",
+                word(p)
+            ),
+        ));
+    }
+    match own_home(harness) {
+        Ok((_, t)) => Ok((t.config_path(), LayerScope::Target)),
+        Err(why) => Err(fail(exit::USAGE, format!("that name is {name}'s, and {why}; nothing written. `ways settings set {key} <value>` sets it for every agent"))),
+    }
+}
+
 /// The file a key is written to, and the layer scope it is written at.
 pub(super) fn target_file(b: &Bound, project: Option<&Path>) -> Result<(PathBuf, LayerScope), Failure> {
     let name = b.name();
@@ -551,9 +602,10 @@ pub(super) fn write_failed(e: agent_settings::writer::WriteError) -> Failure {
 
 /// After a write to `written`, whether `b` resolves from somewhere else
 /// ([`agent_settings::load::overridden`]).
-pub(super) fn overridden(b: &Bound, written: &Path, project: Option<&Path>) -> Option<String> {
+/// As `harness` reads them.
+pub(super) fn overridden(b: &Bound, written: &Path, project: Option<&Path>, harness: HarnessKind) -> Option<String> {
     use agent_settings::load::Overridden;
-    let layers = live_layers(project_dir(project).as_deref());
+    let layers = live_layers_for(harness, project_dir(project).as_deref());
     Some(match agent_settings::load::overridden(b.spec, &b.bound, &layers, written)? {
         Overridden::Fallback(f) => format!(
             "{} falls back to canonical in {}: {f}; `ways settings lint` lists the findings",
