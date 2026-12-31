@@ -231,19 +231,23 @@
           "support": "unknown"
         },
         "compaction-signal": {
-          "support": "unknown"
+          "support": "partial",
+          "reason": "SessionStart reports the main thread's compaction as its source; a subagent's own compaction runs no SessionStart hook"
         },
         "token-position": {
-          "support": "unknown"
+          "support": "partial",
+          "reason": "Codex gives token counts only to a PostModelRequest hook, without the window's size, and agent-ways registers none; Codex says the format of the transcript, which holds both, may change"
         },
         "idle-wake": {
-          "support": "unknown"
+          "support": "partial",
+          "reason": "the local app server's turn/start wakes an idle thread; agent-ways uses it on Linux, for one interactive terminal it can identify"
         },
         "message-queue": {
-          "support": "unknown"
+          "support": "partial",
+          "reason": "the app server's thread/queue methods hold a message for a thread; Codex marks them experimental, and agent-ways does not use them"
         },
         "hook-background": {
-          "support": "unknown"
+          "support": "supported"
         }
       }
     }

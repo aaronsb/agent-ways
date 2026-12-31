@@ -291,10 +291,18 @@ pub(crate) fn claude_code(f: Facility) -> Support {
 }
 
 /// Codex's facilities, as far as codex-cli 0.178.0 was read and observed.
-/// A facility nobody has checked is unknown.
+/// A facility nobody has checked is unknown. The last five rows were read in
+/// Codex 0.180.0's source and hooks documentation, not observed:
+/// `core/src/hook_runtime.rs`, `hooks/src/events/model_request.rs`,
+/// `hooks/src/engine/command_runner.rs` and
+/// `app-server-protocol/src/protocol/common.rs`.
 ///
 /// References:
 /// - ADR-520's basis: what was read and observed of codex-cli 0.178.0.
+/// - ADR-521 item 2: the features an adapter reports.
+/// - Codex hooks documentation, "Common input fields", "PreModelRequest and
+///   PostModelRequest" and "Run hooks in the background",
+///   <https://learn.chatgpt.com/docs/hooks>.
 pub(crate) fn codex(f: Facility) -> Support {
     match f {
         Facility::HookSessionStart
@@ -306,7 +314,14 @@ pub(crate) fn codex(f: Facility) -> Support {
         | Facility::Mcp
         | Facility::McpRegister
         | Facility::Statusline
-        | Facility::SkillsDir => Support::Supported,
+        | Facility::SkillsDir
+        | Facility::HookBackground => Support::Supported,
+        Facility::CompactionSignal => Support::Partial("SessionStart reports the main thread's compaction as its source; a subagent's own compaction runs no SessionStart hook"),
+        Facility::TokenPosition => {
+            Support::Partial("Codex gives token counts only to a PostModelRequest hook, without the window's size, and agent-ways registers none; Codex says the format of the transcript, which holds both, may change")
+        }
+        Facility::IdleWake => Support::Partial("the local app server's turn/start wakes an idle thread; agent-ways uses it on Linux, for one interactive terminal it can identify"),
+        Facility::MessageQueue => Support::Partial("the app server's thread/queue methods hold a message for a thread; Codex marks them experimental, and agent-ways does not use them"),
         Facility::HookPreCompact => {
             Support::Partial("PreCompact honours systemMessage and can stop the compaction, but cannot supply the compaction instructions")
         }
@@ -326,12 +341,7 @@ pub(crate) fn codex(f: Facility) -> Support {
         | Facility::ThemesDir
         | Facility::TaskList
         | Facility::MemoryDir
-        | Facility::HarnessTools
-        | Facility::CompactionSignal
-        | Facility::TokenPosition
-        | Facility::IdleWake
-        | Facility::MessageQueue
-        | Facility::HookBackground => Support::Unknown,
+        | Facility::HarnessTools => Support::Unknown,
     }
 }
 

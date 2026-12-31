@@ -76,7 +76,9 @@ pub fn get_context_near_session(session_id: &str, project_dir: &str) -> Result<C
 /// be another session's.
 fn reports_usage(harness: HarnessKind) -> Result<()> {
     if crate::cmd::harness::usage(harness).is_none() {
-        anyhow::bail!("context usage is unavailable for a {} session: ways reads it from Claude Code transcripts only", harness.registered().name);
+        let row = harness.registered();
+        let why = row.support(harness_api::Facility::TokenPosition).reason().unwrap_or("agent-ways knows no way to read its token counts");
+        anyhow::bail!("context usage is unavailable for a {} session: {why}", row.name);
     }
     Ok(())
 }

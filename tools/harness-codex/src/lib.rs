@@ -16,11 +16,24 @@
 //!
 //! It holds no attend or ways logic, and it reads no Claude Code file.
 //!
+//! It knows the text a hook may add ([`budget_bytes`]) and the time one may
+//! take ([`DEADLINE`]). The size of the context window, how full it is and
+//! the token position are unknown to it, so it implements no
+//! [`harness_api::Usage`]. No hook agent-ways registers carries them. The
+//! rollout file a payload names as `transcript_path` does record them, but
+//! Codex's hooks documentation says its format "isn't a stable interface for
+//! hooks and may change over time", and a changed format would read as a
+//! wrong count rather than as none. A PostModelRequest hook is documented to
+//! carry each request's token counts, without the window they count against.
+//!
 //! References:
 //! - ADR-420 item 1: an adapter crate per harness, and thin hosts that
 //!   decode, call the shared operation and render.
 //! - ADR-420 item 2, Inject: Codex's hook payloads in, its hook output out,
 //!   within its size limit, and a multi-file tool split one path per file.
+//! - ADR-521 item 2: an adapter that cannot tell reports unknown.
+//! - Codex hooks documentation, "Common input fields",
+//!   <https://learn.chatgpt.com/docs/hooks>.
 
 pub mod activation;
 pub mod approvals;
