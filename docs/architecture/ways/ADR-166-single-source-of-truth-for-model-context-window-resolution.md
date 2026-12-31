@@ -31,7 +31,7 @@ imported:
 
 ## Summary
 
-- **Decided:** One function in `ways-core`, `ways_core::context_window`, resolves a model's context window, and every caller uses it. It checks `CLAUDE_CONTEXT_WINDOW` first, then an explicit table of model ids matched as whole components of the model string (so provider prefixes and version suffixes still match, but `sonnet-5` does not match `sonnet-55`), then falls back to 200K. The result carries its source (`EnvOverride`, `ModelTable` or `Default`), which `ways context --json` reports as `window_source`. Transcript scans skip placeholder model values such as `<synthetic>`, and a peer session's window ignores the operator's override. The table is hardcoded rather than fetched from the Models API, because the resolver runs on every prompt hook and must work offline without credentials.
+- **Decided:** One function in Claude Code's adapter, `harness_claude::context_window`, resolves a model's context window, and every caller uses it. It checks `CLAUDE_CONTEXT_WINDOW` first, then an explicit table of model ids matched as whole components of the model string (so provider prefixes and version suffixes still match, but `sonnet-5` does not match `sonnet-55`), then falls back to 200K. The result carries its source (`EnvOverride`, `ModelTable` or `Default`), which `ways context --json` reports as `window_source`. Transcript scans skip placeholder model values such as `<synthetic>`, and a peer session's window ignores the operator's override. The table is hardcoded rather than fetched from the Models API, because the resolver runs on every prompt hook and must work offline without credentials.
 - **Trades away:** Someone has to update the table whenever a model launches or a window changes. An unknown model still resolves to 200K, which is wrong for any new 1M model until the table is updated, though `window_source` shows it as a default. Older Opus 4 models that the old substring rule called 1M now resolve to the default. The record rejected fixing the four sites separately, a runtime or build-time API lookup, and defaulting unknown models to 1M.
 - **One-way?** No. The record does not discuss reversal. The change consolidates existing logic into one function, and the table is code that can be edited at any release.
 - **Probes:** *Not confident (offline-table):* Should the window table stay hardcoded, accepting an update at each model launch, rather than come from a network lookup? Yes or no. *Not confident (conservative-default):* Should an unknown model default to the smaller 200K window? Yes or no.
@@ -90,13 +90,9 @@ from a right one at every consumer.
 
 ## Decision
 
-Resolution of the context window becomes a single function in `ways-core`
-(`ways_core::context_window`), and every site calls it. No consumer computes a
+Resolution of the context window becomes a single function in Claude Code's
+adapter (`harness_claude::context_window`), and every site calls it. No consumer computes a
 window itself.
-
-> Note, 2026-12-31: under ADR-521 item 2 the function moved to Claude Code's
-> adapter, `harness_claude::context_window`. It is still the only resolver, and
-> its order of sources is unchanged.
 
 **Resolution order**, applied in this order, first match wins:
 
