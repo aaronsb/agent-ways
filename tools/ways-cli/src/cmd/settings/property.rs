@@ -8,10 +8,10 @@ use super::*;
 
 // ── property mode ──────────────────────────────────────────────
 
-pub fn get(key: &str, as_json: bool, file: Option<&Path>, project: Option<&Path>) -> Out {
+pub fn get(key: &str, as_json: bool, file: Option<&Path>, project: Option<&Path>, harness: Option<HarnessKind>) -> Out {
     let reg = registry();
     let b = lookup(&reg, key)?;
-    let layers = layers_for(file, project)?;
+    let layers = layers_for(file, project, Asked::of(&reg, key).harness(harness))?;
     report(&layers);
     let r = resolve(b.spec, &b.bound, &layers);
     if as_json {
@@ -24,12 +24,16 @@ pub fn get(key: &str, as_json: bool, file: Option<&Path>, project: Option<&Path>
     Ok(())
 }
 
-pub fn list(prefix: Option<&str>, as_json: bool, effective: bool, file: Option<&Path>, project: Option<&Path>) -> Out {
+/// The keys under `prefix`. Under a former name they are printed by their
+/// former names, with the values in force for the agent it was for: that is
+/// how an attend mod or an attend from before the core names asks.
+pub fn list(prefix: Option<&str>, as_json: bool, effective: bool, file: Option<&Path>, project: Option<&Path>, harness: Option<HarnessKind>) -> Out {
     let reg = registry();
     let prefix = prefix.unwrap_or("");
-    let layers = layers_for(file, project)?;
+    let asked = Asked::of(&reg, prefix);
+    let layers = layers_for(file, project, asked.harness(harness))?;
     report(&layers);
-    let keys = concrete(&reg, prefix, &layers);
+    let keys = concrete(&reg, &asked.name, &layers);
     if keys.is_empty() {
         return Err(fail(exit::USAGE, format!("no key under {prefix}; `ways settings list` names the keys")));
     }
@@ -37,7 +41,7 @@ pub fn list(prefix: Option<&str>, as_json: bool, effective: bool, file: Option<&
         for b in &keys {
             let r = resolve(b.spec, &b.bound, &layers);
             if b.spec.kind != Kind::Secret || r.value.is_some() {
-                println!("{}={}", r.name, plain(r.value.as_ref()));
+                println!("{}={}", asked.spell(&r.name), plain(r.value.as_ref()));
             }
         }
         return Ok(());
@@ -61,7 +65,7 @@ pub fn list(prefix: Option<&str>, as_json: bool, effective: bool, file: Option<&
             let file = fragment.entry(group).or_insert_with(|| json!({}));
             insert_path(file, &at, to_json(v));
         }
-        described.insert(r.name.clone(), describe(&r, b.spec, &layers, &b.bound));
+        described.insert(asked.spell(&r.name), describe(&r, b.spec, &layers, &b.bound));
     }
     let doc = json!({ "view": if effective { "effective" } else { "stored" }, "fragment": fragment, "keys": described });
     println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
@@ -81,6 +85,9 @@ fn agent_file(b: &Bound, dir: &Path) -> Result<PathBuf, Failure> {
 /// Writes `key` to the user file, to `project`'s, or to the settings of the
 /// agent home `target`. A write for an agent home reports no override: the
 /// layers this process reads may be another agent's.
+///
+/// A key given by a former name is written by its core name, and what the
+/// write says on stderr names both ([`renamed`]).
 pub fn set(key: &str, value: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
     let project = resolve_project(project)?;
     let project = project.as_deref();
@@ -95,8 +102,10 @@ pub fn set(key: &str, value: &str, project: Option<&Path>, target: Option<&Path>
         .map_err(|m| fail(exit::REJECTED, format!("{key}: {m}; `ways settings help {key}`")))?;
     if let Some(dir) = target {
         let path = agent_file(&b, dir)?;
+        let gone = held_elsewhere(&b, &path);
         write_file(&path, false, &[(file_key(&b), v)]).map_err(|f| fail(f.code, format!("{key}: {}", f.message)))?;
         touched(LayerScope::Target, &path, false);
+        renamed(&reg, key, &b, &gone, LayerScope::Target);
         return Ok(());
     }
     let (path, scope) = target_file(&b, project)?;
@@ -105,8 +114,10 @@ pub fn set(key: &str, value: &str, project: Option<&Path>, target: Option<&Path>
         // (ADR-512 item 4).
         super::engine::report(&super::write_engine(Some(value))?);
     } else {
+        let gone = held_elsewhere(&b, &path);
         write_file(&path, is_sensor_key(&b), &[(file_key(&b), v)]).map_err(|f| fail(f.code, format!("{key}: {}", f.message)))?;
         touched(scope, &path, false);
+        renamed(&reg, key, &b, &gone, scope);
     }
     if let Some(why) = overridden(&b, &path, project) {
         return Err(fail(exit::OVERRIDDEN, format!("{key} written to {}, but {why}", path.display())));
@@ -130,15 +141,12 @@ pub fn unset(key: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
     if b.name() == "gate.engine" {
         super::engine::report(&super::write_engine(None)?);
     } else {
-        // A renamed key goes under its old name too, which the layer would
-        // otherwise still be read by.
-        //
-        // References:
-        // - ADR-417 item 1: a renamed key is read under both names for a while.
-        let mut edits = vec![(file_key(&b), None)];
-        edits.extend(b.spec.was_path().map(|w| (w, None)));
-        edit_checked(&path, is_sensor_key(&b), &edits, None, |_| Ok(()))?.map_err(|e| fail(exit::REJECTED, format!("{key}: {e}")))?;
+        // The edit clears every name the file may hold the key under, which
+        // the layer would otherwise still be read by.
+        let gone = held_elsewhere(&b, &path);
+        edit_checked(&path, is_sensor_key(&b), &[(file_key(&b), None)], None, |_| Ok(()))?.map_err(|e| fail(exit::REJECTED, format!("{key}: {e}")))?;
         touched(scope, &path, false);
+        renamed(&reg, key, &b, &gone, scope);
     }
     if target.is_some() {
         return Ok(());
@@ -153,6 +161,40 @@ pub fn unset(key: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
     Ok(())
 }
 
+/// What the file at `path` holds for `b` under another name than the one a
+/// write uses: each name with its value.
+fn held_elsewhere(b: &Bound, path: &Path) -> Vec<(String, Value)> {
+    if b.spec.file != ways_core::settings::FILE {
+        return Vec::new();
+    }
+    let Some((_, olds)) = ways_core::settings::SCHEMA.spellings(b.spec.file, &file_key(b)) else { return Vec::new() };
+    let text = std::fs::read(path).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+    let Ok(doc) = agent_settings::load::parse_text(&text, None) else { return Vec::new() };
+    olds.into_iter().filter_map(|p| Some((p.join("."), agent_settings::yaml_edit::value_at(&doc, &p)?.clone()))).collect()
+}
+
+/// Say on stderr that `key`, a former name, is `b` now, and which former
+/// names the write took out of the file. A core option holds for every
+/// agent, so either can change what another agent reads.
+///
+/// References:
+/// - ADR-521 item 1: new writes use the core name, and a value for one
+///   agent goes in the settings file of its home.
+fn renamed(reg: &Registry, key: &str, b: &Bound, gone: &[(String, Value)], scope: LayerScope) {
+    let name = b.name();
+    if reg.former(key).is_some() {
+        let whom = match scope {
+            LayerScope::Target => "",
+            LayerScope::Project => ", which every agent reads in this project",
+            LayerScope::User => ", which every agent reads; `--target <home>` sets it for one",
+        };
+        eprintln!("{key} is now {name}{whom}");
+    }
+    for (old, v) in gone {
+        eprintln!("removed {old} ({}), which {name} replaces", plain(Some(v)));
+    }
+}
+
 /// Bare `ways settings`: the settings screens on a terminal, `list` in a
 /// pipe (ADR-503 §9).
 pub fn bare() -> Out {
@@ -160,6 +202,6 @@ pub fn bare() -> Out {
     if std::io::stdout().is_terminal() && std::io::stdin().is_terminal() {
         return super::tui::open(&super::tui::Open::default());
     }
-    list(None, false, false, None, None)
+    list(None, false, false, None, None, None)
 }
 

@@ -65,6 +65,9 @@ fn cold_wake_opt_in_preserves_the_wake_rule_and_delivers_once() {
     signal(&f, "@room", "x-3-1", "claude:x|p|/tmp/p|to:#room|wait");
     assert_eq!(wake_drain(&f)["cache_lapsed"], true);
     assert_eq!(unread(&f), 1);
+    // Under its core name.
+    std::fs::write(&file, "attend:\n  wake_on_cold: true\n").unwrap();
+    assert_eq!(bodies(&wake_drain(&f)), ["wait"]);
 }
 
 /// An unaddressed post in the session's channel wakes it.

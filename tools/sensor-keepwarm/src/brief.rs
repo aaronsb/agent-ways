@@ -70,7 +70,7 @@ pub struct Measures {
     pub price_per_ping_usd: Option<f64>,
     pub minutes_since_operator_prompt: Option<u64>,
     /// Relay `n` of at most `max`: the resumes since the operator's last
-    /// prompt, and `mods.attend.continuity.max_relays`.
+    /// prompt, and `attend.continuity.max_relays`.
     pub relays: Option<(u32, u32)>,
 }
 

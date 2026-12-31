@@ -10,8 +10,9 @@ use super::*;
 
 pub fn emit(prefix: Option<&str>, effective: bool, project: Option<&Path>) -> Out {
     let reg = registry();
-    let prefix = prefix.unwrap_or("");
-    let layers = if effective { Some(live_layers(read_project(project).as_deref())) } else { None };
+    let asked = Asked::of(&reg, prefix.unwrap_or(""));
+    let prefix = asked.name.as_str();
+    let layers = if effective { Some(live_layers_for(asked.harness(None), read_project(project).as_deref())) } else { None };
     if let Some(l) = &layers {
         report(l);
     }
@@ -99,7 +100,7 @@ pub(super) fn file_label(file: &str) -> &'static str {
 /// - ADR-417 item 1: `mods.attend.keepalive` moves to `mods.attend.continuity`.
 pub fn lint(file: Option<&Path>, project: Option<&Path>) -> Out {
     agent_settings::load::trace("lint");
-    let layers = layers_for(file, project)?;
+    let layers = layers_for(file, project, ways_core::config::current_harness())?;
     let held = match file {
         // One file: its own lines, with the fix command for its kind.
         Some(f) => retired::held_by(f),
@@ -239,17 +240,35 @@ fn sections_for(reg: &Registry, arg: &str) -> Vec<Covered> {
         .collect()
 }
 
-/// The moved sections `fix <arg>` carries to their new names: each whose
-/// new name lies in what `arg` covers of the `mods` section. `fix mods`
-/// and `fix mods.attend` carry both moves; `fix mods.attend.continuity`
-/// carries the keepalive section alone.
+/// `covered`, with attend's options under each name a file may hold them:
+/// where one of their places is covered, so are the others.
+///
+/// References:
+/// - ADR-521 item 1: former names are read as their core names.
+fn with_former_names(reg: &Registry, mut covered: Vec<Covered>) -> Vec<Covered> {
+    let mut places = vec![(ways_core::settings::ATTEND_SECTION, None)];
+    // Each row's first key is the section of its own that holds it.
+    for f in ways_core::settings::FORMER {
+        places.push((f.path[0], Some(f.path[1..].join("."))));
+    }
+    let holds = |(name, entry): &(&str, Option<String>), (_, s, e): &Covered| {
+        s.name == *name && (e.is_none() || entry.as_ref().zip(e.as_ref()).is_some_and(|(p, e)| agent_settings::registry::under(p, e) || agent_settings::registry::under(e, p)))
+    };
+    if places.iter().any(|p| covered.iter().any(|c| holds(p, c))) {
+        for p in &places {
+            if let Some((sc, s)) = reg.section(p.0).filter(|_| !covered.iter().any(|c| holds(p, c))) {
+                covered.push((sc, s, p.1.clone()));
+            }
+        }
+    }
+    covered
+}
+
+/// The moved sections `fix <arg>` carries to their new names: all of them
+/// where `arg` covers attend's options.
 fn carries(covered: &[Covered]) -> Vec<&'static retired::Move> {
-    let names: Vec<String> = covered
-        .iter()
-        .filter(|(sc, s, _)| std::ptr::eq(*sc, &ways_core::settings::SCHEMA) && s.name == "mods")
-        .map(|(_, s, e)| e.as_deref().map_or(s.name.to_string(), |e| format!("{}.{e}", s.name)))
-        .collect();
-    retired::MOVES.iter().copied().filter(|m| names.iter().any(|n| agent_settings::registry::under(m.fix, n))).collect()
+    let attend = covered.iter().any(|(_, s, _)| s.name == ways_core::settings::ATTEND_SECTION);
+    retired::MOVES.iter().copied().filter(|_| attend).collect()
 }
 
 /// `fix <section|prefix>`: repair what the named sections' findings point
@@ -267,13 +286,13 @@ fn carries(covered: &[Covered]) -> Vec<&'static retired::Move> {
 /// - an unknown key, a non-text key, or a value of the wrong shape is
 ///   removed.
 ///
-/// `fix mods.attend` (or `fix mods`) first moves a retired `attend_mod`
-/// section to `mods.attend`, then an old `mods.attend.keepalive` section to
-/// `mods.attend.continuity` with `enabled` renamed `keepalive`; `fix
-/// mods.attend.continuity` makes the second move alone. Each value is
-/// written under the new name unless the file already holds one there,
-/// which stays; fix names each value it dropped, and removes the old
-/// section.
+/// `fix attend.session` covers attend's options under every name a file may
+/// hold them, and so do their former names, such as `fix mods.attend`. It
+/// first moves a retired `attend_mod` section to `attend`, then an old
+/// `mods.attend.keepalive` section to `attend.continuity` with `enabled`
+/// renamed `keepalive`. Each value is written under the new name unless the
+/// file already holds one there or under a former name, which stays; fix
+/// names each value it dropped, and removes the old section.
 ///
 /// An entry's name the section refuses is not repaired: it closes its
 /// section, and only a hand edit can say what it meant. fix writes nothing
@@ -290,7 +309,7 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
     let project = project.as_deref();
     let target = target.map(target_config).transpose()?;
     let reg = registry();
-    let sections = sections_for(&reg, section);
+    let sections = with_former_names(&reg, sections_for(&reg, section));
     if sections.is_empty() {
         return Err(fail(exit::USAGE, format!("no section {section}; `ways settings help` lists them")));
     }
@@ -424,7 +443,7 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
                 eprintln!("{}", d.line(path));
             }
             for (old, into) in &c.comments_dropped {
-                eprintln!("dropped the comments inside {old} in {}: the file already has a {into} section, so the values moved one by one", path.display());
+                eprintln!("dropped the comments inside {old} in {}: the file already has the section {into}, so the values moved one by one", path.display());
             }
         }
         // Check again: what fix could not repair is reported, with its command.

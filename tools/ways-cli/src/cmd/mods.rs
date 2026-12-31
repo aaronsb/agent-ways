@@ -194,9 +194,9 @@ pub fn wanted(m: &Mod) -> bool {
 /// Where a mod's wanted state comes from in the user config.
 fn wanted_line(m: &Mod) -> String {
     let base = match wanted_by(m) {
-        (v, WantedBy::Config) => format!("mods.{}.install: {v} (user config)", m.name),
-        (_, WantedBy::Engine) => format!("mods.{}.install: unset, wanted by gate.engine: claude-code; repair writes it", m.name),
-        (v, WantedBy::Default) => format!("mods.{}.install: {v} (default)", m.name),
+        (v, WantedBy::Config) => format!("{}: {v} (user config)", ways_core::settings::mod_install_key(m.name)),
+        (_, WantedBy::Engine) => format!("{}: unset, wanted by gate.engine: claude-code; repair writes it", ways_core::settings::mod_install_key(m.name)),
+        (v, WantedBy::Default) => format!("{}: {v} (default)", ways_core::settings::mod_install_key(m.name)),
     };
     if *m == JUDGE {
         format!("{base}; it follows gate.engine, which {}", engine_phrase())
@@ -421,7 +421,7 @@ pub fn install(name: &str, target: Option<&str>, mode: Mode) -> Result<()> {
     let m = named(name)?;
     let targets = chosen(target)?;
     let mut plan = Plan { writes: Vec::new(), engine: None, want: true };
-    let key = format!("mods.{name}.install");
+    let key = ways_core::settings::mod_install_key(name);
     // A target's own false is removed: in every enabled target, or the one
     // --target names.
     for t in &targets {
@@ -449,7 +449,7 @@ pub fn install(name: &str, target: Option<&str>, mode: Mode) -> Result<()> {
 pub fn uninstall(name: &str, target: Option<&str>, mode: Mode) -> Result<()> {
     let m = named(name)?;
     let targets = chosen(target)?;
-    let key = format!("mods.{name}.install");
+    let key = ways_core::settings::mod_install_key(name);
     if m == JUDGE && target.is_none() && super::settings::engine::claude_code_chosen() {
         // Removing the judge's host from every target would leave the gate
         // failing open or paying for a key: the engine choice decides.
@@ -507,7 +507,7 @@ fn run(m: &Mod, command: &str, targets: &[Enabled], plan: Plan, mode: Mode) -> R
         r.section("settings");
         if let Some(engine) = &plan.engine {
             let to = engine.as_deref().unwrap_or("unset");
-            r.item(Mark::Act, format!("write mods.{}.install: true in {}", m.name, ways_core::paths::user_config().display()));
+            r.item(Mark::Act, format!("write {}: true in {}", ways_core::settings::mod_install_key(m.name), ways_core::paths::user_config().display()));
             r.item(Mark::Act, format!("gate.engine: {} → {to}", engine_phrase().trim_start_matches("is ")));
         }
         for (_, _, what) in &plan.writes {

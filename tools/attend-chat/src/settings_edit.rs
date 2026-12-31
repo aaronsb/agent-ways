@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! What the `≡` menu's Settings ▸ lists and writes: the attend mod's
-//! `mods.attend.listening`, `mods.attend.keepwarm` and continuity policy
-//! (`mods.attend.continuity.*`), ways keys a project can set, then the
+//! What the `≡` menu's Settings ▸ lists and writes: attend's
+//! `attend.listening`, `attend.keepwarm` and continuity policy
+//! (`attend.continuity.*`), ways keys a project can set, then the
 //! chat's own `attend.chat.*` keys, which only the user file holds
 //! ([`crate::settings`]). Each shows the value in effect and the layer it
 //! comes from. A write goes to the file of the place chosen, the user's or a
@@ -24,25 +24,25 @@ use agent_settings::writer::edit_file_within;
 
 use crate::settings::{plain, LOCK_WAIT};
 
-/// The attend mod's keys the menu lists, in its order.
+/// The keys of attend's sessions the menu lists, in its order.
 pub const MOD_KEYS: &[&str] = &[
-    "mods.attend.listening",
-    "mods.attend.keepwarm",
-    "mods.attend.continuity.keepalive",
-    "mods.attend.continuity.max_keepalives",
-    "mods.attend.continuity.margin_minutes",
-    "mods.attend.continuity.windows",
-    "mods.attend.continuity.timezone",
-    "mods.attend.continuity.wrap",
-    "mods.attend.continuity.wrap_file",
-    "mods.attend.continuity.wrap_to",
-    "mods.attend.continuity.after_wrap",
-    "mods.attend.continuity.after_wrap_keepalives",
-    "mods.attend.continuity.wrap_skill",
-    "mods.attend.continuity.relay",
-    "mods.attend.continuity.relay_at_pct",
-    "mods.attend.continuity.hard_at_pct",
-    "mods.attend.continuity.max_relays",
+    "attend.listening",
+    "attend.keepwarm",
+    "attend.continuity.keepalive",
+    "attend.continuity.max_keepalives",
+    "attend.continuity.margin_minutes",
+    "attend.continuity.windows",
+    "attend.continuity.timezone",
+    "attend.continuity.wrap",
+    "attend.continuity.wrap_file",
+    "attend.continuity.wrap_to",
+    "attend.continuity.after_wrap",
+    "attend.continuity.after_wrap_keepalives",
+    "attend.continuity.wrap_skill",
+    "attend.continuity.relay",
+    "attend.continuity.relay_at_pct",
+    "attend.continuity.hard_at_pct",
+    "attend.continuity.max_relays",
 ];
 
 const CHAT: &str = "attend.chat.";
@@ -305,11 +305,11 @@ pub fn set_at(name: &str, raw: &str, place: &Place, dir: &Path) -> Result<Done, 
         (Kind::Text | Kind::Path, "\"\"") => serde_yaml::Value::String(String::new()),
         _ => key.spec().parse_cli(raw, &key.layers(place), &[]).map_err(|m| format!("{name}: {m}"))?,
     };
-    // Under the key's new name where it has two, cleared under the other.
+    // Under the core name, cleared under every other the file may hold.
     //
     // References:
-    // - ADR-520 item 4: gen2 writes the new key.
-    let edits = agent_settings::Alias::edits(ways_core::settings::ALIASES, &key.path(), Some(v.clone()));
+    // - ADR-521 item 1: new writes use the core name.
+    let edits = ways_core::settings::SCHEMA.edits(ways_core::settings::FILE, &key.path(), Some(v.clone()));
     let (_, changed) = edit_file_within(&file, header, Some(LOCK_WAIT), |d| {
         for (k, val) in &edits {
             match val {
@@ -325,8 +325,8 @@ pub fn set_at(name: &str, raw: &str, place: &Place, dir: &Path) -> Result<Done, 
     Ok(with_override(said, &key, &read_at(place, dir), &file, false))
 }
 
-/// Remove `name` from `place`'s file, under its old name too where it was
-/// renamed, since the layer is still read by that name. Says what is in
+/// Remove `name` from `place`'s file, under each former name too, since the
+/// layer is still read by those. Says what is in
 /// effect after, read where the chat runs (`dir`) or at the project
 /// written, and which higher file still sets it.
 ///
@@ -335,13 +335,7 @@ pub fn set_at(name: &str, raw: &str, place: &Place, dir: &Path) -> Result<Done, 
 pub fn unset_at(name: &str, place: &Place, dir: &Path) -> Result<Done, String> {
     let key = Key::of(name).ok_or_else(|| format!("{name} is not a setting the chat lists"))?;
     let (file, _) = key.file(place)?;
-    let mut paths = vec![key.path()];
-    paths.extend(key.spec().was_path());
-    // Each under either name.
-    //
-    // References:
-    // - ADR-520 item 4: a mod's key reads under both names.
-    let gone: Vec<Vec<String>> = paths.iter().flat_map(|p| agent_settings::Alias::edits(ways_core::settings::ALIASES, p, None)).map(|(p, _)| p).collect();
+    let gone: Vec<Vec<String>> = ways_core::settings::SCHEMA.edits(key.spec().file, &key.path(), None).into_iter().map(|(p, _)| p).collect();
     edit_file_within(&file, None, Some(LOCK_WAIT), |d| {
         for p in &gone {
             d.unset(p)?;
@@ -474,29 +468,29 @@ mod tests {
         let _env = crate::test_dir::env_lock();
         let home = home();
         let (root, proj) = (home.root().to_path_buf(), home.proj().to_path_buf());
-        write(&ways_core::paths::user_config(), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        keepwarm: off\n");
+        write(&ways_core::paths::user_config(), "attend:\n  keepwarm: off\n");
         write(&proj.join(".agents/ways.yaml"), "mods:\n  attend:\n    listening: active\n");
         let lines: Vec<String> = settings(&proj.join("src")).iter().map(Setting::line).collect();
         assert_eq!(
             lines,
             [
-                "mods.attend.listening = active (project)",
-                "mods.attend.keepwarm = off (user)",
-                "mods.attend.continuity.keepalive = true (default)",
-                "mods.attend.continuity.max_keepalives = 8 (default)",
-                "mods.attend.continuity.margin_minutes = 10 (default)",
-                "mods.attend.continuity.windows = daily 00:00-24:00 (default)",
-                "mods.attend.continuity.timezone =  (default)",
-                "mods.attend.continuity.wrap = transcript (default)",
-                "mods.attend.continuity.wrap_file = {state}/wrap/{session}.md (default)",
-                "mods.attend.continuity.wrap_to =  (default)",
-                "mods.attend.continuity.after_wrap = lapse (default)",
-                "mods.attend.continuity.after_wrap_keepalives = 0 (default)",
-                "mods.attend.continuity.wrap_skill = wrap stay (default)",
-                "mods.attend.continuity.relay = off (default)",
-                "mods.attend.continuity.relay_at_pct = 75 (default)",
-                "mods.attend.continuity.hard_at_pct = 85 (default)",
-                "mods.attend.continuity.max_relays = 5 (default)",
+                "attend.listening = active (project)",
+                "attend.keepwarm = off (user)",
+                "attend.continuity.keepalive = true (default)",
+                "attend.continuity.max_keepalives = 8 (default)",
+                "attend.continuity.margin_minutes = 10 (default)",
+                "attend.continuity.windows = daily 00:00-24:00 (default)",
+                "attend.continuity.timezone =  (default)",
+                "attend.continuity.wrap = transcript (default)",
+                "attend.continuity.wrap_file = {state}/wrap/{session}.md (default)",
+                "attend.continuity.wrap_to =  (default)",
+                "attend.continuity.after_wrap = lapse (default)",
+                "attend.continuity.after_wrap_keepalives = 0 (default)",
+                "attend.continuity.wrap_skill = wrap stay (default)",
+                "attend.continuity.relay = off (default)",
+                "attend.continuity.relay_at_pct = 75 (default)",
+                "attend.continuity.hard_at_pct = 85 (default)",
+                "attend.continuity.max_relays = 5 (default)",
                 "attend.chat.tabs.jump = auto (default)",
                 "attend.chat.tabs.menu_on_repeat = true (default)",
                 "attend.chat.tabs.focus_key = both (default)",
@@ -506,10 +500,10 @@ mod tests {
                 "attend.chat.confirm = true (default)",
             ]
         );
-        assert_eq!(name_of(&lines[0]), "mods.attend.listening");
+        assert_eq!(name_of(&lines[0]), "attend.listening");
         // Outside any project no project's file is read.
         let outside = settings(&root);
-        assert_eq!(outside[0].line(), "mods.attend.listening = dormant (default)");
+        assert_eq!(outside[0].line(), "attend.listening = dormant (default)");
     }
 
     #[test]
@@ -519,26 +513,26 @@ mod tests {
         let proj = home.proj().to_path_buf();
         let here = Place::Project(proj.clone());
         let user = ways_core::paths::user_config();
-        let said = set_at("mods.attend.listening", "active", &here, &proj).unwrap().said;
+        let said = set_at("attend.listening", "active", &here, &proj).unwrap().said;
         let file = proj.join(".agents/ways.yaml");
-        assert_eq!(read(&file), format!("{}harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n", ways_core::settings::PROJECT_HEADER));
-        assert!(said.contains("mods.attend.listening = active") && said.contains(".agents/ways.yaml"), "{said}");
+        assert_eq!(read(&file), format!("{}attend:\n  listening: active\n", ways_core::settings::PROJECT_HEADER));
+        assert!(said.contains("attend.listening = active") && said.contains(".agents/ways.yaml"), "{said}");
         assert!(!user.exists(), "the user file is not touched");
-        assert_eq!(held("mods.attend.listening", &here).as_deref(), Some("active"));
-        assert_eq!(held("mods.attend.listening", &Place::User), None);
+        assert_eq!(held("attend.listening", &here).as_deref(), Some("active"));
+        assert_eq!(held("attend.listening", &Place::User), None);
 
-        set_at("mods.attend.keepwarm", "off", &Place::User, &proj).unwrap();
-        assert_eq!(read(&user), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        keepwarm: off\n");
-        assert_eq!(in_effect("mods.attend.keepwarm", &here), "off", "the project reads the user's value");
+        set_at("attend.keepwarm", "off", &Place::User, &proj).unwrap();
+        assert_eq!(read(&user), "attend:\n  keepwarm: off\n");
+        assert_eq!(in_effect("attend.keepwarm", &here), "off", "the project reads the user's value");
 
         // The project's file still decides what is read there.
-        let said = set_at("mods.attend.listening", "dormant", &Place::User, &proj).unwrap().said;
+        let said = set_at("attend.listening", "dormant", &Place::User, &proj).unwrap().said;
         assert!(said.contains("ways.yaml") && said.contains("active"), "names what still sets it: {said}");
-        assert_eq!(in_effect("mods.attend.listening", &here), "active");
+        assert_eq!(in_effect("attend.listening", &here), "active");
 
-        let said = unset_at("mods.attend.listening", &here, &proj).unwrap().said;
+        let said = unset_at("attend.listening", &here, &proj).unwrap().said;
         assert!(!read(&file).contains("listening"), "{}", read(&file));
-        assert_eq!(in_effect("mods.attend.listening", &here), "dormant");
+        assert_eq!(in_effect("attend.listening", &here), "dormant");
         assert!(said.contains("dormant"), "{said}");
     }
 
@@ -556,13 +550,13 @@ mod tests {
         assert!(refused.contains("user file only"), "{refused}");
         assert!(!ways_core::settings::project_file(&proj).exists(), "nothing written in the project");
 
-        let refused = set_at("mods.attend.listening", "loud", &Place::User, &proj).unwrap_err();
+        let refused = set_at("attend.listening", "loud", &Place::User, &proj).unwrap_err();
         assert!(refused.contains("loud"), "{refused}");
         assert!(!ways_core::paths::user_config().exists(), "nothing written");
 
-        assert_eq!(choices("mods.attend.listening"), ["active", "dormant"]);
+        assert_eq!(choices("attend.listening"), ["active", "dormant"]);
         assert_eq!(choices("attend.chat.mouse"), ["true", "false"]);
-        assert!(per_project("mods.attend.keepwarm") && !per_project("attend.chat.mouse"));
+        assert!(per_project("attend.keepwarm") && !per_project("attend.chat.mouse"));
     }
 
     /// A section that fails the schema in the file written falls back to
@@ -574,12 +568,12 @@ mod tests {
         let home = home();
         let proj = home.proj().to_path_buf();
         let here = Place::Project(proj.clone());
-        write(&proj.join(".agents/ways.yaml"), "mods:\n  attend:\n    keepwarm: bogus\n");
-        let done = set_at("mods.attend.listening", "active", &here, &proj).unwrap();
+        write(&proj.join(".agents/ways.yaml"), "attend:\n  keepwarm: bogus\n");
+        let done = set_at("attend.listening", "active", &here, &proj).unwrap();
         assert!(read(&proj.join(".agents/ways.yaml")).contains("listening: active"), "written");
-        assert_eq!(in_effect("mods.attend.listening", &here), "dormant", "and not in effect");
+        assert_eq!(in_effect("attend.listening", &here), "dormant", "and not in effect");
         assert!(done.overridden, "{done:?}");
-        assert!(done.said.contains("mods.attend falls back") && done.said.contains("bogus"), "{}", done.said);
+        assert!(done.said.contains("attend.session falls back") && done.said.contains("bogus"), "{}", done.said);
     }
 
     /// An unset reports no fallback, as `ways settings unset` does: the key
@@ -591,7 +585,7 @@ mod tests {
         let proj = home.proj().to_path_buf();
         let here = Place::Project(proj.clone());
         write(&proj.join(".agents/ways.yaml"), "mods:\n  attend:\n    listening: active\n    keepwarm: bogus\n");
-        let done = unset_at("mods.attend.listening", &here, &proj).unwrap();
+        let done = unset_at("attend.listening", &here, &proj).unwrap();
         assert!(!read(&proj.join(".agents/ways.yaml")).contains("listening"));
         assert!(!done.overridden && !done.said.contains("not in effect"), "{done:?}");
     }
@@ -608,7 +602,7 @@ mod tests {
         let proj = home.proj().to_path_buf();
         let here = Place::Project(proj.clone());
         write(&proj.join(".agents/ways.yaml"), "mods:\n  attend:\n    keepalive:\n      enabled: false\n");
-        let done = unset_at("mods.attend.continuity.keepalive", &here, &proj).unwrap();
+        let done = unset_at("attend.continuity.keepalive", &here, &proj).unwrap();
         assert!(!read(&proj.join(".agents/ways.yaml")).contains("enabled"), "{}", read(&proj.join(".agents/ways.yaml")));
         assert!(done.said.contains("true (default) in effect"), "{}", done.said);
     }
@@ -622,14 +616,14 @@ mod tests {
         let proj = home.proj().to_path_buf();
         write(&ways_core::paths::user_config(), "mods:\n  attend:\n    listening: dormant\n");
         write(&proj.join(".agents/ways.yaml"), "mods:\n  attend:\n    listening: active\n");
-        let done = unset_at("mods.attend.listening", &Place::User, &proj.join("src")).unwrap();
+        let done = unset_at("attend.listening", &Place::User, &proj.join("src")).unwrap();
         assert!(!read(&ways_core::paths::user_config()).contains("listening"));
         assert!(done.said.contains("active (project) in effect"), "{}", done.said);
         assert!(done.said.contains("proj/.agents/ways.yaml still sets active"), "{}", done.said);
         assert!(done.overridden, "{done:?}");
         // A lower layer the unset falls through to is no override.
         write(&ways_core::paths::user_config(), "mods:\n  attend:\n    listening: dormant\n");
-        let done = unset_at("mods.attend.listening", &Place::Project(proj.clone()), &proj).unwrap();
+        let done = unset_at("attend.listening", &Place::Project(proj.clone()), &proj).unwrap();
         assert!(done.said.contains("dormant (user) in effect") && !done.overridden, "{done:?}");
     }
 
@@ -645,7 +639,7 @@ mod tests {
         let held = agent_settings::writer::Lock::acquire(&file).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let (at, dir) = (here.clone(), proj.clone());
-        std::thread::spawn(move || tx.send(set_at("mods.attend.listening", "active", &at, &dir)).unwrap());
+        std::thread::spawn(move || tx.send(set_at("attend.listening", "active", &at, &dir)).unwrap());
         let got = rx.recv_timeout(std::time::Duration::from_secs(6));
         drop(held);
         let refused = got.expect("the write gave up within the wait").unwrap_err();

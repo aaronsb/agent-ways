@@ -37,7 +37,8 @@ pub use property::{bare, get, list, set, unset};
 
 use agent_settings::exit;
 use agent_settings::load::{resolve, Layer, Resolved};
-use agent_settings::{Bound, Kind, LayerScope, Registry, Scope};
+use agent_settings::{Bound, Former, Kind, LayerScope, Registry, Scope};
+use harness_api::HarnessKind;
 use serde_json::json;
 use serde_yaml::Value;
 use std::path::{Path, PathBuf};
@@ -244,9 +245,14 @@ pub(super) fn touched(scope: LayerScope, path: &Path, dry_run: bool) {
 /// The live layers of every file, lowest first, with `project`'s layers
 /// when there is a project and none of a project's when there is not.
 pub(super) fn live_layers(project: Option<&Path>) -> Vec<Layer> {
+    live_layers_for(ways_core::config::current_harness(), project)
+}
+
+/// [`live_layers`] as the agent `harness` reads them.
+pub(super) fn live_layers_for(harness: HarnessKind, project: Option<&Path>) -> Vec<Layer> {
     agent_settings::load::trace("tree");
     let dir = project.map(Path::to_path_buf).unwrap_or_default();
-    let mut out = ways_core::settings::layers(&dir);
+    let mut out = ways_core::settings::layers_for(harness, &dir);
     out.extend(ways_agent_core::settings::layers());
     out.extend(attend_config::layers(&dir));
     out.extend(attend_config::sensors::layers(project));
@@ -267,8 +273,9 @@ pub(super) fn with_choices(mut layers: Vec<Layer>) -> Vec<Layer> {
 /// One file read on its own (`--file`): `agent.yaml` is the agent kind, a
 /// `ways.yaml` a project overlay, an `attend.yaml` attend's project overlay
 /// and a `config.yaml` in a directory named `attend` its user file; anything
-/// else is a user-scope ways config.
-pub(super) fn file_layers(path: &Path) -> Result<Vec<Layer>, Failure> {
+/// else is a user-scope ways config. A ways file is read as `harness`
+/// reads it.
+pub(super) fn file_layers(path: &Path, harness: HarnessKind) -> Result<Vec<Layer>, Failure> {
     if !path.is_file() {
         return Err(fail(exit::USAGE, format!("{} is not a file", path.display())));
     }
@@ -281,17 +288,55 @@ pub(super) fn file_layers(path: &Path) -> Result<Vec<Layer>, Failure> {
         Layer::read(&attend_config::SCHEMA, "file", attend_config::FILE, scope, path)
     } else {
         let scope = if name == "ways.yaml" { LayerScope::Project } else { LayerScope::User };
-        Layer::read(&ways_core::settings::SCHEMA, "file", ways_core::settings::FILE, scope, path)
+        Layer::read_for(&ways_core::settings::SCHEMA, "file", ways_core::settings::FILE, scope, path, Some(harness.as_str()))
     };
     Ok(with_choices(vec![layer]))
 }
 
 /// The layers a reader reads: one file alone, or the live layers with the
 /// project `--project` names ([`read_project`]).
-pub(super) fn layers_for(file: Option<&Path>, project: Option<&Path>) -> Result<Vec<Layer>, Failure> {
+pub(super) fn layers_for(file: Option<&Path>, project: Option<&Path>, harness: HarnessKind) -> Result<Vec<Layer>, Failure> {
     match file {
-        Some(f) => file_layers(f),
-        None => Ok(live_layers(read_project(project).as_deref())),
+        Some(f) => file_layers(f, harness),
+        None => Ok(live_layers_for(harness, read_project(project).as_deref())),
+    }
+}
+
+/// What a key or a prefix typed by a former name asks for.
+pub(super) struct Asked {
+    /// The key, prefix or section it names now.
+    pub name: String,
+    /// The row of the table of former names, where a former name was typed.
+    pub former: Option<&'static Former>,
+}
+
+impl Asked {
+    /// `typed`, read through the table of former names. The former name of
+    /// all of attend's options, `mods.attend`, asks for their section: the
+    /// prefix `attend` holds the settings of attend's own files too.
+    ///
+    /// References:
+    /// - ADR-521 item 1: former names are read as their core names.
+    pub fn of(reg: &Registry, typed: &str) -> Asked {
+        match reg.former(typed) {
+            Some((f, now)) if now == f.core.join(".") => Asked { name: ways_core::settings::ATTEND_SECTION.into(), former: Some(f) },
+            Some((f, now)) => Asked { name: now, former: Some(f) },
+            None => Asked { name: typed.to_string(), former: None },
+        }
+    }
+
+    /// The agent whose value is asked for: the one `given` names, else the
+    /// one the former name was for, else the one this process serves.
+    pub fn harness(&self, given: Option<HarnessKind>) -> HarnessKind {
+        let named = || self.former.and_then(|f| f.agent.parse().ok());
+        given.or_else(named).unwrap_or_else(ways_core::config::current_harness)
+    }
+
+    /// `key` as the asker spells it: under the former name it asked by, so
+    /// a reader from before the core names finds what it looks for.
+    pub fn spell(&self, key: &str) -> String {
+        let parts: Vec<String> = key.split('.').map(str::to_string).collect();
+        self.former.and_then(|f| f.former_form(&parts)).map_or_else(|| key.to_string(), |p| p.join("."))
     }
 }
 
@@ -441,14 +486,15 @@ pub(super) fn edit_checked(
     if sensor && attend_config::sensors::file_at(path).is_none() {
         return Err(fail(exit::USAGE, format!("{} is not a sensor file; nothing written", path.display())));
     }
-    // A key with a second name is written under its new one, and cleared
-    // under the other, so the file holds it once.
+    // A key with another name is written under its present one, and cleared
+    // under every other, so the file holds it once.
     //
     // References:
     // - ADR-520 item 4: gen2 writes the new key.
+    // - ADR-521 item 1: new writes use the core name.
     let edits: Vec<(Vec<String>, Option<Value>)> = match sensor {
         true => edits.to_vec(),
-        false => edits.iter().flat_map(|(k, v)| agent_settings::Alias::edits(ways_core::settings::ALIASES, k, v.clone())).collect(),
+        false => edits.iter().flat_map(|(k, v)| ways_core::settings::SCHEMA.edits(ways_core::settings::FILE, k, v.clone())).collect(),
     };
     let apply = |d: &mut agent_settings::yaml_edit::Doc| -> Result<(), agent_settings::yaml_edit::EditError> {
         for (k, v) in &edits {

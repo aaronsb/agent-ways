@@ -1462,7 +1462,7 @@ fn project_dot_from_a_subdirectory_is_the_project_root() {
     let written: Vec<&String> = report["written"].as_object().unwrap().keys().collect();
     assert_eq!(written, ["<ROOT>/proj/.agents/ways.yaml"], "the root's file, by its absolute path");
     assert_eq!(err, "project: <ROOT>/proj/.agents/ways.yaml (dry run, nothing written)\n");
-    let (_, err, code) = run_from(&f, "proj/tools", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "."], None);
+    let (_, err, code) = run_from(&f, "proj/tools", &["settings", "set", "attend.keepwarm", "off", "--project", "."], None);
     assert_eq!((err.as_str(), code), ("project: <ROOT>/proj/.agents/ways.yaml\n", 0));
     assert!(std::fs::read_to_string(f.overlay()).unwrap().contains("keepwarm: off"));
     assert!(!f.root.join("proj/tools/.agents").exists(), "nothing is written under the subdirectory");
@@ -1472,9 +1472,9 @@ fn project_dot_from_a_subdirectory_is_the_project_root() {
 fn a_relative_project_path_resolves_against_the_working_directory() {
     let f = Fx::new();
     std::fs::create_dir_all(f.root.join("proj/tools/deep")).unwrap();
-    let (_, err, code) = run_from(&f, "home", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "../proj/tools/deep"], None);
+    let (_, err, code) = run_from(&f, "home", &["settings", "set", "attend.keepwarm", "off", "--project", "../proj/tools/deep"], None);
     assert_eq!((err.as_str(), code), ("project: <ROOT>/proj/.agents/ways.yaml\n", 0));
-    let (_, err, code) = run_from(&f, "proj/tools", &["settings", "unset", "mods.attend.keepwarm", "--project", ".."], None);
+    let (_, err, code) = run_from(&f, "proj/tools", &["settings", "unset", "attend.keepwarm", "--project", ".."], None);
     assert_eq!((err.as_str(), code), ("project: <ROOT>/proj/.agents/ways.yaml\n", 0));
 }
 
@@ -1495,7 +1495,7 @@ fn outside_any_project(f: &Fx) -> bool {
 fn a_write_to_a_project_path_that_is_no_project_is_a_usage_error_and_writes_nothing() {
     let f = Fx::new();
     // A path that does not exist.
-    let (_, err, code) = run_from(&f, "proj", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "nope"], None);
+    let (_, err, code) = run_from(&f, "proj", &["settings", "set", "attend.keepwarm", "off", "--project", "nope"], None);
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("--project nope: no such directory"), "{err}");
     if !outside_any_project(&f) {
@@ -1506,8 +1506,8 @@ fn a_write_to_a_project_path_that_is_no_project_is_a_usage_error_and_writes_noth
     std::fs::create_dir_all(&scratch).unwrap();
     let at = scratch.to_str().unwrap();
     for args in [
-        vec!["settings", "set", "mods.attend.keepwarm", "off", "--project", at],
-        vec!["settings", "unset", "mods.attend.keepwarm", "--project", at],
+        vec!["settings", "set", "attend.keepwarm", "off", "--project", at],
+        vec!["settings", "unset", "attend.keepwarm", "--project", at],
         vec!["settings", "fix", "ways", "--project", at],
     ] {
         let (_, err, code) = run_from(&f, "home", &args, None);
@@ -1555,7 +1555,7 @@ fn a_read_of_a_project_path_that_is_no_project_keeps_the_user_layer() {
     let (out, err, code) = run_from(&f, "home", &["settings", "mod", "--snap", "100x30", "--project", at], None);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("writes user — <ROOT>/scratch"), "{out}");
-    let (out, err, code) = run_from(&f, "home", &["settings", "mod", "--snap", "160x30", "--keys", "down", "--project", at], None);
+    let (out, err, code) = run_from(&f, "home", &["settings", "attend", "--snap", "160x30", "--keys", "down down", "--project", at], None);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("not applicable"), "{out}");
     assert!(!scratch.join(".agents").exists());
@@ -1568,7 +1568,7 @@ fn a_nested_checkout_under_a_project_resolves_to_the_project() {
     let f = Fx::new();
     std::fs::create_dir_all(f.root.join("proj/vendor/lib/.git")).unwrap();
     std::fs::create_dir_all(f.root.join("proj/vendor/lib/x")).unwrap();
-    let (_, err, code) = run_from(&f, "proj/vendor/lib/x", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "."], None);
+    let (_, err, code) = run_from(&f, "proj/vendor/lib/x", &["settings", "set", "attend.keepwarm", "off", "--project", "."], None);
     assert_eq!((err.as_str(), code), ("project: <ROOT>/proj/.agents/ways.yaml\n", 0));
     assert!(!f.root.join("proj/vendor/lib/.agents").exists());
 }
@@ -1583,14 +1583,14 @@ fn a_repository_with_no_markers_resolves_to_its_top_level() {
     }
     std::fs::create_dir_all(f.root.join("repo/.git")).unwrap();
     std::fs::create_dir_all(f.root.join("repo/src")).unwrap();
-    let (_, err, code) = run_from(&f, "repo/src", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "."], None);
+    let (_, err, code) = run_from(&f, "repo/src", &["settings", "set", "attend.keepwarm", "off", "--project", "."], None);
     assert_eq!((err.as_str(), code), ("project: <ROOT>/repo/.agents/ways.yaml\n", 0));
 }
 
 #[test]
 fn a_project_write_reads_back_from_the_project_layer() {
     let f = Fx::new();
-    let set = run_from(&f, "proj/tools", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "."], None);
+    let set = run_from(&f, "proj/tools", &["settings", "set", "attend.keepwarm", "off", "--project", "."], None);
     assert_eq!(set.2, 0, "{}", set.1);
     let (out, err, code) = run_from(&f, "proj/tools", &["settings", "list", "mods.attend", "--effective", "--json", "--project", "."], None);
     assert_eq!(code, 0, "{err}");
@@ -1620,12 +1620,13 @@ fn mods_lists_each_mod_and_attend_mod_names_no_section() {
     assert!(v["keys"]["mods.ways-judge.install"].is_null(), "mods.attend is attend's alone: {out}");
     let (out, _, code) = f.run(&["settings", "list", "mods"]);
     assert_eq!(code, 0);
-    assert!(out.contains("mods.attend.listening=dormant\n") && out.contains("mods.ways-judge.install=false\n"), "{out}");
+    assert!(!out.contains("attend") && out.contains("mods.ways-judge.install=false\n"), "attend's options are no mod's: {out}");
+    assert!(f.run(&["settings", "list", "attend"]).0.contains("attend.listening=dormant\n"));
     assert_eq!(f.run(&["settings", "get", "mods.ways-judge.install"]).0, "false\n");
     assert_eq!(f.run(&["settings", "list", "attend_mod"]).2, 2);
     let (out, _, code) = f.run(&["settings", "help", "mods.attend"]);
     assert_eq!(code, 0);
-    assert!(out.contains("mods.attend.listening") && !out.contains("mods.ways-judge.install"), "{out}");
+    assert!(out.contains("attend.listening") && !out.contains("mods.ways-judge.install"), "{out}");
 }
 
 #[test]
@@ -1672,16 +1673,16 @@ fn a_file_holding_attend_mod_is_linted_with_its_fix_and_moved_by_fix() {
     assert_eq!(code, 3, "{out}{err}");
     assert_eq!(
         out,
-        "<ROOT>/xdg/config/agent-ways/config.yaml:2: attend_mod: `attend_mod` was retired by ADR-512 and is ignored; its keys are now under `mods.attend`, and `ways settings fix mods.attend` moves them\n"
+        "<ROOT>/xdg/config/agent-ways/config.yaml:2: attend_mod: `attend_mod` was retired by ADR-512 and is ignored; its keys are now under `attend`, for every agent, and `ways settings fix attend.session` moves them\n"
     );
     assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nattend_mod:\n  listening: active\n", "lint writes nothing");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend"]);
     assert_eq!(code, 0, "{err}");
-    // The fix writes the new key.
+    // The fix writes the core name.
     //
     // References:
-    // - ADR-520 item 4: gen2 writes the new key.
-    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n");
+    // - ADR-521 item 1: new writes use the core name.
+    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nattend:\n  listening: active\n");
     assert_eq!(f.run(&["settings", "get", "mods.attend.listening"]).0, "active\n");
     assert_eq!(f.run(&["settings", "lint"]).2, 0);
 }
@@ -1693,16 +1694,16 @@ fn fix_keeps_a_value_already_under_mods_attend_and_names_the_one_it_dropped() {
     f.write(&f.overlay(), "mods:\n  attend:\n    listening: dormant\nattend_mod:\n  listening: active\n  keepwarm: off\n");
     let (out, _, code) = f.run(&["settings", "lint", "--project", p.to_str().unwrap()]);
     assert_eq!(code, 3);
-    let fix = format!("`ways settings fix mods.attend --project {}` moves them", f.word(&p));
+    let fix = format!("`ways settings fix attend.session --project {}` moves them", f.word(&p));
     assert!(out.contains("<ROOT>/proj/.agents/ways.yaml:4: attend_mod: ") && out.contains(&fix), "{out}");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend", "--project", p.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert!(
-        err.contains("dropped attend_mod.listening: harnesses.claude-code.extensions.attend.listening already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"),
+        err.contains("dropped attend_mod.listening: mods.attend.listening already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"),
         "{err}"
     );
-    // The file's `mods` moved to the new name with it.
-    assert_eq!(parsed(&std::fs::read_to_string(f.overlay()).unwrap()), parsed("harnesses: {claude-code: {extensions: {attend: {listening: dormant, keepwarm: 'off'}}}}"));
+    // What the file holds under the former name stays where it is.
+    assert_eq!(parsed(&std::fs::read_to_string(f.overlay()).unwrap()), parsed("{mods: {attend: {listening: dormant}}, attend: {keepwarm: 'off'}}"));
 }
 
 #[test]
@@ -1723,14 +1724,14 @@ fn lint_names_every_target_and_known_project_holding_attend_mod() {
     f.write(&target.join("projects").join(&slug).join("s.jsonl"), &format!("{record}\n"));
     let (out, err, code) = f.run(&["settings", "lint"]);
     assert_eq!(code, 3, "{out}{err}");
-    let fix = format!("`ways settings fix mods.attend --target {}` moves them", f.word(&target));
+    let fix = format!("`ways settings fix attend.session --target {}` moves them", f.word(&target));
     assert!(out.contains("<ROOT>/tcfg/config.yaml:1: attend_mod: ") && out.contains(&fix), "{out}");
-    let fix = format!("`ways settings fix mods.attend --project {}` moves them", f.word(&other));
+    let fix = format!("`ways settings fix attend.session --project {}` moves them", f.word(&other));
     assert!(out.contains("<ROOT>/other/.agents/ways.yaml:1: attend_mod: ") && out.contains(&fix), "{out}");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend", "--target", target.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(err, "target: <ROOT>/tcfg/config.yaml\n");
-    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        install: false\n");
+    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "attend:\n  install: false\n");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend", "--project", other.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(f.run(&["settings", "lint"]).2, 0);
@@ -1747,7 +1748,7 @@ fn lint_of_one_project_file_names_its_project_fix() {
     f.write(&f.overlay(), "attend_mod:\n  listening: active\n");
     let (out, _, code) = f.run(&["settings", "lint", "--file", f.overlay().to_str().unwrap()]);
     assert_eq!(code, 3, "{out}");
-    let fix = format!("`ways settings fix mods.attend --project {}` moves them", f.word(&f.root.join("proj")));
+    let fix = format!("`ways settings fix attend.session --project {}` moves them", f.word(&f.root.join("proj")));
     assert!(out.contains(&fix), "{out}");
     assert_eq!(out.matches("attend_mod").count(), 2, "one finding, not two: {out}");
 }
@@ -1759,31 +1760,30 @@ fn fix_moves_the_section_with_its_comments() {
     let f = Fx::new();
     f.write(&f.user(), "# top\nattend_mod:\n  # why active\n  listening: active # inline\n  keepalive:\n    # weekdays only\n    windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n");
     let (_, err, _) = f.run(&["settings", "fix", "mods.attend"]);
-    // `fix mods.attend` covers the whole entry, so the keepalive section
-    // inside moves on to its continuity name as well.
+    // The keepalive section inside moves on to its continuity name as well.
     //
     // References:
-    // - ADR-417 item 1: the keepalive section moves to `mods.attend.continuity`.
+    // - ADR-417 item 1: the keepalive section moves to `continuity`.
     assert_eq!(
         std::fs::read_to_string(f.user()).unwrap(),
-        "# top\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        # why active\n        listening: active # inline\n        continuity:\n          # weekdays only\n          windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n",
+        "# top\nattend:\n  # why active\n  listening: active # inline\n  continuity:\n    # weekdays only\n    windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n",
         "{err}"
     );
 }
 
 /// Finding 4, the other case: where the new section exists the values move
 /// one by one, the comments inside the old section go with it, and fix says
-/// so. The file's `mods` moves to its new name first.
+/// so.
 #[test]
-fn fix_into_an_existing_mods_section_drops_the_comments_and_says_so() {
+fn fix_into_an_existing_section_drops_the_comments_and_says_so() {
     let f = Fx::new();
-    f.write(&f.user(), "mods:\n  ways-judge:\n    install: false\nattend_mod:\n  # why active\n  listening: active\nother: 1\n");
+    f.write(&f.user(), "attend:\n  keepwarm: 'off'\nattend_mod:\n  # why active\n  listening: active\nother: 1\n");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend"]);
     assert_eq!(code, 0, "{err}");
     let text = std::fs::read_to_string(f.user()).unwrap();
     assert!(!text.contains("# why active"), "{text}");
-    assert_eq!(parsed(&text), parsed("harnesses: {claude-code: {extensions: {ways-judge: {install: false}, attend: {listening: active}}}}\nother: 1"));
-    assert!(err.contains("the comments inside attend_mod") && err.contains("already has a harnesses section"), "{err}");
+    assert_eq!(parsed(&text), parsed("attend: {keepwarm: 'off', listening: active}\nother: 1"));
+    assert!(err.contains("the comments inside attend_mod") && err.contains("already has the section attend"), "{err}");
 }
 
 /// Findings 6 and 7: each dropped value says why.
@@ -1796,7 +1796,7 @@ fn fix_says_why_each_value_was_dropped() {
     assert!(err.contains("dropped attend_mod: it is `true`, not a section of keys") && !err.contains("already holds"), "{err}");
     f.write(&f.user(), "mods:\n  attend:\n    continuity: off\nattend_mod:\n  continuity:\n    keepalive: true\n");
     let (_, err, _) = f.run(&["settings", "fix", "mods.attend"]);
-    assert!(err.contains("dropped attend_mod.continuity.keepalive: harnesses.claude-code.extensions.attend.continuity is `off`"), "{err}");
+    assert!(err.contains("dropped attend_mod.continuity.keepalive: mods.attend.continuity is `off`"), "{err}");
 }
 
 /// Finding 9: a mod the app does not ship is no section to fix.
@@ -1818,12 +1818,12 @@ fn the_retired_settings_report_names_each_file_and_its_fix() {
     f.write(&f.user(), "attend_mod:\n  listening: active\n");
     let (out, _, code) = f.run(&["retired-settings"]);
     assert_eq!(code, 0);
-    assert_eq!(out, "<ROOT>/xdg/config/agent-ways/config.yaml:1 holds attend_mod, now harnesses.claude-code.extensions.attend; nothing reads it: `ways settings fix mods.attend` moves it\n");
+    assert_eq!(out, "<ROOT>/xdg/config/agent-ways/config.yaml:1 holds attend_mod, now attend; nothing reads it: `ways settings fix attend.session` moves it\n");
     f.write(&f.user(), "mods:\n  attend:\n    keepalive:\n      enabled: true\n");
     let (out, _, _) = f.run(&["retired-settings"]);
     assert_eq!(
         out,
-        "<ROOT>/xdg/config/agent-ways/config.yaml:3 holds mods.attend.keepalive, now harnesses.claude-code.extensions.attend.continuity; it is still read: `ways settings fix mods.attend.continuity` moves it\n"
+        "<ROOT>/xdg/config/agent-ways/config.yaml:3 holds mods.attend.keepalive, now attend.continuity; it is still read: `ways settings fix attend.session` moves it\n"
     );
 }
 
@@ -1845,12 +1845,12 @@ fn an_old_keepalive_section_still_resolves_and_lint_names_it() {
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(
         out,
-        "<ROOT>/xdg/config/agent-ways/config.yaml:3: mods.attend.keepalive: warning: `mods.attend.keepalive` was renamed `mods.attend.continuity`, with `enabled` now `keepalive`; it is still read until `ways settings fix mods.attend.continuity` moves it\n"
+        "<ROOT>/xdg/config/agent-ways/config.yaml:3: mods.attend.keepalive: warning: `mods.attend.keepalive` is now `attend.continuity`, with `enabled` now `keepalive`; it is still read until `ways settings fix attend.session` moves it\n"
     );
 }
 
-/// `fix mods.attend.continuity` renames the section in place, `enabled`
-/// to `keepalive`, keeping every comment, and lint is then silent.
+/// `fix` moves the section, `enabled` renamed `keepalive`, with every comment
+/// inside it, by its former name too, and lint is then silent.
 #[test]
 fn fix_moves_the_keepalive_section_to_continuity_with_its_comments() {
     let f = Fx::new();
@@ -1862,7 +1862,7 @@ fn fix_moves_the_keepalive_section_to_continuity_with_its_comments() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         std::fs::read_to_string(f.user()).unwrap(),
-        "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n        # the idle path\n        continuity:\n          # on for this host\n          keepalive: true # inline\n          windows: [\"Mon-Fri 08:00-19:00\"]\n        keepwarm: on\n",
+        "mods:\n  attend:\n    listening: active\n    # the idle path\n    keepwarm: on\nattend:\n  continuity:\n    # on for this host\n    keepalive: true # inline\n    windows: [\"Mon-Fri 08:00-19:00\"]\n",
         "{err}"
     );
     assert_eq!(f.run(&["settings", "get", "mods.attend.continuity.keepalive"]).0, "true\n");
@@ -1882,19 +1882,19 @@ fn fix_keeps_a_continuity_value_and_names_the_keepalive_one_it_dropped() {
     );
     let (out, _, code) = f.run(&["settings", "lint", "--project", p.to_str().unwrap()]);
     assert_eq!(code, 0, "{out}");
-    let fix = format!("`ways settings fix mods.attend.continuity --project {}` moves it", f.word(&p));
+    let fix = format!("`ways settings fix attend.session --project {}` moves it", f.word(&p));
     assert!(out.contains("<ROOT>/proj/.agents/ways.yaml:5: mods.attend.keepalive: warning: ") && out.contains(&fix), "{out}");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend.continuity", "--project", p.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert!(
         err.contains(
-            "dropped mods.attend.keepalive.enabled: harnesses.claude-code.extensions.attend.continuity.keepalive already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"
+            "dropped mods.attend.keepalive.enabled: mods.attend.continuity.keepalive already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"
         ),
         "{err}"
     );
-    assert!(err.contains("the comments inside harnesses.claude-code.extensions.attend.keepalive"), "{err}");
+    assert!(err.contains("the comments inside mods.attend.keepalive"), "{err}");
     let text = std::fs::read_to_string(f.overlay()).unwrap();
-    assert_eq!(parsed(&text), parsed("harnesses: {claude-code: {extensions: {attend: {continuity: {keepalive: false, margin_minutes: 5}}}}}"), "{text}");
+    assert_eq!(parsed(&text), parsed("{mods: {attend: {continuity: {keepalive: false}}}, attend: {continuity: {margin_minutes: 5}}}"), "{text}");
 }
 
 /// A target's config is named with `--target`, and the fix moves it there.
@@ -1907,11 +1907,11 @@ fn lint_names_a_target_holding_the_keepalive_section() {
     f.write(&tcfg, "mods:\n  attend:\n    keepalive:\n      wrap: send\n");
     let (out, err, code) = f.run(&["settings", "lint"]);
     assert_eq!(code, 0, "{out}{err}");
-    let fix = format!("`ways settings fix mods.attend.continuity --target {}` moves it", f.word(&target));
+    let fix = format!("`ways settings fix attend.session --target {}` moves it", f.word(&target));
     assert!(out.contains("<ROOT>/tcfg/config.yaml:3: mods.attend.keepalive: warning: ") && out.contains(&fix), "{out}");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend.continuity", "--target", target.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        continuity:\n          wrap: send\n");
+    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "attend:\n  continuity:\n    wrap: send\n");
 }
 
 /// `unset` of a renamed key removes it in that layer under both names, so

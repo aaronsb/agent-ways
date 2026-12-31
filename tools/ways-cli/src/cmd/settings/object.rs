@@ -253,9 +253,7 @@ pub(super) fn walk(
         }
         return Ok(());
     }
-    let deeper = reg.keys().any(|(_, k)| {
-        k.file == file && k.path.len() > path.len() && k.path.iter().zip(path.iter()).all(|(p, s)| *p == "*" || p == s)
-    });
+    let deeper = reg.stores_below(file, path);
     match (v, deeper) {
         (Value::Mapping(m), true) => {
             for (k, cv) in m {

@@ -636,10 +636,10 @@ pub(crate) fn cmd_inbox_drain(format: &str, wake: bool) {
     if mode == DrainMode::Json {
         print_drain_json("drained", &delivered, held_back, note.as_deref(), me.as_deref(), lapsed);
         if host == Some(Host::Mod) {
-            Preamble::read(&session_id, std::path::Path::new(&cwd)).record();
+            Preamble::read(ident.harness, &session_id, std::path::Path::new(&cwd)).record();
         }
     } else if hook_mode {
-        let cadence = Preamble::read(&session_id, std::path::Path::new(&cwd));
+        let cadence = Preamble::read(ident.harness, &session_id, std::path::Path::new(&cwd));
         let mut text = mod_delivery(&delivered, note.as_deref(), me.as_deref(), cadence.full);
         let commit = add_guidance(&mut text, delivered.iter().take(DRAIN_RENDER_MAX),
             harness_api::HarnessKind::ClaudeCode, &session_id, &cwd, 16_000);
@@ -925,15 +925,10 @@ impl Preamble {
         attend_presence::cache::state_dir().join(format!("{sid}.preamble"))
     }
 
-    fn read(sid: &str, cwd: &std::path::Path) -> Self {
-        use ways_core::settings;
+    fn read(harness: Option<harness_api::HarnessKind>, sid: &str, cwd: &std::path::Path) -> Self {
         let path = Self::path(sid);
         let count = std::fs::read_to_string(&path).ok().and_then(|s| s.parse().ok()).unwrap_or(0);
-        let registry = agent_settings::Registry::new(vec![&settings::SCHEMA]);
-        let every = registry.lookup("mods.attend.preamble_every_turns").and_then(|key| {
-            let layers = settings::layers(settings::project_root(cwd).as_deref().unwrap_or(cwd));
-            agent_settings::load::resolve(key.spec, &key.bound, &layers).value?.as_u64()
-        }).unwrap_or(20);
+        let every = crate::util::option(harness, cwd, "attend.preamble_every_turns").and_then(|v| v.as_u64()).unwrap_or(20);
         Self { path, count, full: count == 0 || count >= every }
     }
 

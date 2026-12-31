@@ -390,8 +390,9 @@ fn the_tabs_are_the_registry_roots_with_a_toggle_per_corpus_way() {
     let r = roots(&fx);
     assert_eq!(r.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["ways", "matching", "gate", "install", "attend", "sensors", "mod"]);
     // attend's tabs: its sections, and a group per sensor on the next one.
-    // The loose key, attend.project_sensors, sits in the tab's settings.
-    assert_eq!(r[4].children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["governor", "engagement", "cleanup", "chat", "settings"]);
+    // The loose keys, attend.listening and attend.project_sensors among them,
+    // sit in the tab's settings.
+    assert_eq!(r[4].children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["settings", "continuity", "governor", "engagement", "cleanup", "chat"]);
     assert_eq!(r[5].children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), attend_config::sensors::SHIPPED.iter().map(|(n, _)| *n).collect::<Vec<_>>());
     let project = r[0].children.iter().find(|n| n.name == "project").expect("the per-way toggles");
     let shipped = project.children.iter().find(|n| n.name == "shipped").expect("shipped ways in their own section");
@@ -972,13 +973,13 @@ fn a_pattern_switch_shows_its_ways_off_and_is_not_listed_as_not_found() {
 /// the user file, as `ways settings set` does; the home directory is never a
 /// project.
 #[test]
-fn the_mod_tab_opened_without_a_project_writes_the_user_file() {
+fn the_attend_tab_opened_without_a_project_writes_the_user_file() {
     let fx = Fixture::home();
     let mut ctx = ctx_of(&fx);
     ctx.for_project = false;
     let ways = Ways::new(ctx);
     let tabs = ways.build(&[]);
-    let tab = tabs.iter().find(|t| t.name == "mod").expect("the mod tab");
+    let tab = tabs.iter().find(|t| t.name == "attend").expect("attend's tab");
     let project_file = fx.root.join("work/current/.agents/ways.yaml");
     for key in ["listening", "keepwarm"] {
         let store = leaf(tab, key).and_then(|n| n.setting.as_ref()).and_then(|s| s.store.clone()).unwrap();
@@ -999,30 +1000,34 @@ fn leaf<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
 
 // The write checks the value against the live layers, the user file among
 // them, so it runs in a fixture of its own: the operator's own
-// `mods.attend.listening` must not decide it.
+// `attend.listening` must not decide it.
 #[test]
-#[ignore = "run by the_mod_tab_writes_how_this_project_starts_to_its_own_file"]
+#[ignore = "run by the_attend_tab_writes_how_this_project_starts_to_its_own_file"]
 fn child_writes_how_this_project_starts() {
     let Some((mut ways, user)) = child() else { return };
     std::fs::write(&user, "# the user's own\n").unwrap();
     let tabs = ways.build(&ways.layers());
-    let tab = tabs.iter().find(|t| t.name == "mod").expect("the mod tab");
+    let tab_of = |name: &str| tabs.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name}"));
     let project_file = ways.ctx.project.join(".agents/ways.yaml");
-    let store_of = |name: &str| leaf(tab, name).and_then(|n| n.setting.as_ref()).and_then(|s| s.store.clone()).unwrap_or_else(|| panic!("{name}"));
+    let store_in = |tab: &str, name: &str| leaf(tab_of(tab), name).and_then(|n| n.setting.as_ref()).and_then(|s| s.store.clone()).unwrap_or_else(|| panic!("{name}"));
     for key in ["listening", "keepwarm"] {
-        assert_eq!(store_of(key).file, project_file, "{key} goes to this project's ways.yaml");
+        assert_eq!(store_in("attend", key).file, project_file, "{key} goes to this project's ways.yaml");
     }
-    let install = store_of("install");
+    let install = store_in("mod", "install");
+    assert_eq!(install.key, "attend.install");
     assert_ne!(install.file, project_file, "install is set in the user or a target's file, never a project's");
-    let listening = store_of("listening");
+    let listening = store_in("attend", "listening");
     ways.write(&project_file, &[Write { store: &listening, value: "active", loaded: "dormant" }]).expect("the project's file takes it");
-    // Under the mod's harnesses name, which gen2 writes.
-    assert!(std::fs::read_to_string(&project_file).unwrap().ends_with("harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n"));
+    // Under the core name.
+    //
+    // References:
+    // - ADR-521 item 1: new writes use the core name.
+    assert!(std::fs::read_to_string(&project_file).unwrap().ends_with("attend:\n  listening: active\n"));
     assert_eq!(std::fs::read_to_string(&user).unwrap(), "# the user's own\n", "the user file is untouched");
 }
 
 #[test]
-fn the_mod_tab_writes_how_this_project_starts_to_its_own_file() {
+fn the_attend_tab_writes_how_this_project_starts_to_its_own_file() {
     let _ = std::fs::remove_dir_all(in_fixture("child_writes_how_this_project_starts"));
 }
 
@@ -1034,16 +1039,17 @@ fn child_titles_name_the_layers_written() {
     let Some((ways, _)) = child() else { return };
     let project = super::build::tilde(&ways.ctx.project, &ways.ctx.home);
     let t = |w: &Ways, tab: &str| w.title(tab).unwrap();
-    assert_eq!(t(&ways, "mod"), format!(" writes project+user — {project} "), "opened for a project, how it starts goes to the project");
+    assert_eq!(t(&ways, "attend"), format!(" writes project+user — {project} "), "opened for a project, how it starts goes to the project");
+    assert_eq!(t(&ways, "mod"), format!(" writes user — {project} "));
     assert_eq!(t(&ways, "matching"), format!(" writes user — {project} "));
     assert_eq!(t(&ways, "gate"), format!(" writes user — {project} "));
     assert_eq!(t(&ways, "ways"), format!(" this project · writes project+user — {project} "), "the view comes first");
-    // Opened for no project, the mod tab's keys all go to the user file.
+    // Opened for no project, attend's keys all go to the user file.
     let user_only = Ways::new(Ctx { for_project: false, ..ways.ctx.clone() });
-    assert_eq!(t(&user_only, "mod"), format!(" writes user — {project} "));
+    assert_eq!(t(&user_only, "attend"), format!(" writes user — {project} "));
     // In no project, a project's keys have no file: the title names none.
     let nowhere = Ways::new(Ctx { in_project: false, ..ways.ctx.clone() });
-    assert_eq!(t(&nowhere, "mod"), format!(" writes user — {project} "));
+    assert_eq!(t(&nowhere, "attend"), format!(" writes user — {project} "));
 }
 
 #[test]
@@ -1230,10 +1236,6 @@ fn the_mod_tab_has_a_node_per_mod_with_its_state_targets_settings_and_actions() 
     let shipped = |h: &Node| h.children.iter().find(|n| n.name == "extensions").and_then(|n| n.setting.as_ref()).map(|s| s.value.clone());
     assert_eq!(shipped(&harnesses.children[0]).as_deref(), Some("attend, ways-judge, ways-theme, images"));
     assert_eq!(shipped(&harnesses.children[1]).as_deref(), Some("agent-ways"));
-    if cfg!(target_os = "linux") {
-        let codex = &harnesses.children[1];
-        assert!(nodes(codex).iter().any(|n| n.name == "listening" && n.setting.as_ref().is_some_and(|v| v.value == "dormant")));
-    }
     let attend = &tab.children[0];
     assert_eq!(attend.columns, Some((String::new(), "0.29.0  removed".to_string())));
     // A read-only row per enabled target, first, then the settings.
@@ -1241,7 +1243,7 @@ fn the_mod_tab_has_a_node_per_mod_with_its_state_targets_settings_and_actions() 
     assert_eq!(rows, [("~/.claude", "installed · 0.29.0"), ("~/.claude-work", "removed · install false here")]);
     assert!(attend.children[0].doc.starts_with("installed 0.29.0, enabled"), "the detail pane says it in full");
     assert!(attend.children[..2].iter().all(|n| matches!(n.setting.as_ref().unwrap().kind, agent_tui::tree::Kind::ReadOnly)));
-    assert!(leaf(attend, "install").is_some() && leaf(attend, "listening").is_some(), "the settings stay under the mod");
+    assert!(leaf(attend, "install").is_some() && leaf(attend, "listening").is_none(), "what every agent shares is on attend's tab");
     assert_eq!(labels(attend), ["check", "install", "uninstall", "repair"]);
     let cmds: Vec<&str> = attend.actions.iter().map(|a| a.command.as_str()).collect();
     assert_eq!(
@@ -1437,7 +1439,7 @@ fn target_rows_carry_the_actions_and_install_rows_name_their_mod() {
         let row = &m.children[0];
         assert_eq!(labels(row), labels(m), "{}: {}", m.name, row.name);
         let install = leaf(m, "install").unwrap();
-        assert_eq!(install.heading.as_deref(), Some(format!("mods.{}.install", m.name).as_str()));
+        assert_eq!(install.heading.as_deref(), Some(ways_core::settings::mod_install_key(&m.name).as_str()));
     }
     let unread = mod_tab(&fx, Vec::new);
     assert!(unread.children.iter().filter(|n| n.name != "harnesses").all(|n| labels(n) == ["check"]), "check needs no read");

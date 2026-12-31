@@ -174,7 +174,7 @@ fn deliver(session: &SessionRef, generation: u64, budget: usize, turn: Option<St
         candidates.sort_by_key(|(_, d)| !d.wakes);
     }
     let mut pending: std::collections::HashSet<_> = scan.delivered.iter().map(|d| &d.key).collect();
-    let cadence = super::Preamble::read(sid, std::path::Path::new(&session.origin));
+    let cadence = super::Preamble::read(Some(session.harness), sid, std::path::Path::new(&session.origin));
     let (mut text, end) = if cadence.full {
         let name = super::defuse_fence(&super::one_line(&crate::util::display_name(&ident)));
         (

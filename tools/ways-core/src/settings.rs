@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 /// The file kind: user, target and project files all take these keys.
 pub const FILE: &str = "config";
 
+/// The section of attend's options that every agent shares.
+pub const ATTEND_SECTION: &str = "attend.session";
+
 /// The sections the hook commands read (ADR-503 §5). `config::global()`
 /// serves the hooks and `reconcile` alike, so every ways section but
 /// `theme` is read on the hook path; no hook reads a theme (ADR-504 §11).
@@ -118,16 +121,28 @@ const SECTIONS: &[SectionSpec] = &[
         columns: Some(("way", "enabled")),
         doc: "Per-way switches for one project, in its .agents/ways.yaml. Each entry falls back alone.",
     },
-    // Not in HOOK_SECTIONS: the attend mod reads its entry through `ways
-    // settings list mods.attend`, and reconcile reads each mod's `install`
-    // per target. Each entry, one per mod, falls back alone (ADR-512 item 1).
+    // Not in HOOK_SECTIONS: the hosts of attend read it, each for its own
+    // agent, and the attend mod through `ways settings list attend.session`.
+    //
+    // References:
+    // - ADR-521 item 1: one name, one meaning and one default for every agent.
+    SectionSpec {
+        name: "attend.session",
+        file: FILE,
+        top: &["attend"],
+        per_entry: false, units: &[], entry: None, repair: None,
+        columns: None,
+        doc: "How attend runs in a session, the same for every agent: listening, the poll timing, keepwarm, the continuity policy and the install.",
+    },
+    // Not in HOOK_SECTIONS: reconcile reads each mod's `install` per
+    // target. Each entry, one per mod, falls back alone (ADR-512 item 1).
     SectionSpec {
         name: "mods",
         file: FILE,
         top: &["mods"],
         per_entry: true, units: &[], entry: None, repair: None,
         columns: None,
-        doc: "The Claude Code mods agent-ways ships, one entry per mod (ADR-512): whether repair installs each one, and its other settings.",
+        doc: "The Claude Code mods agent-ways ships, one entry per mod (ADR-512): its install and its other settings. The attend mod's are in attend.session.",
     },
     // Not in HOOK_SECTIONS: no hook reads it. One entry per harness, each
     // falling back alone; one set of keys for every harness.
@@ -157,6 +172,26 @@ const SECTIONS: &[SectionSpec] = &[
 pub const ALIASES: &[agent_settings::Alias] =
     &[agent_settings::Alias { path: &["harnesses", "claude-code", "extensions"], reads_as: &["mods"] }];
 
+/// The options every agent shares, under the names each harness had for
+/// them, the winning row first. Read this table through the schema: no
+/// reader looks for a former name itself.
+///
+/// Two options under `mods.attend` were read for every agent, though the
+/// name was Claude Code's, and still are.
+///
+/// References:
+/// - ADR-521 item 1: `mods.attend.*` and
+///   `harnesses.codex.extensions.attend.*` are read as their core names.
+/// - ADR-520 item 4: `harnesses.claude-code.extensions.<name>` is
+///   `mods.<name>`, and wins over it.
+pub const FORMER: &[agent_settings::Former] = &[
+    agent_settings::Former { path: &["harnesses", "claude-code", "extensions", "attend"], core: &["attend"], agent: "claude-code", every: EVERY_AGENT },
+    agent_settings::Former { path: &["harnesses", "codex", "extensions", "attend"], core: &["attend"], agent: "codex", every: &[] },
+    agent_settings::Former { path: &["mods", "attend"], core: &["attend"], agent: "claude-code", every: EVERY_AGENT },
+];
+
+const EVERY_AGENT: &[&str] = &["preamble_every_turns", "wake_on_cold"];
+
 /// The harnesses the `harnesses` section lists with no file setting them:
 /// every row of the harness registry, by its stored name.
 pub const HARNESSES: &[&str] = &["claude-code", "codex"];
@@ -185,13 +220,13 @@ pub const COPY_AS_RETIRED: &str = "`mods.ways-theme.copy_as` was retired by ADR-
 
 /// What a file that still holds `attend_mod` is told: nothing reads it, and
 /// the command that moves its values (ADR-512 item 2).
-pub const ATTEND_MOD_RETIRED: &str = "`attend_mod` was retired by ADR-512 and is ignored; its keys are now under `mods.attend`, and `ways settings fix mods.attend` moves them";
+pub const ATTEND_MOD_RETIRED: &str = "`attend_mod` was retired by ADR-512 and is ignored; its keys are now under `attend`, for every agent, and `ways settings fix attend.session` moves them";
 
 /// The mods agent-ways ships to Claude Code, by the name of their entry
 /// under `mods`, with the doc of that entry. The plugins
 /// `plugins/.claude-plugin/marketplace.json` lists, in its order.
 pub const MODS: &[(&str, &str)] = &[
-    ("attend", "The attend mod in Claude Code: whether a session starts listening, keepwarm, the continuity policy (keepalive and relay), the install and poll timing."),
+    ("attend", "The attend mod in Claude Code: whether repair installs it. The rest of what it reads is attend.session, the same for every agent."),
     ("ways-judge", "The ways-judge mod, the relevance gate's Claude Code internal engine (ADR-708): whether repair installs it."),
     ("ways-theme", "The ways-theme mod, which has Claude Code follow theme.active (ADR-514): whether repair installs it, what it draws, and the words it shows."),
     ("images", "The images mod, which draws pictures inline in the terminal transcript (ADR-517): whether repair installs it, and how it draws."),
@@ -216,39 +251,6 @@ const BASE: KeySpec = KeySpec {
 };
 
 const PROB: Kind = Kind::Float { min: 0.0, max: 1.0 };
-
-const ATTEND_POLL_SECONDS: KeySpec = KeySpec {
-    name: "mods.attend.poll_seconds",
-    section: "mods",
-    path: &["mods", "attend", "poll_seconds"],
-    kind: Kind::Int { min: 1, max: 3600 },
-    default: DefaultValue::Yaml("5"),
-    doc: "Seconds between polls of attend while an active session is awake.",
-    long: "Each poll is one attend process: a drain while no turn runs, and the unread count for the status row.",
-    ..BASE
-};
-
-const ATTEND_SLOW_POLL_SECONDS: KeySpec = KeySpec {
-    name: "mods.attend.slow_poll_seconds",
-    section: "mods",
-    path: &["mods", "attend", "slow_poll_seconds"],
-    kind: Kind::Int { min: 1, max: 3600 },
-    default: DefaultValue::Yaml("60"),
-    doc: "Seconds between polls once an active session has been quiet.",
-    long: "After the quiet period the poll slows to this interval and returns to poll_seconds on the next delivery, send or turn. Use a longer interval for a slow mounted directory.",
-    ..BASE
-};
-
-const ATTEND_QUIET_MINUTES: KeySpec = KeySpec {
-    name: "mods.attend.quiet_minutes",
-    section: "mods",
-    path: &["mods", "attend", "quiet_minutes"],
-    kind: Kind::Int { min: 1, max: 1440 },
-    default: DefaultValue::Yaml("20"),
-    doc: "Minutes with no delivery, send or turn before the poll slows.",
-    long: "The session keeps listening; only the interval changes.",
-    ..BASE
-};
 
 const KEYS: &[KeySpec] = &[
     KeySpec {
@@ -444,43 +446,43 @@ const KEYS: &[KeySpec] = &[
     agent_theme::settings::SHAPE,
     agent_theme::settings::WAYPOINTS,
     KeySpec {
-        name: "mods.attend.listening",
-        section: "mods",
+        name: "attend.listening",
+        section: "attend.session",
         fail_closed: Some(closed_dormant),
-        path: &["mods", "attend", "listening"],
+        path: &["attend", "listening"],
         kind: Kind::Choice(&["active", "dormant"]),
         default: DefaultValue::Yaml("dormant"),
-        doc: "How a Claude Code session starts: active (listening over attend) or dormant.",
-        long: "dormant is plain Claude Code: the attend mod lists only attend_listen, polls nothing and draws nothing, and a session listens only once the user asks for attend. active listens from session start until Claude Code exits. Set it in a project's .agents/ways.yaml for the projects where several agents work together; the project wins over a target's and the user's file.",
+        doc: "How a session starts: active (listening over attend) or dormant.",
+        long: "dormant is the plain agent: attend polls nothing and draws nothing, and a session listens only once the user asks for attend. active listens from session start until the agent exits, and lets an eligible message start a turn while the session is idle, which can be billed: in Claude Code through the attend mod, in Codex through its local app server. Set it in a project's .agents/ways.yaml for the projects where several agents work together, where it holds for every agent, or with --target <home> for one agent. The project wins over an agent home's and the user's file.",
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.wake_on_cold",
-        section: "mods",
-        path: &["mods", "attend", "wake_on_cold"],
+        name: "attend.wake_on_cold",
+        section: "attend.session",
+        path: &["attend", "wake_on_cold"],
         kind: Kind::Bool,
         fail_closed: Some(closed_keepalive),
         default: DefaultValue::Yaml("false"),
-        doc: "Let a qualifying Attend message wake Claude Code after its prompt cache expires.",
+        doc: "Let a qualifying Attend message wake a session after its prompt cache expires.",
         long: "A direct message, a mention in #open or a post in a joined channel can start a billable turn even after a resume or when cache warmth is unknown. This can rewrite the full context. Only listening sessions wake. Ambient #open posts and event reports still wait. This does not schedule keepalives.",
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.keepwarm",
-        section: "mods",
+        name: "attend.keepwarm",
+        section: "attend.session",
         fail_closed: Some(closed_keepwarm),
-        path: &["mods", "attend", "keepwarm"],
+        path: &["attend", "keepwarm"],
         kind: Kind::Choice(&["on", "off"]),
         default: DefaultValue::Yaml("on"),
         doc: "Whether the attend mod drives cache wakes: on or off.",
-        long: "on keeps the mod's cache wakes in sessions that are listening: one wake after 50 idle minutes while a window is armed, and the three-hour window a paid cold write arms. It also lets the continuity policy (mods.attend.continuity.*) run in every interactive session with the mod, dormant ones included, while autocompact is off. off means no cache wake the mod drives in that project's sessions, the policy included, and arms nothing.",
+        long: "on keeps the mod's cache wakes in sessions that are listening: one wake after 50 idle minutes while a window is armed, and the three-hour window a paid cold write arms. It also lets the continuity policy (attend.continuity.*) run in every interactive session with the mod, dormant ones included, while autocompact is off. off means no cache wake the mod drives in that project's sessions, the policy included, and arms nothing.",
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.install",
-        section: "mods",
+        name: "attend.install",
+        section: "attend.session",
         fail_closed: Some(closed_uninstalled),
-        path: &["mods", "attend", "install"],
+        path: &["attend", "install"],
         kind: Kind::Bool,
         default: DefaultValue::Yaml("true"),
         scope: Scope::Machine,
@@ -488,13 +490,40 @@ const KEYS: &[KeySpec] = &[
         long: "Read per target, from the user file and the target's own file; a project cannot set it. false and a repair uninstall the mod and remove the agent-ways marketplace where no other mod of ours is installed or wanted, and the mod lists nothing where it is still loaded; /attend then says the mod is not loaded and how to enable it.",
         ..BASE
     },
-    ATTEND_POLL_SECONDS,
-    ATTEND_SLOW_POLL_SECONDS,
-    ATTEND_QUIET_MINUTES,
     KeySpec {
-        name: "mods.attend.preamble_every_turns",
-        section: "mods",
-        path: &["mods", "attend", "preamble_every_turns"],
+        name: "attend.poll_seconds",
+        section: "attend.session",
+        path: &["attend", "poll_seconds"],
+        kind: Kind::Int { min: 1, max: 3600 },
+        default: DefaultValue::Yaml("5"),
+        doc: "Seconds between polls of attend while an active session is awake.",
+        long: "Each poll is one attend process: a drain while no turn runs, and the unread count for the status row.",
+        ..BASE
+    },
+    KeySpec {
+        name: "attend.slow_poll_seconds",
+        section: "attend.session",
+        path: &["attend", "slow_poll_seconds"],
+        kind: Kind::Int { min: 1, max: 3600 },
+        default: DefaultValue::Yaml("60"),
+        doc: "Seconds between polls once an active session has been quiet.",
+        long: "After the quiet period the poll slows to this interval and returns to poll_seconds on the next delivery, send or turn. Use a longer interval for a slow mounted directory.",
+        ..BASE
+    },
+    KeySpec {
+        name: "attend.quiet_minutes",
+        section: "attend.session",
+        path: &["attend", "quiet_minutes"],
+        kind: Kind::Int { min: 1, max: 1440 },
+        default: DefaultValue::Yaml("20"),
+        doc: "Minutes with no delivery, send or turn before the poll slows.",
+        long: "The session keeps listening; only the interval changes.",
+        ..BASE
+    },
+    KeySpec {
+        name: "attend.preamble_every_turns",
+        section: "attend.session",
+        path: &["attend", "preamble_every_turns"],
         kind: Kind::Int { min: 1, max: 10_000 },
         default: DefaultValue::Yaml("20"),
         doc: "Turns before a delivery carries the preamble line again.",
@@ -502,9 +531,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.headless_poll",
-        section: "mods",
-        path: &["mods", "attend", "headless_poll"],
+        name: "attend.headless_poll",
+        section: "attend.session",
+        path: &["attend", "headless_poll"],
         kind: Kind::Bool,
         default: DefaultValue::Yaml("false"),
         doc: "Whether a claude -p run or an SDK session may poll attend.",
@@ -512,21 +541,21 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.keepalive",
-        section: "mods",
+        name: "attend.continuity.keepalive",
+        section: "attend.session",
         fail_closed: Some(closed_keepalive),
-        path: &["mods", "attend", "continuity", "keepalive"],
+        path: &["attend", "continuity", "keepalive"],
         was: Some(&["mods", "attend", "keepalive", "enabled"]),
         kind: Kind::Bool,
         default: DefaultValue::Yaml("true"),
         doc: "Whether the attend mod keeps an idle session warm for a bounded stretch, then asks for a wrap (the idle path).",
-        long: "The idle path of the continuity policy runs in an interactive session with the mod while autocompact is off, or whatever autocompact says while relay is on: one keepwarm: turn the margin before the prompt cache lapses, counted from the operator's last prompt, then one wrap: turn. With relay off the cache then lapses or the mod compacts (after_wrap); with relay on the mod compacts and resumes the work. false leaves the project with the cache wakes of mods.attend.keepwarm alone, with relay's fill trigger still running where relay is on. Only an explicit true runs it: a bad value, or settings that cannot be read, leave it off. Was mods.attend.keepalive.enabled, which is still read until `ways settings fix mods.attend.continuity` moves it.",
+        long: "The idle path of the continuity policy runs in an interactive session with the mod while autocompact is off, or whatever autocompact says while relay is on: one keepwarm: turn the margin before the prompt cache lapses, counted from the operator's last prompt, then one wrap: turn. With relay off the cache then lapses or the mod compacts (after_wrap); with relay on the mod compacts and resumes the work. false leaves the project with the cache wakes of attend.keepwarm alone, with relay's fill trigger still running where relay is on. Only an explicit true runs it: a bad value, or settings that cannot be read, leave it off. Was mods.attend.keepalive.enabled, which is still read until `ways settings fix attend.session` moves it.",
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.max_keepalives",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "max_keepalives"],
+        name: "attend.continuity.max_keepalives",
+        section: "attend.session",
+        path: &["attend", "continuity", "max_keepalives"],
         was: Some(&["mods", "attend", "keepalive", "max_keepalives"]),
         kind: Kind::Int { min: 0, max: 48 },
         default: DefaultValue::Yaml("8"),
@@ -535,9 +564,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.margin_minutes",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "margin_minutes"],
+        name: "attend.continuity.margin_minutes",
+        section: "attend.session",
+        path: &["attend", "continuity", "margin_minutes"],
         was: Some(&["mods", "attend", "keepalive", "margin_minutes"]),
         kind: Kind::Int { min: 3, max: 30 },
         default: DefaultValue::Yaml("10"),
@@ -546,20 +575,20 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.windows",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "windows"],
+        name: "attend.continuity.windows",
+        section: "attend.session",
+        path: &["attend", "continuity", "windows"],
         was: Some(&["mods", "attend", "keepalive", "windows"]),
         kind: Kind::List,
         default: DefaultValue::Yaml("[\"daily 00:00-24:00\"]"),
         doc: "When keepalives may run: entries of `<days> <HH:MM>-<HH:MM>`.",
-        long: "Days are daily, one day (Sat) or a range (Mon-Fri; Fri-Mon wraps the week). 24:00 closes a day; an end before its start crosses midnight and belongs to the start's day. Outside every window the next due point sends the wrap instead. An entry that does not parse is dropped and `attend keepwarm status` names it; an empty list is never inside. Set several with commas: `ways settings set mods.attend.continuity.windows \"Mon-Fri 08:00-19:00, Sat 10:00-14:00\"`.",
+        long: "Days are daily, one day (Sat) or a range (Mon-Fri; Fri-Mon wraps the week). 24:00 closes a day; an end before its start crosses midnight and belongs to the start's day. Outside every window the next due point sends the wrap instead. An entry that does not parse is dropped and `attend keepwarm status` names it; an empty list is never inside. Set several with commas: `ways settings set attend.continuity.windows \"Mon-Fri 08:00-19:00, Sat 10:00-14:00\"`.",
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.timezone",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "timezone"],
+        name: "attend.continuity.timezone",
+        section: "attend.session",
+        path: &["attend", "continuity", "timezone"],
         was: Some(&["mods", "attend", "keepalive", "timezone"]),
         kind: Kind::Text,
         default: DefaultValue::Yaml("\"\""),
@@ -569,9 +598,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.operator_horizon",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "operator_horizon"],
+        name: "attend.continuity.operator_horizon",
+        section: "attend.session",
+        path: &["attend", "continuity", "operator_horizon"],
         kind: Kind::Text,
         default: DefaultValue::Yaml("\"10h\""),
         check: Some(check_horizon),
@@ -580,9 +609,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.morning",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "morning"],
+        name: "attend.continuity.morning",
+        section: "attend.session",
+        path: &["attend", "continuity", "morning"],
         kind: Kind::Text,
         default: DefaultValue::Yaml("\"09:00\""),
         check: Some(check_morning),
@@ -591,9 +620,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.wrap",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "wrap"],
+        name: "attend.continuity.wrap",
+        section: "attend.session",
+        path: &["attend", "continuity", "wrap"],
         was: Some(&["mods", "attend", "keepalive", "wrap"]),
         kind: Kind::Choice(&["transcript", "file", "send", "off"]),
         default: DefaultValue::Yaml("transcript"),
@@ -602,9 +631,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.wrap_file",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "wrap_file"],
+        name: "attend.continuity.wrap_file",
+        section: "attend.session",
+        path: &["attend", "continuity", "wrap_file"],
         was: Some(&["mods", "attend", "keepalive", "wrap_file"]),
         kind: Kind::Text,
         default: DefaultValue::Yaml("\"{state}/wrap/{session}.md\""),
@@ -613,9 +642,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.wrap_to",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "wrap_to"],
+        name: "attend.continuity.wrap_to",
+        section: "attend.session",
+        path: &["attend", "continuity", "wrap_to"],
         was: Some(&["mods", "attend", "keepalive", "wrap_to"]),
         kind: Kind::Text,
         default: DefaultValue::Yaml("\"\""),
@@ -624,9 +653,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.after_wrap",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "after_wrap"],
+        name: "attend.continuity.after_wrap",
+        section: "attend.session",
+        path: &["attend", "continuity", "after_wrap"],
         was: Some(&["mods", "attend", "keepalive", "after_wrap"]),
         kind: Kind::Choice(&["lapse", "compact"]),
         default: DefaultValue::Yaml("lapse"),
@@ -635,9 +664,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.after_wrap_keepalives",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "after_wrap_keepalives"],
+        name: "attend.continuity.after_wrap_keepalives",
+        section: "attend.session",
+        path: &["attend", "continuity", "after_wrap_keepalives"],
         was: Some(&["mods", "attend", "keepalive", "after_wrap_keepalives"]),
         kind: Kind::Int { min: 0, max: 48 },
         default: DefaultValue::Yaml("0"),
@@ -646,9 +675,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.wrap_skill",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "wrap_skill"],
+        name: "attend.continuity.wrap_skill",
+        section: "attend.session",
+        path: &["attend", "continuity", "wrap_skill"],
         was: Some(&["mods", "attend", "keepalive", "wrap_skill"]),
         kind: Kind::Text,
         default: DefaultValue::Yaml("\"wrap stay\""),
@@ -657,9 +686,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.relay",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "relay"],
+        name: "attend.continuity.relay",
+        section: "attend.session",
+        path: &["attend", "continuity", "relay"],
         kind: Kind::Choice(&["on", "off"]),
         default: DefaultValue::Yaml("off"),
         doc: "What follows a wrap: off ends it with a /compact line for the operator; on compacts and resumes the work.",
@@ -667,9 +696,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.relay_at_pct",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "relay_at_pct"],
+        name: "attend.continuity.relay_at_pct",
+        section: "attend.session",
+        path: &["attend", "continuity", "relay_at_pct"],
         kind: Kind::Int { min: 50, max: 95 },
         default: DefaultValue::Yaml("75"),
         doc: "The context fill, in percent of the model's window, at which relay mode starts the drain.",
@@ -677,9 +706,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.hard_at_pct",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "hard_at_pct"],
+        name: "attend.continuity.hard_at_pct",
+        section: "attend.session",
+        path: &["attend", "continuity", "hard_at_pct"],
         kind: Kind::Int { min: 55, max: 95 },
         default: DefaultValue::Yaml("85"),
         doc: "The context fill, in percent of the model's window, at which relay mode wraps mid-work.",
@@ -687,9 +716,9 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "mods.attend.continuity.max_relays",
-        section: "mods",
-        path: &["mods", "attend", "continuity", "max_relays"],
+        name: "attend.continuity.max_relays",
+        section: "attend.session",
+        path: &["attend", "continuity", "max_relays"],
         kind: Kind::Int { min: 0, max: 50 },
         default: DefaultValue::Yaml("5"),
         doc: "Resumes relay mode submits since the operator's last prompt before it stops.",
@@ -959,35 +988,6 @@ const KEYS: &[KeySpec] = &[
         ..BASE
     },
     KeySpec {
-        name: "harnesses.*.extensions.attend.listening",
-        section: "harnesses",
-        path: &["harnesses", "*", "extensions", "attend", "listening"],
-        kind: Kind::Choice(&["active", "dormant"]),
-        default: DefaultValue::Yaml("dormant"),
-        fail_closed: Some(closed_dormant),
-        doc: "Enable scheduled Attend delivery in interactive sessions.",
-        long: "Active lets eligible messages start a turn while the terminal is idle. Dormant leaves the harness's existing turn hooks alone. Set this per project and harness.",
-        ..BASE
-    },
-    KeySpec {
-        name: "harnesses.*.extensions.attend.poll_seconds",
-        section: "harnesses",
-        path: &["harnesses", "*", "extensions", "attend", "poll_seconds"],
-        ..ATTEND_POLL_SECONDS
-    },
-    KeySpec {
-        name: "harnesses.*.extensions.attend.slow_poll_seconds",
-        section: "harnesses",
-        path: &["harnesses", "*", "extensions", "attend", "slow_poll_seconds"],
-        ..ATTEND_SLOW_POLL_SECONDS
-    },
-    KeySpec {
-        name: "harnesses.*.extensions.attend.quiet_minutes",
-        section: "harnesses",
-        path: &["harnesses", "*", "extensions", "attend", "quiet_minutes"],
-        ..ATTEND_QUIET_MINUTES
-    },
-    KeySpec {
         name: "harnesses.*.extensions.*.install",
         section: "harnesses",
         path: &["harnesses", "*", "extensions", "*", "install"],
@@ -1098,12 +1098,12 @@ fn closed_toggle(v: &Value) -> Option<Value> {
     (!on).then_some(Value::Bool(false))
 }
 
-/// `mods.attend.listening`: anything but `active` reads as dormant.
+/// `attend.listening`: anything but `active` reads as dormant.
 fn closed_dormant(v: &Value) -> Option<Value> {
     (v.as_str() != Some("active")).then(|| Value::String("dormant".into()))
 }
 
-/// `mods.attend.keepwarm`: anything but `on` reads as off.
+/// `attend.keepwarm`: anything but `on` reads as off.
 fn closed_keepwarm(v: &Value) -> Option<Value> {
     (v.as_str() != Some("on")).then(|| Value::String("off".into()))
 }
@@ -1158,7 +1158,7 @@ fn check_words(v: &Value) -> Result<(), String> {
 /// libraries look; `TZDIR` first.
 const ZONEINFO_DIRS: &[&str] = &["/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo"];
 
-/// `mods.attend.continuity.timezone`: empty, or an IANA name the system
+/// `attend.continuity.timezone`: empty, or an IANA name the system
 /// zone database holds as a TZif file. With no database found the name is
 /// not held against the value; `attend keepwarm status` reports a zone the
 /// host does not know.
@@ -1197,7 +1197,7 @@ fn zone_held(dir: &Path, name: &str) -> bool {
     found.is_some_and(|p| std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut magic)).is_ok_and(|_| &magic == b"TZif"))
 }
 
-/// `mods.attend.continuity.operator_horizon`: `<h>h`, `<m>m` or `<h>h<m>m`,
+/// `attend.continuity.operator_horizon`: `<h>h`, `<m>m` or `<h>h<m>m`,
 /// from 1h to 48h.
 fn check_horizon(v: &Value) -> Result<(), String> {
     let t = v.as_str().ok_or("expected text")?.trim();
@@ -1219,7 +1219,7 @@ fn check_horizon(v: &Value) -> Result<(), String> {
     }
 }
 
-/// `mods.attend.continuity.morning`: `HH:MM`, from 00:00 to 23:59.
+/// `attend.continuity.morning`: `HH:MM`, from 00:00 to 23:59.
 fn check_morning(v: &Value) -> Result<(), String> {
     let t = v.as_str().ok_or("expected text")?.trim();
     let bad = || format!("`{t}` is not a time of day, HH:MM from 00:00 to 23:59");
@@ -1237,7 +1237,7 @@ fn check_targets(v: &Value) -> Result<(), String> {
 
 pub static SCHEMA: Schema = Schema {
     component: "ways",
-    files: &[FileSpec { id: FILE, retired: RETIRED, explain: None, aliases: ALIASES, former: &[] }],
+    files: &[FileSpec { id: FILE, retired: RETIRED, explain: None, aliases: ALIASES, former: FORMER }],
     sections: SECTIONS,
     keys: KEYS,
 };
@@ -1252,26 +1252,26 @@ pub static SCHEMA: Schema = Schema {
 /// - ADR-414 item 8: the keepalive policy is set per project.
 /// - ADR-417 item 1: the relay and the other continuity keys are set per project.
 pub const SCREENS_WRITE_PROJECT: &[&str] = &[
-    "mods.attend.listening",
-    "mods.attend.wake_on_cold",
-    "mods.attend.keepwarm",
-    "mods.attend.continuity.keepalive",
-    "mods.attend.continuity.max_keepalives",
-    "mods.attend.continuity.margin_minutes",
-    "mods.attend.continuity.windows",
-    "mods.attend.continuity.timezone",
-    "mods.attend.continuity.operator_horizon",
-    "mods.attend.continuity.morning",
-    "mods.attend.continuity.wrap",
-    "mods.attend.continuity.wrap_file",
-    "mods.attend.continuity.wrap_to",
-    "mods.attend.continuity.after_wrap",
-    "mods.attend.continuity.after_wrap_keepalives",
-    "mods.attend.continuity.wrap_skill",
-    "mods.attend.continuity.relay",
-    "mods.attend.continuity.relay_at_pct",
-    "mods.attend.continuity.hard_at_pct",
-    "mods.attend.continuity.max_relays",
+    "attend.listening",
+    "attend.wake_on_cold",
+    "attend.keepwarm",
+    "attend.continuity.keepalive",
+    "attend.continuity.max_keepalives",
+    "attend.continuity.margin_minutes",
+    "attend.continuity.windows",
+    "attend.continuity.timezone",
+    "attend.continuity.operator_horizon",
+    "attend.continuity.morning",
+    "attend.continuity.wrap",
+    "attend.continuity.wrap_file",
+    "attend.continuity.wrap_to",
+    "attend.continuity.after_wrap",
+    "attend.continuity.after_wrap_keepalives",
+    "attend.continuity.wrap_skill",
+    "attend.continuity.relay",
+    "attend.continuity.relay_at_pct",
+    "attend.continuity.hard_at_pct",
+    "attend.continuity.max_relays",
 ];
 
 /// The continuity findings that relate two keys, which no single key's
@@ -1284,7 +1284,7 @@ pub const SCREENS_WRITE_PROJECT: &[&str] = &[
 /// - ADR-418 item 2: hard_at_pct sits above relay_at_pct.
 pub fn continuity_findings(layers: &[Layer]) -> Vec<String> {
     let at = |name: &str| SCHEMA.keys.iter().find(|k| k.name == name).map(|spec| agent_settings::load::resolve(spec, &[], layers));
-    let (Some(hard), Some(relay)) = (at("mods.attend.continuity.hard_at_pct"), at("mods.attend.continuity.relay_at_pct")) else {
+    let (Some(hard), Some(relay)) = (at("attend.continuity.hard_at_pct"), at("attend.continuity.relay_at_pct")) else {
         return Vec::new();
     };
     let pct = |r: &agent_settings::load::Resolved| r.value.clone().or_else(|| r.default.clone()).and_then(|v| v.as_u64());
@@ -1293,22 +1293,38 @@ pub fn continuity_findings(layers: &[Layer]) -> Vec<String> {
         return Vec::new();
     }
     let file = hard.layer.or(relay.layer).and_then(|i| layers.get(i)).and_then(|l| l.path.as_ref()).map_or_else(|| "<defaults>".to_string(), |p| p.display().to_string());
-    vec![format!("{file}: [mods] {}: warning: {h} is not above relay_at_pct ({r}), so the hard line is the drain point and no drain runs", hard.name)]
+    vec![format!("{file}: [attend.session] {}: warning: {h} is not above relay_at_pct ({r}), so the hard line is the drain point and no drain runs", hard.name)]
+}
+
+/// The key that says whether the mod `name` is installed: the attend mod's
+/// is a core option, and each other mod's is under its own entry.
+///
+/// References:
+/// - ADR-521 item 3: attend has a switch of its own.
+pub fn mod_install_key(name: &str) -> String {
+    match name {
+        "attend" => "attend.install".to_string(),
+        _ => format!("mods.{name}.install"),
+    }
+}
+
+fn mod_install_path(name: &str) -> Vec<String> {
+    mod_install_key(name).split('.').map(str::to_string).collect()
 }
 
 /// Whether the mod `name` (an entry of [`MODS`]) is wanted in a target
-/// (ADR-512 item 1): `mods.<name>.install` from the user file, then the
+/// (ADR-512 item 1): its [`mod_install_key`] from the user file, then the
 /// target's own file. A project cannot set it.
 pub fn mod_install(name: &str, target_config: &Path) -> bool {
     mod_install_in(name, &mod_layers(target_config))
 }
 
-/// The finding that decided `mods.<name>.install` as false, if one did.
+/// The finding that decided a mod's [`mod_install_key`] as false, if one did.
 /// The deciding file is the highest of the target's file and the user file
 /// whose text sets the key; with neither, the default decides. A finding
 /// decided it when:
 /// - the deciding file does not parse;
-/// - its `mods.<name>` entry fell back and the key is not written `false`;
+/// - the entry or section that holds the key fell back and the key is not written `false`;
 /// - with no file setting the key, the user file's whole `mods` section fell
 ///   back, so an entry it held is not read.
 ///
@@ -1325,28 +1341,35 @@ pub fn mod_entry_ignored(name: &str, target_config: &Path) -> Option<agent_setti
 
 /// [`mod_entry_ignored`] over each file's layer and text, lowest first.
 fn mod_entry_ignored_in(name: &str, files: &[(Layer, String)]) -> Option<agent_settings::Finding> {
-    let unit = format!("mods.{name}");
-    let key = ["mods".to_string(), name.to_string(), "install".to_string()];
+    let key = mod_install_path(name);
+    let (_, olds) = SCHEMA.spellings(FILE, &key).unwrap_or_else(|| {
+        // The key under its harnesses name wins where the file sets both.
+        (key.clone(), ALIASES.iter().find_map(|a| a.new_form(&key)).into_iter().collect())
+    });
+    let core = !olds.is_empty() && key[0] == "attend";
+    let spelled: Vec<&Vec<String>> = if core { std::iter::once(&key).chain(&olds).collect() } else { olds.iter().chain([&key]).collect() };
+    let fell_back = |f: &&agent_settings::Finding| {
+        let unit = f.unit.as_deref().unwrap_or_default();
+        f.fallback && (unit == format!("mods.{name}") || core && unit == ATTEND_SECTION)
+    };
     for (layer, text) in files.iter().rev().filter(|(l, _)| l.present) {
         if let Some(f) = layer.findings.iter().find(|f| f.is_parse_failure()) {
             return Some(f.clone());
         }
         let doc = agent_settings::load::parse_text(text, None).ok();
-        // The key under its harnesses name wins where the file sets both.
-        let aliased = ALIASES.iter().find_map(|a| a.new_form(&key)).unwrap_or_else(|| key.to_vec());
-        let raw = doc.as_ref().and_then(|d| agent_settings::yaml_edit::value_at(d, &aliased).or_else(|| agent_settings::yaml_edit::value_at(d, &key)));
+        let raw = doc.as_ref().and_then(|d| spelled.iter().find_map(|p| agent_settings::yaml_edit::value_at(d, p)));
         let Some(raw) = raw else { continue };
         if *raw == Value::Bool(false) {
             return None;
         }
-        return layer.findings.iter().find(|f| f.fallback && f.unit.as_deref() == Some(unit.as_str())).cloned();
+        return layer.findings.iter().find(fell_back).cloned();
     }
     let (user, _) = files.first().filter(|(l, _)| l.present && l.scope == LayerScope::User)?;
     let whole = |u: &str| u == "mods" || u.starts_with("mods[");
     user.findings.iter().find(|f| f.fallback && f.section.as_deref() == Some("mods") && f.unit.as_deref().is_some_and(whole)).cloned()
 }
 
-/// The two files `mods.<name>.install` is read from: the user file, then
+/// The two files a mod's [`mod_install_key`] is read from: the user file, then
 /// the target's own.
 fn mod_layers(target_config: &Path) -> [Layer; 2] {
     [
@@ -1355,27 +1378,27 @@ fn mod_layers(target_config: &Path) -> [Layer; 2] {
     ]
 }
 
-/// What one file sets for `mods.<name>.install`, if anything: the target's
+/// What one file sets for a mod's [`mod_install_key`], if anything: the target's
 /// config, read alone, to tell a per-target override from the user's
 /// setting.
 pub fn mod_install_in_file(name: &str, path: &Path) -> Option<bool> {
     let layer = Layer::read(&SCHEMA, "file", FILE, LayerScope::Target, path);
-    layer.get(&["mods".to_string(), name.to_string(), "install".to_string()]).and_then(Value::as_bool)
+    layer.get(&mod_install_path(name)).and_then(Value::as_bool)
 }
 
-/// What the user config sets for `mods.<name>.install`, if anything.
+/// What the user config sets for a mod's [`mod_install_key`], if anything.
 pub fn mod_install_in_user(name: &str) -> Option<bool> {
     let layer = Layer::read(&SCHEMA, "user", FILE, LayerScope::User, &crate::paths::user_config());
-    layer.get(&["mods".to_string(), name.to_string(), "install".to_string()]).and_then(Value::as_bool)
+    layer.get(&mod_install_path(name)).and_then(Value::as_bool)
 }
 
-/// The schema's default for `mods.<name>.install`, with no file setting it.
+/// The schema's default for a mod's [`mod_install_key`], with no file setting it.
 pub fn mod_install_default(name: &str) -> bool {
     mod_install_in(name, &[])
 }
 
 fn mod_install_in(name: &str, layers: &[Layer]) -> bool {
-    let key = format!("mods.{name}.install");
+    let key = mod_install_key(name);
     let Some(spec) = SCHEMA.keys.iter().find(|k| k.name == key) else { return false };
     let r = agent_settings::load::resolve(spec, &[], layers);
     r.value.or(r.default).and_then(|v| v.as_bool()).unwrap_or(false)
@@ -1427,23 +1450,41 @@ pub fn theme_setting(project_dir: &Path, key: &str) -> Option<String> {
 }
 
 /// Every layer a ways key resolves through, lowest first: the user file,
-/// the current target's file, and the project overlay. ADR-506 retired the
+/// the current target's file, and the project overlay, read for the harness
+/// whose hook this process serves, else Claude Code. ADR-506 retired the
 /// pre-1.0 `ways.json` and `$XDG_CONFIG_HOME/ways/config.yaml` layers.
 pub fn layers(project_dir: &Path) -> Vec<Layer> {
+    layers_for(crate::config::current_harness(), project_dir)
+}
+
+/// [`layers`] for the agent `harness`: the settings file of its home, and
+/// the former names that were its own.
+///
+/// References:
+/// - ADR-521 item 1: a value for one agent goes in the settings file of
+///   that agent's home, under the option's own name.
+pub fn layers_for(harness: harness_api::HarnessKind, project_dir: &Path) -> Vec<Layer> {
+    let home = crate::config::current_home(harness);
+    layers_in(harness, home.as_deref(), project_dir)
+}
+
+/// [`layers_for`] an agent whose home is `home`.
+pub fn layers_in(harness: harness_api::HarnessKind, home: Option<&Path>, project_dir: &Path) -> Vec<Layer> {
+    let read = |name: &str, scope, path: &Path| Layer::read_for(&SCHEMA, name, FILE, scope, path, Some(harness.as_str()));
     let mut out = Vec::new();
     let user = crate::paths::user_config();
-    let user_layer = Layer::read(&SCHEMA, "user", FILE, LayerScope::User, &user);
+    let user_layer = read("user", LayerScope::User, &user);
     let targets: Option<Vec<crate::config::Target>> =
         user_layer.get(&["targets".into()]).and_then(|v| serde_yaml::from_value(v.clone()).ok());
     out.push(user_layer);
     let list = targets.unwrap_or_else(|| crate::config::Config::default().targets());
-    if let Some(t) = crate::config::current_target(&list) {
+    if let Some(t) = home.and_then(|h| crate::config::target_at(&list, harness, h)) {
         let path = t.config_path();
         if path.is_file() {
-            out.push(Layer::read(&SCHEMA, "target", FILE, LayerScope::Target, &path));
+            out.push(read("target", LayerScope::Target, &path));
         }
     }
-    out.push(Layer::read(&SCHEMA, "project", FILE, LayerScope::Project, &project_file(project_dir)));
+    out.push(read("project", LayerScope::Project, &project_file(project_dir)));
     out
 }
 
@@ -1508,8 +1549,8 @@ mod tests {
         assert_eq!(resolved_name("harnesses.codex.extensions", &[]), Some(Value::from("agent-ways")));
         let active = layer("project", LayerScope::Project, "harnesses:\n  codex:\n    extensions:\n      attend:\n        listening: active\n");
         assert!(active.findings.is_empty(), "{:?}", active.findings);
-        assert_eq!(resolved_name("harnesses.codex.extensions.attend.listening", std::slice::from_ref(&active)), Some(Value::from("active")));
         assert_eq!(resolved_name("mods.attend.listening", &[active]), Some(Value::from("dormant")));
+        assert_eq!(resolved_name("attend.listening", &[read_by("codex", "project", LayerScope::Project, CODEX_ACTIVE)]), Some(Value::from("active")));
         // Another harness's extension switch checks and reads under the same key.
         let l = layer("user", LayerScope::User, "harnesses:\n  codex:\n    extensions:\n      agent-ways:\n        install: false\n");
         assert!(l.findings.is_empty(), "{:?}", l.findings);
@@ -1518,9 +1559,140 @@ mod tests {
         assert!(bad.findings.iter().any(|f| f.unit.as_deref() == Some("harnesses.codex")), "{:?}", bad.findings);
     }
 
+    /// By any name the option has or had.
     fn resolved(name: &str, layers: &[Layer]) -> Option<Value> {
-        let spec = SCHEMA.keys.iter().find(|k| k.name == name).unwrap();
-        agent_settings::load::resolve(spec, &[], layers).value
+        resolved_name(name, layers)
+    }
+
+    /// `text` as the file at `scope` reads for `agent`.
+    fn read_by(agent: &str, name: &str, scope: LayerScope, text: &str) -> Layer {
+        Layer::from_text_for(&SCHEMA, name, FILE, scope, None, text, Some(agent))
+    }
+
+    const CODEX_ACTIVE: &str = "harnesses:\n  codex:\n    extensions:\n      attend:\n        listening: active\n";
+
+    /// A former name counts for the harness it was for, so a file from
+    /// before the core names gives each agent the value it had.
+    ///
+    /// References:
+    /// - ADR-521 item 1: former names are read as their core names.
+    #[test]
+    fn a_former_name_counts_for_its_own_agent() {
+        let text = "mods:\n  attend:\n    listening: active\n    poll_seconds: 9\n    preamble_every_turns: 3\n    wake_on_cold: true\nharnesses:\n  codex:\n    extensions:\n      attend:\n        poll_seconds: 7\n";
+        let at = |agent, name| resolved_name(name, &[read_by(agent, "user", LayerScope::User, text)]);
+        assert_eq!((at("claude-code", "attend.listening"), at("codex", "attend.listening")), (Some("active".into()), Some("dormant".into())));
+        assert_eq!((at("claude-code", "attend.poll_seconds"), at("codex", "attend.poll_seconds")), (Some(9.into()), Some(7.into())));
+        // Read for every agent under Claude Code's name before the core names.
+        for agent in HARNESSES {
+            assert_eq!(at(agent, "attend.preamble_every_turns"), Some(3.into()), "{agent}");
+            assert_eq!(at(agent, "attend.wake_on_cold"), Some(true.into()), "{agent}");
+        }
+        // An agent's own name wins over the one every agent reads.
+        let own = "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        wake_on_cold: true\n  codex:\n    extensions:\n      attend:\n        wake_on_cold: false\n";
+        assert_eq!(resolved_name("attend.wake_on_cold", &[read_by("codex", "user", LayerScope::User, own)]), Some(false.into()));
+        assert_eq!(resolved_name("attend.wake_on_cold", &[read_by("claude-code", "user", LayerScope::User, own)]), Some(true.into()));
+    }
+
+    /// Within one file the core name wins, for every agent; across files the
+    /// layer order wins, whatever the spelling.
+    ///
+    /// References:
+    /// - ADR-521 item 1: the layers are the default, the user's file, the
+    ///   agent home's, then the project's.
+    #[test]
+    fn a_core_name_wins_in_its_file_and_the_higher_file_wins_whatever_the_spelling() {
+        let both = format!("attend:\n  listening: dormant\nmods:\n  attend:\n    listening: active\n{CODEX_ACTIVE}");
+        let core = "attend:\n  listening: dormant\n";
+        let olds = [("claude-code", "mods:\n  attend:\n    listening: active\n"), ("codex", CODEX_ACTIVE)];
+        for (agent, old) in olds {
+            assert_eq!(resolved_name("attend.listening", &[read_by(agent, "user", LayerScope::User, &both)]), Some("dormant".into()), "{agent}");
+            for scope in [LayerScope::Target, LayerScope::Project] {
+                let up = |low: &str, high: &str| resolved_name("attend.listening", &[read_by(agent, "user", LayerScope::User, low), read_by(agent, "high", scope, high)]);
+                assert_eq!(up(core, old), Some("active".into()), "an old name above a core name, {agent}");
+                assert_eq!(up(old, core), Some("dormant".into()), "a core name above an old name, {agent}");
+            }
+        }
+        // A core file sets one part of the policy; the old name's others stay.
+        let part = "attend:\n  continuity:\n    max_relays: 2\nmods:\n  attend:\n    continuity:\n      max_relays: 9\n      relay: 'on'\n";
+        let l = [layer("user", LayerScope::User, part)];
+        assert_eq!((resolved_name("attend.continuity.max_relays", &l), resolved_name("attend.continuity.relay", &l)), (Some(2.into()), Some("on".into())));
+        // A core key with nothing under it says nothing.
+        let empty = [layer("user", LayerScope::User, "attend:\nmods:\n  attend:\n    listening: active\n")];
+        assert_eq!(resolved_name("attend.listening", &empty), Some("active".into()));
+    }
+
+    /// Two spellings with different values in one file are reported, and
+    /// load; the same value twice, or a value for each agent, is not.
+    #[test]
+    fn two_spellings_that_disagree_in_one_file_are_a_finding() {
+        let found = |text: &str| layer("user", LayerScope::User, text).findings.iter().map(|f| (f.to_string(), f.fallback)).collect::<Vec<_>>();
+        let l = found("attend:\n  listening: dormant\nmods:\n  attend:\n    listening: active\n");
+        assert_eq!(l, [("<input>:5: [attend.session] mods.attend.listening: is 'active', and attend.listening in the same file is 'dormant', which is the one read".to_string(), false)]);
+        let l = found(&format!("mods:\n  attend:\n    listening: active\n{}", CODEX_ACTIVE.replace("active", "dormant")));
+        assert!(l.is_empty(), "each agent reads its own: {l:?}");
+        assert!(found("attend:\n  listening: active\nmods:\n  attend:\n    listening: active\n").is_empty());
+        let l = found("harnesses:\n  claude-code:\n    extensions:\n      attend:\n        keepwarm: 'on'\nmods:\n  attend:\n    keepwarm: 'off'\n");
+        assert!(l.len() == 1 && l[0].0.contains("mods.attend.keepwarm: is 'off', and harnesses.claude-code.extensions.attend.keepwarm"), "{l:?}");
+        // A hook that loads its own sections hears nothing of it.
+        let doc = serde_yaml::from_str("attend: {listening: dormant}\nmods: {attend: {listening: active}}\n").unwrap();
+        assert!(agent_settings::load::check(&SCHEMA, FILE, LayerScope::User, &doc, Some(HOOK_SECTIONS)).is_clean());
+    }
+
+    /// A bad value under a core name falls attend's section back, each
+    /// switch in it off, and leaves the values under a former name alone.
+    #[test]
+    fn a_bad_core_value_closes_attend_s_switches() {
+        let l = [layer("user", LayerScope::User, "attend:\n  listening: active\n  keepwarm: 'on'\n  poll_seconds: 0\nmods:\n  images:\n    scale: 2\n")];
+        assert_eq!(l[0].findings[0].unit.as_deref(), Some("attend.session"));
+        assert_eq!(resolved_name("attend.listening", &l), Some("dormant".into()));
+        assert_eq!(resolved_name("mods.images.scale", &l).and_then(|v| v.as_f64()), Some(2.0));
+        let l = [layer("user", LayerScope::User, "attend:\n  keepwarm: maybe\n")];
+        assert_eq!(resolved_name("attend.keepwarm", &l), Some("off".into()));
+        // A file that does not parse closes them for every agent.
+        for agent in HARNESSES {
+            assert_eq!(resolved_name("attend.keepwarm", &[read_by(agent, "user", LayerScope::User, "attend: [")]), Some("off".into()));
+        }
+    }
+
+    /// A write goes to the core name and clears every other name the file
+    /// may hold the option under, by whichever name it was given.
+    ///
+    /// References:
+    /// - ADR-521 item 1: new writes use the core name.
+    #[test]
+    fn a_write_leaves_one_spelling() {
+        let path = |s: &str| s.split('.').map(str::to_string).collect::<Vec<_>>();
+        let v = Some(Value::Bool(false));
+        for given in ["attend.continuity.keepalive", "mods.attend.continuity.keepalive", "harnesses.codex.extensions.attend.continuity.keepalive"] {
+            let edits = SCHEMA.edits(FILE, &path(given), v.clone());
+            assert_eq!(edits[0], (path("attend.continuity.keepalive"), v.clone()), "{given}");
+            let cleared: Vec<String> = edits[1..].iter().map(|(p, v)| (p.join("."), v)).inspect(|(_, v)| assert!(v.is_none())).map(|(p, _)| p).collect();
+            assert_eq!(
+                cleared,
+                [
+                    "harnesses.claude-code.extensions.attend.continuity.keepalive",
+                    "harnesses.codex.extensions.attend.continuity.keepalive",
+                    "mods.attend.continuity.keepalive",
+                    "mods.attend.keepalive.enabled",
+                    "harnesses.claude-code.extensions.attend.keepalive.enabled",
+                ]
+            );
+        }
+        // Another mod's setting is written as before.
+        assert_eq!(SCHEMA.edits(FILE, &path("mods.images.scale"), None)[0].0, path("harnesses.claude-code.extensions.images.scale"));
+    }
+
+    /// Every row of the table leads to options.
+    #[test]
+    fn the_table_of_former_names_covers_attend_s_section() {
+        let names: Vec<&str> = SCHEMA.keys_of_section("attend.session").map(|k| k.name).collect();
+        assert_eq!(names.len(), 26);
+        for n in &names {
+            assert_eq!(n.split('.').collect::<Vec<_>>(), SCHEMA.keys.iter().find(|k| k.name == *n).unwrap().path, "a core option is named by its path");
+        }
+        assert!(FORMER.iter().all(|f| f.core == ["attend"] && HARNESSES.contains(&f.agent)));
+        assert!(EVERY_AGENT.iter().all(|e| names.contains(&format!("attend.{e}").as_str())));
+        assert!(SCHEMA.keys.iter().all(|k| !k.name.starts_with("mods.attend") && !k.name.contains("extensions.attend")));
     }
 
     /// The continuity keys read their old keepalive names during the dual
@@ -1632,7 +1804,7 @@ mod tests {
         assert!(user.findings.is_empty(), "70 is in range: {:?}", user.findings);
         let f = continuity_findings(std::slice::from_ref(&user));
         assert_eq!(f.len(), 1, "{f:?}");
-        assert!(f[0].ends_with("[mods] mods.attend.continuity.hard_at_pct: warning: 70 is not above relay_at_pct (75), so the hard line is the drain point and no drain runs"), "{}", f[0]);
+        assert!(f[0].ends_with("[attend.session] attend.continuity.hard_at_pct: warning: 70 is not above relay_at_pct (75), so the hard line is the drain point and no drain runs"), "{}", f[0]);
         let project = layer("project", LayerScope::Project, "mods:\n  attend:\n    continuity:\n      relay_at_pct: 65\n");
         assert!(continuity_findings(&[user.clone(), project]).is_empty(), "the project's relay_at_pct is the effective one");
         let project = layer("project", LayerScope::Project, "mods:\n  attend:\n    continuity:\n      relay_at_pct: 90\n");
@@ -1744,7 +1916,7 @@ mod tests {
         assert_eq!(resolved("mods.attend.listening", std::slice::from_ref(&l)), Some(Value::String("active".into())));
         assert!(!mod_install_in("ways-judge", std::slice::from_ref(&l)));
         for (name, _) in MODS {
-            assert!(SCHEMA.keys.iter().any(|k| k.name == format!("mods.{name}.install")), "{name} has no install key");
+            assert!(SCHEMA.keys.iter().any(|k| k.name == mod_install_key(name)), "{name} has no install key");
         }
     }
 

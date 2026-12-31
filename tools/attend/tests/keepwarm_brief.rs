@@ -80,7 +80,7 @@ mod measured {
                 r#"{"tokens_used":250000,"tokens_total":1000000,"window_source":"model_table","model":"claude-opus-5-5","usage_tail":[]}"#,
             )
             .unwrap();
-            std::fs::write(&settings, r#"{"view":"effective","keys":{"mods.attend.continuity.max_relays":{"value":4}}}"#).unwrap();
+            std::fs::write(&settings, r#"{"view":"effective","keys":{"attend.continuity.max_relays":{"value":4}}}"#).unwrap();
             script(
                 &shims.join("ways"),
                 &format!("if [ \"$1\" = settings ]; then exec cat '{}'; fi\nexec cat '{}'\n", settings.display(), reading.display()),

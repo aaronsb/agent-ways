@@ -631,18 +631,21 @@ pub fn wants_in(m: &Mod, config: &Path) -> bool {
 /// Why a mod is held in the target at `dest_root`: the finding `f` that
 /// has its entry ignored, what repair does about it, and the fix.
 pub fn held_why(m: &Mod, dest_root: &Path, f: &agent_settings::Finding, installed: bool) -> String {
-    let name = m.name;
+    // The attend mod's switch is one of attend's options, and a file may
+    // hold it as an entry of `mods` too.
+    let key = ways_core::settings::mod_install_key(m.name);
+    let entry = if key.starts_with("mods.") { format!("mods.{}", m.name) } else { ways_core::settings::ATTEND_SECTION.to_string() };
     let fix = if f.is_parse_failure() {
         "fixing the file's syntax by hand repairs it".to_string()
-    } else if f.unit.as_deref() != Some(format!("mods.{name}").as_str()) {
+    } else if f.unit.as_deref() != Some(entry.as_str()) && f.unit.as_deref() != Some(format!("mods.{}", m.name).as_str()) {
         "rewriting the mods section by hand as one entry per mod repairs it".to_string()
     } else {
         let user = f.file.as_deref().is_some_and(|p| p == ways_core::paths::user_config());
         let target = if user { String::new() } else { format!(" --target {}", super::lifecycle::shell_word(&dest_root.display().to_string())) };
-        format!("`ways settings fix mods.{name}{target}` or removing the key repairs it")
+        format!("`ways settings fix {entry}{target}` or removing the key repairs it")
     };
     let acts = if installed { "uninstall it" } else { "install it" };
-    format!("{f}. That ignores mods.{name}, and repair does not {acts} on an ignored entry. `ways settings lint` lists the findings; {fix}")
+    format!("{f}. That ignores {entry}, and repair does not {acts} on an ignored entry. `ways settings lint` lists the findings; {fix}")
 }
 
 /// The line for a wanted mod the host cannot run yet.
@@ -660,15 +663,16 @@ fn pending_line(m: &Mod, why: &str) -> String {
 /// again.
 fn removed_by_hand(m: &Mod, t: &Target, dry_run: bool) -> String {
     let (label, name, config) = (m.label, m.name, t.config.display());
+    let key = ways_core::settings::mod_install_key(name);
     let back = format!("`ways manage mod install {name} --commit` installs it again");
     if dry_run {
-        return format!("{label}: would write mods.{name}.install: false in {config}: it was removed by hand; {back}");
+        return format!("{label}: would write {key}: false in {config}: it was removed by hand; {back}");
     }
     if let Err(e) = super::settings::write_mod_install(t.config, name, Some(false)) {
-        return format!("{label}: ⚠ removed by hand, and mods.{name}.install: false could not be written in {config}: {e}");
+        return format!("{label}: ⚠ removed by hand, and {key}: false could not be written in {config}: {e}");
     }
     let kept = Record::update(t.dest_root, |r| r.remove(m.id)).err().map(|e| format!("; ⚠ the record could not be updated: {e}")).unwrap_or_default();
-    format!("{label}: removed by hand, so repair wrote mods.{name}.install: false in {config} and leaves it out of this target; {back}{kept}")
+    format!("{label}: removed by hand, so repair wrote {key}: false in {config} and leaves it out of this target; {back}{kept}")
 }
 
 /// Converge the mods the source ships (or only `only`) in one enabled
@@ -1119,7 +1123,7 @@ impl View {
                 (_, _, MarketState::Foreign(from)) => format!("the {MARKETPLACE} marketplace is someone else's ({from})"),
                 (true, Some(v), _) => format!("{}{enabled}, older than the shipped {}", runs(v), shipped.unwrap_or("?")),
                 (true, None, _) => "not installed; the next repair installs it".to_string(),
-                (false, Some(v), _) => format!("installed {v}, not wanted; the next repair uninstalls it (mods.{name}.install is false)"),
+                (false, Some(v), _) => format!("installed {v}, not wanted; the next repair uninstalls it ({} is false)", ways_core::settings::mod_install_key(name)),
                 (false, None, _) => "not installed (not wanted)".to_string(),
             },
         }
@@ -1218,7 +1222,7 @@ mod tests {
         assert_eq!(known, settings, "the binary's mods against the settings' mods entries");
         for m in MODS {
             assert_eq!(m.id, format!("{}@{MARKETPLACE}", m.name));
-            assert!(ways_core::settings::SCHEMA.keys.iter().any(|k| k.name == format!("mods.{}.install", m.name)), "{}", m.name);
+            assert!(ways_core::settings::SCHEMA.keys.iter().any(|k| k.name == ways_core::settings::mod_install_key(m.name)), "{}", m.name);
         }
     }
 

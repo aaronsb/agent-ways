@@ -85,19 +85,29 @@ pub(crate) fn own_session_id() -> Option<String> {
     attend_presence::session::find_own_session_id(std::process::id())
 }
 
+/// The value in force of the option `name`, under `cwd`, for a session of
+/// `harness`; a session of no known harness reads it as Claude Code does.
+/// The resolver knows the option's former names, so no caller asks for one.
+///
+/// References:
+/// - ADR-521 item 1: an option has one name for every agent, and a value
+///   for one agent is in the settings file of its home.
+pub(crate) fn option(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path, name: &str) -> Option<serde_yaml::Value> {
+    use ways_core::settings;
+    let key = agent_settings::Registry::new(vec![&settings::SCHEMA]).lookup(name)?;
+    let root = settings::project_root(cwd);
+    let layers = settings::layers_for(harness.unwrap_or(ways_core::config::DEFAULT_HARNESS), root.as_deref().unwrap_or(cwd));
+    agent_settings::load::resolve(key.spec, &key.bound, &layers).value
+}
+
 /// Unread status and the wake drain must agree on whether a cold cache
 /// holds the batch. Only check this after finding a qualifying message.
 pub(crate) fn held_for_cache(ident: &Session) -> bool {
-    use ways_core::settings;
     if !ident.resolved() {
         return true;
     }
     let cwd = std::path::Path::new(&ident.origin_path);
-    let registry = agent_settings::Registry::new(vec![&settings::SCHEMA]);
-    let allow = registry.lookup("mods.attend.wake_on_cold").and_then(|key| {
-        let layers = settings::layers(settings::project_root(cwd).as_deref().unwrap_or(cwd));
-        agent_settings::load::resolve(key.spec, &key.bound, &layers).value?.as_bool()
-    });
+    let allow = option(ident.harness, cwd, "attend.wake_on_cold").and_then(|v| v.as_bool());
     allow != Some(true) && sensor_keepwarm::session_cache_lapsed(&ident.session_id, &ident.origin_path, sensor_trait::epoch_secs())
 }
 

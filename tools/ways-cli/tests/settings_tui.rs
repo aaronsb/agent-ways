@@ -1009,7 +1009,7 @@ fn the_help_overlay_shows_the_text_settings_help_prints() {
     for tab in ["ways", "matching", "gate", "install", "attend", "sensors", "mod", "theme"] {
         let (help, _, code) = fx.run(&["settings", "help", tab]);
         assert_eq!(code, 0);
-        let f = glyphs(&fx.snap(tab, "?", "160x80", "16"));
+        let f = glyphs(&fx.snap(tab, "?", "160x120", "16"));
         assert!(f.contains(&format!("help: {tab}")), "{f}");
         for line in help.lines().filter(|l| !l.trim().is_empty()) {
             assert!(f.contains(line.trim_end()), "{tab}: `{line}` is not in the overlay:\n{f}");
@@ -1142,9 +1142,9 @@ fn golden_frames() {
         ("theme-edit", "theme", "down down e text:mine enter down down down down down down down down enter", "100x30"),
         ("theme-review", "theme", "down down e text:mine enter q", "100x30"),
         ("matching-80x25", "matching", "down down", "80x25"),
-        ("attend-browse", "attend", "down down right", "100x30"),
-        ("attend-edit", "attend", "down down right down down e ctrl-u text:900", "100x30"),
-        ("attend-review", "attend", "right down e ctrl-u text:30 enter w", "100x30"),
+        ("attend-browse", "attend", "left down down down down right", "100x30"),
+        ("attend-edit", "attend", "left down down down down right down down e ctrl-u text:900", "100x30"),
+        ("attend-review", "attend", "left down down right down e ctrl-u text:30 enter w", "100x30"),
         // The sensors in name order: git the fourth, processes the sixth.
         ("sensors-browse", "sensors", "down down down down down right", "100x30"),
         ("sensors-edit", "sensors", "down down down right down down e ctrl-u text:45", "100x30"),

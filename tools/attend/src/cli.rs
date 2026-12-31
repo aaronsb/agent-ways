@@ -929,7 +929,7 @@ pub enum KeepwarmCmd {
         #[arg(long)]
         failed: Option<String>,
         /// boundary: the boundary tool started the compaction, and its
-        /// resume counts toward mods.attend.continuity.max_relays. Refused
+        /// resume counts toward attend.continuity.max_relays. Refused
         /// with exit 1, recording nothing, while a relay wrap waits to be
         /// judged
         #[arg(long, value_parser = ["boundary"])]
@@ -1002,7 +1002,7 @@ pub enum KeepwarmCmd {
         #[arg(long, value_name = "PATH")]
         handoff_file: Option<std::path::PathBuf>,
         /// Print one JSON object, every field present: recorded; armed;
-        /// acted_on, false where mods.attend.keepwarm is off and otherwise
+        /// acted_on, false where attend.keepwarm is off and otherwise
         /// armed; the move recorded; compact_refused, why a compact was
         /// recorded as another move, or null; no_resume, why no resume
         /// follows a compact, or null; wrap, the route the handoff takes
@@ -1100,7 +1100,7 @@ pub struct KeepwarmBriefArgs {
 pub struct KeepwarmCheckArgs {
     /// Apply the continuity policy: from each turn's end,
     /// one wake the margin before the cache lapses, counted from the
-    /// operator's last prompt and bounded by mods.attend.continuity, then
+    /// operator's last prompt and bounded by attend.continuity, then
     /// one wrap turn; in relay mode, a compaction and a resume after it
     #[arg(long)]
     pub policy: bool,
@@ -1115,7 +1115,7 @@ pub struct KeepwarmCheckArgs {
     pub autocompact: String,
     /// The skills the session lists, comma-separated, as the host read them.
     /// The wrap and the compaction after it run only when
-    /// mods.attend.continuity.wrap_skill names one of them. Absent, as from a
+    /// attend.continuity.wrap_skill names one of them. Absent, as from a
     /// host that predates the flag, the wrap is not held to a listing
     #[arg(long, requires = "policy", value_delimiter = ',')]
     pub skills: Option<Vec<String>>,
@@ -1128,8 +1128,8 @@ pub struct KeepwarmCheckArgs {
     pub skills_partial: bool,
     /// The context's tokens at a main-loop turn's end, for relay's fill
     /// path: with relay on, a fill past
-    /// mods.attend.continuity.relay_at_pct of --window starts the drain
-    /// with one drain turn, a fill past mods.attend.continuity.hard_at_pct
+    /// attend.continuity.relay_at_pct of --window starts the drain
+    /// with one drain turn, a fill past attend.continuity.hard_at_pct
     /// sends a wrap, and a fill under the drain point ends the drain
     #[arg(long, requires_all = ["policy", "window"])]
     pub fill: Option<u64>,

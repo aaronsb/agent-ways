@@ -46,27 +46,27 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// `mods.attend.continuity.max_keepalives`.
+/// `attend.continuity.max_keepalives`.
 pub const DEFAULT_MAX: u32 = 8;
 pub const MAX_RANGE: (u32, u32) = (0, 48);
-/// `mods.attend.continuity.margin_minutes`. The default puts the wake at
+/// `attend.continuity.margin_minutes`. The default puts the wake at
 /// the 50-minute point on the hour tier, where keepwarm's own wake falls.
 ///
 /// References:
 /// - ADR-182: keepwarm wakes an idle session after 50 minutes on the hour tier.
 pub const DEFAULT_MARGIN_MIN: u64 = 10;
 pub const MARGIN_RANGE: (u64, u64) = (3, 30);
-/// `mods.attend.continuity.after_wrap_keepalives`.
+/// `attend.continuity.after_wrap_keepalives`.
 pub const DEFAULT_AFTER_MAX: u32 = 0;
 pub const AFTER_RANGE: (u32, u32) = (0, 48);
-/// `mods.attend.continuity.relay_at_pct`: the context fill, in percent of
+/// `attend.continuity.relay_at_pct`: the context fill, in percent of
 /// the window, at which relay mode starts the drain.
 ///
 /// References:
 /// - ADR-418 item 2: the drain starts at `relay_at_pct`.
 pub const DEFAULT_RELAY_AT_PCT: u32 = 75;
 pub const RELAY_AT_RANGE: (u32, u32) = (50, 95);
-/// `mods.attend.continuity.hard_at_pct`: the context fill, in percent of
+/// `attend.continuity.hard_at_pct`: the context fill, in percent of
 /// the window, at which relay mode wraps mid-work. A value not above
 /// `relay_at_pct` leaves no drain band.
 ///
@@ -74,7 +74,7 @@ pub const RELAY_AT_RANGE: (u32, u32) = (50, 95);
 /// - ADR-418 item 2: the hard line, proposed at 85%.
 pub const DEFAULT_HARD_AT_PCT: u32 = 85;
 pub const HARD_AT_RANGE: (u32, u32) = (55, 95);
-/// `mods.attend.continuity.max_relays`: resumes since the operator's last
+/// `attend.continuity.max_relays`: resumes since the operator's last
 /// prompt.
 ///
 /// References:
@@ -88,7 +88,7 @@ pub const MAX_RELAYS_RANGE: (u32, u32) = (0, 50);
 /// References:
 /// - ADR-418 item 14: the lowering moves from the drain point to the hard line.
 const NATIVE_MARGIN_PCT: u64 = 5;
-/// `mods.attend.continuity.wrap_skill`: the skill's name and its arguments.
+/// `attend.continuity.wrap_skill`: the skill's name and its arguments.
 pub const DEFAULT_WRAP_SKILL: &str = "wrap stay";
 /// The longest skill name `wrap_skill` may give.
 const SKILL_MAX_LEN: usize = 32;
@@ -109,7 +109,7 @@ fn echo(value: &str) -> String {
         None => clean,
     }
 }
-/// `mods.attend.continuity.wrap_file`.
+/// `attend.continuity.wrap_file`.
 pub const DEFAULT_WRAP_FILE: &str = "{state}/wrap/{session}.md";
 /// How long a wake may go without its turn before the verdict stops the
 /// policy (ADR-182's ten minutes).
@@ -693,7 +693,7 @@ impl AfterWrap {
     }
 }
 
-/// `mods.attend.keepalive.wrap_skill`: the skill the wrap turn asks for,
+/// `attend.continuity.wrap_skill`: the skill the wrap turn asks for,
 /// and its arguments. A project's checked-in config can set it, and its
 /// text goes into a turn nobody watches, so it is held to a skill name and
 /// at most two short argument words: enough for `stay`, too few to carry a
@@ -793,13 +793,13 @@ impl Gate {
     }
 }
 
-/// The `mods.attend` keys the policy reads (ADR-414 item 8).
+/// The `attend` keys the policy reads (ADR-414 item 8).
 #[derive(Clone, Debug)]
 pub struct Config {
     /// The settings were read. Unread, the policy is off: `enabled` fails
     /// closed (ADR-414 item 8).
     pub settings_ok: bool,
-    /// `mods.attend.keepwarm`: off turns off every cache wake the mod drives.
+    /// `attend.keepwarm`: off turns off every cache wake the mod drives.
     pub keepwarm_on: bool,
     pub enabled: bool,
     pub max: u32,
@@ -925,13 +925,25 @@ impl Default for Config {
     }
 }
 
+/// The entry of attend's option `name`, such as `keepwarm`, in what `ways
+/// settings list --json --effective` prints. A ways from before the core
+/// names prints it under `mods.attend`, the one former name asked for here:
+/// ways resolves the others.
+///
+/// References:
+/// - ADR-521 item 1: `mods.attend.*` is `attend.*`.
+pub fn setting<'a>(doc: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    let keys = doc.get("keys")?;
+    keys.get(format!("attend.{name}")).or_else(|| keys.get(format!("mods.attend.{name}")))
+}
+
 impl Config {
-    /// From `ways settings list mods.attend --json --effective`. A key that
+    /// From `ways settings list attend.session --json --effective`. A key that
     /// is absent, or of the wrong type or out of range, keeps its default,
     /// except `keepalive`, which fails closed: only an explicit true runs
     /// the idle path; and `relay`, which only an explicit `on` turns on. No
     /// document, or one that does not parse, is the policy off. ways reads
-    /// a key's name from before the rename to `mods.attend.continuity` where
+    /// a key's name from before the rename to `attend.continuity` where
     /// a layer still holds it, so every key arrives here under its
     /// continuity name.
     ///
@@ -943,7 +955,7 @@ impl Config {
         let Some(v) = doc.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()) else {
             return Config { settings_ok: false, enabled: false, ..d };
         };
-        let key = |k: &str| v.get("keys").and_then(|keys| keys.get(format!("mods.attend.{k}"))).and_then(|e| e.get("value")).cloned();
+        let key = |k: &str| setting(&v, k).and_then(|e| e.get("value")).cloned();
         let text = |k: &str| key(k).and_then(|x| x.as_str().map(str::to_string));
         let int = |k: &str| key(k).and_then(|x| x.as_u64());
         let ranged = |k: &str, (lo, hi): (u32, u32), dflt: u32| int(k).filter(|n| (lo as u64..=hi as u64).contains(n)).map_or(dflt, |n| n as u32);
@@ -1104,13 +1116,13 @@ impl Config {
     /// - ADR-417 item 2: with relay on, the idle path's gate ignores autocompact.
     pub fn why_off(&self, gate: Gate) -> Option<&'static str> {
         if !self.settings_ok {
-            Some("the mods.attend settings could not be read")
+            Some("the attend settings could not be read")
         } else if !self.keepwarm_on {
-            Some("mods.attend.keepwarm is off")
+            Some("attend.keepwarm is off")
         } else if self.relay {
             None
         } else if !self.enabled {
-            Some("mods.attend.continuity.keepalive is false")
+            Some("attend.continuity.keepalive is false")
         } else {
             match gate {
                 Gate::Off => None,
@@ -2290,7 +2302,7 @@ fn step_mode(state: &mut State, reading: &Reading, arm: Option<&ArmFile>, cfg: &
     }
     if !cfg.enabled {
         let state = if p.resumed_at.is_some() { "resumed" } else { "running" };
-        return (out, Decision::new(cfg, &p, true, state, "mods.attend.continuity.keepalive is false, so only relay's fill path runs"));
+        return (out, Decision::new(cfg, &p, true, state, "attend.continuity.keepalive is false, so only relay's fill path runs"));
     }
     if let Some(t) = state.pinged_at {
         let mut d = Decision::new(cfg, &p, true, after, "waiting for the keepalive's turn");
@@ -2547,7 +2559,7 @@ pub fn card(state: &State, reading: &Reading, cfg: &Config, site: &Site, now: u6
     } else if let Some(why) = &p.stopped {
         format!("keepalive   stopped: {why}; your next prompt starts it again")
     } else if !cfg.enabled {
-        "keepalive   off: mods.attend.continuity.keepalive is false; relay's fill path runs".to_string()
+        "keepalive   off: attend.continuity.keepalive is false; relay's fill path runs".to_string()
     } else {
         running_line(state, reading, cfg, site, now)
     }];

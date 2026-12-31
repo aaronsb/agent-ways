@@ -302,13 +302,18 @@ impl Drop for Fx {
 /// under the new name only. Every writer writes
 /// `harnesses.claude-code.extensions`, and every fixture seeds it there, so
 /// the file holds no `mods` key; one that does means a writer went back to
-/// the old name.
+/// the old name. attend's is a core option, written as `attend.install`.
 ///
 /// References:
 /// - ADR-520 item 4: gen2 writes the new key.
+/// - ADR-521 item 1: new writes use the core name.
 fn install_in(text: &str, name: &str) -> Option<bool> {
     let doc: serde_yaml::Value = serde_yaml::from_str(text).ok()?;
     assert!(doc.get("mods").is_none(), "a writer wrote the old name: {text}");
+    let core = doc.get("attend").and_then(|a| a.get("install")).filter(|_| name == "attend");
+    if let Some(v) = core {
+        return v.as_bool();
+    }
     let new = doc.get("harnesses").and_then(|h| h.get("claude-code")).and_then(|c| c.get("extensions")).and_then(|e| e.get(name))?;
     new.get("install").and_then(serde_yaml::Value::as_bool)
 }

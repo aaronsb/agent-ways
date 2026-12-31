@@ -24,26 +24,18 @@ struct Schedule {
 }
 
 fn schedule(harness: harness_api::HarnessKind, dir: &Path) -> Option<Schedule> {
-    use ways_core::settings;
     if !harness.registered().scheduled_wake {
         return None;
     }
-    let root = settings::project_root(dir);
-    let layers = settings::layers(root.as_deref().unwrap_or(dir));
-    let keys = agent_settings::Registry::new(vec![&settings::SCHEMA]);
-    let read = |name: &str| {
-        let bound = keys.lookup(name)?;
-        agent_settings::load::resolve(bound.spec, &bound.bound, &layers).value
-    };
-    let key = format!("harnesses.{harness}.extensions.attend");
-    if read(&format!("{key}.listening"))?.as_str()? != "active" {
+    let read = |name: &str| crate::util::option(Some(harness), dir, name);
+    if read("attend.listening")?.as_str()? != "active" {
         return None;
     }
-    let seconds = |field: &str| read(&format!("{key}.{field}"))?.as_u64();
+    let seconds = |name: &str| read(name)?.as_u64();
     Some(Schedule {
-        normal: Duration::from_secs(seconds("poll_seconds")?),
-        slow: Duration::from_secs(seconds("slow_poll_seconds")?),
-        quiet: Duration::from_secs(seconds("quiet_minutes")? * 60),
+        normal: Duration::from_secs(seconds("attend.poll_seconds")?),
+        slow: Duration::from_secs(seconds("attend.slow_poll_seconds")?),
+        quiet: Duration::from_secs(seconds("attend.quiet_minutes")? * 60),
     })
 }
 
@@ -312,5 +304,38 @@ impl Driver {
             }
         })?;
         Ok(live)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use harness_api::HarnessKind;
+
+    /// The schedule of a Codex session in a project whose settings are
+    /// `text`. The project's file decides every key a case names, whatever
+    /// the user's holds.
+    fn codex(name: &str, text: &str) -> Option<[u64; 3]> {
+        let dir = std::env::temp_dir().join(format!("attend-schedule-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".agents")).unwrap();
+        std::fs::write(dir.join(".agents/ways.yaml"), text).unwrap();
+        let s = schedule(HarnessKind::Codex, &dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        s.map(|s| [s.normal, s.slow, s.quiet].map(|d| d.as_secs()))
+    }
+
+    /// Codex's former names still schedule its wake, the core names do the
+    /// same and win, and Claude Code's former name starts nothing in Codex.
+    ///
+    /// References:
+    /// - ADR-521 item 1: former names are read as their core names.
+    #[test]
+    fn a_codex_schedule_reads_the_core_names_and_its_own_former_ones() {
+        const FORMER: &str = "harnesses:\n  codex:\n    extensions:\n      attend: {listening: active, poll_seconds: 1, slow_poll_seconds: 2, quiet_minutes: 3}\n";
+        assert_eq!(codex("former", FORMER), Some([1, 2, 180]));
+        assert_eq!(codex("core", "attend: {listening: active, poll_seconds: 4, slow_poll_seconds: 5, quiet_minutes: 6}\n"), Some([4, 5, 360]));
+        assert_eq!(codex("both", &format!("attend: {{listening: dormant}}\n{FORMER}")), None, "the core name wins");
+        let claude = format!("mods: {{attend: {{listening: active}}}}\n{}", FORMER.replace("active", "dormant"));
+        assert_eq!(codex("claude", &claude), None);
     }
 }
