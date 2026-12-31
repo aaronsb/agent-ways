@@ -46,7 +46,10 @@ impl Fx {
         // is resolved. macOS reaches its temporary folder through a link.
         let root = ways_core::util::strip_verbatim(&std::fs::canonicalize(&root).unwrap());
         let home = root.join("home");
-        for d in [".config", "my_proj/.git", ".local/state/agent-ways", ".cache", ".local/share"] {
+        // Each project has a `.agents` of its own, where the walk up from it
+        // ends: a `.git`, or nothing, would let a marker in the shared temp
+        // directory above take the project.
+        for d in [".config", "my_proj/.agents", "my_proj-2/.agents", ".local/state/agent-ways", ".cache", ".local/share"] {
             std::fs::create_dir_all(home.join(d)).unwrap();
         }
         let proj = home.join("my_proj").display().to_string();
@@ -96,7 +99,7 @@ impl Fx {
         self.run_in("my_proj", args, own)
     }
 
-    /// `run_as`, in the directory `dir` of the home.
+    /// `run_as`, in the directory `dir` of the home, or at `/`.
     fn run_in(&self, dir: &str, args: &[&str], own: Option<&str>) -> (String, String, i32) {
         let home = self.home();
         let mut cmd = if own == Some(THREAD) { ways_under("codex") } else { Command::new(env!("CARGO_BIN_EXE_ways")) };
@@ -241,7 +244,7 @@ fn live_opens_the_replay_following_with_the_list_behind_it() {
 fn live_opens_the_calling_session_then_the_projects_then_any() {
     let fx = Fx::new();
     let home = fx.home();
-    for dir in ["elsewhere/.git", "empty/.git", "outside"] {
+    for dir in ["elsewhere/.agents", "empty/.agents"] {
         std::fs::create_dir_all(home.join(dir)).unwrap();
     }
     fx.log(&event("03", THREAD, "codex", MEMBER, &home.join("my_proj")));
@@ -269,10 +272,12 @@ fn live_opens_the_calling_session_then_the_projects_then_any() {
 
     fx.log(&event("06", "far", "claude-code", "far", &home.join("elsewhere")));
     follows(&opened("my_proj", &[], None), NEW);
-    let any = opened("outside", &[], None);
+    // In no project: the root of the filesystem, since a marker in the shared
+    // temp directory would put any folder of the fixture in one.
+    let any = opened("/", &[], None);
     follows(&any, "far");
     assert!(any.contains("home/elsewhere") && !any.contains("sessions"), "its own project, with no list behind it: {any}");
-    follows(&opened("outside", &[], Some(THREAD)), THREAD);
+    follows(&opened("/", &[], Some(THREAD)), THREAD);
     let own = opened("my_proj", &[], Some("far"));
     follows(&own, "far");
     assert!(own.contains("home/elsewhere"), "the header names the session's project, not the current one: {own}");
