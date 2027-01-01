@@ -40,6 +40,7 @@ BODY_EDITED = {
     '122': 'a dated note in the Decision records that #1316 removed the disclosure sensor, per ADR-416',
     '129': 'a dated note on the Render bullet records that a name is shown for a listening session that runs a sensor host, per ADR-416',
     '136': 'a dated note on item 1 records that event-lane reports reach a session as system signals through the mod, per ADR-416',
+    '166': 'the path of the window resolver corrected in place, since ADR-521 moved it to Claude Code\'s adapter, per ADR-313',
     '182': 'dated notes on items 2 and 7 record that the mod submits the keepwarm wake and that the runtime disclosure is removed, per ADR-416',
     '178': 'a dated note in the Decision records two sections that left core.md for the SessionStart hook cap (#634), per ADR-313',
     '188': 'rewritten in place while still proposed, on the operator\'s direction (its considered entries); the earlier draft is in git history',
