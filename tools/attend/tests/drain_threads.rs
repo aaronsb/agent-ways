@@ -47,7 +47,11 @@ fn a_drained_reply_carries_its_parent_in_both_formats() {
     let line = format!("another answer ~{} (re ~{})", short_id("peer-sess-1-3"), short_id("me-1-0"));
     assert!(hook.contains(&line), "{hook}");
     // The ways state this drain keeps is in the fixture's own runtime folder.
-    assert!(f.home.join("run/agent-ways/sessions").join(&f.sid).is_dir());
+    // `ways` keeps it, so there is none where attend was built alone.
+    let ways = std::path::Path::new(env!("CARGO_BIN_EXE_attend")).with_file_name(format!("ways{}", std::env::consts::EXE_SUFFIX));
+    if ways.is_file() {
+        assert!(f.home.join("run/agent-ways/sessions").join(&f.sid).is_dir());
+    }
 }
 
 #[cfg(feature = "sensor-peers")]
