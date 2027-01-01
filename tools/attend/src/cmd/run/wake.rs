@@ -435,6 +435,11 @@ mod tests {
     #[test]
     fn a_codex_schedule_reads_the_core_names_and_its_own_former_ones() {
         const FORMER: &str = "harnesses:\n  codex:\n    extensions:\n      attend: {listening: active, poll_seconds: 1, slow_poll_seconds: 2, quiet_minutes: 3}\n";
+        // Where no host can wake Codex, off Linux, nothing is scheduled.
+        if !HarnessKind::Codex.registered().wakes_through_host() {
+            assert_eq!(codex("former", FORMER), None);
+            return;
+        }
         assert_eq!(codex("former", FORMER), Some([1, 2, 180]));
         assert_eq!(codex("core", "attend: {listening: active, poll_seconds: 4, slow_poll_seconds: 5, quiet_minutes: 6}\n"), Some([4, 5, 360]));
         assert_eq!(codex("both", &format!("attend: {{listening: dormant}}\n{FORMER}")), None, "the core name wins");
