@@ -62,7 +62,7 @@ jobs:
       # Linux and another on macOS. attend-groups runs too: its writers
       # serialize on agent-settings' Lock, whose release path differs on Windows.
       - name: Run ways + ways-core + agent-fmt + attend-groups tests (unit + integration)
-        run: cargo test --manifest-path tools/Cargo.toml -p ways -p ways-core -p agent-fmt -p attend-groups -- --test-threads=1
+        run: cargo test --manifest-path tools/Cargo.toml -p ways -p ways-core -p agent-fmt -p attend-groups --no-fail-fast -- --test-threads=1
 
       - name: Portability lint (incl. sessions_root agreement)
         run: bash scripts/check-portability.sh

@@ -302,7 +302,7 @@ mod tests {
     fn a_sessions_figures_come_from_its_own_adapter() {
         harness::with_usage(HarnessKind::Codex, || Box::new(Reporting), || {
             let ctx = context_of(HarnessKind::Codex, "s").unwrap();
-            assert_eq!((ctx.tokens_used, ctx.tokens_total, ctx.transcript.as_str()), (42_000, 100_000, "/reporting/s"));
+            assert_eq!((ctx.tokens_used, ctx.tokens_total, Path::new(&ctx.transcript)), (42_000, 100_000, Path::new("/reporting/s")));
             assert!(context_of(HarnessKind::Codex, "windowless").is_err(), "a fill needs a window");
             assert_eq!(gauge_k(HarnessKind::Codex, "s", None), (Some(42), Some(100)));
             assert_eq!(gauge_k(HarnessKind::Codex, "windowless", None), (Some(42), None), "and the count stands without one");

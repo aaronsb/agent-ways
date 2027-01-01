@@ -1042,6 +1042,8 @@ fn child_reads_a_homes_own_listening() {
         std::fs::create_dir_all(home.join(d)).unwrap();
     }
     let own = |d: &str| home.join(format!("{d}.yaml"));
+    // Windows writes the home as `'~\.claude'`.
+    let command = |c: &str| c.replace('\\', "/").replace('\'', "");
     let mut text = "mods:\n  attend:\n    listening: active\ntargets:\n".to_string();
     for (d, h) in [(".claude", "claude-code"), (".codex", "codex")] {
         text.push_str(&format!("  - path: ~/{d}\n    harness: {h}\n    config: {}\n", own(d).display()));
@@ -1053,7 +1055,7 @@ fn child_reads_a_homes_own_listening() {
         let all: Vec<&Node> = tabs.iter().flat_map(|t| nodes(t)).collect();
         let row = all.iter().find(|n| n.name.contains(dir) && n.actions.iter().any(|a| a.command.contains("attend.listening"))).unwrap_or_else(|| panic!("{dir}"));
         let action = row.actions.iter().find(|a| a.command.contains("attend.listening")).unwrap();
-        (row.doc.split("Attend · ").nth(1).unwrap().split(' ').next().unwrap().to_string(), action.command.clone())
+        (row.doc.split("Attend · ").nth(1).unwrap().split(' ').next().unwrap().to_string(), command(&action.command))
     };
     // The user file's former name is Claude Code's alone.
     assert_eq!(says(".claude"), ("active".into(), "ways settings set attend.listening dormant --target ~/.claude".into()));
