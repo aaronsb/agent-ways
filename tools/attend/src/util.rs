@@ -145,8 +145,13 @@ pub(crate) fn switched_off(harness: Option<harness_api::HarnessKind>, cwd: &std:
         return None;
     }
     let layer = layer?;
-    let own = |f: &agent_settings::Finding| f.key.as_deref().is_some_and(|k| k == "enabled" || k.ends_with(".enabled"));
-    let broken = layer.findings.iter().find(|f| f.fallback && (f.is_parse_failure() || f.closed || own(f)));
+    // Another section of the file, such as the switch of ways, may be broken
+    // too: only a finding on attend's own says why attend is off.
+    let own = |f: &agent_settings::Finding| {
+        f.section.as_deref() == Some(ways_core::settings::ATTEND_SECTION)
+            && (f.closed || f.key.as_deref().is_some_and(|k| k == "enabled" || k.ends_with(".enabled")))
+    };
+    let broken = layer.findings.iter().find(|f| f.fallback && (f.is_parse_failure() || own(f)));
     let file = layer.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
     Some(match broken {
         Some(f) => Off { why: f.to_string(), diagnostic: Some(f.diagnostic("attend")) },

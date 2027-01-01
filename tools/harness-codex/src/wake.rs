@@ -240,6 +240,8 @@ fn user_interrupted(client: &mut Client, thread: &str, token: &str, untouched: b
     };
     client.limit(TURNS);
     let page = match client.rpc(4, "thread/turns/list", json!({"threadId":thread,"limit":1,"sortDirection":"desc","itemsView":"summary"})) {
+        // A hold already known stands while the turns cannot be read.
+        Err(e) if held.is_some() && (e.is::<Declined>() || timed_out(e.as_ref())) => return Ok(held),
         Err(e) if e.is::<Declined>() => return unknown("this Codex does not list a thread's turns"),
         Err(e) if timed_out(e.as_ref()) => return unknown("the list of its turns took too long"),
         page => page?,

@@ -374,4 +374,8 @@ fn an_unreadable_settings_file_is_named_as_what_switched_attend_off() {
         let said = String::from_utf8_lossy(&out.stderr);
         assert_eq!(said.lines().filter(|l| l.contains("ways.yaml:")).count(), 1, "{said}");
     }
+    // A fault in another section, here the switch of ways, is not the reason.
+    std::fs::write(&file, "enabled: maybe\nattend: {enabled: false}\n").unwrap();
+    let why = format!("attend.enabled is false in {}", file.display());
+    assert_eq!(doc(&f, &["listen", "status", "--json"])["switched_off"], json!(why));
 }

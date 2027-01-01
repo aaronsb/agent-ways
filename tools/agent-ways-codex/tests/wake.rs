@@ -154,6 +154,7 @@ fn serve(listener: UnixListener, server: Arc<Mutex<Server>>, project: String) {
                     }
                     // A summary leaves out a message that joined a running turn.
                     "thread/turns/list" => {
+                        std::thread::sleep(std::time::Duration::from_secs(s.slow));
                         let summary = params["itemsView"] == "summary" && s.start == Start::Steers;
                         let items: Vec<Value> = s.taken.iter().filter(|_| !summary)
                             .map(|(id, text)| json!({"type": "userMessage", "clientId": id, "content": [{"type": "text", "text": text}]})).collect();
@@ -396,6 +397,16 @@ fn a_rewind_does_not_end_the_hold() {
     w.server.lock().unwrap().preview = "";
     let token = w.token();
     assert_eq!(w.told(Some(&token), Some("the batch"), Some(SENT), None, Some(esc)).0, Some(WakeResult::Interrupted(esc)));
+    // A hold stands while the turns cannot be read: refused, or too slow.
+    for (old, slow) in [(true, 0), (false, 6)] {
+        let w = World::new(Start::Answers);
+        {
+            let mut server = w.server.lock().unwrap();
+            (server.old, server.slow, server.last) = (old, slow, done(esc - 60));
+        }
+        let token = w.token();
+        assert_eq!(w.told(Some(&token), Some("the batch"), Some(SENT), None, Some(esc)).0, Some(WakeResult::Interrupted(esc)), "old {old}, slow {slow}");
+    }
 }
 
 /// Serves until it is killed, for the test below, which needs an app server
