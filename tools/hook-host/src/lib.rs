@@ -33,8 +33,10 @@
 //!   and several hooks on one event run in a fixed order with one bounded
 //!   response.
 //! - ADR-420 item 6: the output budget comes from the adapter.
+//! - ADR-521 item 2: a limit the adapter does not know is unknown, and the
+//!   host then keeps to the quieter choice.
 
-use harness_api::{HookEvent, HookEventKind, HookOutput};
+use harness_api::{HookEvent, HookEventKind, HookOutput, Limit};
 use std::fmt::Display;
 use std::io::{Read, Write};
 use std::sync::mpsc;
@@ -43,6 +45,16 @@ use std::time::{Duration, Instant};
 /// The text placed between two operations' contributions to the same
 /// field of the joined output.
 pub const SEPARATOR: &str = "\n\n";
+
+/// The most bytes one hook adds where the adapter does not know what its
+/// harness takes. The harnesses read so far show the agent at least the
+/// first 2,000 characters of a text over their limit, so a text this short
+/// arrives.
+pub const QUIET_BYTES: usize = 2_000;
+
+/// How long one hook runs where the adapter does not know what its harness
+/// allows: half the shortest bound any hook of ours is registered with.
+pub const QUIET_TIME: Duration = Duration::from_secs(5);
 
 /// What an operation does once its output has reached the harness, such
 /// as marking the messages it framed as offered.
@@ -247,11 +259,11 @@ pub struct Host<DecodeError, RenderError> {
     /// timeout, so the host finishes before the harness kills it. It bounds
     /// only the wait for the operations; reading stdin and writing stdout
     /// block outside it.
-    pub deadline: Duration,
+    pub deadline: Limit<Duration>,
     /// The adapter's decode of a native payload.
     pub decode: fn(&[u8]) -> Result<HookEvent, DecodeError>,
     /// The most bytes the harness takes in this event's output.
-    pub budget_bytes: fn(&HookEventKind) -> usize,
+    pub budget_bytes: fn(&HookEventKind) -> Limit<usize>,
     /// The adapter's render into the harness's native output; `None`
     /// writes nothing.
     pub render: fn(&HookEventKind, &HookOutput) -> Result<Option<serde_json::Value>, RenderError>,
@@ -268,10 +280,11 @@ impl<DecodeError: Display, RenderError: Display> Host<DecodeError, RenderError> 
     /// thread, so the host can stop waiting at the deadline even if an
     /// operation does not check it; the worker ends with the process.
     pub fn run(&self, input: impl Read, mut output: impl Write, operations: &'static [Operation]) -> Result<(), HostError> {
-        let deadline = Deadline::after(self.deadline);
+        let time = self.deadline.known().unwrap_or(QUIET_TIME);
+        let deadline = Deadline::after(time);
         let raw = read_capped(input, self.max_input_bytes)?;
         let event = (self.decode)(&raw).map_err(|e| HostError::Decode(e.to_string()))?;
-        let budget = (self.budget_bytes)(&event.kind);
+        let budget = (self.budget_bytes)(&event.kind).known().unwrap_or(QUIET_BYTES);
 
         let (send, receive) = mpsc::channel();
         let worker_event = event.clone();
@@ -281,7 +294,7 @@ impl<DecodeError: Display, RenderError: Display> Host<DecodeError, RenderError> 
         });
         let joined = match receive.recv_timeout(deadline.remaining()) {
             Ok(joined) => joined,
-            Err(mpsc::RecvTimeoutError::Timeout) => return Err(HostError::Deadline { after: self.deadline }),
+            Err(mpsc::RecvTimeoutError::Timeout) => return Err(HostError::Deadline { after: time }),
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(HostError::OperationFailed),
         };
         if !joined.output.fits() {
@@ -326,7 +339,7 @@ mod tests {
     }
 
     fn host(deadline: Duration) -> Host<String, String> {
-        Host { name: "test-host", max_input_bytes: 16, deadline, decode, budget_bytes: |_| 20, render }
+        Host { name: "test-host", max_input_bytes: 16, deadline: Limit::Known(deadline), decode, budget_bytes: |_| Limit::Known(20), render }
     }
 
     fn says(text: &str) -> HookOutput {
@@ -388,6 +401,27 @@ mod tests {
         assert_eq!(joined.output.block_reason.as_deref(), Some("first"), "nothing was left for second");
         assert_eq!(joined.output.additional_context.as_deref().map(str::len), Some(13));
         assert!(joined.output.fits());
+    }
+
+    /// An adapter that knows neither limit gets the quiet ones, and a known
+    /// budget of 0 is not unknown.
+    #[test]
+    fn unknown_limits_take_the_quiet_ones() {
+        static OFFERED: AtomicUsize = AtomicUsize::new(0);
+        static LEFT_MS: AtomicUsize = AtomicUsize::new(0);
+        fn records(_: &HookEvent, deadline: &Deadline, offered: usize) -> Part {
+            OFFERED.store(offered, Ordering::SeqCst);
+            LEFT_MS.store(deadline.remaining().as_millis() as usize, Ordering::SeqCst);
+            Part::new(HookOutput::new(offered))
+        }
+        static OPS: [Operation; 1] = [records];
+        let unknown = Host { deadline: Limit::Unknown, budget_bytes: |_| Limit::Unknown, ..host(Duration::ZERO) };
+        unknown.run(&b"stop"[..], Vec::new(), &OPS).unwrap();
+        assert_eq!(OFFERED.load(Ordering::SeqCst), QUIET_BYTES);
+        assert!((1..=QUIET_TIME.as_millis() as usize).contains(&LEFT_MS.load(Ordering::SeqCst)));
+        let none = Host { budget_bytes: |_| Limit::Known(0), ..host(Duration::from_secs(5)) };
+        none.run(&b"stop"[..], Vec::new(), &OPS).unwrap();
+        assert_eq!(OFFERED.load(Ordering::SeqCst), 0);
     }
 
     #[test]

@@ -28,17 +28,17 @@ Attend gives the session the awareness an employee would otherwise have ambientl
 
 ## Starting
 
-**Codex on Linux.** When the operator sets `harnesses.codex.extensions.attend.listening` to `active`, Attend can wake a fresh interactive session for a direct message or an addressed post in #open. Ordinary #open posts wait. Use the agent-ways MCP tools `attend_peers`, `attend_inbox`, `attend_reply` and `attend_send`. To answer a specific message pass its signal ID as `re`. The adapter handles scheduling automatically. Do not start a poller. The Claude Code mod tools `attend_listen` and `attend_boundary` are specific to Claude Code.
+**Codex on Linux.** When the operator sets `attend.listening` to `active`, Attend can wake a fresh interactive session for a direct message or an addressed post in #open. Ordinary #open posts wait. Use the agent-ways MCP tools `attend_peers`, `attend_inbox`, `attend_reply` and `attend_send`. To answer a specific message pass its signal ID as `re`. The adapter handles scheduling automatically. Do not start a poller. The Claude Code mod tools `attend_listen` and `attend_boundary` are specific to Claude Code.
 
 ### Claude Code
 
 **Call `attend_listen`.** When the `attend_listen` tool is listed, the attend mod is loaded. Calling it turns listening on for the rest of the session. The mod then draws one status row, delivers peer messages as turns and attend's own reports with the next turn, starts the session's sensor host, and adds `attend_send`, `attend_reply`, `attend_join` and `attend_peers`, which take the message as a typed parameter with no quoting.
 
-**Claude Code without the mod.** When `attend_listen` is not listed, the mod is not loaded, and nothing reaches this session on its own: no message wakes it, nothing is delivered at a turn's end, no sensor reports, and keepwarm does not wake it. Say so plainly to the user. The mod needs Claude Code 2.1.296 or later and a session that loads plugins; a `claude -p` run without plugins, an SDK host, or a policy that blocks user plugins leaves it out. `ways manage mod check attend` says why it is missing, and `ways manage mod install attend --commit` installs it; the next session loads it. Until then the CLI verbs below still send, read and list by hand.
+**Claude Code without the mod.** When `attend_listen` is not listed, the mod is not loaded, and nothing reaches this session on its own: no message wakes it, nothing is delivered at a turn's end, no sensor reports, and keepwarm does not wake it. Say so plainly to the user. The mod needs Claude Code 2.1.296 or later and a session that loads plugins; a `claude -p` run without plugins, an SDK host, or a policy that blocks user plugins leaves it out. `ways settings get attend.enabled` prints `false` where the operator has switched attend off, which is theirs to change. `ways manage mod check attend` says why the mod is missing otherwise, and `ways manage mod install attend --commit` installs it; the next session loads it. Until then the CLI verbs below still send, read and list by hand.
 
 **The boundary tool.** `attend_boundary` is listed in every interactive session with the mod, listening or not. Call it at the end of a wrap, in any turn, as the wrap skill says; a `compact` call passes `focus`. Act on the outcome its result names.
 
-**Starting active is the operator's setting.** A project starts its sessions listening with `mods.attend.listening: active` in its `.agents/ways.yaml`. The operator sets it, in that file or with `ways settings set mods.attend.listening active --project <dir>` from their own shell. When asked to make a project listen, call `attend_listen` for this session and give the operator that line.
+**Starting active is the operator's setting.** A project starts its sessions listening with `attend.listening: active` in its `.agents/ways.yaml`. The operator sets it, in that file or with `ways settings set attend.listening active --project <dir>` from their own shell. When asked to make a project listen, call `attend_listen` for this session and give the operator that line.
 
 **Your name.** A join's result says `you are <name>`, such as `you are Chaucer-alpha`. Peers see you by that name. `attend peer whoami --display` prints it at any time.
 
@@ -136,7 +136,7 @@ attend keepwarm off                  # disarm
 attend keepwarm status               # cache state, context size, cold price, window remaining, cold writes
 ```
 
-A delivery beginning `keepwarm:` asks for one word and no tools. Do not investigate it. The turn it produces is what keeps the prompt cache warm. Arming is the operator's call. Keepwarm arms three hours on its own after a paid cold write, and `attend keepwarm status` shows the arithmetic. `mods.attend.keepwarm: off` turns it off. After a `stop` or a `doubt` at a work boundary, keepwarm wakes the session only while something is pending or the session holds detail its handoff lacks, and while that costs less than replacing it; then the cache lapses, and attend marks the session finished until the operator's next prompt.
+A delivery beginning `keepwarm:` asks for one word and no tools. Do not investigate it. The turn it produces is what keeps the prompt cache warm. Arming is the operator's call. Keepwarm arms three hours on its own after a paid cold write, and `attend keepwarm status` shows the arithmetic. `attend.keepwarm: off` turns it off. After a `stop` or a `doubt` at a work boundary, keepwarm wakes the session only while something is pending or the session holds detail its handoff lacks, and while that costs less than replacing it; then the cache lapses, and attend marks the session finished until the operator's next prompt.
 
 ### Stopping
 

@@ -311,10 +311,19 @@ export function isOpenChannel(to: string): boolean {
   return /^#\s*open\s*$/i.test(to)
 }
 
-/** The resolved `mods.attend` entry, through the ways config layers: the
- *  user file, the target's file, then the project's `.agents/ways.yaml`. */
-export function configArgv(project: string): string[] {
-  return [WAYS, 'settings', 'list', 'mods.attend', '--json', '--effective', '--project', project]
+/** The section of attend's options in ways' settings, and the name a ways
+ *  from before the core names knows it by, which it is asked for when it
+ *  refuses the first. ways resolves every other former name itself.
+ *
+ *  References:
+ *  - ADR-521 item 1: `mods.attend.*` is `attend.*`. */
+export const CONFIG_SECTIONS = ['attend.session', 'mods.attend'] as const
+
+/** attend's options as they resolve for this session, through the ways
+ *  config layers: the user file, the settings file of this Claude Code home,
+ *  then the project's `.agents/ways.yaml`. */
+export function configArgv(project: string, section: string = CONFIG_SECTIONS[0]): string[] {
+  return [WAYS, 'settings', 'list', section, '--json', '--effective', '--project', project]
 }
 
 // ── the module's state ─────────────────────────────────────────────────
@@ -738,7 +747,8 @@ export type ModConfig = {
   listening: 'active' | 'dormant'
   /** Whether an active session runs attend's keepwarm check (ADR-182). */
   keepwarm: 'on' | 'off'
-  /** false: the mod is unavailable, nothing is listed. */
+  /** false: the mod is unavailable, nothing is listed. `attend.install` or
+   *  `attend.enabled` false. */
   install: boolean
   /** The poll interval while awake, in seconds. */
   pollSeconds: number
@@ -750,20 +760,20 @@ export type ModConfig = {
   preambleEveryTurns: number
   /** Whether a `-p` run or an SDK session may poll. */
   headlessPoll: boolean
-  /** `mods.attend.continuity.keepalive`: the idle path may run. */
+  /** `attend.continuity.keepalive`: the idle path may run. */
   keepalive: boolean
-  /** `mods.attend.continuity.margin_minutes`: a keepalive is due this long
+  /** `attend.continuity.margin_minutes`: a keepalive is due this long
    *  before the cache lapses. attend judges; the mod uses it only to set a
    *  dormant session's timer. */
   marginMinutes: number
-  /** `mods.attend.continuity.relay` is `on`: a wrap is followed by a
+  /** `attend.continuity.relay` is `on`: a wrap is followed by a
    *  compaction and a resume, and the context fill can start one. */
   relay: boolean
-  /** `mods.attend.continuity.relay_at_pct`, the drain point. attend judges
+  /** `attend.continuity.relay_at_pct`, the drain point. attend judges
    *  the fill; the mod uses it only to ask attend once a turn's end has
    *  passed the drain point. */
   relayAtPct: number
-  /** `mods.attend.continuity.hard_at_pct`, the hard line, which can lower
+  /** `attend.continuity.hard_at_pct`, the hard line, which can lower
    *  the drain point. */
   hardAtPct: number
 }
@@ -787,21 +797,20 @@ export const DEFAULT_CONFIG: ModConfig = {
   hardAtPct: 85,
 }
 
-/** The notice when `ways settings list mods.attend` exits non-zero: the mod
- *  runs on its defaults, and the usual cause is a ways and an attend mod
- *  from different releases (ADR-512 renamed the section). No alias is
- *  kept, so the fix is the update. `undefined` for a clean exit. */
+/** The notice when ways answers for neither name of attend's section: the
+ *  mod runs on its defaults, and the usual cause is a ways that predates
+ *  both, so the fix is the update. `undefined` for a clean exit. */
 export function configNotice(exitCode: number): string | undefined {
   if (exitCode === 0) return undefined
   return (
-    `attend: \`ways settings list mods.attend\` exited ${exitCode}, so the mod runs on its defaults ` +
+    `attend: \`ways settings list ${CONFIG_SECTIONS[0]}\` exited ${exitCode}, so the mod runs on its defaults ` +
     `(dormant, keepalive off); update ways and the attend mod together (\`ways manage update --commit\`)`
   )
 }
 
-/** Reads `ways settings list mods.attend --json --effective`. A key that is
- *  absent or of the wrong type keeps its default, so a ways CLI that is
- *  missing or older than the section leaves the mod dormant. */
+/** Reads what {@link configArgv} prints, under either name of the section. A
+ *  key that is absent or of the wrong type keeps its default, so a ways CLI
+ *  that is missing or older than the section leaves the mod dormant. */
 export function parseConfig(stdout: string): ModConfig {
   let keys: Record<string, { value?: unknown }> = {}
   try {
@@ -810,7 +819,7 @@ export function parseConfig(stdout: string): ModConfig {
   } catch {
     return { ...DEFAULT_CONFIG }
   }
-  const v = (k: string) => keys[`mods.attend.${k}`]?.value
+  const v = (k: string) => (keys[`attend.${k}`] ?? keys[`mods.attend.${k}`])?.value
   const num = (k: string, d: number) => {
     const x = v(k)
     return typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : d
@@ -822,7 +831,11 @@ export function parseConfig(stdout: string): ModConfig {
   return {
     listening: v('listening') === 'active' ? 'active' : 'dormant',
     keepwarm: v('keepwarm') === 'off' ? 'off' : 'on',
-    install: bool('install', DEFAULT_CONFIG.install),
+    // attend's switch, off, leaves the mod as one that is not installed.
+    //
+    // References:
+    // - ADR-521 item 3: attend has its own switch, and its hooks check it.
+    install: bool('install', DEFAULT_CONFIG.install) && bool('enabled', true),
     pollSeconds: num('poll_seconds', DEFAULT_CONFIG.pollSeconds),
     slowPollSeconds: num('slow_poll_seconds', DEFAULT_CONFIG.slowPollSeconds),
     quietMinutes: num('quiet_minutes', DEFAULT_CONFIG.quietMinutes),
@@ -830,7 +843,7 @@ export function parseConfig(stdout: string): ModConfig {
     headlessPoll: bool('headless_poll', DEFAULT_CONFIG.headlessPoll),
     // Only an explicit true: a ways that does not know the key runs none.
     // ways reads the keys' old names from before the rename to
-    // `mods.attend.continuity` into these.
+    // `attend.continuity` into these.
     //
     // References:
     // - ADR-417 item 1: the keys move to `mods.attend.continuity`, and the

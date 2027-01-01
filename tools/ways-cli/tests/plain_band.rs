@@ -242,6 +242,43 @@ fn forced_colour_on_a_pipe_paints_no_band() {
     assert!(language.starts_with("Language Coverage Report\n=======================\n"), "{language:?}");
 }
 
+/// Ends every `ways` that waits to read the FIFO it names, however the test
+/// that holds it ends. Killing `script` sends its `ways` a SIGHUP, which a
+/// `ways` started where SIGHUP is ignored, as under `nohup`, outlives.
+#[cfg(unix)]
+struct Readers<'a>(&'a Path);
+
+#[cfg(unix)]
+impl Readers<'_> {
+    /// A writer that comes and goes gives a read its end, and the reader
+    /// exits. An open for writing that does not wait fails where nothing
+    /// reads. Whether nothing is left.
+    fn end(&self) -> bool {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut quiet = 0;
+        for _ in 0..500 {
+            quiet = match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(self.0) {
+                Ok(_) => 0,
+                Err(_) => quiet + 1,
+            };
+            if quiet == 10 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Readers<'_> {
+    fn drop(&mut self) {
+        let ended = self.end();
+        // A second panic while one unwinds would hide the first.
+        assert!(ended || std::thread::panicking(), "a process still reads {}", self.0.display());
+    }
+}
+
 #[test]
 fn a_piped_hook_command_under_forced_colour_reads_no_theme() {
     // The active theme's file is a FIFO: opening it to read blocks until a
@@ -250,6 +287,8 @@ fn a_piped_hook_command_under_forced_colour_reads_no_theme() {
     let fifo = home.join(".config/agent-ways/themes/probe.theme");
     let made = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
     assert!(made.success(), "mkfifo {}", fifo.display());
+    #[cfg(unix)]
+    let _readers = Readers(&fifo);
     let way = home.join(".agents/ways/dom/a");
     std::fs::create_dir_all(&way).unwrap();
     std::fs::write(way.join("a.md"), "---\ndescription: a way\nvocabulary: alpha beta\nrefire: 0.5\n---\n# A\n\nbody\n").unwrap();

@@ -108,10 +108,10 @@ const ok = (stdout = ''): ProcessRunResult => ({
   isStderrTruncated: false,
 })
 
-/** `ways settings list mods.attend --json --effective` for these values. */
+/** `ways settings list attend.session --json --effective` for these values. */
 function configJson(values: Record<string, unknown>): string {
   const keys: Record<string, { value: unknown }> = {}
-  for (const [k, v] of Object.entries(values)) keys[`mods.attend.${k}`] = { value: v }
+  for (const [k, v] of Object.entries(values)) keys[`attend.${k}`] = { value: v }
   return JSON.stringify({ view: 'effective', keys })
 }
 
@@ -120,6 +120,8 @@ type World = {
   drains?: string[]
   unread?: string
   keepwarm?: string
+  /** A ways from before the core names: it has no `attend.session`. */
+  olderWays?: boolean
   /** An attend without the `listen` verb. */
   noListen?: boolean
   /** How many times attend refuses the session before it knows it, as while
@@ -663,6 +665,10 @@ function host(on: On, world: World) {
     if (cmd === 'keepwarm compacted --trigger boundary' && world.boundaryCompactedFails) return { ...ok(), exitCode: 1, stderr: world.boundaryCompactedFails }
     // The keepalive policy runs only where ways says enabled: true.
     if (argv[0] === 'ways' && world.waysFails) return { ...ok(), exitCode: 1, stderr: 'ways: settings unreadable' }
+    if (argv[0] === 'ways' && world.olderWays) {
+      if (argv[3] !== 'mods.attend') return { ...ok(), exitCode: 2, stderr: `ways settings: no key under ${argv[3]}` }
+      return ok(configJson({ ...world.config }).replaceAll('"attend.', '"mods.attend.'))
+    }
     if (argv[0] === 'ways') return ok(configJson({ 'continuity.keepalive': true, ...world.config }))
     if (cmd.startsWith('listen') && world.noListen) return { ...ok(), exitCode: 2, stderr: "error: unrecognized subcommand 'listen'" }
     if (cmd.includes('--unless-off') && world.noUnlessOff) return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--unless-off' found" }
@@ -693,7 +699,7 @@ function host(on: On, world: World) {
       return { ...ok(), exitCode: 2, stderr: "error: unexpected argument '--skills' found" }
     }
     if (cmd.startsWith('keepwarm check --policy')) {
-      const q = world.policy ?? [decision({ policy: false, state: 'off', reason: 'mods.attend.continuity.keepalive is false' })]
+      const q = world.policy ?? [decision({ policy: false, state: 'off', reason: 'attend.continuity.keepalive is false' })]
       return ok(q.length > 1 ? q.shift()! : q[0]!)
     }
     if (cmd === 'message lapse --events' && world.lapseFails) return { ...ok(), exitCode: 127, stderr: 'attend: aborted' }
@@ -854,7 +860,7 @@ describe('argv', () => {
   })
 
   test('the config is read through ways for the session directory', () => {
-    expect(configArgv('/p')).toEqual(['ways', 'settings', 'list', 'mods.attend', '--json', '--effective', '--project', '/p'])
+    expect(configArgv('/p')).toEqual(['ways', 'settings', 'list', 'attend.session', '--json', '--effective', '--project', '/p'])
   })
 })
 
@@ -890,6 +896,19 @@ describe('configuration', () => {
     expect(c.preambleEveryTurns).toBe(7)
     expect(c.headlessPoll).toBe(true)
     expect(parseConfig(configJson({ listening: 'loud' })).listening).toBe('dormant')
+  })
+
+  test('attend.enabled false leaves the mod unavailable, and an older ways without it does not', () => {
+    expect(parseConfig(configJson({ enabled: false, listening: 'active' })).install).toBe(false)
+    expect(parseConfig(configJson({ enabled: true })).install).toBe(true)
+    expect(parseConfig(configJson({ listening: 'active' })).install).toBe(true)
+    expect(parseConfig(configJson({ enabled: true, install: false })).install).toBe(false)
+  })
+
+  test('a ways from before the core names answers under the former name', () => {
+    const old = JSON.stringify({ keys: { 'mods.attend.listening': { value: 'active' }, 'mods.attend.continuity.relay': { value: 'on' } } })
+    expect(parseConfig(old).listening).toBe('active')
+    expect(parseConfig(old).relay).toBe(true)
   })
 
   test('the keepalive policy fails closed: only an explicit true runs it', () => {
@@ -1161,6 +1180,14 @@ describe('dormant', () => {
     const ui = await $.ui.mount(BAND as never)
     expect(await ui.find({ text: /attend not listening/ } as never)).toBeDefined()
     await ui.unmount()
+  })
+
+  test('a ways from before the core names is asked again under the former name', async ($, on) => {
+    const clock = mock.clock(on, { now: T0 })
+    const h = host(on, { config: { listening: 'active' }, olderWays: true, drains: [DRAIN_COLD_EMPTY] })
+    await $.session.start(INTERACTIVE)
+    await clock.advance(30_000)
+    expect(h.count('message inbox') > 0).toBe(true)
   })
 
   test('a -p run in an active project stays dormant unless headless polling is allowed', async ($, on) => {
@@ -4862,7 +4889,7 @@ describe('the boundary tool', () => {
     const d = h.specs.attend_boundary!.description
     expect(d).toContain('in any turn, one the operator started included')
     expect(d).toContain('A compact call passes focus, the compact message of the wrap\'s closing `/compact` line.')
-    expect(d).toContain('A resume follows it only with mods.attend.continuity.relay on, the operator away, tasks open and room under max_relays; otherwise the session waits for the operator.')
+    expect(d).toContain('A resume follows it only with attend.continuity.relay on, the operator away, tasks open and room under max_relays; otherwise the session waits for the operator.')
     expect(d).not.toMatch(/not judged|stays with the operator/)
     expect(Object.keys(h.specs.attend_boundary!.inputSchema.properties)).toEqual(['wrap_id', 'own_call', 'focus'])
   })
@@ -6798,7 +6825,7 @@ describe('the sensor host (ADR-416 item 2)', () => {
   })
 })
 
-describe('a ways that cannot answer for mods.attend', () => {
+describe('a ways that cannot answer for the options of attend', () => {
   // Review of the settings rename, finding 2: version skew between ways and
   // the mod is said once, not passed over in silence.
   test('is named with its exit and the update that fixes it', () => {

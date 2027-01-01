@@ -9,23 +9,13 @@
 //! project, so the event log it reads is its own.
 //! The helpers are copied from `session_sim.rs`, which has no shared module.
 
+mod common;
+
+use common::{runtime_dir, sessions_root};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 // ── Harness (copied from session_sim.rs) ──────────────────────
-
-/// The sessions root the binary writes to, as `ways sessions-root` prints
-/// it: the binary owns the rule (`session::sessions_root`), and the child
-/// inherits this process's `XDG_RUNTIME_DIR`, as every command here does.
-fn sessions_root() -> String {
-    static ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ROOT.get_or_init(|| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ways")).arg("sessions-root").output().expect("run ways sessions-root");
-        assert!(out.status.success(), "ways sessions-root failed");
-        String::from_utf8(out.stdout).unwrap().trim().to_string()
-    })
-    .clone()
-}
 
 fn ways_bin() -> PathBuf {
     let mut path = std::env::current_exe().unwrap();
@@ -50,6 +40,7 @@ fn ways_cmd(home: &Path, project: &Path) -> Command {
         .env("XDG_CACHE_HOME", home.join(".cache"))
         .env("XDG_STATE_HOME", home.join(".local/state"))
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_RUNTIME_DIR", runtime_dir())
         .env("XDG_DATA_HOME", home.join(".local/share"))
         .env("XDG_BIN_HOME", home.join(".local/bin"));
     for var in ["CLAUDE_AGENT_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "WAYS_AGENT_SOCK", "WAYS_CLAUDE_BIN"] {

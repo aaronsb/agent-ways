@@ -20,6 +20,7 @@
 pub mod approvals;
 pub mod statusline;
 pub mod engine;
+mod agents;
 mod help;
 pub mod items;
 mod maintain;
@@ -29,6 +30,7 @@ pub mod retired;
 pub mod themes;
 pub mod tui;
 
+pub use agents::agents;
 pub use help::{help, help_text};
 pub use maintain::{emit, fix, lint};
 pub use object::apply;
@@ -37,10 +39,13 @@ pub use property::{bare, get, list, set, unset};
 
 use agent_settings::exit;
 use agent_settings::load::{resolve, Layer, Resolved};
-use agent_settings::{Bound, Kind, LayerScope, Registry, Scope};
+use agent_settings::yaml_edit::{Doc, EditError};
+use agent_settings::{Bound, Former, Kind, LayerScope, Registry, Scope};
+use harness_api::HarnessKind;
 use serde_json::json;
 use serde_yaml::Value;
 use std::path::{Path, PathBuf};
+use ways_core::settings::Starts;
 
 /// A failure carrying its exit code and the one stderr line.
 pub struct Failure {
@@ -244,9 +249,14 @@ pub(super) fn touched(scope: LayerScope, path: &Path, dry_run: bool) {
 /// The live layers of every file, lowest first, with `project`'s layers
 /// when there is a project and none of a project's when there is not.
 pub(super) fn live_layers(project: Option<&Path>) -> Vec<Layer> {
+    live_layers_for(ways_core::config::current_harness(), project)
+}
+
+/// [`live_layers`] as the agent `harness` reads them.
+pub(super) fn live_layers_for(harness: HarnessKind, project: Option<&Path>) -> Vec<Layer> {
     agent_settings::load::trace("tree");
     let dir = project.map(Path::to_path_buf).unwrap_or_default();
-    let mut out = ways_core::settings::layers(&dir);
+    let mut out = ways_core::settings::layers_for(harness, &dir);
     out.extend(ways_agent_core::settings::layers());
     out.extend(attend_config::layers(&dir));
     out.extend(attend_config::sensors::layers(project));
@@ -267,8 +277,9 @@ pub(super) fn with_choices(mut layers: Vec<Layer>) -> Vec<Layer> {
 /// One file read on its own (`--file`): `agent.yaml` is the agent kind, a
 /// `ways.yaml` a project overlay, an `attend.yaml` attend's project overlay
 /// and a `config.yaml` in a directory named `attend` its user file; anything
-/// else is a user-scope ways config.
-pub(super) fn file_layers(path: &Path) -> Result<Vec<Layer>, Failure> {
+/// else is a user-scope ways config. A ways file is read as `harness`
+/// reads it.
+pub(super) fn file_layers(path: &Path, harness: HarnessKind) -> Result<Vec<Layer>, Failure> {
     if !path.is_file() {
         return Err(fail(exit::USAGE, format!("{} is not a file", path.display())));
     }
@@ -281,17 +292,55 @@ pub(super) fn file_layers(path: &Path) -> Result<Vec<Layer>, Failure> {
         Layer::read(&attend_config::SCHEMA, "file", attend_config::FILE, scope, path)
     } else {
         let scope = if name == "ways.yaml" { LayerScope::Project } else { LayerScope::User };
-        Layer::read(&ways_core::settings::SCHEMA, "file", ways_core::settings::FILE, scope, path)
+        Layer::read_for(&ways_core::settings::SCHEMA, "file", ways_core::settings::FILE, scope, path, Some(harness.as_str()))
     };
     Ok(with_choices(vec![layer]))
 }
 
 /// The layers a reader reads: one file alone, or the live layers with the
 /// project `--project` names ([`read_project`]).
-pub(super) fn layers_for(file: Option<&Path>, project: Option<&Path>) -> Result<Vec<Layer>, Failure> {
+pub(super) fn layers_for(file: Option<&Path>, project: Option<&Path>, harness: HarnessKind) -> Result<Vec<Layer>, Failure> {
     match file {
-        Some(f) => file_layers(f),
-        None => Ok(live_layers(read_project(project).as_deref())),
+        Some(f) => file_layers(f, harness),
+        None => Ok(live_layers_for(harness, read_project(project).as_deref())),
+    }
+}
+
+/// What a key or a prefix typed by a former name asks for.
+pub(super) struct Asked {
+    /// The key, prefix or section it names now.
+    pub name: String,
+    /// The row of the table of former names, where a former name was typed.
+    pub former: Option<&'static Former>,
+}
+
+impl Asked {
+    /// `typed`, read through the table of former names. The former name of
+    /// all of attend's options, `mods.attend`, asks for their section: the
+    /// prefix `attend` holds the settings of attend's own files too.
+    ///
+    /// References:
+    /// - ADR-521 item 1: former names are read as their core names.
+    pub fn of(reg: &Registry, typed: &str) -> Asked {
+        match reg.former(typed) {
+            Some((f, now)) if now == f.core.join(".") => Asked { name: ways_core::settings::ATTEND_SECTION.into(), former: Some(f) },
+            Some((f, now)) => Asked { name: now, former: Some(f) },
+            None => Asked { name: typed.to_string(), former: None },
+        }
+    }
+
+    /// The agent whose value is asked for: the one `given` names, else the
+    /// one the former name was for, else the one this process serves.
+    pub fn harness(&self, given: Option<HarnessKind>) -> HarnessKind {
+        let named = || self.former.and_then(|f| f.agent.parse().ok());
+        given.or_else(named).unwrap_or_else(ways_core::config::current_harness)
+    }
+
+    /// `key` as the asker spells it: under the former name it asked by, so
+    /// a reader from before the core names finds what it looks for.
+    pub fn spell(&self, key: &str) -> String {
+        let parts: Vec<String> = key.split('.').map(str::to_string).collect();
+        self.former.and_then(|f| f.former_form(&parts)).map_or_else(|| key.to_string(), |p| p.join("."))
     }
 }
 
@@ -371,6 +420,85 @@ pub(super) fn options_json(spec: &agent_settings::KeySpec, layers: &[Layer], bou
     })
 }
 
+/// The one agent a key typed as `typed` names: the one that alone read the
+/// option under that former name. `None` for a core name, and for the
+/// options every agent read under it.
+pub(super) fn agent_named(reg: &Registry, typed: &str) -> Option<HarnessKind> {
+    let (f, core) = reg.former(typed)?;
+    let core: Vec<String> = core.split('.').map(str::to_string).collect();
+    f.only(&core)?.parse().ok()
+}
+
+/// Why the settings of a home are no place for a value of one agent.
+pub(super) enum NoHome {
+    /// It is not a target, so it has none.
+    Unlisted(String),
+    /// Another agent reads the same file.
+    Shared(String),
+}
+
+/// Who else reads the settings file of the target `t`: every agent, where it
+/// is the user file, or another harness whose target names the same one.
+pub(super) fn shared_with(t: &ways_core::config::Target) -> Option<String> {
+    use ways_core::settings::resolved_file;
+    let file = resolved_file(&t.config_path());
+    let read_by = |whom: String| Some(format!("{} is also read by {whom}", t.config_path().display()));
+    if file == resolved_file(&ways_core::paths::user_config()) {
+        return read_by("every agent, as the user file".to_string());
+    }
+    let others: Vec<HarnessKind> = retired::targets().iter().filter(|o| o.harness_name() != t.harness_name() && resolved_file(&o.config_path()) == file).filter_map(|o| o.harness_kind()).collect();
+    if others.is_empty() {
+        return None;
+    }
+    read_by(ways_core::settings::harness_list(others))
+}
+
+/// The home of `harness` that this command's environment names, when it is
+/// a target whose settings no other agent reads: its directory and the
+/// target.
+pub(super) fn own_home(harness: HarnessKind) -> Result<(PathBuf, ways_core::config::Target), NoHome> {
+    let name = harness.registered().name;
+    let dir = ways_core::config::current_home(harness).ok_or_else(|| NoHome::Unlisted(format!("{name} has no home here")))?;
+    match retired::targets().into_iter().find(|t| t.harness_kind() == Some(harness) && t.matches_dir(&dir)) {
+        Some(t) => match shared_with(&t) {
+            Some(why) => Err(NoHome::Shared(why)),
+            None => Ok((dir, t)),
+        },
+        None => Err(NoHome::Unlisted(format!("{} is not a target; `ways manage target add {} --harness {harness} --commit` enrolls it", dir.display(), word(&dir)))),
+    }
+}
+
+pub(super) fn word(p: &Path) -> String {
+    crate::cmd::lifecycle::shell_word(&p.display().to_string())
+}
+
+/// Where a write of `b` goes: the user's or the project's file
+/// ([`target_file`]), or for the one agent `only`, the settings of its home,
+/// which no other agent reads. A project's file has no value for one agent,
+/// so there the write is refused.
+///
+/// References:
+/// - ADR-521 item 1: a value for one agent goes in the settings file of its
+///   home, under the option's own name.
+pub(super) fn destination(b: &Bound, only: Option<HarnessKind>, project: Option<&Path>) -> Result<(PathBuf, LayerScope), Failure> {
+    let Some(harness) = only else { return target_file(b, project) };
+    let (key, name) = (b.name(), harness.registered().name);
+    if let Some(p) = project {
+        return Err(fail(
+            exit::USAGE,
+            format!(
+                "that name is {name}'s, and a project's file sets {key} for every agent; nothing written. \
+                 `ways settings set {key} <value> --project {}` sets it for all of them there, and `--target <home>` for {name} in every project",
+                word(p)
+            ),
+        ));
+    }
+    match own_home(harness) {
+        Ok((_, t)) => Ok((t.config_path(), LayerScope::Target)),
+        Err(NoHome::Unlisted(why) | NoHome::Shared(why)) => Err(fail(exit::USAGE, format!("that name is {name}'s, and {why}; nothing written. `ways settings set {key} <value>` sets it for every agent"))),
+    }
+}
+
 /// The file a key is written to, and the layer scope it is written at.
 pub(super) fn target_file(b: &Bound, project: Option<&Path>) -> Result<(PathBuf, LayerScope), Failure> {
     let name = b.name();
@@ -430,51 +558,78 @@ pub(super) fn write_file_checked(
 /// edits are sensor keys: `path` must then be a sensor file
 /// ([`attend_config::sensors::file_at`]), and an edit that would make its
 /// sensor invalid writes nothing, the reason coming back as the inner error
-/// ([`attend_config::sensors::check_edit`]).
+/// ([`attend_config::sensors::check_edit`]). So does an edit that would let
+/// an agent start turns by an option it does not set ([`would_start`]).
 pub(super) fn edit_checked(
     path: &Path,
     sensor: bool,
     edits: &[(Vec<String>, Option<Value>)],
     wait: Option<std::time::Duration>,
-    check: impl FnOnce(&agent_settings::yaml_edit::Doc) -> Result<(), String>,
+    check: impl FnOnce(&Doc) -> Result<(), String>,
+) -> Result<Result<bool, String>, Failure> {
+    edit_within(path, sensor, edits, wait, check, false)
+}
+
+/// [`edit_checked`]. `uninstall` says that the attend mod goes with the edit,
+/// so an agent that runs attend by it starts no turn.
+fn edit_within(
+    path: &Path,
+    sensor: bool,
+    edits: &[(Vec<String>, Option<Value>)],
+    wait: Option<std::time::Duration>,
+    check: impl FnOnce(&Doc) -> Result<(), String>,
+    uninstall: bool,
 ) -> Result<Result<bool, String>, Failure> {
     if sensor && attend_config::sensors::file_at(path).is_none() {
         return Err(fail(exit::USAGE, format!("{} is not a sensor file; nothing written", path.display())));
     }
-    // A key with a second name is written under its new one, and cleared
-    // under the other, so the file holds it once.
-    //
-    // References:
-    // - ADR-520 item 4: gen2 writes the new key.
-    let edits: Vec<(Vec<String>, Option<Value>)> = match sensor {
-        true => edits.to_vec(),
-        false => edits.iter().flat_map(|(k, v)| agent_settings::Alias::edits(ways_core::settings::ALIASES, k, v.clone())).collect(),
-    };
-    let apply = |d: &mut agent_settings::yaml_edit::Doc| -> Result<(), agent_settings::yaml_edit::EditError> {
-        for (k, v) in &edits {
-            match v {
-                Some(v) => d.set(k, v)?,
-                None => d.unset(k).map(|_| ())?,
-            }
-        }
-        Ok(())
-    };
     agent_settings::writer::edit_file_within(path, header_for(path), wait, |d| {
         if let Err(e) = check(d) {
             return Ok(Err(e));
         }
-        if sensor {
-            let mut after = agent_settings::yaml_edit::Doc::parse(&d.text())?;
-            apply(&mut after)?;
-            if let Err(e) = attend_config::sensors::check_edit(path, &after.text()) {
-                return Ok(Err(e));
-            }
-        }
-        apply(d)?;
-        Ok(Ok(()))
+        edited(path, sensor, edits, d, uninstall).map(|r| r.map(|after| *d = after))
     })
     .map(|(r, changed)| r.map(|()| changed))
     .map_err(write_failed)
+}
+
+/// Why [`edit_checked`] would refuse `edits` of `path` as it is now; `None`
+/// where it would write them. Writes nothing.
+pub(super) fn edit_refused(path: &Path, sensor: bool, edits: &[(Vec<String>, Option<Value>)]) -> Result<Option<String>, Failure> {
+    let failed = |e| write_failed(agent_settings::writer::WriteError::Edit(path.to_path_buf(), e));
+    let text = std::fs::read(path).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+    let doc = Doc::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)).map_err(failed)?;
+    Ok(edited(path, sensor, edits, &doc, false).map_err(failed)?.err())
+}
+
+/// `d`, the document of `path`, with `edits` made, or why they are refused.
+fn edited(path: &Path, sensor: bool, edits: &[(Vec<String>, Option<Value>)], d: &Doc, uninstall: bool) -> Result<Result<Doc, String>, EditError> {
+    // A key with another name is written under its present one, and cleared
+    // under every other, so the file holds it once.
+    //
+    // References:
+    // - ADR-520 item 4: gen2 writes the new key.
+    // - ADR-521 item 1: new writes use the core name.
+    let edits: Vec<(Vec<String>, Option<Value>)> = match sensor {
+        true => edits.to_vec(),
+        false => edits.iter().flat_map(|(k, v)| ways_core::settings::SCHEMA.edits(ways_core::settings::FILE, k, v.clone())).collect(),
+    };
+    let mut after = d.clone();
+    for (k, v) in &edits {
+        match v {
+            Some(v) => after.set(k, v)?,
+            None => after.unset(k).map(|_| ())?,
+        }
+    }
+    if sensor {
+        return Ok(attend_config::sensors::check_edit(path, &after.text()).map(|_| after));
+    }
+    let meant = |s: &Starts| uninstall && s.mod_off || edits.iter().any(|(k, v)| v.is_some() && [s.option, ways_core::settings::ATTEND_SWITCH].contains(&k.join(".").as_str()));
+    let refused = would_start(&[(path.to_path_buf(), after.text())], project_of(path).as_deref(), meant);
+    Ok(match refused {
+        Some(why) => Err(format!("nothing written, since this {why}")),
+        None => Ok(after),
+    })
 }
 
 pub(super) fn header_for(path: &Path) -> Option<&'static str> {
@@ -503,9 +658,10 @@ pub(super) fn write_failed(e: agent_settings::writer::WriteError) -> Failure {
 
 /// After a write to `written`, whether `b` resolves from somewhere else
 /// ([`agent_settings::load::overridden`]).
-pub(super) fn overridden(b: &Bound, written: &Path, project: Option<&Path>) -> Option<String> {
+/// As `harness` reads them.
+pub(super) fn overridden(b: &Bound, written: &Path, project: Option<&Path>, harness: HarnessKind) -> Option<String> {
     use agent_settings::load::Overridden;
-    let layers = live_layers(project_dir(project).as_deref());
+    let layers = live_layers_for(harness, project_dir(project).as_deref());
     Some(match agent_settings::load::overridden(b.spec, &b.bound, &layers, written)? {
         Overridden::Fallback(f) => format!(
             "{} falls back to canonical in {}: {f}; `ways settings lint` lists the findings",
@@ -541,6 +697,39 @@ pub(super) fn report(layers: &[Layer]) {
             eprintln!("{}", f.diagnostic("ways"));
         }
     }
+}
+
+/// The project whose settings file `path` is, else the one this command
+/// runs in.
+fn project_of(path: &Path) -> Option<PathBuf> {
+    let own = path.parent().and_then(Path::parent).filter(|p| ways_core::settings::project_file(p) == path);
+    own.map(Path::to_path_buf).or_else(implicit_project)
+}
+
+/// What is wrong with writing `texts`, each a settings file and the text it
+/// is to hold: `would let <the agents> start turns`, then each value that
+/// would come into force and the command that takes it out. `meant` passes
+/// over one the caller names itself. `None` where nothing is left.
+pub(super) fn would_start(texts: &[(PathBuf, String)], project: Option<&Path>, meant: impl Fn(&Starts) -> bool) -> Option<String> {
+    let started: Vec<Starts> = ways_core::settings::started_by(texts, project).into_iter().filter(|s| !meant(s)).collect();
+    let mut agents: Vec<HarnessKind> = Vec::new();
+    let mut takes_over: Vec<String> = Vec::new();
+    for s in &started {
+        let at = match s.scope {
+            LayerScope::Project => project.map(|p| format!(" --project {}", word(p))).unwrap_or_default(),
+            LayerScope::Target => retired::targets().iter().find(|t| t.config_path() == s.file).map(|t| format!(" --target {}", word(&t.dir()))).unwrap_or_default(),
+            LayerScope::User => String::new(),
+        };
+        let line = format!("{}: {} in {} would take over, and `ways settings unset {}{at}` turns it off", s.name, s.value, s.file.display(), s.name);
+        if !takes_over.contains(&line) {
+            takes_over.push(line);
+        }
+        if !agents.contains(&s.harness) {
+            agents.push(s.harness);
+        }
+    }
+    let agents = ways_core::settings::harness_list(agents);
+    (!started.is_empty()).then(|| format!("would let {agents} start turns. {}; then run this again", takes_over.join("; ")))
 }
 
 #[cfg(test)]

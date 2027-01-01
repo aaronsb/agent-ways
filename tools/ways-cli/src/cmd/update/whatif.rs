@@ -588,12 +588,12 @@ fn mod_line(dir: &Path, m: &attend_mod::Mod, here: &ModHere, c: &Component) -> O
             return Some((Mark::Warn, format!("{d}: {}: {what}: {}", m.label, attend_mod::held_why(m, dir, f, here.installed))));
         }
         if here.installed {
-            return Some((Mark::Act, format!("{d}: remove the {} (mods.{}.install is false)", m.label, m.name)));
+            return Some((Mark::Act, format!("{d}: remove the {} ({} is false)", m.label, ways_core::settings::mod_install_key(m.name))));
         }
         return here.held_out.then(|| kept_out(dir, m));
     }
     if !here.installed && here.recorded {
-        return Some((Mark::Act, format!("{d}: the {} was removed by hand, so repair writes mods.{}.install: false and leaves it out", m.label, m.name)));
+        return Some((Mark::Act, format!("{d}: the {} was removed by hand, so repair writes {}: false and leaves it out", m.label, ways_core::settings::mod_install_key(m.name))));
     }
     if !here.installed {
         // The preview runs no `claude`, so it names the floor rather than
@@ -623,10 +623,10 @@ fn kept_out(dir: &Path, m: &attend_mod::Mod) -> (Mark, String) {
     (
         Mark::Info,
         format!(
-            "{}: the {} stays out: mods.{}.install is false in this target's config; `ways manage mod install {} --target {} --commit` installs it",
+            "{}: the {} stays out: {} is false in this target's config; `ways manage mod install {} --target {} --commit` installs it",
             dir.display(),
             m.label,
-            m.name,
+            ways_core::settings::mod_install_key(m.name),
             m.name,
             dir.display()
         ),
@@ -894,9 +894,9 @@ mod tests {
         assert!(text.contains("    ways-v1.41.0\n      ### Added\n      - a thing (#5)\n"), "{text}");
         assert!(!text.contains("Pre-built"), "the CI tail is dropped");
         assert!(!text.contains("ways-v1.40.0"), "the installed release is not repeated");
-        assert!(text.contains("⚠ /p/.agents/ways.yaml:3 holds attend_mod, now harnesses.claude-code.extensions.attend; nothing reads it: `ways settings fix mods.attend --project /p` moves it"), "{text}");
+        assert!(text.contains("⚠ /p/.agents/ways.yaml:3 holds attend_mod, now attend; nothing reads it: `ways settings fix attend.session --project /p` removes it and names its values"), "{text}");
         assert!(
-            text.contains("⚠ /p/.agents/ways.yaml:7 holds mods.attend.keepalive, now harnesses.claude-code.extensions.attend.continuity; it is still read: `ways settings fix mods.attend.continuity --project /p` moves it"),
+            text.contains("⚠ /p/.agents/ways.yaml:7 holds mods.attend.keepalive, now attend.continuity; it is still read: `ways settings fix attend.session --project /p` moves it"),
             "{text}"
         );
         assert!(text.ends_with("· Nothing changed. Run `ways manage update --commit` to apply.\n"), "{text}");

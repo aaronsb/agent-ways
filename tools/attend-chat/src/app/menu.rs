@@ -157,6 +157,10 @@ pub(super) enum Step {
     Delete(String),
     /// Take a member out of the channel (`/kick`).
     Remove(String, Member),
+    /// Write a setting ([`super::settings_view`]) that lets an agent
+    /// start turns, reaches more than one, or takes out a value one of them
+    /// had. Asked also with `attend.chat.confirm` off.
+    Setting { name: String, place: crate::settings_edit::Place, value: String, reach: String },
 }
 
 impl Step {
@@ -172,6 +176,8 @@ impl Step {
             Step::TombstoneEnded(n) => (format!("tombstone {}? their messages and their Agents rows go away", sessions_word(*n)), "tombstone", "keep"),
             Step::Delete(c) => (format!("delete #{c} and its history for everyone?"), "delete", "keep"),
             Step::Remove(c, m) => (format!("remove @{} from #{c}?", m.label), "remove", "keep"),
+            Step::Setting { name, value, reach, .. } if value == super::settings_view::UNSET => (format!("unset {name}? {reach}"), "unset", "keep"),
+            Step::Setting { name, value, reach, .. } => (format!("{name} = {value}? {reach}"), "write", "keep"),
         };
         let q = Question::new(id, text, yes, no);
         match self {
@@ -189,7 +195,7 @@ impl Step {
             Step::TombstoneEnded(_) => "tombstone ended sessions".to_string(),
             Step::Delete(c) => format!("delete #{c}"),
             Step::Remove(c, m) => format!("remove @{} from #{c}", m.label),
-            Step::HideHere(..) | Step::Leave(_) => return None,
+            Step::HideHere(..) | Step::Leave(_) | Step::Setting { .. } => return None,
         };
         Some(format!("{action} cancelled: no answer in {} s", life.as_secs()))
     }
@@ -963,16 +969,18 @@ impl ChatPane {
     /// answer comes back through [`ChatPane::answered`].
     /// Its id comes back, for work the question waits on.
     ///
-    /// With `attend.chat.confirm` off no question opens: the step runs as
-    /// a yes runs it, and a delete of read messages waits only for its
-    /// count, which the status line shows running ([`ChatPane::dry_ran`]).
+    /// With `attend.chat.confirm` off only a setting's question opens
+    /// ([`Step::Setting`]): any other step runs as a yes runs it, and a
+    /// delete of read messages waits only for its count, which the status
+    /// line shows running ([`ChatPane::dry_ran`]).
     /// A step that runs at once leaves a delete still counting in its
     /// place, so another pick made while the count runs does not drop it.
     pub(super) fn ask(&mut self, step: Step) -> String {
         self.asks += 1;
         let id = format!("{ASK}{}", self.asks);
         let counting = matches!(&step, Step::DeleteRead(d) if d.count == Count::Counting);
-        if !self.config.confirm && !counting {
+        let confirm = self.config.confirm || matches!(step, Step::Setting { .. });
+        if !confirm && !counting {
             let pending = self.asked.replace((id.clone(), step));
             self.answered(&id, true);
             self.asked = pending;
@@ -980,7 +988,7 @@ impl ChatPane {
         }
         let question = step.question(id.clone(), self.delete_question_life);
         self.asked = Some((id.clone(), step));
-        if self.config.confirm {
+        if confirm {
             self.to_open = Some(Open::Ask(question));
         }
         id
@@ -1016,6 +1024,11 @@ impl ChatPane {
             }
             Step::Tombstone(member, name) => self.tombstone(&member, &name),
             Step::TombstoneEnded(_) => self.tombstone_ended(),
+            Step::Setting { name, place, value, .. } => {
+                if let Err(e) = self.setting_write(&name, &place, &value) {
+                    self.say(e, true);
+                }
+            }
             Step::Delete(c) => {
                 self.run("dissolve", SlashOutcome::Dissolve(Some(c)));
             }

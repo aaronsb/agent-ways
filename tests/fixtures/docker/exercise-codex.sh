@@ -43,6 +43,19 @@ CODEX_THREAD_ID="$thread" attend message reply --json -- answer |
     jq -e --arg to "$fork" --arg parent "$fresh" '.to==$to and .re==$parent'
 stop three | jq -e '. == {}'
 stop four | jq -e '. == {}'
+# Each product has its own switch. With ways off a message still arrives, and
+# no way with it. With attend off the ways still show, and the message waits.
+send() { CODEX_THREAD_ID=fixture-fork attend message send --json --to "$member" -- "$1" >/dev/null; }
+printf 'enabled: false\n' > .agents/ways.yaml
+start compact "$thread" | jq -se 'all(.[]; (tostring | contains("Core Ways of Working")) | not)'
+send 'fresh-message with ways off'
+stop ways-off | jq -e '.decision=="block" and (.reason | contains("with ways off") and (contains("MVP lookup marker") | not))'
+printf 'attend: {enabled: false}\n' > .agents/ways.yaml
+send 'fresh-message with attend off'
+start compact "$thread" | jq -e '.hookSpecificOutput.additionalContext | contains("Core Ways of Working")'
+stop attend-off | jq -e '. == {}'
+rm .agents/ways.yaml
+stop both-on | jq -e '.decision=="block" and (.reason | contains("with attend off") and (contains("with ways off") | not))'
 CODEX_THREAD_ID="$thread" attend listen off >/dev/null
 start resume "$thread" >/dev/null
 CODEX_THREAD_ID="$thread" attend listen status --json | jq -e '.listening==false'

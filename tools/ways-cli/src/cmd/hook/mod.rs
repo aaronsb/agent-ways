@@ -51,28 +51,12 @@ fn log_switched_off(request: &Request, project: Option<&str>, transcript: Option
     }
 }
 
-/// The deadline a hook keeps, a little inside the bound settings.json gives
-/// its command, so it finishes before Claude Code kills it (#1287).
+/// The deadline a hook keeps, a little inside the bound its harness's
+/// registration gives its command, so it finishes before it is killed (#1287).
 pub(crate) fn deadline_for(event: HookEvent) -> std::time::Duration {
-    use std::time::Duration;
-    match event {
-        // prompt, state, queued and subagent-start are bounded at 30 s.
-        HookEvent::Prompt | HookEvent::State | HookEvent::Queued | HookEvent::SubagentStart => Duration::from_secs(28),
-        // The PreToolUse and PostToolUse events, stop and session-start are
-        // bounded at 10 s.
-        HookEvent::Stop
-        | HookEvent::Command
-        | HookEvent::File
-        | HookEvent::Task
-        | HookEvent::PostTool
-        | HookEvent::Pull
-        | HookEvent::Tool
-        | HookEvent::SessionStart
-        | HookEvent::TasksActive
-        | HookEvent::PreCompact => Duration::from_secs(9),
-        // The call names its own deadline; the commit is not bounded here.
-        HookEvent::Inject | HookEvent::Commit => Duration::from_secs(9),
-    }
+    use clap::ValueEnum;
+    let verb = event.to_possible_value().map(|v| v.get_name().to_string()).unwrap_or_default();
+    crate::cmd::harness::hook_time(&verb).known().unwrap_or(ways_hooks::QUIET_TIME)
 }
 
 pub fn run(event: HookEvent) -> Result<()> {
@@ -317,6 +301,16 @@ fn emit(hook_event: &str, context: &str) {
 mod deadline_tests {
     use super::*;
     use std::time::Duration;
+
+    /// The deadlines Claude Code's hooks have kept, by the bound of each.
+    #[test]
+    fn the_deadlines_are_28_and_9_seconds() {
+        use clap::ValueEnum;
+        for event in HookEvent::value_variants() {
+            let long = matches!(event, HookEvent::Prompt | HookEvent::State | HookEvent::Queued | HookEvent::SubagentStart);
+            assert_eq!(deadline_for(*event), Duration::from_secs(if long { 28 } else { 9 }), "{event:?}");
+        }
+    }
 
     /// Every hook keeps a deadline at least a second inside the bound
     /// settings.json gives its command, so it finishes, output and all, before

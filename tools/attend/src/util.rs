@@ -47,7 +47,7 @@ pub(crate) fn projects_dirs() -> Vec<std::path::PathBuf> {
 /// - ADR-420 item 4: the registry is the one record of every session.
 pub(crate) fn install_adapters() {
     let mut adapters: Vec<Box<dyn harness_api::Lifecycle>> = vec![Box::new(harness_claude::ClaudeSessions::user())];
-    for d in harness_api::DESCRIPTORS.iter().filter(|d| d.scheduled_wake) {
+    for d in harness_api::DESCRIPTORS.iter().filter(|d| d.wakes_through_host()) {
         adapters.push(Box::new(attend_presence::process::TerminalSessions(d.harness)));
     }
     attend_presence::presence::install(adapters);
@@ -85,19 +85,88 @@ pub(crate) fn own_session_id() -> Option<String> {
     attend_presence::session::find_own_session_id(std::process::id())
 }
 
+/// The value in force of the option `name`, under `cwd`, for a session of
+/// `harness`; a session of no known harness reads it as Claude Code does.
+/// The resolver knows the option's former names, so no caller asks for one.
+///
+/// References:
+/// - ADR-521 item 1: an option has one name for every agent, and a value
+///   for one agent is in the settings file of its home.
+pub(crate) fn option(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path, name: &str) -> Option<serde_yaml::Value> {
+    resolved(harness, cwd, name)?.0
+}
+
+/// [`option`], with the layer that sets it; no layer for a default.
+fn resolved(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path, name: &str) -> Option<(Option<serde_yaml::Value>, Option<agent_settings::Layer>)> {
+    use ways_core::settings;
+    let key = agent_settings::Registry::new(vec![&settings::SCHEMA]).lookup(name)?;
+    let root = settings::project_root(cwd);
+    let mut layers = settings::layers_for(harness.unwrap_or(ways_core::config::DEFAULT_HARNESS), root.as_deref().unwrap_or(cwd));
+    let r = agent_settings::load::resolve(key.spec, &key.bound, &layers);
+    Some((r.value, r.layer.map(|i| layers.swap_remove(i))))
+}
+
+/// Whether attend runs in the sessions of `harness` under `cwd`: the option
+/// `attend.enabled`. With it off attend delivers nothing to a session, starts
+/// no turn in it and marks nothing read.
+///
+/// References:
+/// - ADR-521 item 3: attend has its own switch, and each of its hooks checks it.
+pub(crate) fn enabled(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path) -> bool {
+    switched_off(harness, cwd).is_none()
+}
+
+/// What switches attend off for a session.
+pub(crate) struct Off {
+    /// In one line: the option and its file, or what is wrong with the file.
+    pub(crate) why: String,
+    /// The line each load of a broken file prints: the file, the line, the
+    /// error and what it closes. `None` where the option itself says false.
+    ///
+    /// References:
+    /// - ADR-503, addendum: a file that does not parse fails closed, and each
+    ///   hook that reads it says so in one line on stderr.
+    pub(crate) diagnostic: Option<String>,
+}
+
+impl Off {
+    pub(crate) fn warn(&self) {
+        if let Some(line) = &self.diagnostic {
+            eprintln!("{line}");
+        }
+    }
+}
+
+/// What switches attend off for the sessions of `harness` under `cwd`;
+/// `None` where it is on.
+pub(crate) fn switched_off(harness: Option<harness_api::HarnessKind>, cwd: &std::path::Path) -> Option<Off> {
+    let (value, layer) = resolved(harness, cwd, ways_core::settings::ATTEND_SWITCH)?;
+    if value.and_then(|v| v.as_bool()) != Some(false) {
+        return None;
+    }
+    let layer = layer?;
+    // Another section of the file, such as the switch of ways, may be broken
+    // too: only a finding on attend's own says why attend is off.
+    let own = |f: &agent_settings::Finding| {
+        f.section.as_deref() == Some(ways_core::settings::ATTEND_SECTION)
+            && (f.closed || f.key.as_deref().is_some_and(|k| k == "enabled" || k.ends_with(".enabled")))
+    };
+    let broken = layer.findings.iter().find(|f| f.fallback && (f.is_parse_failure() || own(f)));
+    let file = layer.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+    Some(match broken {
+        Some(f) => Off { why: f.to_string(), diagnostic: Some(f.diagnostic("attend")) },
+        None => Off { why: format!("{} is false in {file}", ways_core::settings::ATTEND_SWITCH), diagnostic: None },
+    })
+}
+
 /// Unread status and the wake drain must agree on whether a cold cache
 /// holds the batch. Only check this after finding a qualifying message.
 pub(crate) fn held_for_cache(ident: &Session) -> bool {
-    use ways_core::settings;
     if !ident.resolved() {
         return true;
     }
     let cwd = std::path::Path::new(&ident.origin_path);
-    let registry = agent_settings::Registry::new(vec![&settings::SCHEMA]);
-    let allow = registry.lookup("mods.attend.wake_on_cold").and_then(|key| {
-        let layers = settings::layers(settings::project_root(cwd).as_deref().unwrap_or(cwd));
-        agent_settings::load::resolve(key.spec, &key.bound, &layers).value?.as_bool()
-    });
+    let allow = option(ident.harness, cwd, "attend.wake_on_cold").and_then(|v| v.as_bool());
     allow != Some(true) && sensor_keepwarm::session_cache_lapsed(&ident.session_id, &ident.origin_path, sensor_trait::epoch_secs())
 }
 

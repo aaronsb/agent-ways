@@ -8,6 +8,8 @@
 //! `state/<key>.last-inbound` holds the message `attend message reply`
 //! threads to. It is written per session and nothing else removes it, so a
 //! machine that runs many sessions collects one per session for ever.
+//! `state/<key>.wake-log` holds what a harness's adapter said of its wakes,
+//! and `state/<key>.held` marks a session the user interrupted.
 //! `state/<key>.banner` held the startup banner fingerprint of `attend
 //! run`, which is gone; the sweep removes the ones it left for one
 //! release.
@@ -27,10 +29,10 @@ pub(super) const SWEEP_MAX_CANDIDATES: usize = 2000;
 /// The stamps the sweep removes. The seen-set (`.state`) has its own
 /// lifecycle and is only read here, as a sign of life. `banner` stays for
 /// one release after `attend run`, so the stamps it left are removed.
-const SWEPT: &[&str] = &["banner", "last-inbound"];
+const SWEPT: &[&str] = &["banner", "last-inbound", "wake-log", "held"];
 
 /// Every file a session keeps in the state dir, read for its newest mtime.
-const LIFE_SIGNS: &[&str] = &["state", "banner", "last-inbound"];
+const LIFE_SIGNS: &[&str] = &["state", "banner", "last-inbound", "wake-log", "held"];
 
 /// Is the session filed under stamp `key` still alive? A resolved session
 /// is alive while it has a Claude Code record in `live`. A pid-fallback key

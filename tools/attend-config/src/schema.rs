@@ -331,7 +331,7 @@ const KEYS: &[KeySpec] = &[
         default: DefaultValue::Yaml("true"),
         scope: Scope::User,
         doc: "Whether attend-chat asks before it leaves, removes, hides, deletes or tombstones.",
-        long: "Off, a pick of Leave, Remove from, Delete, Tombstone, Hide messages here or Delete read messages runs at once, and the status line says what it did. Undo delete and Undo tombstone still reverse theirs; a member removed, a channel left or a channel deleted is not undone.",
+        long: "Off, a pick of Leave, Remove from, Delete, Tombstone, Hide messages here or Delete read messages runs at once, and the status line says what it did. Undo delete and Undo tombstone still reverse theirs; a member removed, a channel left or a channel deleted is not undone. On or off, Settings asks before it writes a value that lets an agent start turns, reaches more than one, or replaces a value an agent had under a former name.",
         ..BASE
     },
     KeySpec {
@@ -429,7 +429,7 @@ fn closed_off(v: &Value) -> Option<Value> {
 
 pub static SCHEMA: Schema = Schema {
     component: "attend",
-    files: &[FileSpec { id: FILE, retired: RETIRED, explain: Some(explain_sensors), aliases: &[] }, FileSpec { id: SENSOR_FILE, retired: &[], explain: None, aliases: &[] }],
+    files: &[FileSpec { id: FILE, retired: RETIRED, explain: Some(explain_sensors), aliases: &[], former: &[] }, FileSpec { id: SENSOR_FILE, retired: &[], explain: None, aliases: &[], former: &[] }],
     sections: SECTIONS,
     keys: KEYS,
 };

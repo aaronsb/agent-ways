@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 const RETRY_SECS: u64 = 300;
 /// The largest wrap reply `wrapped --save` writes.
 const MAX_REPLY_BYTES: u64 = 1024 * 1024;
-/// How long the policy check reuses its read of the mods.attend settings,
+/// How long the policy check reuses its read of the attend settings,
 /// unless a settings file it reads from changed since.
 const SETTINGS_KEPT_SECS: u64 = 300;
 /// How long these verbs give `ways settings` to answer.
@@ -194,7 +194,7 @@ pub(crate) fn cmd_keepwarm(sub: KeepwarmCmd) {
                 println!("compact for wrap {id}: no resume follows it, since {why}");
             }
             if arms && keepwarm_off {
-                println!("exit armed for wrap {id}, but mods.attend.keepwarm is off: no tick runs, so the exit does nothing while it is off");
+                println!("exit armed for wrap {id}, but attend.keepwarm is off: no tick runs, so the exit does nothing while it is off");
             } else if arms {
                 let stay = match handoff {
                     Sufficiency::Sufficient => "while something is pending, up to the price of a fresh start",
@@ -515,22 +515,30 @@ fn take_policy(dir: &Path, sid: &str, f: impl FnOnce(&mut Policy) -> Result<(), 
     }
 }
 
-/// The effective `mods.attend` entry for `project`, as the attend mod reads
-/// it: `ways settings list mods.attend --json --effective`. `None` when ways
+/// The effective `attend.session` settings for `project`, as the attend mod reads
+/// it: `ways settings list attend.session --json --effective`. `None` when ways
 /// cannot answer within `timeout`, in which case it is killed.
+///
+/// A ways from before the core names has no such section and refuses at
+/// once; it is asked again by the name it knows, within the same time.
 fn mod_settings(project: &str, timeout: std::time::Duration) -> Option<String> {
+    let deadline = std::time::Instant::now() + timeout;
+    [ways_core::settings::ATTEND_SECTION, "mods.attend"].iter().find_map(|s| settings_of(s, project, deadline))
+}
+
+/// [`mod_settings`] of the one `section`.
+fn settings_of(section: &str, project: &str, deadline: std::time::Instant) -> Option<String> {
     use std::io::Read;
     // Through the brief's spawn lock: the brief runs this beside its other
     // probes, and on macOS a pipe made during a sibling's spawn leaks into it.
     let mut child = sensor_keepwarm::spawn_probe(
         std::process::Command::new("ways")
-            .args(["settings", "list", "mods.attend", "--json", "--effective", "--project", project])
+            .args(["settings", "list", section, "--json", "--effective", "--project", project])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null()),
     )
     .ok()?;
-    let deadline = std::time::Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -547,16 +555,16 @@ fn mod_settings(project: &str, timeout: std::time::Duration) -> Option<String> {
     status.success().then_some(out)
 }
 
-/// The card's line for the attend mod's `mods.attend.keepwarm` setting, read
-/// from `ways settings list mods.attend --json --effective`: its value and
+/// The card's line for the attend mod's `attend.keepwarm` setting, read
+/// from `ways settings list attend.session --json --effective`: its value and
 /// the layer that set it. With `off` the mod never runs the check, so
 /// nothing arms or wakes in this session whatever the line above says.
 fn mod_setting_line(settings: Option<&str>) -> String {
     let key = settings
         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-        .and_then(|doc| doc.get("keys").and_then(|k| k.get("mods.attend.keepwarm")).cloned());
+        .and_then(|doc| sensor_keepwarm::policy::setting(&doc, "keepwarm").cloned());
     let Some(key) = key else {
-        return "mod setting mods.attend.keepwarm unknown (ways settings could not be read)".to_string();
+        return "mod setting attend.keepwarm unknown (ways settings could not be read)".to_string();
     };
     // The mod reads anything but `off` as on (plugins/attend/hooks/lib.ts).
     let value = if key.get("value").and_then(|v| v.as_str()) == Some("off") { "off" } else { "on" };
@@ -566,17 +574,17 @@ fn mod_setting_line(settings: Option<&str>) -> String {
         (None, None) => String::new(),
     };
     let effect = if value == "off" { "; the mod never runs the keepwarm check in this session" } else { "" };
-    format!("mod setting mods.attend.keepwarm {value}{from}{effect}")
+    format!("mod setting attend.keepwarm {value}{from}{effect}")
 }
 
-/// Whether the effective `mods.attend` settings, as
-/// `ways settings list mods.attend --json --effective` prints them, set
-/// `mods.attend.keepwarm` to `off`. Settings ways could not give read as on,
+/// Whether the effective `attend.session` settings, as
+/// `ways settings list attend.session --json --effective` prints them, set
+/// `attend.keepwarm` to `off`. Settings ways could not give read as on,
 /// as the attend mod reads them (plugins/attend/hooks/lib.ts).
 fn keepwarm_setting_off(settings: Option<&str>) -> bool {
     settings
         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-        .and_then(|doc| doc.get("keys")?.get("mods.attend.keepwarm")?.get("value")?.as_str().map(|v| v == "off"))
+        .and_then(|doc| sensor_keepwarm::policy::setting(&doc, "keepwarm")?.get("value")?.as_str().map(|v| v == "off"))
         .unwrap_or(false)
 }
 
@@ -660,7 +668,7 @@ fn read_handoff_at(path: PathBuf) -> Option<Handoff> {
     })
 }
 
-/// The mods.attend settings for the policy check: a read kept beside the
+/// The attend settings for the policy check: a read kept beside the
 /// ledger for a few minutes, so a listening session that asks every minute
 /// does not run ways every minute, unless the user's or the project's
 /// settings file changed since. `None` when ways cannot answer within
@@ -684,7 +692,7 @@ pub(super) fn policy_settings(dir: &Path, sid: &str, project: &str, now: u64, ti
     Some(doc)
 }
 
-/// Each settings file the mods.attend entry resolves through (the user's,
+/// Each settings file those settings resolve through (the user's,
 /// the active target's, the project's) with its modification time in
 /// milliseconds, or null where it is absent: a kept read is reused only
 /// while these are unchanged, so a file written, created or deleted since
@@ -741,7 +749,7 @@ fn prune_stale(dir: &Path, sid: &str, now: u64) {
 /// goes to stderr. With `--policy` the keepalive policy judges (ADR-414);
 /// with `--json` the decision prints as one object, whatever it is.
 ///
-/// It judges nothing where `mods.attend.keepwarm` is `off`, the switch the
+/// It judges nothing where `attend.keepwarm` is `off`, the switch the
 /// attend mod reads too. A `keepwarm.yaml` that sets `enabled: false`, the
 /// opt-out from when a shipped sensor file switched keepwarm on, is
 /// honoured as `off` for one release ([`attend_config::sensors::legacy_keepwarm`]).
@@ -759,12 +767,15 @@ fn check(ident: &attend_presence::session::SessionIdentity, args: &KeepwarmCheck
     if !ident.session_resolved {
         return quiet("no Claude session owns this process, nothing to warm", None);
     }
+    if !crate::util::enabled(ident.harness, Path::new(&ident.origin_path)) {
+        return quiet("attend.enabled is off", None);
+    }
     let sid = ident.session_id.as_str();
     let now = sensor_trait::epoch_secs();
     let dir = keepwarm_dir();
     let settings = policy_settings(&dir, sid, &ident.origin_path, now, SETTINGS_TIMEOUT);
     if keepwarm_setting_off(settings.as_deref()) {
-        return quiet("mods.attend.keepwarm is off", None);
+        return quiet("attend.keepwarm is off", None);
     }
     // #1316 grace: remove after the next release.
     if let Some((paths, true)) = attend_config::sensors::legacy_keepwarm(std::path::Path::new(&ident.origin_path)) {
@@ -883,32 +894,32 @@ mod tests {
     fn the_hold_and_the_zone_print_as_status_shows_them() {
         let none = serde_json::to_string(&hold::view(&Policy::default())).unwrap();
         assert_eq!(none, r#"{"decision":null,"until":null,"pings":null,"reason":null}"#);
-        let cfg = Config::from_settings(Some(r#"{"keys":{"mods.attend.continuity.timezone":{"value":"America/Denver"}}}"#));
+        let cfg = Config::from_settings(Some(r#"{"keys":{"attend.continuity.timezone":{"value":"America/Denver"}}}"#));
         assert_eq!(serde_json::to_string(&zone_view(&cfg)).unwrap(), r#"{"zone":"America/Denver","source":"override"}"#);
         assert_eq!(serde_json::to_string(&zone_view(&Config::from_settings(None))).unwrap(), r#"{"zone":null,"source":null}"#);
     }
 
     fn settings(value: &str, layer: &str, file: Option<&str>) -> String {
         let file = file.map_or("null".to_string(), |f| format!("\"{f}\""));
-        format!(r#"{{"view":"effective","keys":{{"mods.attend.keepwarm":{{"value":"{value}","default":"on","layer":"{layer}","file":{file}}}}}}}"#)
+        format!(r#"{{"view":"effective","keys":{{"attend.keepwarm":{{"value":"{value}","default":"on","layer":"{layer}","file":{file}}}}}}}"#)
     }
 
     /// The clean-slate test's finding 6: the card names the mod's setting
     /// apart from whether keepwarm is armed.
     #[test]
     fn the_mod_setting_line_names_the_value_and_where_it_came_from() {
-        assert_eq!(mod_setting_line(Some(&settings("on", "default", None))), "mod setting mods.attend.keepwarm on (default)");
+        assert_eq!(mod_setting_line(Some(&settings("on", "default", None))), "mod setting attend.keepwarm on (default)");
         assert_eq!(
             mod_setting_line(Some(&settings("off", "project", Some("/p/.agents/ways.yaml")))),
-            "mod setting mods.attend.keepwarm off (from /p/.agents/ways.yaml); the mod never runs the keepwarm check in this session"
+            "mod setting attend.keepwarm off (from /p/.agents/ways.yaml); the mod never runs the keepwarm check in this session"
         );
         assert_eq!(
             mod_setting_line(None),
-            "mod setting mods.attend.keepwarm unknown (ways settings could not be read)"
+            "mod setting attend.keepwarm unknown (ways settings could not be read)"
         );
         assert_eq!(
             mod_setting_line(Some("not json")),
-            "mod setting mods.attend.keepwarm unknown (ways settings could not be read)"
+            "mod setting attend.keepwarm unknown (ways settings could not be read)"
         );
     }
 }

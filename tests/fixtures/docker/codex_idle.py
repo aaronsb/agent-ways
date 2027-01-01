@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import pty
 import signal
+import socket
 import subprocess
 import tempfile
 import termios
@@ -25,6 +26,32 @@ def wait_for(read, timeout=12):
             return result
         time.sleep(0.1)
     raise AssertionError("Timed out waiting for " + read.__name__)
+
+
+def last_turn(cfg, thread):
+    """The thread's newest turn, asked of the app server as a client would."""
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(5)
+        s.connect(str(cfg / "app-server-control/app-server-control.sock"))
+        s.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  b"Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+        data = s.makefile("rb")
+        while data.readline().strip():
+            pass
+
+        def ask(number, method, **params):
+            body = json.dumps(dict(id=number, method=method, params=params)).encode()
+            # A masked text frame, with the mask zero.
+            s.sendall(b"\x81\xfe" + len(body).to_bytes(2, "big") + bytes(4) + body)
+            while True:
+                size = data.read(2)[1] & 127
+                if size > 125:
+                    size = int.from_bytes(data.read(2 if size == 126 else 8), "big")
+                answer = json.loads(data.read(size) or b"{}")
+                if answer.get("id") == number and "method" not in answer:
+                    return answer["result"]
+        ask(1, "initialize", clientInfo=dict(name="fixture", version="1"), capabilities=dict(experimentalApi=True), padding="x" * 126)
+        return ask(2, "thread/turns/list", threadId=thread, limit=1, sortDirection="desc", itemsView="summary", padding="x" * 126)["data"][0]
 
 
 def terminal(fd, screen):
@@ -90,11 +117,11 @@ approval_mode = "approve"
     run(*apply, "--commit")
     assert "tui_extensions_statusline = true" in (cfg / "config.toml").read_text()
     assert "Already configured" in run(*apply, "--commit")
-    key = "harnesses.codex.extensions.attend."
-    for field, value in [("listening", "active"), ("poll_seconds", "1")]:
-        run("ways", "settings", "set", key + field, value, "--project", str(project))
-    assert run("ways", "settings", "get", key + "listening") == "active"
-    assert run("ways", "settings", "get", "mods.attend.listening") == "dormant"
+    for option, value in [("attend.listening", "active"), ("attend.poll_seconds", "1"), ("attend.slow_poll_seconds", "2")]:
+        run("ways", "settings", "set", option, value, "--project", str(project))
+    # A project's value holds for every agent, under every name it had.
+    for name in ["attend.listening", "harnesses.codex.extensions.attend.listening", "mods.attend.listening"]:
+        assert run("ways", "settings", "get", name) == "active"
     def launch(*args):
         pid, fd = pty.fork()
         if pid == 0:
@@ -141,6 +168,12 @@ approval_mode = "approve"
         assert not peers(), "unreviewed hooks triggered automatic enrollment"
         hook("SessionStart", source="startup")
         member, = wait_for(peers, 20)
+        def asked(batch):
+            session = dict(harness="codex", native_id=thread, member_id=member, origin=str(project))
+            return json.loads(run("agent-ways-codex", "wake", payload=json.dumps(
+                dict(session=session, attachment=None, message=None, id=batch, sent_at=int(time.time())))))
+        # Codex lists no turns of a thread without one: no turn holds a batch.
+        assert asked("attend:before-any-turn") == "absent"
         run("attend", "message", "send", "--json", "--", "open-at-startup")
         time.sleep(4)
         assert not provider.inputs, "a broadcast started a turn"
@@ -200,6 +233,79 @@ approval_mode = "approve"
         time.sleep(3)
         assert len(provider.inputs) == before + 1, "duplicate autonomous turn"
         print("Busy delivery stayed at Stop. Idle TUI received one scheduled batch.", flush=True)
+
+        # Codex keeps attend's id with the turn, so a wake whose answer was
+        # lost can be asked about instead of sent again.
+        assert asked("attend:" + sent["id"]) == "submitted"
+        assert asked("attend:never-sent") == "absent"
+        # attend's own switch, for Codex alone or a project: the running
+        # terminal gets no turn and no Stop text, and the message waits.
+        run("ways", "settings", "set", "attend.enabled", "false", "--project", str(project))
+        time.sleep(2)
+        before = len(provider.inputs)
+        attend("message", "send", "--json", "--to", member, "--", "while-switched-off")
+        time.sleep(5)
+        assert len(provider.inputs) == before, "a turn started with attend off"
+        assert json.loads(hook("Stop", turn_id="off", stop_hook_active=False)) == {}
+        run("ways", "settings", "set", "attend.enabled", "true", "--project", str(project))
+        wait_for(lambda: len(provider.inputs) > before)
+        assert "while-switched-off" in json.dumps(provider.inputs[before])
+        time.sleep(3)
+        assert len(provider.inputs) == before + 1
+        print("Codex answers for a wake by its id. attend.enabled false held a message until it was on again.", flush=True)
+        # The user interrupts a turn with Esc. A message then starts nothing,
+        # and goes with the end of the user's next turn.
+        def types(text):
+            for key in text:
+                os.write(fd, key.encode())
+                time.sleep(0.05)
+            time.sleep(0.5)
+            os.write(fd, b"\r")
+        provider.hold = threading.Event()
+        before = len(provider.inputs)
+        types("a turn to interrupt")
+        wait_for(lambda: len(provider.inputs) > before)
+        time.sleep(1)
+        os.write(fd, b"\x1b")
+        time.sleep(2)
+        provider.hold.set()
+        before = len(provider.inputs)
+        attend("message", "send", "--json", "--to", member, "--", "sent-after-esc")
+        time.sleep(12)
+        assert len(provider.inputs) == before, "a message started a turn after Esc"
+        # Esc Esc Enter rewinds the thread to edit the prompt. The turn before
+        # is then its last, and the user is still typing.
+        mark = home / ".local/state/attend/state" / (member + ".held")
+        ended = mark.read_text()
+        stopped = last_turn(cfg, thread)
+        assert stopped["status"] == "interrupted" and stopped["completedAt"] == int(ended), stopped
+        for key in (b"\x1b", b"\x1b", b"\r"):
+            os.write(fd, key)
+            time.sleep(1.5)
+        kept = last_turn(cfg, thread)
+        assert kept["id"] != stopped["id"] and kept["status"] == "completed", kept
+        # Attend looks again every two seconds here, and goes on holding.
+        time.sleep(8)
+        assert mark.read_text() == ended
+        assert len(provider.inputs) == before, "a message started a turn after a rewind"
+        print("A rewind took the interrupted turn out of the thread, and the message still waited.", flush=True)
+        provider.hold = threading.Event()
+        os.write(fd, b"\x15")
+        types("the next turn")
+        wait_for(lambda: len(provider.inputs) > before)
+        assert "sent-after-esc" not in json.dumps(provider.inputs[before])
+        assert "sent-after-esc" in hook("Stop", turn_id="after-esc", stop_hook_active=False)
+        provider.hold.set()
+        time.sleep(5)
+        assert all("sent-after-esc" not in json.dumps(items) for items in provider.inputs), "delivered twice"
+        before = len(provider.inputs)
+        attend("message", "send", "--json", "--to", member, "--", "after-the-hold")
+        wait_for(lambda: len(provider.inputs) > before)
+        assert "after-the-hold" in json.dumps(provider.inputs[before])
+        time.sleep(3)
+        notes = home / ".local/state/attend/state" / (member + ".wake-log")
+        print("Wake notes", notes.read_text() if notes.exists() else "none", flush=True)
+        print("After Esc a message waited for the end of the user's next turn. The next one woke the TUI.", flush=True)
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
         pid = None

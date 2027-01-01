@@ -837,6 +837,47 @@ fn each_side_logs_its_harness_and_member_id() {
     assert_eq!(f.folders(), want, "no folder is named by the Codex thread id");
 }
 
+/// Codex reports no token position, so its rows say none and the session's
+/// table gives null, where Claude Code's say 0 before its first turn.
+///
+/// References:
+/// - ADR-521 item 2: a limit an adapter does not know is unknown, never 0.
+#[test]
+fn an_unknown_token_position_is_left_out_and_never_zero() {
+    let f = Fixture::new();
+    let (c, x) = (session("position-c"), session("position-x"));
+    let prompt = json!({"hook_event_name": "UserPromptSubmit", "prompt": "Run the probe"});
+    claude(&f, &[("prompt", claude_payload(&f, &c, prompt.clone()))]);
+    let mut payload = prompt;
+    payload["turn_id"] = json!("t");
+    codex_context(claude_payload(&f, &x, payload).to_string().as_bytes());
+    for (session, position, now) in [(&c, json!("0"), json!(0)), (&x, Value::Null, Value::Null)] {
+        let fired = f.events("way_fired", session);
+        assert_eq!(fired.len(), 1, "{fired:?}");
+        assert_eq!(fired[0]["token_position"], position, "{session}");
+        assert_eq!(fired[0].get("token_position").is_none(), position.is_null(), "left out, not null");
+        let scan = f.rows("decisions", session).into_iter().find(|r| r["kind"] == "scan").expect("a scan record");
+        assert_eq!(scan["token_position"], now, "{session}");
+        let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(["session", "ways", "--json", "--session", session]).current_dir(&f.project).output().unwrap();
+        let table: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let row = &table["ways"][0];
+        assert_eq!([&table["current_tokens_k"], &row["token_pos_k"], &row["token_distance_k"]], [&now, &now, &now], "{table}");
+        assert_eq!(table["context_window_k"].is_null(), now.is_null(), "{table}");
+        // The recorded session says the same as the live one.
+        let recorded = |verb: &str, json: &[&str]| -> Value {
+            let out = Command::new(env!("CARGO_BIN_EXE_ways")).args(["session", verb, "--session", session]).args(json).current_dir(&f.project).output().unwrap();
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{verb}: {e}: {}", String::from_utf8_lossy(&out.stderr)))
+        };
+        let replay = recorded("replay", &["--json"]);
+        let frame = &replay["frames"][0];
+        assert_eq!([&frame["token_position_k"], &frame["active_ways"][0]["token_pos_k"]], [&now, &now], "{replay}");
+        let dump = recorded("dump", &[]);
+        assert_eq!(dump["turns"][0]["token_position"], now, "{dump}");
+        let window = if now.is_null() { Value::Null } else { json!(200) };
+        assert_eq!([&replay["context_window_k"], &dump["window_k"]], [&window, &window]);
+    }
+}
+
 /// `ways session reset` run by hand, outside any Codex shell, takes either
 /// id of a Codex session and removes the one folder its member id names,
 /// and the record of shown ways that member id names.
@@ -1401,6 +1442,37 @@ fn the_line_is_capped_by_count_and_by_the_bytes_left() {
     let codex = compact_both(&f, &c, &x).1;
     assert_eq!(line_in(&codex), None, "no room for one way");
     assert!(!codex.contains(CUT_NOTE), "and the posture is whole: {codex}");
+}
+
+/// An index that just fits beside the posture gives way to the line, by as
+/// much as the line needs. One that leaves the line its room is whole.
+#[cfg(unix)]
+#[test]
+fn an_index_that_just_fits_is_cut_for_the_line() {
+    let f = Fixture::with_core(&shipped_core(), None);
+    f.offer_the_tools();
+    let (c, x) = (session("just-claude"), session("just-codex"));
+    probe_both(&f, &c, &x);
+    let (alone, _) = compact_both(&f, &c, &x);
+    let posture = alone.find(LINE).unwrap();
+    let line = line_in(&alone).unwrap().to_string();
+    // `free`: what the index and the posture leave of each host's limit.
+    for (free, cut) in [(20, true), (90, true), (line.len() + 20, false)] {
+        for (host, limit) in [("claude", 10_000), ("codex", harness_codex::START_BUDGET_BYTES)] {
+            let index = limit - free - posture;
+            let listed = f.base.join("index.txt");
+            std::fs::write(&listed, padding(index).replace('p', "m")).unwrap();
+            f.write_macro(&format!("cat '{}'", listed.display()));
+            let index = |text: &str| text.split("# Core Ways of Working").next().unwrap().matches('m').count();
+            let (claude, codex) = compact_both(&f, &c, &x);
+            let text = if host == "claude" { claude } else { codex };
+            let at = format!("{host}, {free} left: {} bytes", text.len());
+            assert_eq!(line_in(&text), Some(line.as_str()), "{at}");
+            assert!(text.len() <= limit && text.contains("documentation/markdown gives the reasons."), "{at}");
+            assert_eq!(text.contains(CUT_NOTE), cut, "{at}");
+            assert!(index(&text) > 1_000, "the index keeps what the line leaves: {at}");
+        }
+    }
 }
 
 /// A line the host failed to write is sent again with the posture, and no

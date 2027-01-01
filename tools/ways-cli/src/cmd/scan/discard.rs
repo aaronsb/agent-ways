@@ -125,7 +125,7 @@ pub(crate) fn log(off: &Switched, at: &LaneLog<'_>, hit: &Hit<'_>) {
     if at.refire_gated() && !(refire_open(way, at.session) && session::shown::claim_discard(at.session, &way.id)) {
         return;
     }
-    write(hit, why, at, session::get_token_position(at.session));
+    write(hit, why, at, session::token_position(at.session));
 }
 
 /// Whether a discarded fire of the way would be logged now: its thread was
@@ -138,7 +138,7 @@ pub(crate) fn refire_open(way: &WayCandidate, session_id: &str) -> bool {
 /// Log a discarded fire with no refire gate, for a pull and a subagent's
 /// injection, which name their way outside a collection.
 pub(crate) fn log_one(hit: &Hit<'_>, why: &Discard, at: &LaneLog<'_>) {
-    write(hit, why, at, session::get_token_position(at.session));
+    write(hit, why, at, session::token_position(at.session));
 }
 
 /// The `discarded` object of an event: what switched the way off.
@@ -158,9 +158,9 @@ pub(crate) fn object(why: &Discard) -> serde_json::Value {
 /// leave it out. It carries a delivered fire's leading fields, the lane, and on
 /// a semantic channel the scores under the candidate log's names
 /// (scan/candidate_log.rs).
-fn write(hit: &Hit<'_>, why: &Discard, at: &LaneLog<'_>, tick: u64) {
+fn write(hit: &Hit<'_>, why: &Discard, at: &LaneLog<'_>, tick: Option<u64>) {
     let domain = hit.way.split('/').next().unwrap_or(hit.way);
-    let token_position = tick.to_string();
+    let token_position = tick.map(|t| t.to_string());
     let model = crate::cmd::show::firing_model(at.session);
     let agent = session::current_agent();
     let mut fields: Vec<(&str, &str)> = vec![
@@ -171,11 +171,13 @@ fn write(hit: &Hit<'_>, why: &Discard, at: &LaneLog<'_>, tick: u64) {
         ("scope", at.scope),
         ("project", at.project),
         ("session", at.session),
-        ("token_position", &token_position),
         ("model", model),
         ("agent_id", &agent),
         ("lane", at.lane),
     ];
+    if let Some(t) = token_position.as_deref() {
+        fields.push(("token_position", t));
+    }
     if let Some(span) = hit.span.filter(|s| !s.is_empty()) {
         fields.push(("matched_span", span));
     }

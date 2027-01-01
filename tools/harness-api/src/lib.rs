@@ -30,8 +30,11 @@
 //!   driver for one target, protocol version [`PROTOCOL_VERSION`].
 //! - [`Lifecycle`]: one harness's evidence of which of its sessions run and
 //!   which exited, with the [`Presence`] the core gives a session from it.
+//! - [`Limit`]: a fact an adapter reports, or that it does not know it, and
+//!   [`TextLimit`], the text one hook may add.
 //! - [`Usage`]: the optional capability that gives a session's
-//!   [`TurnUsage`], the tokens and model of its newest turn.
+//!   [`TurnUsage`]: the tokens and model of its newest turn, and its
+//!   [`ContextWindow`].
 //! - [`project`]: the origin a session counts as having started in, and
 //!   attend's key for a project, which names its tray and its handoffs
 //!   folder for every harness. Pure functions over a path string.
@@ -50,6 +53,7 @@
 //! - ADR-420 item 4: attend's project key, in harness-neutral code.
 //! - ADR-520 items 1, 3 and 7: the descriptor's home, version and host
 //!   fields, the activation spec, and the capability declaration.
+//! - ADR-521 item 2: an adapter reports limits and features.
 
 pub mod activation;
 mod capability;
@@ -60,6 +64,7 @@ mod harness;
 mod hook;
 mod id;
 mod lifecycle;
+mod limit;
 pub mod project;
 mod session;
 mod usage;
@@ -73,5 +78,6 @@ pub use harness::{HarnessKind, UnknownHarness};
 pub use hook::{tool_result_failed, HookEvent, HookEventKind, HookOutput, StartSource};
 pub use id::{is_member_id_shape, IdError, MemberId, NativeId, NAMESPACE};
 pub use lifecycle::{Evidence, Lifecycle, Presence, Sighting};
+pub use limit::{Limit, Over, TextLimit, TextUnit};
 pub use session::{Resolution, SessionRef};
-pub use usage::{CountSource, TurnUsage, Usage};
+pub use usage::{ContextWindow, CountSource, Owner, Thread, TurnUsage, Usage, WindowSource};

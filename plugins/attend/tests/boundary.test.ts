@@ -233,7 +233,7 @@ describe('the move', () => {
     const j = verdictOf(V)!
     const ok = { exitCode: 0, stdout: '', stderr: '' }
     const r = boundaryResult({ judged: j, plan: settle('stop', 'stop', QUIET, false), relay: false, recorded: ok, isArmed: true, isActedOn: false })
-    expect(r.result).toContain('Outcome: stop. attend recorded the exit, but it does nothing while keepwarm is off (mods.attend.keepwarm), since no keepwarm tick runs to carry it out.')
+    expect(r.result).toContain('Outcome: stop. attend recorded the exit, but it does nothing while keepwarm is off (attend.keepwarm), since no keepwarm tick runs to carry it out.')
     expect(r.result).not.toContain('The exit is armed')
   })
 })

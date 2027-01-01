@@ -30,7 +30,7 @@ The [capability table](harness-capabilities.json) records each adapter's declara
 | `mcp` | `ways-mcp` and `McpBinding` | Resolve the caller from connection metadata. Test that one connection serving two sessions keeps their identities separate. |
 | `mcp-register` | `Registration`, `ToolPolicy`, `ToolStorage`, `HookReview` | Review belongs to the target. Claude user rules and Codex plugin fields differ. Changed hooks can require fresh trust. |
 | `mcp-channel` | `DeliveryState`, `WakeRequest`, `WakeResult` describe delivery and wake | A wake signals pending work. Replies use MCP. Claude mod delivery and Codex scheduled wake need independent cold-start tests. |
-| `transcript` | `Usage`, `TurnUsage` and optional replay detail | Claude supplies transcript joins. Codex currently supplies Ways events only. Context, token timelines and subagent discovery still contain Claude readers. Verify that a sibling transcript cannot supply missing usage. |
+| `transcript` | `Usage`, `TurnUsage` and optional replay detail | Claude supplies transcript joins. Codex currently supplies Ways events only. The engine reads a count, a window and a subagent's record through `Usage`; the prose of a turn still has a Claude reader. Verify that a sibling transcript cannot supply missing usage. |
 | `session-registry` | `Discover`, `Lifecycle`, `Sighting` and the Attend registry | Native session files are optional. The fallback in `cmd/list.rs` still searches Claude transcripts for an unbound human shell. |
 | `prompt-cache` | Facility declaration and Attend keepwarm policy | Cache timing is provider-specific. An available wake path alone gives no evidence of cache retention. |
 | `compaction-control` | Facility declaration and Claude mod boundary execution | The judge recommends an action. No general host contract confirms completion and resumes a turn yet. Keep handoffs readable independently of automation. |
@@ -44,6 +44,11 @@ The [capability table](harness-capabilities.json) records each adapter's declara
 | `task-list` | Facility declaration | Wrap and task guidance still names Claude task tools. A portable handoff needs a written list of remaining work even without those tools. |
 | `memory-dir` | Facility declaration | A shared handoff uses the project and member key. Native memory paths need a separate adapter. |
 | `harness-tools` | Tool catalog and facility declaration | Matching tools and teaching their use are different. Shared ways still name Claude tools and commands. Review the instruction file, tool name and availability together. |
+| `compaction-signal` | `StartSource::Compact` and the thread's compaction epoch | A way that was read returns only after a reported compaction, so a harness that reports none shows it once. A subagent's own compaction reaches agent-ways from neither harness: Codex would report it to a PostCompact hook, which is not registered. |
+| `token-position` | `Usage::usage` and `TurnUsage::position` | Unknown leaves the position out of a log row, and a `context-threshold` way does not fire. Verify that no adapter reports 0 for a count it cannot read. |
+| `idle-wake` | `WakeRequest`, `WakeResult` and `Descriptor::wakes_through_host` | Claude Code's wake is the attend mod and Codex's is `turn/start`, on Linux. attend's host wakes a harness that offers this row and runs no module of ours. Test an idle session, a busy one, a closed one, a refused wake and one whose answer is lost. |
+| `message-queue` | Facility declaration | No transport uses a queue: attend's inbox holds messages, and [delivery](../attend-and-monitor/delivery.md#why-codexs-own-queue-is-not-used) says why Codex's does not. A held message must not be delivered a second time at a turn's end. |
+| `hook-background` | Facility declaration | Every hook agent-ways registers holds up its event. Text from a background hook arrives with a later request. |
 
 ## Where to continue
 

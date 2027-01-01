@@ -23,7 +23,7 @@ fn sources() -> [(&'static str, String); 2] {
 }
 
 /// The synchronized sources say alike that the operator sets
-/// `mods.attend.listening: active` (the clean-slate test's finding 7). They
+/// `attend.listening: active` (the clean-slate test's finding 7). They
 /// no longer give auto mode as the reason: that refusal was seen for a
 /// project config under `.claude/`, and is unverified for `.agents/`.
 #[test]
@@ -38,7 +38,7 @@ fn the_synced_sources_say_the_operator_sets_listening_active() {
         })
         .collect();
     for (name, para) in &paragraphs {
-        assert!(para.contains("mods.attend.listening: active") && para.contains("The operator sets it"), "{name}: {para}");
+        assert!(para.contains("attend.listening: active") && para.contains("The operator sets it"), "{name}: {para}");
         assert_eq!(*para, paragraphs[0].1, "{name} differs from {}", paragraphs[0].0);
     }
 }

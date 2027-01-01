@@ -5,13 +5,15 @@
 //! emit, lint and fix.
 
 use super::*;
+use agent_settings::yaml_edit::Doc;
 
 // ── emit, lint, fix ────────────────────────────────────────────
 
 pub fn emit(prefix: Option<&str>, effective: bool, project: Option<&Path>) -> Out {
     let reg = registry();
-    let prefix = prefix.unwrap_or("");
-    let layers = if effective { Some(live_layers(read_project(project).as_deref())) } else { None };
+    let asked = Asked::of(&reg, prefix.unwrap_or(""));
+    let prefix = asked.name.as_str();
+    let layers = if effective { Some(live_layers_for(asked.harness(None), read_project(project).as_deref())) } else { None };
     if let Some(l) = &layers {
         report(l);
     }
@@ -99,7 +101,7 @@ pub(super) fn file_label(file: &str) -> &'static str {
 /// - ADR-417 item 1: `mods.attend.keepalive` moves to `mods.attend.continuity`.
 pub fn lint(file: Option<&Path>, project: Option<&Path>) -> Out {
     agent_settings::load::trace("lint");
-    let layers = layers_for(file, project)?;
+    let layers = layers_for(file, project, ways_core::config::current_harness())?;
     let held = match file {
         // One file: its own lines, with the fix command for its kind.
         Some(f) => retired::held_by(f),
@@ -143,6 +145,12 @@ pub fn lint(file: Option<&Path>, project: Option<&Path>) -> Out {
             println!("{line}");
         }
     }
+    for t in retired::targets().iter().filter(|t| file.is_none_or(|f| real(f) == real(&t.config_path()))) {
+        for line in misplaced(t) {
+            println!("{line}");
+            n += 1;
+        }
+    }
     for h in &held {
         println!("{}", h.line());
         // A warning leaves the exit alone: the old section still loads.
@@ -161,6 +169,44 @@ pub fn lint(file: Option<&Path>, project: Option<&Path>) -> Out {
         return Err(fail(exit::REJECTED, format!("{n} finding{s}; {how}")));
     }
     Ok(())
+}
+
+fn real(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// A line for each value the settings of the home `t` hold under a name that
+/// was another agent's: that file is read for this home alone, so nobody
+/// reads it there. The line has the commands that set it where it counts.
+///
+/// References:
+/// - ADR-521 item 1: a value for one agent goes in its home's settings file.
+fn misplaced(t: &ways_core::config::Target) -> Vec<String> {
+    use ways_core::settings::{ATTEND_SECTION, FORMER, SCHEMA};
+    let path = t.config_path();
+    let Ok(text) = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()) else { return Vec::new() };
+    let Ok(doc) = Doc::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)) else { return Vec::new() };
+    let name = |kind: Option<HarnessKind>| kind.map_or("another agent", |h| h.registered().name);
+    let mut out = Vec::new();
+    for f in FORMER.iter().filter(|f| f.agent != t.harness_name()) {
+        for k in SCHEMA.keys_of_section(ATTEND_SECTION) {
+            let core: Vec<String> = k.path.iter().map(|s| s.to_string()).collect();
+            let Some((at, v)) = f.former_form(&core).and_then(|p| doc.get(&p).cloned().map(|v| (p, v))) else { continue };
+            let (key, v) = (at.join("."), crate::cmd::lifecycle::shell_word(&plain(Some(&v))));
+            let line = doc.line_of(&at).map(|l| format!(":{l}")).unwrap_or_default();
+            out.push(format!(
+                "{}{line}: {key}: nothing reads it here, since the name is {}'s and these are the settings of a {} home. \
+                 `ways settings set {key} {v}` sets it for {}, and `ways settings set {} {v} --target {}` for this home",
+                path.display(),
+                name(f.agent.parse().ok()),
+                name(t.harness_kind()),
+                name(f.agent.parse().ok()),
+                k.name,
+                word(&t.dir())
+            ));
+        }
+    }
+    out
 }
 
 /// The lines for the per-way toggles (ADR-131) in a project overlay, each as
@@ -239,17 +285,40 @@ fn sections_for(reg: &Registry, arg: &str) -> Vec<Covered> {
         .collect()
 }
 
-/// The moved sections `fix <arg>` carries to their new names: each whose
-/// new name lies in what `arg` covers of the `mods` section. `fix mods`
-/// and `fix mods.attend` carry both moves; `fix mods.attend.continuity`
-/// carries the keepalive section alone.
+/// The sections `fix <arg>` covers, with attend's options under each name a
+/// file may hold them where `arg` names their section. A former name covers
+/// the entry of the agent that had it, and nothing of another agent's.
+///
+/// References:
+/// - ADR-521 item 1: former names are read as their core names.
+fn covered_by(reg: &Registry, arg: &str) -> Vec<Covered> {
+    use ways_core::settings::{ATTEND_SECTION, FORMER};
+    // Claude Code has two names for its entry, which the check reads as one.
+    let entry = |f: &Former| {
+        let read_as = ways_core::settings::ALIASES.iter().find_map(|a| a.old_form(&f.path.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+        let path = read_as.unwrap_or_else(|| f.path.iter().map(|s| s.to_string()).collect());
+        reg.section(&path[0]).map(|(sc, s)| (sc, s, Some(path[1..].join("."))))
+    };
+    if let Some((f, _)) = reg.former(arg) {
+        return entry(f).into_iter().collect();
+    }
+    let mut covered = sections_for(reg, arg);
+    if covered.iter().any(|(_, s, _)| s.name == ATTEND_SECTION) {
+        for (sc, s, e) in FORMER.iter().filter_map(entry) {
+            if !covered.iter().any(|(_, o, oe)| o.name == s.name && (oe.is_none() || *oe == e)) {
+                covered.push((sc, s, e));
+            }
+        }
+    }
+    covered
+}
+
+/// The moved sections `fix <arg>` carries to their new names: all of them
+/// where `arg` covers attend's options, or Claude Code's entry of them, whose
+/// the old sections were.
 fn carries(covered: &[Covered]) -> Vec<&'static retired::Move> {
-    let names: Vec<String> = covered
-        .iter()
-        .filter(|(sc, s, _)| std::ptr::eq(*sc, &ways_core::settings::SCHEMA) && s.name == "mods")
-        .map(|(_, s, e)| e.as_deref().map_or(s.name.to_string(), |e| format!("{}.{e}", s.name)))
-        .collect();
-    retired::MOVES.iter().copied().filter(|m| names.iter().any(|n| agent_settings::registry::under(m.fix, n))).collect()
+    let attend = covered.iter().any(|(_, s, e)| s.name == ways_core::settings::ATTEND_SECTION || s.name == "mods" && e.as_deref().is_none_or(|e| e == "attend"));
+    retired::MOVES.iter().copied().filter(|_| attend).collect()
 }
 
 /// `fix <section|prefix>`: repair what the named sections' findings point
@@ -267,13 +336,18 @@ fn carries(covered: &[Covered]) -> Vec<&'static retired::Move> {
 /// - an unknown key, a non-text key, or a value of the wrong shape is
 ///   removed.
 ///
-/// `fix mods.attend` (or `fix mods`) first moves a retired `attend_mod`
-/// section to `mods.attend`, then an old `mods.attend.keepalive` section to
-/// `mods.attend.continuity` with `enabled` renamed `keepalive`; `fix
-/// mods.attend.continuity` makes the second move alone. Each value is
-/// written under the new name unless the file already holds one there,
-/// which stays; fix names each value it dropped, and removes the old
-/// section.
+/// `fix attend.session` covers attend's options under every name a file may
+/// hold them; a former name, such as `fix mods.attend`, covers the entry of
+/// the agent that had it. Both, for Claude Code's entry, remove a retired
+/// `attend_mod` section, which nothing read, naming each value it held, and
+/// move an old `mods.attend.keepalive` section to `attend.continuity` with
+/// `enabled` renamed `keepalive`. Each value is written under the new name unless the
+/// file already holds one there or under a former name, which stays; fix
+/// names each value it dropped, and removes the old section.
+///
+/// No repair lets an agent start turns: where a section or entry, once
+/// repaired, would turn listening or relay on for one, it stays as it is, and the
+/// command that takes the value out is named.
 ///
 /// An entry's name the section refuses is not repaired: it closes its
 /// section, and only a hand edit can say what it meant. fix writes nothing
@@ -288,9 +362,10 @@ fn carries(covered: &[Covered]) -> Vec<&'static retired::Move> {
 pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out {
     let project = resolve_project(project)?;
     let project = project.as_deref();
+    let target_dir = target;
     let target = target.map(target_config).transpose()?;
     let reg = registry();
-    let sections = sections_for(&reg, section);
+    let sections = covered_by(&reg, section);
     if sections.is_empty() {
         return Err(fail(exit::USAGE, format!("no section {section}; `ways settings help` lists them")));
     }
@@ -336,13 +411,13 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
     }
     let mut left = Vec::new();
     for (path, scope, list) in &by_file {
-        let (scope, user_file) = (*scope, *scope == LayerScope::User);
+        let scope = *scope;
         let names: Vec<&str> = list.iter().map(|(_, s, _)| s.name).collect();
         let entries: Vec<(&str, Option<&str>)> = list.iter().map(|(_, s, e)| (s.name, e.as_deref())).collect();
         let file = list[0].1.file;
         let schema = list[0].0;
         let carry_here: &[&retired::Move] = if file == ways_core::settings::FILE { &carry } else { &[] };
-        let (refused, carried) = agent_settings::writer::edit_file(path, None, |d| {
+        let (refused, (carried, held)) = agent_settings::writer::edit_file(path, None, |d| {
             // A name the section refuses closes it, and may be an off-switch
             // the schema cannot read: only a hand edit can say what it meant.
             // Checked before anything moves, so a refusal writes nothing.
@@ -350,64 +425,43 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
             if before.has_refused_name() {
                 let text = d.text();
                 let refused = before.findings(None, Some(path), &text).into_iter().filter(|f| f.closed).collect::<Vec<_>>();
-                return Ok((refused, Vec::new()));
+                return Ok((refused, Default::default()));
             }
-            let mut carried = Vec::new();
-            for m in carry_here {
-                carried.push((*m, retired::carry(d, m)?));
-            }
-            let raw = d.value().clone();
-            let checked = agent_settings::load::check(schema, file, scope, &raw, Some(&names));
+            // One section or entry after another, then the moves, each kept
+            // only where it starts no agent.
+            let (mut carried, mut held) = (Vec::new(), Vec::new());
+            let starts = |d: &Doc| would_start(&[(path.clone(), d.text())], project_dir(project).as_deref(), |_| false);
+            let checked = agent_settings::load::check(schema, file, scope, d.value(), Some(&names));
+            let mut units: Vec<Vec<String>> = Vec::new();
             for (sec, key) in checked.failing() {
-                let Some(sec) = sec else {
-                    continue; // a top-level key no section owns; not this fix
-                };
-                if !in_entry(&entries, sec, &key) {
-                    continue; // another entry of a per-entry section
+                // A top-level key no section owns is not this fix's, nor is
+                // another entry of a per-entry section.
+                let Some(sec) = sec.filter(|sec| in_entry(&entries, sec, &key)) else { continue };
+                let unit = unit_of(&reg, sec, &key);
+                if !units.contains(&unit) {
+                    units.push(unit);
                 }
-                // The check reads a key under its second name as the key:
-                // the spec is found by the name it reads as, and the repair
-                // edits the name the file writes it under.
-                //
-                // References:
-                // - ADR-520 item 4: a mod's key reads under both names.
-                let spec = reg.lookup_path(file, &key);
-                let key = match file == ways_core::settings::FILE {
-                    true => ways_core::settings::ALIASES
-                        .iter()
-                        .find_map(|a| a.new_form(&key))
-                        .filter(|n| agent_settings::yaml_edit::value_at(&raw, n).is_some())
-                        .unwrap_or(key),
-                    false => key,
-                };
-                let at = agent_settings::yaml_edit::value_at(&raw, &key).cloned();
-                match (spec, at) {
-                    // A key this file may not hold is ignored here anyway:
-                    // removing it is the repair, whatever its kind.
-                    (Some(b), _) if !scope.admits(b.spec.scope) => {
-                        d.unset(&key)?;
-                    }
-                    (Some(b), _) if matches!(b.spec.kind, Kind::ReadOnly) => {}
-                    (Some(b), Some(v)) if b.spec.fail_closed.is_some() && path_is_text(&raw, &key) => {
-                        match (b.spec.fail_closed.expect("checked"))(&v) {
-                            Some(c) => d.set(&key, &c)?,
-                            None => {
-                                d.unset(&key)?;
-                            }
-                        }
-                    }
-                    (Some(b), _) if user_file && path_is_text(&raw, &key) => match b.spec.default_for(&b.bound) {
-                        Some(c) => d.set(&key, &c)?,
-                        None => {
-                            d.unset(&key)?;
-                        }
-                    },
-                    _ => {
-                        d.unset(&key)?;
+            }
+            for unit in units {
+                let before = d.clone();
+                repair(d, &reg, schema, file, scope, &names, |sec, key| in_entry(&entries, sec, key) && unit_of(&reg, sec, key) == unit)?;
+                if let Some(why) = starts(d) {
+                    *d = before;
+                    held.push((unit.join("."), why));
+                }
+            }
+            for m in carry_here {
+                let before = d.clone();
+                let c = retired::carry(d, m)?;
+                match starts(d) {
+                    None => carried.push((*m, c)),
+                    Some(why) => {
+                        *d = before;
+                        held.push((m.old_name(), why));
                     }
                 }
             }
-            Ok((Vec::new(), carried))
+            Ok((Vec::new(), (carried, held)))
         })
         .map_err(write_failed)?
         .0;
@@ -419,12 +473,20 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
             ));
         }
         touched(scope, path, false);
+        let at = match (scope, project, target_dir) {
+            (LayerScope::Project, Some(p), _) => format!(" --project {}", word(p)),
+            (LayerScope::Target, _, Some(t)) => format!(" --target {}", word(t)),
+            _ => String::new(),
+        };
+        for (unit, why) in &held {
+            eprintln!("{unit} in {}: left as it is, since the repair {why}", path.display());
+        }
         for (_, c) in &carried {
             for d in &c.dropped {
-                eprintln!("{}", d.line(path));
+                eprintln!("{}", d.line(path, &at));
             }
             for (old, into) in &c.comments_dropped {
-                eprintln!("dropped the comments inside {old} in {}: the file already has a {into} section, so the values moved one by one", path.display());
+                eprintln!("dropped the comments inside {old} in {}: the file already has the section {into}, so the values moved one by one", path.display());
             }
         }
         // Check again: what fix could not repair is reported, with its command.
@@ -445,6 +507,80 @@ pub fn fix(section: &str, project: Option<&Path>, target: Option<&Path>) -> Out 
             eprintln!("{}", f.diagnostic("ways"));
         }
         return Err(fail(exit::REJECTED, format!("{} finding(s) fix cannot repair; the line above names the command that can", left.len())));
+    }
+    Ok(())
+}
+
+/// The unit a failing `key` of section `sec` falls back with: its entry, in
+/// a section whose entries fall back alone, else the section.
+fn unit_of(reg: &Registry, sec: &str, key: &[String]) -> Vec<String> {
+    match reg.section(sec).is_some_and(|(_, s)| s.per_entry) {
+        true => key.iter().take(2).cloned().collect(),
+        false => vec![sec.to_string()],
+    }
+}
+
+/// Repair in `d` each failing key `covers` takes, given its section and
+/// path, as [`fix`] says.
+fn repair(
+    d: &mut Doc,
+    reg: &Registry,
+    schema: &agent_settings::Schema,
+    file: &str,
+    scope: LayerScope,
+    names: &[&str],
+    covers: impl Fn(&str, &[String]) -> bool,
+) -> Result<(), agent_settings::yaml_edit::EditError> {
+    let user_file = scope == LayerScope::User;
+    let raw = d.value().clone();
+    let checked = agent_settings::load::check(schema, file, scope, &raw, Some(names));
+    for (sec, key) in checked.failing() {
+        if !sec.is_some_and(|sec| covers(sec, &key)) {
+            continue;
+        }
+        // The check reads a key under its second name as the key:
+        // the spec is found by the name it reads as, and the repair
+        // edits the name the file writes it under.
+        //
+        // References:
+        // - ADR-520 item 4: a mod's key reads under both names.
+        // One written under its name before a rename is found by that name.
+        let before_rename = || reg.keys().find(|(_, k)| k.file == file && k.is_was_path(&key)).map(|(schema, spec)| Bound { schema, spec, bound: vec![] });
+        let spec = reg.lookup_path(file, &key).or_else(before_rename);
+        let key = match file == ways_core::settings::FILE {
+            true => ways_core::settings::ALIASES
+                .iter()
+                .find_map(|a| a.new_form(&key))
+                .filter(|n| agent_settings::yaml_edit::value_at(&raw, n).is_some())
+                .unwrap_or(key),
+            false => key,
+        };
+        let at = agent_settings::yaml_edit::value_at(&raw, &key).cloned();
+        match (spec, at) {
+            // A key this file may not hold is ignored here anyway:
+            // removing it is the repair, whatever its kind.
+            (Some(b), _) if !scope.admits(b.spec.scope) => {
+                d.unset(&key)?;
+            }
+            (Some(b), _) if matches!(b.spec.kind, Kind::ReadOnly) => {}
+            (Some(b), Some(v)) if b.spec.fail_closed.is_some() && path_is_text(&raw, &key) => {
+                match (b.spec.fail_closed.expect("checked"))(&v) {
+                    Some(c) => d.set(&key, &c)?,
+                    None => {
+                        d.unset(&key)?;
+                    }
+                }
+            }
+            (Some(b), _) if user_file && path_is_text(&raw, &key) => match b.spec.default_for(&b.bound) {
+                Some(c) => d.set(&key, &c)?,
+                None => {
+                    d.unset(&key)?;
+                }
+            },
+            _ => {
+                d.unset(&key)?;
+            }
+        }
     }
     Ok(())
 }

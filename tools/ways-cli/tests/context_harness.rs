@@ -147,3 +147,16 @@ fn a_claude_shell_and_a_plain_shell_read_as_before() {
     assert_reads_claude(&f.context(&[("CLAUDE_CODE_SESSION_ID", SID)], &[]));
     assert_reads_claude(&f.context(&[], &[]));
 }
+
+/// A transcript that cannot be read fails with the reason, not with a
+/// general message.
+#[test]
+fn an_unreadable_transcript_says_why() {
+    let f = Fixture::new("unreadable");
+    let transcripts = f.base.join("home/.claude/projects").join(claude_sessions::project_slug(&f.project.to_string_lossy()));
+    std::fs::write(transcripts.join(format!("{SID}.jsonl")), [0xff, 0xfe]).unwrap();
+    let out = f.context(&[], &["--session", SID]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(err.contains("stream did not contain valid UTF-8"), "{err}");
+}

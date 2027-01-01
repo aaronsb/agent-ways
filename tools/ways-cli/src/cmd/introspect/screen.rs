@@ -64,7 +64,8 @@ enum Step {
 pub(crate) struct Replay {
     pub(crate) session_id: String,
     pub(crate) project: String,
-    pub(crate) window_k: u64,
+    /// `None` when unknown.
+    pub(crate) window_k: Option<u64>,
     pub(crate) frames: Vec<Frame>,
     pub(crate) play: Playback,
     view: View,
@@ -122,11 +123,11 @@ struct Hits {
 }
 
 impl Replay {
-    pub(crate) fn new(session_id: String, project: String, window_k: u64, frames: Vec<Frame>, play: Playback) -> Replay {
+    pub(crate) fn new(session_id: String, project: String, window_k: impl Into<Option<u64>>, frames: Vec<Frame>, play: Playback) -> Replay {
         let mut r = Replay {
             session_id,
             project,
-            window_k,
+            window_k: window_k.into(),
             frames,
             play,
             view: View::Timeline,
@@ -173,7 +174,7 @@ impl Replay {
             return Err(format!("no frames to replay in session {short}"));
         }
         let play = if live { Playback::live(frames.len()) } else { Playback::replay(frames.len()) };
-        let mut r = Replay::new(session_id.to_string(), project, window / 1000, frames, play);
+        let mut r = Replay::new(session_id.to_string(), project, window.map(|w| w / 1000), frames, play);
         r.from_log = true;
         r.judged = super::frames::has_verdicts(&events);
         r.spend = session_spend(content, session_id);
@@ -516,7 +517,7 @@ impl Replay {
         // so the window read then is the 200K default; a later read corrects
         // it. Only an upgrade is taken: a real window never shrinks
         // mid-session.
-        let detected = self.source.window() / 1000;
+        let detected = self.source.window().map(|w| w / 1000);
         self.window_k = self.window_k.max(detected);
         let events = super::frames::load_session_events(&content, &self.session_id);
         let frames = super::frames::reconstruct_all(&events, &self.project, &self.session_id, &self.source);
@@ -1005,10 +1006,9 @@ fn friendly_ts(ts: &str) -> String {
 fn header(r: &Replay, width: u16) -> Vec<Line<'static>> {
     let fr = r.frame();
     let windows = r.frames.last().map_or(1, |l| l.window);
-    let window = if r.from_log && r.source.transcript.is_none() {
-        "ctx unknown".to_string()
-    } else {
-        format!("{}K ctx", r.window_k)
+    let window = match r.window_k.filter(|_| !r.from_log || r.source.transcript.is_some()) {
+        Some(k) => format!("{k}K ctx"),
+        None => "ctx unknown".to_string(),
     };
     // Each span with the order it is dropped in for width; 0 stays.
     let mut metrics: Vec<(u8, Span<'static>)> = vec![

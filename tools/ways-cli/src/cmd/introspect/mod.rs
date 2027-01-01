@@ -288,7 +288,7 @@ pub fn dump(session: Option<&str>, project: Option<&str>, all: bool, matched: bo
         .or_else(|| frames::find_session_project(&content, &session_id, None))
         .unwrap_or_default();
     let source = source::Source::for_session(&content, &session_id);
-    let window_k = source.window() / 1000;
+    let window_k = source.window().map(|w| w / 1000);
 
     let prompt_turns = source.prompts(&project_path, &session_id);
     let model = ways_core::introspection::SessionIntrospection::from_session(

@@ -1004,6 +1004,9 @@ enum SettingsCommand {
         /// The project whose .agents/ways.yaml is layered (default: CLAUDE_PROJECT_DIR, else the working directory)
         #[arg(long)]
         project: Option<PathBuf>,
+        /// Read for this agent, such as codex, instead of the one that runs the command
+        #[arg(long)]
+        harness: Option<harness_api::HarnessKind>,
     },
     /// Write a key; prints nothing on success
     Set {
@@ -1037,6 +1040,19 @@ enum SettingsCommand {
         effective: bool,
         #[arg(long)]
         file: Option<PathBuf>,
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Read for this agent, such as codex, instead of the one that runs the command
+        #[arg(long)]
+        harness: Option<harness_api::HarnessKind>,
+    },
+    /// The options every agent shares: each agent's value, its source, and whether that harness can honour it
+    Agents {
+        /// An option, a section or a prefix, such as attend.listening
+        prefix: Option<String>,
+        #[arg(long)]
+        json: bool,
+        /// The project whose .agents/ways.yaml is layered (default: CLAUDE_PROJECT_DIR, else the working directory)
         #[arg(long)]
         project: Option<PathBuf>,
     },
@@ -1236,7 +1252,8 @@ enum ManageCommand {
     },
     /// The Claude Code mods agent-ways ships: list, check, install, uninstall, repair (ADR-512)
     ///
-    /// Each mod has one wanted state, mods.<name>.install, and repair converges
+    /// Each mod has one wanted state, mods.<name>.install, or attend.install
+    /// for the attend mod, and repair converges
     /// every enabled target to it. install, uninstall and repair print what
     /// they would change until --commit. Run bare on a terminal, it opens the
     /// settings screens on their mod tab; in a pipe, it prints this help.
@@ -1780,11 +1797,12 @@ fn run() -> Result<()> {
                 None => st::tui::open(&st::tui::Open { tab, project, keys, snap, depth }),
                 Some(SettingsCommand::Statusline(args)) => st::statusline::run(args),
                 Some(SettingsCommand::Approvals(args)) => st::approvals::run(args),
-                Some(SettingsCommand::Get { key, json, file, project }) => st::get(&key, json, file.as_deref(), project.as_deref()),
+                Some(SettingsCommand::Get { key, json, file, project, harness }) => st::get(&key, json, file.as_deref(), project.as_deref(), harness),
                 Some(SettingsCommand::Set { key, value, project, target }) => st::set(&key, &value, project.as_deref(), target.as_deref()),
                 Some(SettingsCommand::Unset { key, project, target }) => st::unset(&key, project.as_deref(), target.as_deref()),
-                Some(SettingsCommand::List { prefix, json, effective, file, project }) => {
-                    st::list(prefix.as_deref(), json, effective, file.as_deref(), project.as_deref())
+                Some(SettingsCommand::Agents { prefix, json, project }) => st::agents(prefix.as_deref(), json, project.as_deref()),
+                Some(SettingsCommand::List { prefix, json, effective, file, project, harness }) => {
+                    st::list(prefix.as_deref(), json, effective, file.as_deref(), project.as_deref(), harness)
                 }
                 Some(SettingsCommand::Help { topic }) => st::help(topic.as_deref()),
                 Some(SettingsCommand::Emit { prefix, effective, project }) => st::emit(prefix.as_deref(), effective, project.as_deref()),

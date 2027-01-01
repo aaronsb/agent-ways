@@ -42,11 +42,14 @@ pub enum Read {
 /// group gets one, so every shipped mod has its node. A mod whose state is
 /// not read yet still offers `check`, which reads for itself.
 pub fn nodes(root: &mut Node, states: &[Overview], read: &Read, home: &std::path::Path) {
+    // The mods first, in their order, whichever of the tab's prefixes a
+    // mod's own settings come from.
+    let mut rest = std::mem::take(&mut root.children);
     for m in MODS {
-        if !root.children.iter().any(|g| g.name == m.name) {
-            root.children.push(Node::group(m.name, "", vec![]));
-        }
+        let at = rest.iter().position(|g| g.name == m.name);
+        root.children.push(at.map_or_else(|| Node::group(m.name, "", vec![]), |i| rest.remove(i)));
     }
+    root.children.append(&mut rest);
     for g in root.children.iter_mut().filter(|g| MODS.iter().any(|m| m.name == g.name)) {
         // Not a section: the mod's name joins its rows' keys, so attend's
         // and ways-judge's `install` and target rows stay apart across a
@@ -138,6 +141,7 @@ fn check(name: &str, label: &str) -> Action {
 /// shipped one.
 pub fn actions(o: &Overview) -> Vec<Action> {
     let name = o.m.name;
+    let key = ways_core::settings::mod_install_key(name);
     let judge = o.m == JUDGE;
     let mut out = vec![check(name, &format!("the {}", o.m.label))];
     // An app that does not ship the mod has nothing to install.
@@ -152,7 +156,7 @@ pub fn actions(o: &Overview) -> Vec<Action> {
         } else if judge {
             format!("Sets gate.engine to claude-code and mods.ways-judge.install to true in the user config, removes an install false from each enabled target's config, then installs the {}.", o.m.label)
         } else {
-            format!("Writes mods.{name}.install: true in the user config, removes an install false from each enabled target's config, then installs the {} in every enabled target.", o.m.label)
+            format!("Writes {key}: true in the user config, removes an install false from each enabled target's config, then installs the {} in every enabled target.", o.m.label)
         };
         let touches = if judge { format!("{TOUCHES}, and gate.engine in agent.yaml") } else { TOUCHES.to_string() };
         out.push(Action::new("install", format!("ways manage mod install {name} --commit")).confirm().doc(doc).touches(touches));
@@ -164,7 +168,7 @@ pub fn actions(o: &Overview) -> Vec<Action> {
             Action::new("uninstall", format!("ways manage mod uninstall {name} --commit"))
                 .confirm()
                 
-                .doc(format!("Writes mods.{name}.install: false in the user config, then uninstalls the {} from every enabled target.", o.m.label))
+                .doc(format!("Writes {key}: false in the user config, then uninstalls the {} from every enabled target.", o.m.label))
                 .touches(TOUCHES),
         );
     }

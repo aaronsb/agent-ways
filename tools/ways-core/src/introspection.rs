@@ -213,9 +213,10 @@ impl FiredWay {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Turn {
     pub epoch: u64,
-    /// Recorded token position of the fires in this turn (the honest value the
-    /// event carried; `0` for channels that don't record one, e.g. state fires).
-    pub token_position: u64,
+    /// Recorded token position of the fires in this turn: the highest a row
+    /// of it carries, `None` when none carries one, as for a harness that
+    /// reports no position.
+    pub token_position: Option<u64>,
     pub ts: String,
     /// The triggering message id — `None` until enrichment (increment 3) turns the
     /// heuristic time-join into a foreign key.
@@ -268,7 +269,8 @@ fn u64_is_zero(v: &u64) -> bool {
 pub struct SessionIntrospection {
     pub id: String,
     pub project: String,
-    pub window_k: u64,
+    /// The context window in thousands of tokens, `None` when unknown.
+    pub window_k: Option<u64>,
     pub summary: IntrospectionSummary,
     pub turns: Vec<Turn>,
 }
@@ -299,7 +301,7 @@ impl SessionIntrospection {
         events: &[Value],
         session_id: &str,
         project: &str,
-        window_k: u64,
+        window_k: impl Into<Option<u64>>,
         criteria: &CriteriaMap,
     ) -> Self {
         // A discarded fire reached no turn: it is counted in the summary and
@@ -378,7 +380,7 @@ impl SessionIntrospection {
         SessionIntrospection {
             id: session_id.to_string(),
             project: project.to_string(),
-            window_k,
+            window_k: window_k.into(),
             summary,
             turns,
         }
@@ -403,7 +405,7 @@ impl SessionIntrospection {
     /// the criteria that actually fired, honoring ADR-143 override precedence),
     /// then upgrade the join with `prompt_turns`, the injections the harness's
     /// adapter read from the session transcript; empty when there is none.
-    pub fn from_session(session_id: &str, project: &str, window_k: u64, prompt_turns: &[PromptTurn]) -> Self {
+    pub fn from_session(session_id: &str, project: &str, window_k: Option<u64>, prompt_turns: &[PromptTurn]) -> Self {
         let events = crate::firing::load_events_for_session(session_id);
         let criteria = project_criteria_map(project);
         let mut s = Self::build(&events, session_id, project, window_k, &criteria);
@@ -471,7 +473,7 @@ fn nearest_prompt_turn<'a>(
 
 fn build_turn(cluster: &[&FireRow], epoch: u64, criteria: &CriteriaMap) -> Turn {
     let ts = cluster.first().map(|f| f.ts.clone()).unwrap_or_default();
-    let token_position = cluster.iter().map(|f| f.token_position).max().unwrap_or(0);
+    let token_position = cluster.iter().filter_map(|f| f.token_position).max();
     let fired_ways = cluster
         .iter()
         .map(|f| {
@@ -514,7 +516,7 @@ struct FireRow {
     way: String,
     trigger: String,
     fire_score: Option<f64>,
-    token_position: u64,
+    token_position: Option<u64>,
     matched_span: Option<String>,
     /// `true` for a `way_keyword_gated` event (ADR-155): a suppressed
     /// candidate, not a fire.
@@ -544,7 +546,7 @@ impl FireRow {
                 v["trigger"].as_str().unwrap_or("").to_string()
             },
             fire_score: str_or_num_f64(&v["fire_score"]),
-            token_position: str_or_num_u64(&v["token_position"]).unwrap_or(0),
+            token_position: str_or_num_u64(&v["token_position"]),
             matched_span: v["matched_span"].as_str().map(|s| s.to_string()),
             gated,
             suppressed,
@@ -603,7 +605,7 @@ fn attach_verdicts(fires: &mut Vec<FireRow>, events: &[Value], session_id: &str)
                 way: way.to_string(),
                 trigger: "judge".into(),
                 fire_score: None,
-                token_position: str_or_num_u64(&e["token_position"]).unwrap_or(0),
+                token_position: str_or_num_u64(&e["token_position"]),
                 matched_span: None,
                 gated: false,
                 suppressed: Some("judge".into()),
@@ -839,7 +841,7 @@ scope: subagent
 
         let t0 = &s.turns[0];
         assert_eq!(t0.epoch, 1);
-        assert_eq!(t0.token_position, 120, "max token_position in the cluster");
+        assert_eq!(t0.token_position, Some(120), "max token_position in the cluster");
         assert_eq!(t0.join_confidence, JoinConfidence::Heuristic);
         assert_eq!(t0.transcript_uuid, None);
         assert_eq!(t0.fired_ways.len(), 2);
@@ -863,7 +865,7 @@ scope: subagent
         assert!(b.match_detail.is_none(), "semantic fire has no matched span");
 
         assert_eq!(s.turns[1].epoch, 2);
-        assert_eq!(s.turns[1].token_position, 400);
+        assert_eq!(s.turns[1].token_position, Some(400));
     }
 
     #[test]

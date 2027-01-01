@@ -290,7 +290,7 @@ fn settings_lists_each_setting_beside_its_row() {
     click(&mut c, s);
     let ((x, _), shown) = menu(&mut c).expect("the settings list");
     assert!(x > px, "beside the ≡ menu: {:#?}", rows(&mut c));
-    for k in ["mods.attend.listening = ", "mods.attend.keepwarm = ", "mods.attend.continuity.hard_at_pct = ", "attend.chat.mouse = ", "attend.chat.tabs.jump = "] {
+    for k in ["attend.listening = ", "attend.keepwarm = ", "attend.continuity.hard_at_pct = ", "attend.chat.mouse = ", "attend.chat.tabs.jump = "] {
         assert!(shown.iter().any(|r| r.contains(k)), "{k}: {shown:#?}");
     }
     assert!(!bar(&mut c).contains("mouse = "), "not on the bar: {}", bar(&mut c));

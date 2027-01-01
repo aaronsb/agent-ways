@@ -205,3 +205,57 @@ fn a_hung_lookup_times_out_and_a_ping_behind_it_is_answered() {
     assert_eq!(replies[1]["id"], 2, "the ping behind it was answered");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The server looks for a new Codex terminal when Codex starts it, and not
+/// where attend is switched off: a session there joins no roster.
+///
+/// References:
+/// - ADR-521 item 3: attend has its own switch.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_switched_off_attend_looks_for_no_codex_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = std::env::temp_dir().join(format!("ways-mcp-discovery-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let project = home.join("project");
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
+    std::fs::create_dir_all(home.join("run")).unwrap();
+    let server = home.join("ways-mcp");
+    std::fs::copy(env!("CARGO_BIN_EXE_ways-mcp"), &server).unwrap();
+    let adapter = home.join("agent-ways-codex");
+    std::fs::write(&adapter, "#!/bin/sh\necho \"$1\" >> \"$(dirname \"$0\")/asked\"\necho null\n").unwrap();
+    std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let asked = |settings: &str| {
+        std::fs::write(project.join(".agents/ways.yaml"), settings).unwrap();
+        std::fs::remove_file(home.join("asked")).ok();
+        let mut child = Command::new(&server)
+            .current_dir(&project)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .env("XDG_RUNTIME_DIR", home.join("run"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let hello = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"codex-mcp-client","version":"0"}}}"#;
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(stdin, "{hello}").unwrap();
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#).unwrap();
+        let mut found = false;
+        for _ in 0..60 {
+            found = home.join("asked").exists();
+            if found {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        drop(stdin);
+        child.wait().unwrap();
+        found
+    };
+    assert!(asked("attend: {listening: active}\n"), "the control: switched on, it looks");
+    assert!(!asked("attend: {enabled: false, listening: active}\n"));
+    std::fs::remove_dir_all(&home).unwrap();
+}

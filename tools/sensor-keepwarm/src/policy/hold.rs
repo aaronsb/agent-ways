@@ -34,12 +34,12 @@ use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-/// `mods.attend.continuity.operator_horizon`: how long after a stop the
+/// `attend.continuity.operator_horizon`: how long after a stop the
 /// operator is likely back, by default.
 pub const DEFAULT_HORIZON_SECS: u64 = 10 * 3600;
 /// The horizons the setting takes, in seconds.
 pub const HORIZON_RANGE: (u64, u64) = (3600, 48 * 3600);
-/// `mods.attend.continuity.morning`, in minutes after local midnight.
+/// `attend.continuity.morning`, in minutes after local midnight.
 pub const DEFAULT_MORNING_MIN: u16 = 9 * 60;
 
 /// What a stop waits on the operator for.
@@ -290,7 +290,7 @@ pub(super) fn relay_tick(state: &mut State, reading: &Reading, cfg: &Config, now
         return end(state, cfg, &format!("the cache had lapsed at the tick {}", cfg.windows.hm(tick)), now);
     }
     if !cfg.enabled {
-        return end(state, cfg, "mods.attend.continuity.keepalive is false", now);
+        return end(state, cfg, "attend.continuity.keepalive is false", now);
     }
     if !cfg.windows.contains(now) {
         return end(state, cfg, "the keepalive hours have ended", now);

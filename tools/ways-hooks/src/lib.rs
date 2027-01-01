@@ -40,6 +40,8 @@ use hook_host::{Deadline, Part};
 /// The text between two lanes' contributions to one output, the separator
 /// hook-host puts between two operations'.
 pub use hook_host::SEPARATOR;
+/// What the engine keeps to where a harness's limits are unknown.
+pub use hook_host::{QUIET_BYTES, QUIET_TIME};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Read;

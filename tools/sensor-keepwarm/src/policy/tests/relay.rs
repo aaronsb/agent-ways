@@ -106,11 +106,11 @@ fn a_resumed_turn_s_stop_line_names_its_reason() {
 #[test]
 fn the_relay_settings_are_read_and_held_to_their_ranges() {
     let c = Config::from_settings(Some(
-        r#"{"keys":{"mods.attend.continuity.relay":{"value":"on"},"mods.attend.continuity.relay_at_pct":{"value":60},"mods.attend.continuity.max_relays":{"value":2}}}"#,
+        r#"{"keys":{"attend.continuity.relay":{"value":"on"},"attend.continuity.relay_at_pct":{"value":60},"attend.continuity.max_relays":{"value":2}}}"#,
     ));
     assert_eq!((c.relay, c.relay_at_pct, c.max_relays), (true, 60, 2));
     let c = Config::from_settings(Some(
-        r#"{"keys":{"mods.attend.continuity.relay":{"value":"yes"},"mods.attend.continuity.relay_at_pct":{"value":99},"mods.attend.continuity.max_relays":{"value":51}}}"#,
+        r#"{"keys":{"attend.continuity.relay":{"value":"yes"},"attend.continuity.relay_at_pct":{"value":99},"attend.continuity.max_relays":{"value":51}}}"#,
     ));
     assert_eq!((c.relay, c.relay_at_pct, c.max_relays), (false, DEFAULT_RELAY_AT_PCT, DEFAULT_MAX_RELAYS));
 }
@@ -441,7 +441,7 @@ fn with_keepalive_off_relay_runs_only_its_fill_path() {
     let mut s = Session::new(MONDAY, 700_000);
     let d = s.check_at(&c, Gate::Off, &site(), MONDAY + 50 * MIN);
     assert_eq!((d.action, d.policy), (Action::None, true));
-    assert_eq!(d.reason, "mods.attend.continuity.keepalive is false, so only relay's fill path runs");
+    assert_eq!(d.reason, "attend.continuity.keepalive is false, so only relay's fill path runs");
     let d = s.check_at(&filled(c, 860_000), Gate::Off, &site(), MONDAY + 51 * MIN);
     assert_eq!(d.action, Action::Wrap);
 }

@@ -13,9 +13,9 @@ import type { On, ProcessRunResult } from 'claude-code'
 
 const ok = (stdout = ''): ProcessRunResult => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
 
-/** `ways settings list mods.attend --json --effective`: a project that
+/** `ways settings list attend.session --json --effective`: a project that
  *  starts its sessions listening, keepwarm off. */
-const CONFIG = JSON.stringify({ view: 'effective', keys: { 'mods.attend.listening': { value: 'active' }, 'mods.attend.keepwarm': { value: 'off' } } })
+const CONFIG = JSON.stringify({ view: 'effective', keys: { 'attend.listening': { value: 'active' }, 'attend.keepwarm': { value: 'off' } } })
 const DRAIN = JSON.stringify({ schema: 1, status: 'drained', messages: [], held_back: 0, note: null, you_are: null, cache_lapsed: false })
 
 /** The host beneath the plugin, with `env` as the command-hook environment;

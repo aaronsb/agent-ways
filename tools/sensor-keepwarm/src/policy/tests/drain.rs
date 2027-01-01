@@ -143,9 +143,9 @@ fn with_relay_off_nothing_drains_and_no_line_is_given() {
 
 #[test]
 fn hard_at_pct_is_read_and_held_to_its_range() {
-    let c = Config::from_settings(Some(r#"{"keys":{"mods.attend.continuity.hard_at_pct":{"value":90}}}"#));
+    let c = Config::from_settings(Some(r#"{"keys":{"attend.continuity.hard_at_pct":{"value":90}}}"#));
     assert_eq!(c.hard_at_pct, 90);
-    let c = Config::from_settings(Some(r#"{"keys":{"mods.attend.continuity.hard_at_pct":{"value":99}}}"#));
+    let c = Config::from_settings(Some(r#"{"keys":{"attend.continuity.hard_at_pct":{"value":99}}}"#));
     assert_eq!(c.hard_at_pct, DEFAULT_HARD_AT_PCT);
     assert_eq!(Config::default().hard_at_pct, 85);
 }

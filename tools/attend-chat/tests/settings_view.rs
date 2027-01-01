@@ -72,7 +72,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     std::fs::create_dir_all(other.join("deep")).unwrap();
     std::env::set_current_dir(proj.join("src")).unwrap();
 
-    let mut c = Chat::new(None, Palette::default(), Shape::PLAIN).sidebar(true).heartbeat(false).enhanced(true);
+    let mut c = Chat::new(None, Palette::default(), Shape::PLAIN).sidebar(true).heartbeat(false).enhanced(true).question_arm(std::time::Duration::ZERO);
     // A live agent working in the other project.
     c.push(Signal {
         id: "s-1".into(),
@@ -92,8 +92,8 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     open_settings(&mut c);
     let s = shown(&mut c);
     for line in [
-        "mods.attend.listening = dormant (default)",
-        "mods.attend.keepwarm = on (default)",
+        "attend.listening = dormant (default)",
+        "attend.keepwarm = on (default)",
         "attend.chat.tabs.jump = auto (default)",
         "attend.chat.mouse = true (default)",
         "attend.chat.sidebar_key = f3 (default)",
@@ -103,7 +103,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
 
     // A mod key asks where to write it: the user, the chat's project, the
     // live agent's project, or another.
-    click_on(&mut c, "mods.attend.listening =");
+    click_on(&mut c, "attend.listening =");
     let s = shown(&mut c);
     for place in ["user: not set", "project ~/work/proj: not set", "project ~/work/other: not set", "Another project…"] {
         assert!(s.contains(place), "{place}: {s}");
@@ -112,26 +112,33 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     let marked = lines_with(&mut c, "● ");
     let marked: Vec<String> = marked.into_iter().filter(|r| r.contains("current")).collect();
     assert!(marked.len() == 1 && marked[0].contains("dormant"), "the value in effect is marked: {marked:#?}");
+    // The picker names the agents it reaches.
+    assert!(shown(&mut c).contains("attend.listening · project proj · Claude Code"), "{}", shown(&mut c));
     click_on(&mut c, "active");
     let file = proj.join(".agents/ways.yaml");
-    assert_eq!(read(&file), format!("{}harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n", ways_core::settings::PROJECT_HEADER));
+    // A write that starts an agent asks first.
+    assert!(shown(&mut c).contains("attend.listening = active? may start turns in Claude Code"), "{}", shown(&mut c));
+    assert!(!file.exists(), "asked before anything is written");
+    keys(&mut c, &[KeyCode::Char('y')]);
+    assert_eq!(read(&file), format!("{}attend:\n  listening: active\n", ways_core::settings::PROJECT_HEADER));
     assert!(!ways_core::paths::user_config().exists(), "the user file is not touched");
-    assert!(c.status() == "mods.attend.listening = active · proj/.agents/ways.yaml", "{}", c.status());
+    assert!(c.status() == "attend.listening = active · proj/.agents/ways.yaml", "{}", c.status());
     open_settings(&mut c);
-    assert!(shown(&mut c).contains("mods.attend.listening = active (project)"), "the new value, from the project: {}", shown(&mut c));
+    assert!(shown(&mut c).contains("attend.listening = active (project)"), "the new value, from the project: {}", shown(&mut c));
 
     // To the user file.
-    click_on(&mut c, "mods.attend.keepwarm =");
+    click_on(&mut c, "attend.keepwarm =");
     click_on(&mut c, "user: not set");
     click_on(&mut c, "off");
-    assert_eq!(read(&ways_core::paths::user_config()), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        keepwarm: off\n");
+    assert_eq!(read(&ways_core::paths::user_config()), "attend:\n  keepwarm: off\n");
     open_settings(&mut c);
-    assert!(shown(&mut c).contains("mods.attend.keepwarm = off (user)"), "{}", shown(&mut c));
+    assert!(shown(&mut c).contains("attend.keepwarm = off (user)"), "{}", shown(&mut c));
 
     // To the live agent's project, which the chat does not run in.
-    click_on(&mut c, "mods.attend.listening =");
+    click_on(&mut c, "attend.listening =");
     click_on(&mut c, "project ~/work/other:");
     click_on(&mut c, "active");
+    keys(&mut c, &[KeyCode::Char('y')]);
     assert!(read(&other.join(".agents/ways.yaml")).contains("listening: active"), "{}", read(&other.join(".agents/ways.yaml")));
     open_settings(&mut c);
 
@@ -148,7 +155,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     assert!(shown(&mut c).contains("attend.chat.tabs.jump = alt (user)"), "{}", shown(&mut c));
 
     // Unset here removes the key from the place's file.
-    click_on(&mut c, "mods.attend.listening =");
+    click_on(&mut c, "attend.listening =");
     click_on(&mut c, "project ~/work/proj: active");
     click_on(&mut c, "Unset here");
     assert!(!read(&file).contains("listening"), "{}", read(&file));
@@ -157,7 +164,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
 
     // Another project, typed: a directory no project encloses is refused
     // inside the dialog; one a project encloses goes on to its values.
-    click_on(&mut c, "mods.attend.keepwarm =");
+    click_on(&mut c, "attend.keepwarm =");
     click_on(&mut c, "Another project…");
     typed(&mut c, &home.join("loose").display().to_string());
     keys(&mut c, &[KeyCode::Enter]);
@@ -166,7 +173,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     // `~` is the home directory, as a shell reads it.
     typed(&mut c, "~/work/other/deep");
     keys(&mut c, &[KeyCode::Enter]);
-    assert!(shown(&mut c).contains("mods.attend.keepwarm · project other"), "{}", shown(&mut c));
+    assert!(shown(&mut c).contains("attend.keepwarm · project other"), "{}", shown(&mut c));
     keys(&mut c, &[KeyCode::Up, KeyCode::Enter]);
     assert!(read(&other.join(".agents/ways.yaml")).contains("keepwarm: on"), "{}", read(&other.join(".agents/ways.yaml")));
 
@@ -174,9 +181,10 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     // bounded wait, and the bar says why.
     let held = agent_settings::writer::Lock::acquire(&file).unwrap();
     open_settings(&mut c);
-    click_on(&mut c, "mods.attend.listening =");
+    click_on(&mut c, "attend.listening =");
     click_on(&mut c, "project ~/work/proj:");
     click_on(&mut c, "active");
+    keys(&mut c, &[KeyCode::Char('y')]);
     drop(held);
     assert!(c.status().contains("another writer holds it") && c.status().contains("nothing written"), "{}", c.status());
     assert!(!read(&file).contains("listening"), "{}", read(&file));
@@ -186,43 +194,46 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     //
     // References:
     // - ADR-414 item 8: the keepalive policy's keys are settings a project sets.
-    // - ADR-417 item 1: those keys move under `mods.attend.continuity`.
+    // - ADR-417 item 1: those keys move under `attend.continuity`.
     open_settings(&mut c);
     let s = shown(&mut c);
     for line in [
-        "mods.attend.continuity.keepalive = true (default)",
-        "mods.attend.continuity.max_keepalives = 8 (default)",
-        "mods.attend.continuity.windows = daily 00:00-24:00 (default)",
-        "mods.attend.continuity.wrap = transcript (default)",
-        "mods.attend.continuity.after_wrap = lapse (default)",
-        "mods.attend.continuity.after_wrap_keepalives = 0 (default)",
-        "mods.attend.continuity.wrap_skill = wrap stay (default)",
-        "mods.attend.continuity.relay = off (default)",
-        "mods.attend.continuity.relay_at_pct = 75 (default)",
-        "mods.attend.continuity.hard_at_pct = 85 (default)",
-        "mods.attend.continuity.max_relays = 5 (default)",
+        "attend.continuity.keepalive = true (default)",
+        "attend.continuity.max_keepalives = 8 (default)",
+        "attend.continuity.windows = daily 00:00-24:00 (default)",
+        "attend.continuity.wrap = transcript (default)",
+        "attend.continuity.after_wrap = lapse (default)",
+        "attend.continuity.after_wrap_keepalives = 0 (default)",
+        "attend.continuity.wrap_skill = wrap stay (default)",
+        "attend.continuity.relay = off (default)",
+        "attend.continuity.relay_at_pct = 75 (default)",
+        "attend.continuity.hard_at_pct = 85 (default)",
+        "attend.continuity.max_relays = 5 (default)",
     ] {
         assert!(s.contains(line), "{line}: {s}");
     }
-    click_on(&mut c, "mods.attend.continuity.wrap =");
+    click_on(&mut c, "attend.continuity.wrap =");
     click_on(&mut c, "project ~/work/proj:");
     click_on(&mut c, "send");
-    assert!(read(&file).contains("continuity:\n          wrap: send"), "{}", read(&file));
+    assert!(read(&file).contains("continuity:\n    wrap: send"), "{}", read(&file));
 
     // Relay is a choice, written to the project's file like the rest.
     open_settings(&mut c);
-    click_on(&mut c, "mods.attend.continuity.relay =");
+    click_on(&mut c, "attend.continuity.relay =");
     click_on(&mut c, "project ~/work/proj:");
     click_on(&mut c, "   on ");
+    // Relay starts turns, so it asks as listening does.
+    assert!(shown(&mut c).contains("attend.continuity.relay = on? may start turns in Claude Code"), "{}", shown(&mut c));
+    keys(&mut c, &[KeyCode::Char('y')]);
     assert!(read(&file).contains("relay: on"), "{}", read(&file));
 
     // A number out of range is refused inside the dialog, which keeps it.
     open_settings(&mut c);
-    click_on(&mut c, "mods.attend.continuity.max_keepalives =");
+    click_on(&mut c, "attend.continuity.max_keepalives =");
     click_on(&mut c, "project ~/work/proj:");
     // The dialog's title is cut at its frame, so only the key's name and the
     // separator before the place are asserted.
-    assert!(shown(&mut c).contains("mods.attend.continuity.max_keepalives · "), "the entry dialog: {}", shown(&mut c));
+    assert!(shown(&mut c).contains("attend.continuity.max_keepalives · "), "the entry dialog: {}", shown(&mut c));
     keys(&mut c, &[KeyCode::Backspace; 4]);
     typed(&mut c, "99");
     keys(&mut c, &[KeyCode::Enter]);
@@ -234,17 +245,17 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
 
     // A list is typed with its entries separated by commas.
     open_settings(&mut c);
-    click_on(&mut c, "mods.attend.continuity.windows =");
+    click_on(&mut c, "attend.continuity.windows =");
     click_on(&mut c, "project ~/work/proj:");
     keys(&mut c, &[KeyCode::Backspace; 40]);
     typed(&mut c, "Mon-Fri 08:00-19:00, Sat 10:00-14:00");
     keys(&mut c, &[KeyCode::Enter]);
-    assert!(read(&file).contains("windows:\n            - Mon-Fri 08:00-19:00\n            - Sat 10:00-14:00"), "{}", read(&file));
+    assert!(read(&file).contains("windows:\n      - Mon-Fri 08:00-19:00\n      - Sat 10:00-14:00"), "{}", read(&file));
     open_settings(&mut c);
-    assert!(shown(&mut c).contains("mods.attend.continuity.windows = Mon-Fri 08:00-19:00, Sat 10:00-14:00 (project)"), "{}", shown(&mut c));
+    assert!(shown(&mut c).contains("attend.continuity.windows = Mon-Fri 08:00-19:00, Sat 10:00-14:00 (project)"), "{}", shown(&mut c));
 
     // An empty entry removes the key from the place's file.
-    click_on(&mut c, "mods.attend.continuity.windows =");
+    click_on(&mut c, "attend.continuity.windows =");
     click_on(&mut c, "project ~/work/proj:");
     keys(&mut c, &[KeyCode::Backspace; 60]);
     keys(&mut c, &[KeyCode::Enter]);
@@ -253,7 +264,7 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     // `[]` writes an empty list, which overrides a lower layer; the dialog
     // says so.
     open_settings(&mut c);
-    click_on(&mut c, "mods.attend.continuity.windows =");
+    click_on(&mut c, "attend.continuity.windows =");
     click_on(&mut c, "project ~/work/proj:");
     assert!(shown(&mut c).contains("[] writes empty"), "the dialog's hint: {}", shown(&mut c));
     keys(&mut c, &[KeyCode::Backspace; 60]);
@@ -261,9 +272,67 @@ fn settings_list_choose_a_place_and_write_to_its_file() {
     keys(&mut c, &[KeyCode::Enter]);
     assert!(read(&file).contains("windows: []"), "{}", read(&file));
     open_settings(&mut c);
-    click_on(&mut c, "mods.attend.continuity.timezone =");
+    click_on(&mut c, "attend.continuity.timezone =");
     click_on(&mut c, "project ~/work/proj:");
     typed(&mut c, "\"\"");
     keys(&mut c, &[KeyCode::Enter]);
     assert!(read(&file).contains("timezone: \"\""), "{}", read(&file));
+
+    // With Codex enrolled too, a pick that reaches both agents and replaces
+    // the value one of them had asks first, and writes on yes alone.
+    let user = "targets:\n  - path: ~/.claude\n    harness: claude-code\n  - path: ~/.codex\n    harness: codex\n";
+    std::fs::write(ways_core::paths::user_config(), user).unwrap();
+    let held = "harnesses:\n  codex:\n    extensions:\n      attend:\n        listening: dormant\n";
+    std::fs::write(&file, held).unwrap();
+    let pick = |c: &mut Chat| {
+        open_settings(c);
+        click_on(c, "attend.listening =");
+        click_on(c, "project ~/work/proj:");
+        assert!(shown(c).contains("project proj · Claude Code and Codex"), "{}", shown(c));
+        click_on(c, "active");
+    };
+    pick(&mut c);
+    let s = shown(&mut c);
+    assert!(s.contains("attend.listening = active? may start turns in Claude Code and Codex · replaces Codex's dormant"), "{s}");
+    assert_eq!(read(&file), held, "asked before anything is written");
+    keys(&mut c, &[KeyCode::Char('n')]);
+    assert_eq!(read(&file), held);
+    pick(&mut c);
+    keys(&mut c, &[KeyCode::Char('y')]);
+    assert_eq!(read(&file), "attend:\n  listening: active\n");
+    assert!(c.status().contains("removed harnesses.codex.extensions.attend.listening: dormant (Codex)"), "{}", c.status());
+
+    // With `attend.chat.confirm` off each of these still asks: a value typed
+    // over one that Claude Code had under a former name, a start, and an
+    // unset that uncovers the user's active.
+    let ways = ways_core::paths::user_config();
+    let claude = "targets:\n  - path: ~/.claude\n    harness: claude-code\n";
+    std::fs::write(attend_config::user_path(), "chat:\n  confirm: false\n").unwrap();
+    let mut c = Chat::new(None, Palette::default(), Shape::PLAIN).sidebar(true).heartbeat(false).enhanced(true).question_arm(std::time::Duration::ZERO).confirm(false);
+    let mut asks = |user: &str, project: &str, (key, place): (&str, &str), pick: &dyn Fn(&mut Chat), said: &str, after: &str| {
+        std::fs::write(&ways, format!("{claude}{user}")).unwrap();
+        std::fs::write(&file, project).unwrap();
+        for (answer, want) in [('n', project), ('y', after)] {
+            open_settings(&mut c);
+            click_on(&mut c, &format!("{key} ="));
+            click_on(&mut c, place);
+            pick(&mut c);
+            assert!(shown(&mut c).contains(said), "{}", shown(&mut c));
+            assert_eq!(read(&file), project, "asked before anything is written");
+            keys(&mut c, &[KeyCode::Char(answer)]);
+            assert_eq!(read(&file), want, "{key} {answer}: {}", c.status());
+        }
+    };
+    let here = "project ~/work/proj:";
+    let four = |c: &mut Chat| {
+        keys(c, &[KeyCode::Backspace; 4]);
+        typed(c, "4");
+        keys(c, &[KeyCode::Enter]);
+    };
+    let former = "mods:\n  attend:\n    continuity:\n      max_keepalives: 3\n";
+    asks("", former, ("attend.continuity.max_keepalives", here), &four, "max_keepalives = 4? reaches Claude Code · replaces Claude Code's 3", "attend:\n  continuity:\n    max_keepalives: 4\n");
+    let start = "attend.listening = active? may start turns in Claude Code";
+    asks("", "attend:\n  listening: dormant\n", ("attend.listening", here), &|c| click_on(c, "active"), start, "attend:\n  listening: active\n");
+    let uncover = "unset attend.listening? may start turns in Claude Code";
+    asks("attend:\n  listening: active\n", "attend:\n  listening: dormant\n", ("attend.listening", here), &|c| click_on(c, "Unset here"), uncover, "");
 }

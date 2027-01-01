@@ -25,7 +25,7 @@ Before anything else, check where the session sits and which mode the wrap runs 
 
 ```bash
 ways context --json   # used / total tokens, pct filled, total auto-detected from model; `session` is the session id
-ways settings get mods.attend.continuity.relay --project "<project dir>"   # on or off
+ways settings get attend.continuity.relay --project "<project dir>"   # on or off
 ```
 
 `<project dir>` is the session's project directory, the absolute path of the directory the session started in, as Step 3 defines it. The attend mod reads the relay setting from there, so the wrap's mode matches the mod's.

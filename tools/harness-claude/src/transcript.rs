@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! Read-only reader for Claude Code session transcripts.
+//! Read-only reader for Claude Code session transcripts: which one is an
+//! agent thread's own, and which message each prompt injection followed.
 //!
 //! Transcripts live at `~/.claude/projects/<slug>/<session>.jsonl`
 //! (Claude-Code-owned; agent-ways is a read-only consumer). This reader
@@ -12,7 +13,7 @@
 //! message a set of ways was injected into is recoverable post-hoc, without any
 //! fire-time capture and even for historical sessions.
 //!
-//! This is deliberately *not* a general transcript parser: it extracts only
+//! [`prompt_turns`] is deliberately *not* a general transcript parser: it extracts only
 //! `(timestamp, user-message uuid)` per prompt injection. Absence and truncation
 //! are normal (return empty), never an error.
 //!
@@ -20,8 +21,57 @@
 //! - ADR-153 §3: the transcript key that upgrades the introspection join.
 
 use claude_sessions::ClaudeDir;
+use harness_api::Thread;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use ways_core::introspection::PromptTurn;
+
+/// The transcript of `thread` under `claude`. For the main agent: the one the
+/// hook's payload named when it names this session, else the session-id
+/// lookup. For a subagent: its `agent-<id>.jsonl` under the session's
+/// `subagents/` directory. The parent's transcript never stands in for a
+/// subagent's.
+pub fn of_thread(claude: &ClaudeDir, thread: &Thread<'_>) -> Option<PathBuf> {
+    match thread.agent {
+        None => session_transcript(claude, thread),
+        Some(agent) => subagent_transcript(claude, thread, agent),
+    }
+}
+
+/// The session's own transcript: the hook's when its stem is the session id,
+/// else the session-id lookup.
+fn session_transcript(claude: &ClaudeDir, thread: &Thread<'_>) -> Option<PathBuf> {
+    thread
+        .named
+        .map(PathBuf::from)
+        .filter(|t| t.file_stem().is_some_and(|s| s == thread.session_id) && t.is_file())
+        .or_else(|| claude.find_transcript(thread.project, thread.session_id))
+}
+
+/// A subagent's transcript. Claude Code writes a Task subagent's to
+/// `<session>/subagents/agent-<id>.jsonl` and a workflow agent's to
+/// `<session>/subagents/workflows/<run>/agent-<id>.jsonl`, beside the
+/// session's own `<session>.jsonl`. Claude Code's hooks reference says a
+/// hook's `transcript_path` always names the main session's transcript, so
+/// the first branch below does not fire today; it keeps the lookup right if
+/// a hook ever names the subagent's own file.
+fn subagent_transcript(claude: &ClaudeDir, thread: &Thread<'_>, agent: &str) -> Option<PathBuf> {
+    let file = format!("agent-{agent}.jsonl");
+    let named = thread.named.map(PathBuf::from);
+    if let Some(t) = named.filter(|t| t.file_name().is_some_and(|n| n == file.as_str()) && t.is_file()) {
+        return Some(t);
+    }
+    let subagents = session_transcript(claude, thread)?.with_extension("").join("subagents");
+    let direct = subagents.join(&file);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    std::fs::read_dir(subagents.join("workflows"))
+        .ok()?
+        .flatten()
+        .map(|run| run.path().join(&file))
+        .find(|p| p.is_file())
+}
 
 /// Resolve every `UserPromptSubmit` injection in a session's transcript
 /// under `claude` to its triggering user message. Empty when the transcript

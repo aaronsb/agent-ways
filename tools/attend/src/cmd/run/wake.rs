@@ -24,26 +24,18 @@ struct Schedule {
 }
 
 fn schedule(harness: harness_api::HarnessKind, dir: &Path) -> Option<Schedule> {
-    use ways_core::settings;
-    if !harness.registered().scheduled_wake {
+    if !harness.registered().wakes_through_host() {
         return None;
     }
-    let root = settings::project_root(dir);
-    let layers = settings::layers(root.as_deref().unwrap_or(dir));
-    let keys = agent_settings::Registry::new(vec![&settings::SCHEMA]);
-    let read = |name: &str| {
-        let bound = keys.lookup(name)?;
-        agent_settings::load::resolve(bound.spec, &bound.bound, &layers).value
-    };
-    let key = format!("harnesses.{harness}.extensions.attend");
-    if read(&format!("{key}.listening"))?.as_str()? != "active" {
+    let read = |name: &str| crate::util::option(Some(harness), dir, name);
+    if !crate::util::enabled(Some(harness), dir) || read("attend.listening")?.as_str()? != "active" {
         return None;
     }
-    let seconds = |field: &str| read(&format!("{key}.{field}"))?.as_u64();
+    let seconds = |name: &str| read(name)?.as_u64();
     Some(Schedule {
-        normal: Duration::from_secs(seconds("poll_seconds")?),
-        slow: Duration::from_secs(seconds("slow_poll_seconds")?),
-        quiet: Duration::from_secs(seconds("quiet_minutes")? * 60),
+        normal: Duration::from_secs(seconds("attend.poll_seconds")?),
+        slow: Duration::from_secs(seconds("attend.slow_poll_seconds")?),
+        quiet: Duration::from_secs(seconds("attend.quiet_minutes")? * 60),
     })
 }
 
@@ -69,7 +61,7 @@ fn adapter(harness: harness_api::HarnessKind) -> Result<std::path::PathBuf> {
 /// chat roster can ask adapters for new terminals even when no server starts.
 /// Keep this work off the UI thread and out of dry-run snapshots.
 pub fn watch_startups() {
-    for d in harness_api::DESCRIPTORS.iter().filter(|d| d.scheduled_wake) {
+    for d in harness_api::DESCRIPTORS.iter().filter(|d| d.wakes_through_host()) {
         std::thread::spawn(move || {
             let Ok(path) = adapter(d.harness) else { return };
             let mut handled = std::collections::HashSet::<String>::new();
@@ -97,7 +89,7 @@ pub fn watch_startups() {
 fn probe(harness: harness_api::HarnessKind, cwd: &Path, pin: Option<&str>) -> Result<bool> {
     use agent_settings::writer::Lock;
     use attend_presence::registry::member_id;
-    if !cwd.is_absolute() || !harness.registered().scheduled_wake {
+    if !cwd.is_absolute() || !harness.registered().wakes_through_host() || !crate::util::enabled(Some(harness), cwd) {
         return Ok(true);
     }
     let output = Command::new(adapter(harness)?).current_dir(cwd).arg("discover").args(pin).stdin(Stdio::null()).output()?;
@@ -185,14 +177,78 @@ fn launch(session: &SessionRef, generation: u64, attachment: Option<String>) -> 
     Ok(())
 }
 
-fn invoke(session: &SessionRef, attachment: Option<&str>, message: Option<&str>) -> Result<WakeResult> {
+/// The mark that the user interrupted the session's last turn, holding when it
+/// ended. The host makes it, and it stays, for a new host too, until a look
+/// sees a turn run, a turn ends, or the harness has one that ended later. The
+/// hook takes it away at the end of a turn, which can come and go between two
+/// looks.
+fn hold_mark(sid: &str) -> std::path::PathBuf {
+    attend_presence::cache::state_dir().join(format!("{sid}.held"))
+}
+
+/// When the turn the user interrupted ended, while its mark stands.
+fn held_since(sid: &str) -> Option<u64> {
+    std::fs::read_to_string(hold_mark(sid)).ok()?.trim().parse().ok()
+}
+
+/// A turn of `sid` ran, so nothing holds its messages back.
+pub(crate) fn release(sid: &str) {
+    let _ = std::fs::remove_file(hold_mark(sid));
+}
+
+/// How many lines a session's wake log keeps.
+const NOTES: usize = 100;
+
+/// Keep `line` in the session's wake log, `<member id>.wake-log` beside its
+/// seen-set: the host of a scheduled harness has no terminal to write to. A
+/// line said again right away is kept once.
+pub(crate) fn note(session: &SessionRef, line: &str) {
+    crate::emit::log(line);
+    let path = attend_presence::cache::state_dir().join(format!("{}.wake-log", session.member_id));
+    let held = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<&str> = held.lines().collect();
+    if line.trim().is_empty() || lines.last().is_some_and(|l| l.split_once(' ').is_some_and(|(_, said)| said == line)) {
+        return;
+    }
+    let new = format!("{} {line}", sensor_trait::epoch_secs());
+    lines.push(&new);
+    let kept = lines[lines.len().saturating_sub(NOTES)..].join("\n");
+    let _ = agent_settings::writer::write_atomic(&path, format!("{kept}\n"));
+}
+
+/// Whether the harness holds the batch that went out as `id` at `sent_at`;
+/// `None` when it answers that it cannot say. An error means it could not be
+/// asked.
+///
+/// References:
+/// - ADR-420 item 5: a batch counts as delivered once the harness took it.
+pub(crate) fn arrived(session: &SessionRef, id: &str, sent_at: Option<u64>) -> Result<Option<bool>> {
+    let question = WakeRequest { session: session.clone(), attachment: None, message: None, id: Some(id.into()), sent_at, held: None };
+    Ok(match call(&question)? {
+        WakeResult::Submitted => Some(true),
+        WakeResult::Absent => Some(false),
+        _ => None,
+    })
+}
+
+/// Look at the session, or with `batch`, a framed text and its id, start a
+/// turn with it.
+fn invoke(session: &SessionRef, attachment: Option<&str>, batch: Option<(&str, &str)>) -> Result<WakeResult> {
+    let held = batch.and_then(|_| held_since(session.member_id.as_str()));
+    let (message, id) = batch.map(|(text, id)| (text.to_owned(), id.to_owned())).unzip();
+    call(&WakeRequest { session: session.clone(), attachment: attachment.map(str::to_owned), message, id, sent_at: None, held })
+}
+
+fn call(request: &WakeRequest) -> Result<WakeResult> {
+    let session = &request.session;
     let path = adapter(session.harness)?;
-    let request =
-        WakeRequest { session: session.clone(), attachment: attachment.map(str::to_owned), message: message.map(str::to_owned) };
-    let bytes = serde_json::to_vec(&request)?;
-    let mut child = Command::new(path).arg("wake").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let bytes = serde_json::to_vec(request)?;
+    let mut child = Command::new(path).arg("wake").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let sent = child.stdin.take().unwrap().write_all(&bytes);
     let output = child.wait_with_output()?;
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        note(session, line);
+    }
     sent?;
     if !output.status.success() {
         return Err(io::Error::other("wake transport unavailable").into());
@@ -208,6 +264,9 @@ pub(super) struct Driver {
     activity: Instant,
     next: Instant,
     batch: Option<Instant>,
+    /// The user interrupted the last turn: no message goes out until then,
+    /// or until a turn runs or has ended ([`hold_mark`]).
+    held: Option<Instant>,
     failures: u8,
 }
 
@@ -237,7 +296,7 @@ impl Driver {
             _ => return None,
         };
         let now = Instant::now();
-        Some(Self { session, generation, attachment, schedule, activity: now, next: now, batch: None, failures: 0 })
+        Some(Self { session, generation, attachment, schedule, activity: now, next: now, batch: None, held: None, failures: 0 })
     }
 
     pub(super) fn tick(&mut self, cue: bool) -> bool {
@@ -283,24 +342,42 @@ impl Driver {
             WakeResult::Busy(_) => {
                 self.activity = now;
                 self.batch = None;
+                self.held = None;
+                release(session.member_id.as_str());
                 return Ok(true);
             }
             WakeResult::Idle(_) => {}
-            WakeResult::Submitted => return Err("unexpected submission".into()),
+            WakeResult::Submitted | WakeResult::Refused | WakeResult::Absent | WakeResult::Unknown | WakeResult::Interrupted(_) => return Err("unexpected submission".into()),
+        }
+        // Switched off, attend still looks whether the terminal is there, so
+        // its host ends with it, and sends nothing.
+        if let Some(off) = crate::util::switched_off(Some(session.harness), Path::new(&session.origin)) {
+            if let Some(line) = &off.diagnostic {
+                note(session, line);
+            }
+            self.batch = None;
+            return Ok(true);
+        }
+        // A hold is asked about again only so often, since the harness may
+        // read the whole thread for it. A turn that runs or ended ends it.
+        if self.held.is_some_and(|until| now < until) && hold_mark(session.member_id.as_str()).exists() {
+            return Ok(true);
         }
         // Give related signals two seconds to arrive as in the Claude mod.
         // Scan again under the lock at submission, with no reservation held
         // over the wait. A Stop in between owns what it already offered.
         let batch = self.batch.take();
         let mut live = true;
-        crate::cmd::inbox::wake(session, self.generation, &mut |text| {
+        let mut failed = None;
+        crate::cmd::inbox::wake(session, self.generation, &mut |text, id| {
             let due = batch.unwrap_or(now + Duration::from_secs(2));
             if now < due {
                 self.batch = Some(due);
                 return Ok(false);
             }
-            match invoke(session, token, Some(text))? {
+            match invoke(session, token, Some((text, id)))? {
                 WakeResult::Submitted => {
+                    release(session.member_id.as_str());
                     self.activity = now;
                     Ok(true)
                 }
@@ -308,9 +385,65 @@ impl Driver {
                     live = false;
                     Ok(false)
                 }
+                // The messages stay pending, for the end of the user's next turn.
+                WakeResult::Interrupted(end) => {
+                    self.held = std::fs::write(hold_mark(session.member_id.as_str()), end.to_string()).is_ok().then(|| now + self.schedule.slow);
+                    Ok(false)
+                }
+                WakeResult::Refused => {
+                    failed = Some("the harness refused the turn");
+                    Ok(false)
+                }
+                // Nothing went out, so nothing is in doubt.
+                WakeResult::Absent => {
+                    failed = Some("the wake failed before it was sent");
+                    Ok(false)
+                }
+                WakeResult::Unknown => Err("nobody knows whether the wake arrived".into()),
                 _ => Ok(false),
             }
         })?;
+        if let Some(why) = failed {
+            return Err(why.into());
+        }
         Ok(live)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use harness_api::HarnessKind;
+
+    /// The schedule of a Codex session in a project whose settings are
+    /// `text`. The project's file decides every key a case names, whatever
+    /// the user's holds.
+    fn codex(name: &str, text: &str) -> Option<[u64; 3]> {
+        let dir = std::env::temp_dir().join(format!("attend-schedule-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".agents")).unwrap();
+        std::fs::write(dir.join(".agents/ways.yaml"), text).unwrap();
+        let s = schedule(HarnessKind::Codex, &dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        s.map(|s| [s.normal, s.slow, s.quiet].map(|d| d.as_secs()))
+    }
+
+    /// Codex's former names still schedule its wake, the core names do the
+    /// same and win, and Claude Code's former name starts nothing in Codex.
+    ///
+    /// References:
+    /// - ADR-521 item 1: former names are read as their core names.
+    #[test]
+    fn a_codex_schedule_reads_the_core_names_and_its_own_former_ones() {
+        const FORMER: &str = "harnesses:\n  codex:\n    extensions:\n      attend: {listening: active, poll_seconds: 1, slow_poll_seconds: 2, quiet_minutes: 3}\n";
+        // Where no host can wake Codex, off Linux, nothing is scheduled.
+        if !HarnessKind::Codex.registered().wakes_through_host() {
+            assert_eq!(codex("former", FORMER), None);
+            return;
+        }
+        assert_eq!(codex("former", FORMER), Some([1, 2, 180]));
+        assert_eq!(codex("core", "attend: {listening: active, poll_seconds: 4, slow_poll_seconds: 5, quiet_minutes: 6}\n"), Some([4, 5, 360]));
+        assert_eq!(codex("both", &format!("attend: {{listening: dormant}}\n{FORMER}")), None, "the core name wins");
+        let claude = format!("mods: {{attend: {{listening: active}}}}\n{}", FORMER.replace("active", "dormant"));
+        assert_eq!(codex("claude", &claude), None);
     }
 }

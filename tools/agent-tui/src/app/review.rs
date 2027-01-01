@@ -163,6 +163,9 @@ impl App {
                             Span::raw(" → "),
                             Span::styled(c.to.clone(), theme::will()),
                         ]));
+                        for (label, text) in &s.effects {
+                            lines.extend(field(label, text.clone()));
+                        }
                         lines.extend(field("from", format!("{} layer", s.source)));
                         if !c.layer.is_empty() {
                             lines.extend(field("to", format!("{} layer", c.layer)));
@@ -178,6 +181,15 @@ impl App {
                         lines.push(Line::raw(""));
                         lines.push(Line::styled(if files.len() == 1 { "file it writes" } else { "files it writes" }, bold));
                         lines.extend(files.iter().map(|file| Line::raw(format!("  {file}"))));
+                        // What the changes below do beyond their values, here
+                        // too: the cursor opens on a group.
+                        for below in rows.iter().filter(|b| b.path.starts_with(&r.path) && matches!(&b.kind, RKind::Node { own: Some(_), .. })) {
+                            let effects = tree::get(&self.roots, &below.path).setting.as_ref().map(|s| s.effects.as_slice()).unwrap_or_default();
+                            if !effects.is_empty() {
+                                lines.extend([Line::raw(""), Line::styled(tree::label(&self.roots, &below.path), bold)]);
+                                lines.extend(effects.iter().flat_map(|(label, text)| field(label, text.clone())));
+                            }
+                        }
                     }
                 }
             }

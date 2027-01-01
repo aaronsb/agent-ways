@@ -42,6 +42,7 @@ impl Fx {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("home/.claude")).unwrap();
         std::fs::create_dir_all(root.join("xdg/config")).unwrap();
+        std::fs::create_dir_all(root.join("xdg/run")).unwrap();
         // The project: a root `--project` and the walk up from a working
         // directory both find (`settings_root_of` in cmd/settings).
         std::fs::create_dir_all(root.join("proj/.agents")).unwrap();
@@ -87,6 +88,8 @@ impl Fx {
             .env("XDG_STATE_HOME", self.root.join("xdg/state"))
             .env("XDG_CACHE_HOME", self.root.join("xdg/cache"))
             .env("XDG_DATA_HOME", self.root.join("xdg/data"))
+            // Without it a session's record goes to the shared temp directory.
+            .env("XDG_RUNTIME_DIR", self.root.join("xdg/run"))
             .env("CLAUDE_PROJECT_DIR", self.root.join("proj"))
             .env("NO_COLOR", "1");
         c
@@ -105,8 +108,18 @@ impl Fx {
             use std::io::Write;
             child.stdin.take().unwrap().write_all(i.as_bytes()).unwrap();
         }
-        let out = child.wait_with_output().unwrap();
-        (self.norm(&out.stdout), self.norm(&out.stderr), out.status.code().unwrap_or(-1))
+        self.said(&child.wait_with_output().unwrap())
+    }
+
+    /// stdout, stderr and exit code. Every write names its file on stderr,
+    /// and one outside the fixture fails the test that made it.
+    fn said(&self, out: &std::process::Output) -> (String, String, i32) {
+        let err = self.norm(&out.stderr);
+        for l in err.lines() {
+            let file = ["project: ", "user: ", "target: "].iter().find_map(|w| l.strip_prefix(w));
+            assert!(file.is_none_or(|f| f.starts_with("<ROOT>") || f.ends_with("(dry run, nothing written)")), "a write left the fixture: {l}");
+        }
+        (self.norm(&out.stdout), err, out.status.code().unwrap_or(-1))
     }
 
     /// Output with the fixture root as `<ROOT>`, in its resolved form and as
@@ -1448,21 +1461,20 @@ fn run_from(f: &Fx, dir: &str, args: &[&str], input: Option<&str>) -> (String, S
         use std::io::Write;
         child.stdin.take().unwrap().write_all(i.as_bytes()).unwrap();
     }
-    let out = child.wait_with_output().unwrap();
-    (f.norm(&out.stdout), f.norm(&out.stderr), out.status.code().unwrap_or(-1))
+    f.said(&child.wait_with_output().unwrap())
 }
 
 #[test]
 fn project_dot_from_a_subdirectory_is_the_project_root() {
     let f = Fx::new();
-    let obj = r#"{"mods":{"attend":{"keepwarm":"off"}}}"#;
+    let obj = r#"{"attend":{"keepwarm":"off"}}"#;
     let (out, err, code) = run_from(&f, "proj/tools", &["settings", "apply", "--dry-run", "--project", "."], Some(obj));
     assert_eq!(code, 0, "{err}");
     let report: serde_json::Value = serde_json::from_str(&out).unwrap();
     let written: Vec<&String> = report["written"].as_object().unwrap().keys().collect();
     assert_eq!(written, ["<ROOT>/proj/.agents/ways.yaml"], "the root's file, by its absolute path");
     assert_eq!(err, "project: <ROOT>/proj/.agents/ways.yaml (dry run, nothing written)\n");
-    let (_, err, code) = run_from(&f, "proj/tools", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "."], None);
+    let (_, err, code) = run_from(&f, "proj/tools", &["settings", "set", "attend.keepwarm", "off", "--project", "."], None);
     assert_eq!((err.as_str(), code), ("project: <ROOT>/proj/.agents/ways.yaml\n", 0));
     assert!(std::fs::read_to_string(f.overlay()).unwrap().contains("keepwarm: off"));
     assert!(!f.root.join("proj/tools/.agents").exists(), "nothing is written under the subdirectory");
@@ -1472,55 +1484,100 @@ fn project_dot_from_a_subdirectory_is_the_project_root() {
 fn a_relative_project_path_resolves_against_the_working_directory() {
     let f = Fx::new();
     std::fs::create_dir_all(f.root.join("proj/tools/deep")).unwrap();
-    let (_, err, code) = run_from(&f, "home", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "../proj/tools/deep"], None);
+    let (_, err, code) = run_from(&f, "home", &["settings", "set", "attend.keepwarm", "off", "--project", "../proj/tools/deep"], None);
     assert_eq!((err.as_str(), code), ("project: <ROOT>/proj/.agents/ways.yaml\n", 0));
-    let (_, err, code) = run_from(&f, "proj/tools", &["settings", "unset", "mods.attend.keepwarm", "--project", ".."], None);
+    let (_, err, code) = run_from(&f, "proj/tools", &["settings", "unset", "attend.keepwarm", "--project", ".."], None);
     assert_eq!((err.as_str(), code), ("project: <ROOT>/proj/.agents/ways.yaml\n", 0));
 }
 
-/// Whether no directory above the fixture root is a project root as the
-/// settings resolver sees one, so a directory under it with no marker of
-/// its own is in no project. A temp directory inside a checkout (some CI and
-/// nix setups) encloses everything; tests that need no project skip there.
-fn outside_any_project(f: &Fx) -> bool {
-    let marked = |d: &Path| ways_core::util::is_project_root(d);
-    let clear = !f.real.ancestors().any(marked);
-    if !clear {
-        eprintln!("skipped: a directory above {} is a project root", f.root.display());
+/// Run `args` from `dir`, where the outcome holds only while no directory
+/// above the fixture is a project, until `held` accepts it. `false`, a skip,
+/// where one is.
+///
+/// The fixture is in the shared temp directory, where another program can
+/// make a `.git` or a `.agents/` and remove it again at any moment, so no
+/// check beforehand holds for the command after it. Two things follow. The
+/// commands given here write nothing even where they find a project
+/// ([`the_no_project_commands_write_nothing_where_they_find_one`]). And an
+/// outcome that is refused is tried again, since the marker may be gone; a
+/// command that is wrong stays wrong, and fails.
+fn outside_any_project(f: &Fx, dir: &str, args: &[&str], input: Option<&str>, held: impl Fn(&(String, String, i32)) -> bool) -> bool {
+    let mut last = None;
+    for _ in 0..40 {
+        let got = run_from(f, dir, args, input);
+        if held(&got) {
+            return true;
+        }
+        if f.real.ancestors().skip(1).any(ways_core::util::is_project_root) {
+            eprintln!("skipped: a directory above {} is a project root", f.root.display());
+            return false;
+        }
+        last = Some(got);
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    clear
+    panic!("{args:?} from {dir}, with no project above: {last:?}");
 }
+
+/// A write verb each for a directory `at` in no project. Each is refused for
+/// that first. Where there is a project after all, each fails on what it was
+/// asked, or is a dry run, and writes nothing.
+fn no_project_writes(at: &str) -> Vec<(Vec<&str>, Option<&'static str>)> {
+    vec![
+        (vec!["settings", "set", "attend.keepwarm", "neither", "--project", at], None),
+        (vec!["settings", "unset", "install.targets", "--project", at], None),
+        (vec!["settings", "fix", "no.such.section", "--project", at], None),
+        (vec!["settings", "apply", "--dry-run", "--project", at], Some("attend:\n  keepwarm: off\n")),
+    ]
+}
+
+/// A project-scope key with no `--project`, as a dry run: its file is the
+/// enclosing project's.
+const PROJECT_KEY: (&[&str], &str) = (&["settings", "apply", "--dry-run"], "ways:\n  itops/incident: false\n");
 
 #[test]
 fn a_write_to_a_project_path_that_is_no_project_is_a_usage_error_and_writes_nothing() {
     let f = Fx::new();
     // A path that does not exist.
-    let (_, err, code) = run_from(&f, "proj", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "nope"], None);
+    let (_, err, code) = run_from(&f, "proj", &["settings", "set", "attend.keepwarm", "off", "--project", "nope"], None);
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("--project nope: no such directory"), "{err}");
-    if !outside_any_project(&f) {
-        return;
-    }
     // A directory no project encloses, such as a scratch directory.
     let scratch = f.root.join("scratch");
     std::fs::create_dir_all(&scratch).unwrap();
-    let at = scratch.to_str().unwrap();
-    for args in [
-        vec!["settings", "set", "mods.attend.keepwarm", "off", "--project", at],
-        vec!["settings", "unset", "mods.attend.keepwarm", "--project", at],
-        vec!["settings", "fix", "ways", "--project", at],
-    ] {
-        let (_, err, code) = run_from(&f, "home", &args, None);
-        assert_eq!(code, 2, "{args:?}: {err}");
-        assert!(err.contains("no project encloses <ROOT>/scratch; a project root holds .agents/; failing that, a .git"), "{args:?}: {err}");
+    const REFUSED: &str = "no project encloses <ROOT>/scratch; a project root holds .agents/; failing that, a .git";
+    for (args, input) in no_project_writes(scratch.to_str().unwrap()) {
+        if !outside_any_project(&f, "home", &args, input, |(out, err, code)| out.is_empty() && *code == 2 && err.contains(REFUSED)) {
+            return;
+        }
     }
-    let (out, err, code) = run_from(&f, "home", &["settings", "apply", "--project", at], Some("mods:\n  attend:\n    keepwarm: off\n"));
-    assert_eq!((out.as_str(), code), ("", 2), "{err}");
     // With no --project, a project-scope key outside any project has no file.
-    let (_, err, code) = run_from(&f, "scratch", &["settings", "set", "ways.project.itops/incident", "false"], None);
-    assert_eq!(code, 2, "{err}");
-    assert!(err.contains("no project encloses <ROOT>/scratch; pass --project <dir>"), "{err}");
+    outside_any_project(&f, "scratch", PROJECT_KEY.0, Some(PROJECT_KEY.1), |(out, _, code)| {
+        *code == 3 && out.contains("no project encloses <ROOT>/scratch; pass --project <dir>")
+    });
     assert!(!scratch.join(".agents").exists(), "no .agents/ is made in a directory that is not a project's");
+}
+
+/// What the test above and its neighbours run writes nothing when a project
+/// does turn up above their directory: here the fixture's root is one.
+#[test]
+fn the_no_project_commands_write_nothing_where_they_find_one() {
+    for marker in [".agents", ".git"] {
+        let f = Fx::new();
+        std::fs::create_dir_all(f.root.join(marker)).unwrap();
+        std::fs::create_dir_all(f.root.join("scratch")).unwrap();
+        std::fs::create_dir_all(f.root.join("repo/src")).unwrap();
+        let scratch = f.root.join("scratch");
+        for (args, input) in no_project_writes(scratch.to_str().unwrap()) {
+            let (_, err, _) = run_from(&f, "home", &args, input);
+            assert!(!err.contains("no project encloses"), "{args:?} finds the project: {err}");
+        }
+        for (dir, args, input) in [("scratch", PROJECT_KEY.0, PROJECT_KEY.1), ("repo/src", FIRST_WRITE.0, FIRST_WRITE.1)] {
+            let (_, err, code) = run_from(&f, dir, args, Some(input));
+            assert!(code == 0 && err.ends_with("/.agents/ways.yaml (dry run, nothing written)\n") && !err.contains("/repo/"), "{args:?}: {err}");
+        }
+        assert!(!f.root.join(".agents/ways.yaml").exists() && !scratch.join(".agents").exists() && !f.root.join("repo/.agents").exists());
+        assert_eq!(f.root.join(".agents").exists(), marker == ".agents");
+    }
 }
 
 // The attend mod and keepwarm read `list mods.attend --effective --project
@@ -1542,22 +1599,22 @@ fn a_read_of_a_project_path_that_is_no_project_keeps_the_user_layer() {
         assert_eq!((k["value"].as_str(), k["layer"].as_str()), (Some("active"), Some("user")), "{at}: {k}");
         assert_eq!(run_from(&f, "home", &["settings", "get", "mods.attend.listening", "--project", at], None).0, "active\n", "{at}");
     }
-    if !outside_any_project(&f) {
-        return;
-    }
     let at = scratch.to_str().unwrap();
     for args in [vec!["settings", "lint", "--project", at], vec!["settings", "emit", "mods.attend", "--effective", "--project", at]] {
-        let (_, err, code) = run_from(&f, "home", &args, None);
-        assert_eq!(code, 0, "{args:?}: {err}");
+        if !outside_any_project(&f, "home", &args, None, |(_, _, code)| *code == 0) {
+            return;
+        }
     }
     // The screens open, with a project's keys not applicable and how a
     // session starts left where it is.
-    let (out, err, code) = run_from(&f, "home", &["settings", "mod", "--snap", "100x30", "--project", at], None);
-    assert_eq!(code, 0, "{err}");
-    assert!(out.contains("writes user — <ROOT>/scratch"), "{out}");
-    let (out, err, code) = run_from(&f, "home", &["settings", "mod", "--snap", "160x30", "--keys", "down", "--project", at], None);
-    assert_eq!(code, 0, "{err}");
-    assert!(out.contains("not applicable"), "{out}");
+    for (args, shows) in [
+        (vec!["settings", "mod", "--snap", "100x30", "--project", at], "writes user — <ROOT>/scratch"),
+        (vec!["settings", "attend", "--snap", "160x30", "--keys", "down down", "--project", at], "not applicable"),
+    ] {
+        if !outside_any_project(&f, "home", &args, None, |(out, _, code)| *code == 0 && out.contains(shows)) {
+            return;
+        }
+    }
     assert!(!scratch.join(".agents").exists());
 }
 
@@ -1568,29 +1625,31 @@ fn a_nested_checkout_under_a_project_resolves_to_the_project() {
     let f = Fx::new();
     std::fs::create_dir_all(f.root.join("proj/vendor/lib/.git")).unwrap();
     std::fs::create_dir_all(f.root.join("proj/vendor/lib/x")).unwrap();
-    let (_, err, code) = run_from(&f, "proj/vendor/lib/x", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "."], None);
+    let (_, err, code) = run_from(&f, "proj/vendor/lib/x", &["settings", "set", "attend.keepwarm", "off", "--project", "."], None);
     assert_eq!((err.as_str(), code), ("project: <ROOT>/proj/.agents/ways.yaml\n", 0));
     assert!(!f.root.join("proj/vendor/lib/.agents").exists());
 }
 
+/// A project write, as a dry run.
+const FIRST_WRITE: (&[&str], &str) = (&["settings", "apply", "--dry-run", "--project", "."], "attend:\n  keepwarm: off\n");
+
 // A fresh repository with no .agents/ takes its first project write
-// at its top level.
+// at its top level. A `.agents/` above it would win over its `.git`, so the
+// write is a dry run.
 #[test]
 fn a_repository_with_no_markers_resolves_to_its_top_level() {
     let f = Fx::new();
-    if !outside_any_project(&f) {
-        return;
-    }
     std::fs::create_dir_all(f.root.join("repo/.git")).unwrap();
     std::fs::create_dir_all(f.root.join("repo/src")).unwrap();
-    let (_, err, code) = run_from(&f, "repo/src", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "."], None);
-    assert_eq!((err.as_str(), code), ("project: <ROOT>/repo/.agents/ways.yaml\n", 0));
+    outside_any_project(&f, "repo/src", FIRST_WRITE.0, Some(FIRST_WRITE.1), |(_, err, code)| {
+        (err.as_str(), *code) == ("project: <ROOT>/repo/.agents/ways.yaml (dry run, nothing written)\n", 0)
+    });
 }
 
 #[test]
 fn a_project_write_reads_back_from_the_project_layer() {
     let f = Fx::new();
-    let set = run_from(&f, "proj/tools", &["settings", "set", "mods.attend.keepwarm", "off", "--project", "."], None);
+    let set = run_from(&f, "proj/tools", &["settings", "set", "attend.keepwarm", "off", "--project", "."], None);
     assert_eq!(set.2, 0, "{}", set.1);
     let (out, err, code) = run_from(&f, "proj/tools", &["settings", "list", "mods.attend", "--effective", "--json", "--project", "."], None);
     assert_eq!(code, 0, "{err}");
@@ -1620,12 +1679,13 @@ fn mods_lists_each_mod_and_attend_mod_names_no_section() {
     assert!(v["keys"]["mods.ways-judge.install"].is_null(), "mods.attend is attend's alone: {out}");
     let (out, _, code) = f.run(&["settings", "list", "mods"]);
     assert_eq!(code, 0);
-    assert!(out.contains("mods.attend.listening=dormant\n") && out.contains("mods.ways-judge.install=false\n"), "{out}");
+    assert!(!out.contains("attend") && out.contains("mods.ways-judge.install=false\n"), "attend's options are no mod's: {out}");
+    assert!(f.run(&["settings", "list", "attend"]).0.contains("attend.listening=dormant\n"));
     assert_eq!(f.run(&["settings", "get", "mods.ways-judge.install"]).0, "false\n");
     assert_eq!(f.run(&["settings", "list", "attend_mod"]).2, 2);
     let (out, _, code) = f.run(&["settings", "help", "mods.attend"]);
     assert_eq!(code, 0);
-    assert!(out.contains("mods.attend.listening") && !out.contains("mods.ways-judge.install"), "{out}");
+    assert!(out.contains("attend.listening") && !out.contains("mods.ways-judge.install"), "{out}");
 }
 
 #[test]
@@ -1663,7 +1723,7 @@ fn the_theme_mod_s_render_settings_are_set_like_every_other_key() {
 }
 
 #[test]
-fn a_file_holding_attend_mod_is_linted_with_its_fix_and_moved_by_fix() {
+fn a_file_holding_attend_mod_is_linted_with_its_fix_and_cleared_by_fix() {
     let f = Fx::new();
     f.write(&f.user(), "# mine\nattend_mod:\n  listening: active\n");
     // Nothing reads it: the session starts dormant until it is moved.
@@ -1672,37 +1732,16 @@ fn a_file_holding_attend_mod_is_linted_with_its_fix_and_moved_by_fix() {
     assert_eq!(code, 3, "{out}{err}");
     assert_eq!(
         out,
-        "<ROOT>/xdg/config/agent-ways/config.yaml:2: attend_mod: `attend_mod` was retired by ADR-512 and is ignored; its keys are now under `mods.attend`, and `ways settings fix mods.attend` moves them\n"
+        "<ROOT>/xdg/config/agent-ways/config.yaml:2: attend_mod: `attend_mod` is retired and ignored; `ways settings fix attend.session` removes it, and names each value it held with the command that sets it\n"
     );
     assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nattend_mod:\n  listening: active\n", "lint writes nothing");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend"]);
     assert_eq!(code, 0, "{err}");
-    // The fix writes the new key.
-    //
-    // References:
-    // - ADR-520 item 4: gen2 writes the new key.
-    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n");
-    assert_eq!(f.run(&["settings", "get", "mods.attend.listening"]).0, "active\n");
+    // It starts nothing: the value is named, not carried over.
+    assert!(err.contains("dropped attend_mod.listening: active, which nothing read"), "{err}");
+    assert_eq!(std::fs::read_to_string(f.user()).unwrap(), "# mine\n");
+    assert_eq!(f.run(&["settings", "get", "mods.attend.listening"]).0, "dormant\n");
     assert_eq!(f.run(&["settings", "lint"]).2, 0);
-}
-
-#[test]
-fn fix_keeps_a_value_already_under_mods_attend_and_names_the_one_it_dropped() {
-    let f = Fx::new();
-    let p = f.root.join("proj");
-    f.write(&f.overlay(), "mods:\n  attend:\n    listening: dormant\nattend_mod:\n  listening: active\n  keepwarm: off\n");
-    let (out, _, code) = f.run(&["settings", "lint", "--project", p.to_str().unwrap()]);
-    assert_eq!(code, 3);
-    let fix = format!("`ways settings fix mods.attend --project {}` moves them", f.word(&p));
-    assert!(out.contains("<ROOT>/proj/.agents/ways.yaml:4: attend_mod: ") && out.contains(&fix), "{out}");
-    let (_, err, code) = f.run(&["settings", "fix", "mods.attend", "--project", p.to_str().unwrap()]);
-    assert_eq!(code, 0, "{err}");
-    assert!(
-        err.contains("dropped attend_mod.listening: harnesses.claude-code.extensions.attend.listening already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"),
-        "{err}"
-    );
-    // The file's `mods` moved to the new name with it.
-    assert_eq!(parsed(&std::fs::read_to_string(f.overlay()).unwrap()), parsed("harnesses: {claude-code: {extensions: {attend: {listening: dormant, keepwarm: 'off'}}}}"));
 }
 
 #[test]
@@ -1723,14 +1762,14 @@ fn lint_names_every_target_and_known_project_holding_attend_mod() {
     f.write(&target.join("projects").join(&slug).join("s.jsonl"), &format!("{record}\n"));
     let (out, err, code) = f.run(&["settings", "lint"]);
     assert_eq!(code, 3, "{out}{err}");
-    let fix = format!("`ways settings fix mods.attend --target {}` moves them", f.word(&target));
+    let fix = format!("`ways settings fix attend.session --target {}` removes it", f.word(&target));
     assert!(out.contains("<ROOT>/tcfg/config.yaml:1: attend_mod: ") && out.contains(&fix), "{out}");
-    let fix = format!("`ways settings fix mods.attend --project {}` moves them", f.word(&other));
+    let fix = format!("`ways settings fix attend.session --project {}` removes it", f.word(&other));
     assert!(out.contains("<ROOT>/other/.agents/ways.yaml:1: attend_mod: ") && out.contains(&fix), "{out}");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend", "--target", target.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(err, "target: <ROOT>/tcfg/config.yaml\n");
-    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        install: false\n");
+    assert!(err.starts_with("target: <ROOT>/tcfg/config.yaml\ndropped attend_mod.install: false") && err.contains(" --target "), "{err}");
+    assert_eq!(std::fs::read_to_string(&tcfg).unwrap().trim(), "");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend", "--project", other.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(f.run(&["settings", "lint"]).2, 0);
@@ -1747,56 +1786,9 @@ fn lint_of_one_project_file_names_its_project_fix() {
     f.write(&f.overlay(), "attend_mod:\n  listening: active\n");
     let (out, _, code) = f.run(&["settings", "lint", "--file", f.overlay().to_str().unwrap()]);
     assert_eq!(code, 3, "{out}");
-    let fix = format!("`ways settings fix mods.attend --project {}` moves them", f.word(&f.root.join("proj")));
+    let fix = format!("`ways settings fix attend.session --project {}` removes it", f.word(&f.root.join("proj")));
     assert!(out.contains(&fix), "{out}");
     assert_eq!(out.matches("attend_mod").count(), 2, "one finding, not two: {out}");
-}
-
-/// Finding 4: a section moved where `mods` is absent keeps every comment in
-/// place, inline ones included.
-#[test]
-fn fix_moves_the_section_with_its_comments() {
-    let f = Fx::new();
-    f.write(&f.user(), "# top\nattend_mod:\n  # why active\n  listening: active # inline\n  keepalive:\n    # weekdays only\n    windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n");
-    let (_, err, _) = f.run(&["settings", "fix", "mods.attend"]);
-    // `fix mods.attend` covers the whole entry, so the keepalive section
-    // inside moves on to its continuity name as well.
-    //
-    // References:
-    // - ADR-417 item 1: the keepalive section moves to `mods.attend.continuity`.
-    assert_eq!(
-        std::fs::read_to_string(f.user()).unwrap(),
-        "# top\nharnesses:\n  claude-code:\n    extensions:\n      attend:\n        # why active\n        listening: active # inline\n        continuity:\n          # weekdays only\n          windows: [\"Mon-Fri 08:00-19:00\"]\nother: 1\n",
-        "{err}"
-    );
-}
-
-/// Finding 4, the other case: where the new section exists the values move
-/// one by one, the comments inside the old section go with it, and fix says
-/// so. The file's `mods` moves to its new name first.
-#[test]
-fn fix_into_an_existing_mods_section_drops_the_comments_and_says_so() {
-    let f = Fx::new();
-    f.write(&f.user(), "mods:\n  ways-judge:\n    install: false\nattend_mod:\n  # why active\n  listening: active\nother: 1\n");
-    let (_, err, code) = f.run(&["settings", "fix", "mods.attend"]);
-    assert_eq!(code, 0, "{err}");
-    let text = std::fs::read_to_string(f.user()).unwrap();
-    assert!(!text.contains("# why active"), "{text}");
-    assert_eq!(parsed(&text), parsed("harnesses: {claude-code: {extensions: {ways-judge: {install: false}, attend: {listening: active}}}}\nother: 1"));
-    assert!(err.contains("the comments inside attend_mod") && err.contains("already has a harnesses section"), "{err}");
-}
-
-/// Findings 6 and 7: each dropped value says why.
-#[test]
-fn fix_says_why_each_value_was_dropped() {
-    let f = Fx::new();
-    f.write(&f.user(), "attend_mod: true\n");
-    let (_, err, code) = f.run(&["settings", "fix", "mods.attend"]);
-    assert_eq!(code, 0, "{err}");
-    assert!(err.contains("dropped attend_mod: it is `true`, not a section of keys") && !err.contains("already holds"), "{err}");
-    f.write(&f.user(), "mods:\n  attend:\n    continuity: off\nattend_mod:\n  continuity:\n    keepalive: true\n");
-    let (_, err, _) = f.run(&["settings", "fix", "mods.attend"]);
-    assert!(err.contains("dropped attend_mod.continuity.keepalive: harnesses.claude-code.extensions.attend.continuity is `off`"), "{err}");
 }
 
 /// Finding 9: a mod the app does not ship is no section to fix.
@@ -1818,12 +1810,12 @@ fn the_retired_settings_report_names_each_file_and_its_fix() {
     f.write(&f.user(), "attend_mod:\n  listening: active\n");
     let (out, _, code) = f.run(&["retired-settings"]);
     assert_eq!(code, 0);
-    assert_eq!(out, "<ROOT>/xdg/config/agent-ways/config.yaml:1 holds attend_mod, now harnesses.claude-code.extensions.attend; nothing reads it: `ways settings fix mods.attend` moves it\n");
+    assert_eq!(out, "<ROOT>/xdg/config/agent-ways/config.yaml:1 holds attend_mod, now attend; nothing reads it: `ways settings fix attend.session` removes it and names its values\n");
     f.write(&f.user(), "mods:\n  attend:\n    keepalive:\n      enabled: true\n");
     let (out, _, _) = f.run(&["retired-settings"]);
     assert_eq!(
         out,
-        "<ROOT>/xdg/config/agent-ways/config.yaml:3 holds mods.attend.keepalive, now harnesses.claude-code.extensions.attend.continuity; it is still read: `ways settings fix mods.attend.continuity` moves it\n"
+        "<ROOT>/xdg/config/agent-ways/config.yaml:3 holds mods.attend.keepalive, now attend.continuity; it is still read: `ways settings fix attend.session` moves it\n"
     );
 }
 
@@ -1845,12 +1837,12 @@ fn an_old_keepalive_section_still_resolves_and_lint_names_it() {
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(
         out,
-        "<ROOT>/xdg/config/agent-ways/config.yaml:3: mods.attend.keepalive: warning: `mods.attend.keepalive` was renamed `mods.attend.continuity`, with `enabled` now `keepalive`; it is still read until `ways settings fix mods.attend.continuity` moves it\n"
+        "<ROOT>/xdg/config/agent-ways/config.yaml:3: mods.attend.keepalive: warning: `mods.attend.keepalive` is now `attend.continuity`, with `enabled` now `keepalive`; it is still read until `ways settings fix attend.session` moves it\n"
     );
 }
 
-/// `fix mods.attend.continuity` renames the section in place, `enabled`
-/// to `keepalive`, keeping every comment, and lint is then silent.
+/// `fix` moves the section, `enabled` renamed `keepalive`, with every comment
+/// inside it, by its former name too, and lint is then silent.
 #[test]
 fn fix_moves_the_keepalive_section_to_continuity_with_its_comments() {
     let f = Fx::new();
@@ -1862,7 +1854,7 @@ fn fix_moves_the_keepalive_section_to_continuity_with_its_comments() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         std::fs::read_to_string(f.user()).unwrap(),
-        "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        listening: active\n        # the idle path\n        continuity:\n          # on for this host\n          keepalive: true # inline\n          windows: [\"Mon-Fri 08:00-19:00\"]\n        keepwarm: on\n",
+        "mods:\n  attend:\n    listening: active\n    # the idle path\n    keepwarm: on\nattend:\n  continuity:\n    # on for this host\n    keepalive: true # inline\n    windows: [\"Mon-Fri 08:00-19:00\"]\n",
         "{err}"
     );
     assert_eq!(f.run(&["settings", "get", "mods.attend.continuity.keepalive"]).0, "true\n");
@@ -1882,19 +1874,19 @@ fn fix_keeps_a_continuity_value_and_names_the_keepalive_one_it_dropped() {
     );
     let (out, _, code) = f.run(&["settings", "lint", "--project", p.to_str().unwrap()]);
     assert_eq!(code, 0, "{out}");
-    let fix = format!("`ways settings fix mods.attend.continuity --project {}` moves it", f.word(&p));
+    let fix = format!("`ways settings fix attend.session --project {}` moves it", f.word(&p));
     assert!(out.contains("<ROOT>/proj/.agents/ways.yaml:5: mods.attend.keepalive: warning: ") && out.contains(&fix), "{out}");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend.continuity", "--project", p.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
     assert!(
         err.contains(
-            "dropped mods.attend.keepalive.enabled: harnesses.claude-code.extensions.attend.continuity.keepalive already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"
+            "dropped mods.attend.keepalive.enabled: mods.attend.continuity.keepalive already holds a value in <ROOT>/proj/.agents/ways.yaml, which stays"
         ),
         "{err}"
     );
-    assert!(err.contains("the comments inside harnesses.claude-code.extensions.attend.keepalive"), "{err}");
+    assert!(err.contains("the comments inside mods.attend.keepalive"), "{err}");
     let text = std::fs::read_to_string(f.overlay()).unwrap();
-    assert_eq!(parsed(&text), parsed("harnesses: {claude-code: {extensions: {attend: {continuity: {keepalive: false, margin_minutes: 5}}}}}"), "{text}");
+    assert_eq!(parsed(&text), parsed("{mods: {attend: {continuity: {keepalive: false}}}, attend: {continuity: {margin_minutes: 5}}}"), "{text}");
 }
 
 /// A target's config is named with `--target`, and the fix moves it there.
@@ -1907,11 +1899,11 @@ fn lint_names_a_target_holding_the_keepalive_section() {
     f.write(&tcfg, "mods:\n  attend:\n    keepalive:\n      wrap: send\n");
     let (out, err, code) = f.run(&["settings", "lint"]);
     assert_eq!(code, 0, "{out}{err}");
-    let fix = format!("`ways settings fix mods.attend.continuity --target {}` moves it", f.word(&target));
+    let fix = format!("`ways settings fix attend.session --target {}` moves it", f.word(&target));
     assert!(out.contains("<ROOT>/tcfg/config.yaml:3: mods.attend.keepalive: warning: ") && out.contains(&fix), "{out}");
     let (_, err, code) = f.run(&["settings", "fix", "mods.attend.continuity", "--target", target.to_str().unwrap()]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "harnesses:\n  claude-code:\n    extensions:\n      attend:\n        continuity:\n          wrap: send\n");
+    assert_eq!(std::fs::read_to_string(&tcfg).unwrap(), "attend:\n  continuity:\n    wrap: send\n");
 }
 
 /// `unset` of a renamed key removes it in that layer under both names, so

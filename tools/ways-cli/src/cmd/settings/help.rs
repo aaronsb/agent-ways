@@ -30,13 +30,14 @@ pub fn help_text(topic: Option<&str>) -> Result<String, Failure> {
         let _ = writeln!(out, "  <tab>                the screens, opened on ways, matching, gate, install, attend, sensors, mod or theme");
         let _ = writeln!(out, "  approvals            per-home hooks and MCP permissions (--harness, --target, --list, --review)");
         let _ = writeln!(out, "  get <key>            the value in effect (--json: with its layer, default and file)");
-        let _ = writeln!(out, "  set <key> <value>    write it (--project <dir> for a project's ways.yaml)");
+        let _ = writeln!(out, "  set <key> <value>    write it (--project <dir> for a project's ways.yaml, --target <home> for one agent's home)");
         let _ = writeln!(out, "  unset <key>          remove it, so the layer below applies");
         let _ = writeln!(out, "  list [prefix]        key=value lines (--json: stored, or --effective)");
         let _ = writeln!(out, "  emit [prefix]        the canonical fragment (--effective: the values in effect)");
         let _ = writeln!(out, "  apply                write a settings object from stdin or --file; answers in JSON");
         let _ = writeln!(out, "  lint                 check the files; exit 3 with findings");
         let _ = writeln!(out, "  fix <section>        repair what the section's findings point at; a switch stays off");
+        let _ = writeln!(out, "  agents [prefix]      the options every agent shares: each agent's value, its source, and whether it can honour it");
         let _ = writeln!(out, "  items [family]       every theme, mod, sensor, way and judge profile: origin, kind, state, path");
         let _ = writeln!(out, "  theme list|copy|rename|delete   theme files: copy any theme, rename or delete a user one");
         let _ = writeln!(out, "  help <key|section>   what a key or section does\n");
@@ -65,6 +66,14 @@ pub fn help_text(topic: Option<&str>) -> Result<String, Failure> {
             let _ = writeln!(out, "  default: {}", plain(Some(&d)));
         }
         let _ = writeln!(out, "  scope:   {}", s.scope.as_str());
+        if let Some((_, olds)) = ways_core::settings::SCHEMA.spellings(s.file, &b.path()).filter(|_| s.file == ways_core::settings::FILE) {
+            let olds: Vec<String> = olds.iter().map(|o| o.join(".")).collect();
+            let _ = writeln!(out, "  was:     {}", olds.join("\n           "));
+            for d in harness_api::REGISTRY {
+                let h = super::agents::honours(d.harness, &b.name());
+                let _ = writeln!(out, "{}", wrap_at(&format!("{}: {}", d.name, h.text()), 65, "  support: ", "           "));
+            }
+        }
         if s.computed.is_none() {
             let _ = writeln!(out, "  file:    {} key {}", s.file, s.path.join("."));
         }
@@ -76,6 +85,8 @@ pub fn help_text(topic: Option<&str>) -> Result<String, Failure> {
     }
     // A tab whose keys sit under a longer prefix: `sensors` is attend's.
     let topic = super::tui::build::tab_named(topic).map_or(topic, |t| t.prefix);
+    let asked = Asked::of(&reg, topic);
+    let topic = asked.name.as_str();
     // A section, with the sections under it: `gate` covers `gate.mode`.
     let sections: Vec<_> =
         reg.sections().filter(|(_, s)| s.name == topic || agent_settings::registry::under(s.name, topic)).collect();
@@ -103,11 +114,17 @@ pub fn help_text(topic: Option<&str>) -> Result<String, Failure> {
 }
 
 pub(super) fn wrap(text: &str, width: usize) -> String {
+    wrap_at(text, width, "  ", "  ")
+}
+
+/// `text` in lines of at most `width`, the first after `first` and each
+/// other after `rest`.
+fn wrap_at(text: &str, width: usize, first: &str, rest: &str) -> String {
     let mut out = String::new();
     let mut line = String::new();
     for word in text.split_whitespace() {
         if !line.is_empty() && line.len() + 1 + word.len() > width {
-            out.push_str("  ");
+            out.push_str(if out.is_empty() { first } else { rest });
             out.push_str(&line);
             out.push('\n');
             line.clear();
@@ -118,7 +135,7 @@ pub(super) fn wrap(text: &str, width: usize) -> String {
         line.push_str(word);
     }
     if !line.is_empty() {
-        out.push_str("  ");
+        out.push_str(if out.is_empty() { first } else { rest });
         out.push_str(&line);
     }
     out

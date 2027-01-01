@@ -77,9 +77,18 @@ pub fn current_home(kind: harness_api::HarnessKind) -> Option<PathBuf> {
 /// Use the same target layer for config loading and the settings schema.
 /// An inherited variable cannot redirect a hook into another harness's layer.
 pub(crate) fn current_target(targets: &[Target]) -> Option<&Target> {
-    let kind = crate::hook::current().map_or(DEFAULT_HARNESS, |hook| hook.harness);
-    let home = current_home(kind)?;
-    targets.iter().find(|t| t.harness_kind() == Some(kind) && t.matches_dir(&home))
+    let kind = current_harness();
+    target_at(targets, kind, &current_home(kind)?)
+}
+
+/// The harness whose hook this process serves, else Claude Code.
+pub fn current_harness() -> harness_api::HarnessKind {
+    crate::hook::current().map_or(DEFAULT_HARNESS, |hook| hook.harness)
+}
+
+/// The target of `harness` at `home`, if the list has one.
+pub(crate) fn target_at<'a>(targets: &'a [Target], harness: harness_api::HarnessKind, home: &Path) -> Option<&'a Target> {
+    targets.iter().find(|t| t.harness_kind() == Some(harness) && t.matches_dir(home))
 }
 
 impl Target {

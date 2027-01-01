@@ -870,7 +870,7 @@ fn a_compact_without_a_resume_still_compacts_and_says_why() {
     // Relay off, or its settings unread.
     assert_eq!(compacts(&mut Policy::default(), &cfg(), false), "relay is off");
     let unread = Config { settings_ok: false, ..relay() };
-    assert_eq!(compacts(&mut Policy::default(), &unread, false), "the mods.attend settings could not be read");
+    assert_eq!(compacts(&mut Policy::default(), &unread, false), "the attend settings could not be read");
     // Relay on with keepwarm off: no tick carries a relay out.
     let mut p = Policy::default();
     let j = Judgement { moved: Verdict::Compact, ..judgement(Verdict::Compact, Sufficiency::Sufficient) };

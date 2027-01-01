@@ -7,7 +7,8 @@
 //! Parsing, validation, lint, emit and help all read these declarations.
 
 use crate::load::Layer;
-use serde_yaml::Value;
+use crate::yaml_edit;
+use serde_yaml::{Mapping, Value};
 
 /// Where a key may be set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -602,6 +603,136 @@ pub struct FileSpec {
     pub explain: Option<Explain>,
     /// Subtrees read under a second name. Empty for most files.
     pub aliases: &'static [Alias],
+    /// The former names of this file's core options. Empty for most files.
+    pub former: &'static [Former],
+}
+
+/// A former name of a subtree of core options, from the time each harness
+/// had a name of its own for them: the settings at `path` are the settings
+/// at `core`, for the harness `agent` names. A file may hold several of
+/// them, so a file is read for one agent, and a former name another agent
+/// had says nothing to it.
+///
+/// The one table of these ([`FileSpec::former`]) serves the check, which
+/// holds a value under a former name to the core key's type; the layers,
+/// which put it at the core path ([`Former::fold`]); the lookup of a typed
+/// name; and the writers ([`Schema::edits`]). No reader looks for a former
+/// name itself. In the table, a row wins over the rows after it, and the
+/// core name wins over every row.
+///
+/// References:
+/// - ADR-521 item 1: former names are read as their core names, and new
+///   writes use the core name.
+#[derive(Debug, Clone, Copy)]
+pub struct Former {
+    pub path: &'static [&'static str],
+    pub core: &'static [&'static str],
+    /// The harness this name was for.
+    pub agent: &'static str,
+    /// Options directly under `path` that every agent read there.
+    pub every: &'static [&'static str],
+    /// The options directly under `path` this name ever had; empty for
+    /// every one under `core`. Another key there is no option, as it was not.
+    pub keys: &'static [&'static str],
+}
+
+impl Former {
+    /// `p` under `core` when it is under `path`.
+    pub fn core_form(&self, p: &[String]) -> Option<Vec<String>> {
+        swap(p, self.path, self.core).filter(|_| self.has(p.get(self.path.len())))
+    }
+
+    /// `p` under `path` when it is under `core`.
+    pub fn former_form(&self, p: &[String]) -> Option<Vec<String>> {
+        swap(p, self.core, self.path).filter(|_| self.has(p.get(self.core.len())))
+    }
+
+    /// Whether this name had `key` directly under it.
+    fn has(&self, key: Option<&String>) -> bool {
+        self.keys.is_empty() || key.is_none_or(|k| self.keys.contains(&k.as_str()))
+    }
+
+    /// The one agent that read the option at `core` under this name; `None`
+    /// for an option every agent read there.
+    pub fn only(&self, core: &[String]) -> Option<&'static str> {
+        let every = core.get(self.core.len()).is_some_and(|k| self.every.contains(&k.as_str()));
+        (!every).then_some(self.agent)
+    }
+
+    /// The core path of `p`, when a row of `table` holds it.
+    pub fn core_of(table: &[Former], p: &[String]) -> Option<Vec<String>> {
+        table.iter().find_map(|f| f.core_form(p))
+    }
+
+    /// Move what `m`, a checked file, holds under former names to the core
+    /// paths `agent` reads it at, and drop what only other agents read. A
+    /// value at the core path stays, then one under the agent's own name,
+    /// row by row, then one every agent read under another's. The file of one
+    /// agent's home (`scope`) is read for that agent alone, so a name another
+    /// agent had counts for nobody there.
+    ///
+    /// `set` names the options the file sets by their core names, valid or
+    /// not: a former name never stands in for one of those, so a core value
+    /// whose section fails is not replaced by the value it was to replace.
+    pub fn fold(table: &[Former], agent: &str, scope: LayerScope, set: &[Vec<String>], m: &mut Mapping) {
+        let mut root = Value::Mapping(std::mem::take(m));
+        let own = table.iter().filter(|f| f.agent == agent);
+        for f in own.chain(table.iter().filter(|f| f.agent != agent)) {
+            let at: Vec<String> = f.path.iter().map(|s| s.to_string()).collect();
+            let Some(mut held) = yaml_edit::value_at(&root, &at).cloned() else { continue };
+            match held.as_mapping_mut().filter(|_| !f.keys.is_empty()) {
+                // What is no option of this name stays where it is.
+                Some(h) => {
+                    h.retain(|k, _| k.as_str().is_some_and(|k| f.keys.contains(&k)));
+                    for k in h.keys().filter_map(Value::as_str) {
+                        crate::load::remove_path(&mut root, &[at.as_slice(), &[k.to_string()]].concat());
+                    }
+                }
+                None => crate::load::remove_path(&mut root, &at),
+            }
+            if f.agent != agent {
+                let Some(h) = held.as_mapping_mut().filter(|_| scope != LayerScope::Target) else { continue };
+                h.retain(|k, _| k.as_str().is_some_and(|k| f.every.contains(&k)));
+            }
+            for p in set.iter().filter(|p| p.len() > f.core.len() && f.core.iter().zip(p.iter()).all(|(a, b)| a == b)) {
+                crate::load::remove_path(&mut held, &p[f.core.len()..]);
+            }
+            if held.as_mapping().is_some_and(Mapping::is_empty) {
+                continue;
+            }
+            for seg in f.core.iter().rev() {
+                held = Value::Mapping(Mapping::from_iter([(Value::from(*seg), held)]));
+            }
+            fill(&mut root, held);
+        }
+        if let Value::Mapping(folded) = root {
+            *m = folded;
+        }
+    }
+}
+
+/// `under` where `v` says nothing: key by key in mappings, and whole where
+/// `v` is empty.
+fn fill(v: &mut Value, under: Value) {
+    match (v, under) {
+        (Value::Mapping(m), Value::Mapping(u)) => {
+            for (k, uv) in u {
+                match m.get_mut(&k) {
+                    Some(mv) => fill(mv, uv),
+                    None => {
+                        m.insert(k, uv);
+                    }
+                }
+            }
+        }
+        (v @ Value::Null, u) => *v = u,
+        _ => {}
+    }
+}
+
+fn swap(p: &[String], from: &[&str], to: &[&str]) -> Option<Vec<String>> {
+    let under = p.len() >= from.len() && from.iter().zip(p).all(|(a, b)| *a == b);
+    under.then(|| to.iter().map(|s| s.to_string()).chain(p[from.len()..].iter().cloned()).collect())
 }
 
 /// A subtree of a file read under two names: the settings at `path` are
@@ -622,12 +753,12 @@ pub struct Alias {
 impl Alias {
     /// `p` under `reads_as` when it is under `path`.
     pub fn old_form(&self, p: &[String]) -> Option<Vec<String>> {
-        Self::swap(p, self.path, self.reads_as)
+        swap(p, self.path, self.reads_as)
     }
 
     /// `p` under `path` when it is under `reads_as`.
     pub fn new_form(&self, p: &[String]) -> Option<Vec<String>> {
-        Self::swap(p, self.reads_as, self.path)
+        swap(p, self.reads_as, self.path)
     }
 
     /// Where a write of `p` goes in a file with `aliases`, and the paths
@@ -657,11 +788,6 @@ impl Alias {
         let (at, clear) = Self::written_at(aliases, p);
         std::iter::once((at, v)).chain(clear.into_iter().map(|c| (c, None))).collect()
     }
-
-    fn swap(p: &[String], from: &[&str], to: &[&str]) -> Option<Vec<String>> {
-        let under = p.len() >= from.len() && from.iter().zip(p).all(|(a, b)| *a == b);
-        under.then(|| to.iter().map(|s| s.to_string()).chain(p[from.len()..].iter().cloned()).collect())
-    }
 }
 
 /// See [`FileSpec::explain`]: each old key's path and its message.
@@ -688,6 +814,42 @@ impl Schema {
     /// The section owning a top-level key of a file kind.
     pub fn section_of_top(&self, file: &str, top: &str) -> Option<&SectionSpec> {
         self.sections.iter().find(|s| s.file == file && s.top.contains(&top))
+    }
+
+    /// The core path of `p` in a file of kind `file`, and every other path
+    /// that file may hold the same option at: its former names, the one it
+    /// had before a rename ([`KeySpec::was`]), and each of them under an
+    /// alias's other name. `None` where `p` is no core option.
+    pub fn spellings(&self, file: &str, p: &[String]) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+        let f = self.file(file)?;
+        let core = Former::core_of(f.former, p).unwrap_or_else(|| p.to_vec());
+        let mut olds: Vec<Vec<String>> = f.former.iter().filter_map(|r| r.former_form(&core)).collect();
+        if olds.is_empty() {
+            return None;
+        }
+        olds.extend(self.keys.iter().filter(|k| k.file == file && k.match_path(&core).is_some()).filter_map(KeySpec::was_path));
+        let other: Vec<_> = olds.iter().flat_map(|o| f.aliases.iter().flat_map(move |a| a.new_form(o).or_else(|| a.old_form(o)))).collect();
+        for o in other {
+            if !olds.contains(&o) {
+                olds.push(o);
+            }
+        }
+        Some((core, olds))
+    }
+
+    /// The edits that set (`Some`) or remove (`None`) the value at `p` in a
+    /// file of kind `file`. A core option is written at its core path and
+    /// cleared at every other path the file may hold it at, so no former
+    /// name is left to win or to come back; any other path is written as
+    /// [`Alias::edits`] says.
+    ///
+    /// References:
+    /// - ADR-521 item 1: new writes use the core name.
+    pub fn edits(&self, file: &str, p: &[String], v: Option<Value>) -> Vec<(Vec<String>, Option<Value>)> {
+        match self.spellings(file, p) {
+            Some((core, olds)) => std::iter::once((core, v)).chain(olds.into_iter().map(|o| (o, None))).collect(),
+            None => Alias::edits(self.file(file).map(|f| f.aliases).unwrap_or(&[]), p, v),
+        }
     }
 
     pub fn keys_of_section<'a>(&'a self, section: &'a str) -> impl Iterator<Item = &'a KeySpec> + 'a {
@@ -786,7 +948,7 @@ mod tests {
         vec![l]
     }
 
-    static EMPTY: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[], explain: None, aliases: &[] }], sections: &[], keys: &[] };
+    static EMPTY: Schema = Schema { component: "t", files: &[FileSpec { id: "cfg", retired: &[], explain: None, aliases: &[], former: &[] }], sections: &[], keys: &[] };
 
     #[test]
     fn a_pattern_key_s_choice_is_checked_per_instance_never_unbound() {

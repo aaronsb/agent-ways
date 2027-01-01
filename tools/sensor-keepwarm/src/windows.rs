@@ -110,7 +110,7 @@ pub fn parse_window(text: &str) -> Result<Window, String> {
     Ok(Window { days, start, end, text: t.join(" ") })
 }
 
-/// Where a known zone came from: `mods.attend.continuity.timezone`, or the
+/// Where a known zone came from: `attend.continuity.timezone`, or the
 /// host's clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -167,7 +167,7 @@ const UTC_NAMES: [&str; 18] = [
     "Etc/GMT+0", "GMT-0", "Etc/GMT-0", "Greenwich", "Etc/Greenwich",
 ];
 
-/// The zone the setting `name` (`mods.attend.continuity.timezone`) gives on
+/// The zone the setting `name` (`attend.continuity.timezone`) gives on
 /// this host: the override when the system zone database knows it, else
 /// the host's zone ([`resolve_with`]).
 pub fn resolve_zone(name: &str) -> Zone {

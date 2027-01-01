@@ -5,7 +5,7 @@
 //! `attend keepwarm check` through the CLI: ADR-182's judgment run once per
 //! call, for the attend mod, which polls it. A
 //! stand-in `ways` on PATH serves the transcript reading the check takes
-//! from `ways context --json`, and the `mods.attend` settings.
+//! from `ways context --json`, and the `attend.session` settings.
 
 mod common;
 use common::Fixture;
@@ -39,7 +39,7 @@ fn now() -> u64 {
 }
 
 /// A fixture and a `ways` that prints whatever [`Warm::reading`] last
-/// wrote, and the `mods.attend` settings [`Warm::settings`] last wrote.
+/// wrote, and the `attend.session` settings [`Warm::settings`] last wrote.
 struct Warm {
     f: Fixture,
     bin: PathBuf,
@@ -57,7 +57,7 @@ impl Warm {
         // when a test wrote one; anything else is `ways context --json`.
         let settings = f.home.join("settings.json");
         // The idle path runs only where ways says keepalive: true.
-        std::fs::write(&settings, r#"{"view":"effective","keys":{"mods.attend.continuity.keepalive":{"value":true}}}"#).unwrap();
+        std::fs::write(&settings, r#"{"view":"effective","keys":{"attend.continuity.keepalive":{"value":true}}}"#).unwrap();
         std::fs::write(
             &ways,
             format!(
@@ -76,7 +76,7 @@ impl Warm {
         Warm { f, bin, reading }
     }
 
-    /// The effective `mods.attend` keys `ways settings list` answers with,
+    /// The effective `attend.session` keys `ways settings list` answers with,
     /// as a JSON object of key to value.
     fn settings(&self, keys: &str) {
         std::fs::write(self.f.home.join("settings.json"), format!(r#"{{"view":"effective","keys":{keys}}}"#)).unwrap();
@@ -209,13 +209,13 @@ fn a_paid_cold_write_arms_keepwarm() {
     assert_eq!(arm["auto"], true, "{arm}");
 }
 
-/// `mods.attend.keepwarm: off`, the switch the attend mod reads, turns the
+/// `attend.keepwarm: off`, the switch the attend mod reads, turns the
 /// check off, the plain one and the policy's, where a wake is due. With
 /// the key on, the same session wakes: the control.
 #[test]
-fn the_check_is_off_where_mods_attend_keepwarm_is_off() {
+fn the_check_is_off_where_attend_keepwarm_is_off() {
     let w = Warm::new("kw-config-off");
-    w.settings(r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.keepwarm":{"value":"off"}}"#);
+    w.settings(r#"{"attend.continuity.keepalive":{"value":true},"attend.keepwarm":{"value":"off"}}"#);
     w.reading(&[(51 * MIN, 200_000, 500)]);
     assert!(w.run(&["keepwarm", "on"]).status.success());
     for args in [&["keepwarm", "check"][..], &["keepwarm", "check", "--policy", "--json", "--autocompact", "off"][..]] {
@@ -224,11 +224,20 @@ fn the_check_is_off_where_mods_attend_keepwarm_is_off() {
             assert_eq!(out.status.code(), Some(0), "{args:?}");
             let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
             assert!(!String::from_utf8_lossy(&out.stdout).starts_with("keepwarm: "), "{args:?}: {said}");
-            assert!(said.contains("mods.attend.keepwarm is off"), "{args:?}: {said}");
+            assert!(said.contains("attend.keepwarm is off"), "{args:?}: {said}");
         }
     }
+    // attend's own switch, off, turns it off too.
+    w.settings(r#"{"attend.continuity.keepalive":{"value":true},"attend.keepwarm":{"value":"on"}}"#);
+    let project = std::path::Path::new(&w.f.origin).join(".agents");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("ways.yaml"), "attend: {enabled: false}\n").unwrap();
+    for _ in 0..2 {
+        let out = w.run(&["keepwarm", "check"]);
+        assert!(out.stdout.is_empty() && String::from_utf8_lossy(&out.stderr).contains("attend.enabled is off"), "{out:?}");
+    }
     let on = Warm::new("kw-config-on");
-    on.settings(r#"{"mods.attend.keepwarm":{"value":"on"}}"#);
+    on.settings(r#"{"attend.keepwarm":{"value":"on"}}"#);
     on.reading(&[(51 * MIN, 200_000, 500)]);
     assert!(on.run(&["keepwarm", "on"]).status.success());
     on.check();
@@ -251,7 +260,7 @@ fn a_legacy_keepwarm_yaml_opt_out_is_honoured_for_one_release() {
     assert_eq!(out.status.code(), Some(0));
     assert!(out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stdout));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("keepwarm.yaml no longer switches keepwarm: set `ways settings set mods.attend.keepwarm off`"), "{err}");
+    assert!(err.contains("keepwarm.yaml no longer switches keepwarm: set `ways settings set attend.keepwarm off`"), "{err}");
     assert!(err.contains("this release still honours their enabled: false as an opt-out"), "{err}");
     let list = w.run(&["sensor", "list"]);
     let listed = String::from_utf8_lossy(&list.stdout);
@@ -310,7 +319,7 @@ fn attend_config_lint_names_the_legacy_keepwarm_file() {
     let out = w.run(&["config", "lint"]);
     let said = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{said}");
-    assert!(said.contains("keepwarm.yaml: [attend.sensors.keepwarm] keepwarm: warning: ") && said.contains("`ways settings set mods.attend.keepwarm off`"), "{said}");
+    assert!(said.contains("keepwarm.yaml: [attend.sensors.keepwarm] keepwarm: warning: ") && said.contains("`ways settings set attend.keepwarm off`"), "{said}");
 }
 
 /// Outside a Claude Code session there is nothing to warm: nothing printed,
@@ -346,7 +355,7 @@ fn a_cold_write_scored_late_arms_from_its_own_time() {
     assert!(status.starts_with("keepwarm    armed, 2h40m left") || status.starts_with("keepwarm    armed, 2h39m left"), "{status}");
 }
 
-/// With `mods.attend.keepwarm: off` the attend mod never runs `keepwarm
+/// With `attend.keepwarm: off` the attend mod never runs `keepwarm
 /// check` (the mod's own test holds that), and only the check and `attend
 /// run`'s sensor arm keepwarm (ADR-406 item 13). So the verbs the mod does
 /// run leave a paid cold write unarmed; the check on the same readings, run
@@ -380,7 +389,7 @@ fn the_verbs_a_mod_with_keepwarm_off_runs_never_arm_after_a_cold_write() {
 }
 
 /// The clean-slate test's finding 6: `status` says "armed" or "not armed",
-/// never the "on" and "off" of the mod's `mods.attend.keepwarm` setting, and
+/// never the "on" and "off" of the mod's `attend.keepwarm` setting, and
 /// in a mod host it shows that setting on a line of its own.
 #[test]
 fn status_says_armed_and_shows_the_mod_setting_in_a_mod_host() {
@@ -401,12 +410,12 @@ fn status_says_armed_and_shows_the_mod_setting_in_a_mod_host() {
     assert!(w.run(&["listen", "on", "--host", "mod"]).status.success());
     std::fs::write(
         w.f.home.join("settings.json"),
-        r#"{"view":"effective","keys":{"mods.attend.keepwarm":{"value":"off","default":"on","layer":"project","file":"/p/.agents/ways.yaml"}}}"#,
+        r#"{"view":"effective","keys":{"attend.keepwarm":{"value":"off","default":"on","layer":"project","file":"/p/.agents/ways.yaml"}}}"#,
     )
     .unwrap();
     let text = card(&w);
     let line = text.lines().find(|l| l.starts_with("mod setting")).unwrap_or_else(|| panic!("{text}"));
-    assert_eq!(line, "mod setting mods.attend.keepwarm off (from /p/.agents/ways.yaml); the mod never runs the keepwarm check in this session");
+    assert_eq!(line, "mod setting attend.keepwarm off (from /p/.agents/ways.yaml); the mod never runs the keepwarm check in this session");
 }
 
 /// `check --policy --json`: the keepalive policy's decision (ADR-414 item
@@ -485,7 +494,7 @@ fn the_settings_bound_the_policy_and_route_the_wrap() {
     let w = Warm::new("ka-settings");
     std::fs::write(
         w.f.home.join("settings.json"),
-        r#"{"view":"effective","keys":{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.max_keepalives":{"value":0},"mods.attend.continuity.wrap":{"value":"file"},"mods.attend.continuity.wrap_file":{"value":"{state}/wrap/{session}.md"}}}"#,
+        r#"{"view":"effective","keys":{"attend.continuity.keepalive":{"value":true},"attend.continuity.max_keepalives":{"value":0},"attend.continuity.wrap":{"value":"file"},"attend.continuity.wrap_file":{"value":"{state}/wrap/{session}.md"}}}"#,
     )
     .unwrap();
     w.reading(&[(50 * MIN, 200_000, 500)]);
@@ -516,7 +525,7 @@ fn the_compaction_after_the_wrap_carries_the_focus_the_mod_reported() {
     let w = Warm::new("ka-compact");
     std::fs::write(
         w.f.home.join("settings.json"),
-        r#"{"view":"effective","keys":{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.windows":{"value":[]},"mods.attend.continuity.after_wrap":{"value":"compact"},"mods.attend.continuity.after_wrap_keepalives":{"value":2},"mods.attend.continuity.wrap_skill":{"value":"handoff"}}}"#,
+        r#"{"view":"effective","keys":{"attend.continuity.keepalive":{"value":true},"attend.continuity.windows":{"value":[]},"attend.continuity.after_wrap":{"value":"compact"},"attend.continuity.after_wrap_keepalives":{"value":2},"attend.continuity.wrap_skill":{"value":"handoff"}}}"#,
     )
     .unwrap();
     w.reading(&[(50 * MIN, 200_000, 500)]);
@@ -562,7 +571,7 @@ fn the_skills_flag_gates_the_wrap_and_its_absence_is_the_old_protocol() {
         let w = Warm::new(tag);
         std::fs::write(
             w.f.home.join("settings.json"),
-            r#"{"view":"effective","keys":{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.max_keepalives":{"value":0},"mods.attend.continuity.windows":{"value":[]},"mods.attend.continuity.after_wrap":{"value":"compact"},"mods.attend.continuity.after_wrap_keepalives":{"value":2}}}"#,
+            r#"{"view":"effective","keys":{"attend.continuity.keepalive":{"value":true},"attend.continuity.max_keepalives":{"value":0},"attend.continuity.windows":{"value":[]},"attend.continuity.after_wrap":{"value":"compact"},"attend.continuity.after_wrap_keepalives":{"value":2}}}"#,
         )
         .unwrap();
         w.reading(&[(50 * MIN, 200_000, 500)]);
@@ -611,7 +620,7 @@ fn concurrent_checks_decide_one_wrap() {
     let w = Warm::new("ka-lock");
     std::fs::write(
         w.f.home.join("settings.json"),
-        r#"{"view":"effective","keys":{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.max_keepalives":{"value":0}}}"#,
+        r#"{"view":"effective","keys":{"attend.continuity.keepalive":{"value":true},"attend.continuity.max_keepalives":{"value":0}}}"#,
     )
     .unwrap();
     w.reading(&[(50 * MIN, 200_000, 500)]);
@@ -620,6 +629,30 @@ fn concurrent_checks_decide_one_wrap() {
         runs.into_iter().map(|r| r.join().unwrap()).collect()
     });
     assert_eq!(actions.iter().filter(|a| *a == "wrap").count(), 1, "{actions:?}");
+}
+
+/// A ways from before the core names has no `attend.session`: it is asked
+/// again for `mods.attend`, and its former names are read, so its settings
+/// hold. The other way round is ways' own test: it answers `mods.attend`.
+///
+/// References:
+/// - ADR-521 item 1: `mods.attend.*` is `attend.*`.
+#[test]
+fn a_ways_from_before_the_core_names_is_still_read() {
+    let w = Warm::new("old-ways");
+    w.reading(&[(50 * MIN, 200_000, 500)]);
+    let settings = w.f.home.join("settings.json");
+    std::fs::write(&settings, r#"{"view":"effective","keys":{"mods.attend.keepwarm":{"value":"off","default":"on","layer":"user","file":"/u/config.yaml"}}}"#).unwrap();
+    std::fs::write(
+        w.bin.join("ways"),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" != settings ]; then cat '{}'; exit; fi\n[ \"$3\" = mods.attend ] || {{ echo \"ways settings: no key under $3\" >&2; exit 2; }}\ncat '{}'\n",
+            w.reading.display(),
+            settings.display()
+        ),
+    )
+    .unwrap();
+    assert_eq!(policy(&w, "off")["reason"], "attend.keepwarm is off");
 }
 
 /// Settings ways cannot answer run no policy, and the card says why.
@@ -632,7 +665,7 @@ fn unreadable_settings_run_no_policy() {
     assert_eq!((d["action"].as_str(), d["policy"].as_bool()), (Some("none"), Some(false)), "{d}");
     let out = w.run(&["keepwarm", "status"]);
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("keepalive   off: the mods.attend settings could not be read (armed windows only)"), "{text}");
+    assert!(text.contains("keepalive   off: the attend settings could not be read (armed windows only)"), "{text}");
 }
 
 /// A transcript ways cannot read leaves the policy running: the host is
@@ -703,7 +736,7 @@ fn wrapped_save_writes_the_reply_under_the_state_root_and_refuses_a_link() {
     let w = Warm::new("ka-save");
     std::fs::write(
         w.f.home.join("settings.json"),
-        r#"{"view":"effective","keys":{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.max_keepalives":{"value":0}}}"#,
+        r#"{"view":"effective","keys":{"attend.continuity.keepalive":{"value":true},"attend.continuity.max_keepalives":{"value":0}}}"#,
     )
     .unwrap();
     w.reading(&[(50 * MIN, 200_000, 500)]);
@@ -802,7 +835,7 @@ fn a_check_prunes_other_sessions_stale_files() {
 #[test]
 fn a_relay_wraps_on_fill_compacts_with_the_handoff_and_resumes() {
     let w = Warm::new("ka-relay");
-    w.settings(r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.relay":{"value":"on"}}"#);
+    w.settings(r#"{"attend.continuity.keepalive":{"value":true},"attend.continuity.relay":{"value":"on"}}"#);
     let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&w.f.origin).status().unwrap();
     assert!(init.success());
     w.reading(&[(MIN, 700_000, 500)]);
@@ -863,7 +896,7 @@ fn relay_wrap_judged(w: &Warm, marker_head: &str) -> (String, PathBuf) {
 /// A relay wrap through the CLI up to its handoff, its marker not reported.
 /// Returns the wrap's id and the handoff file.
 fn relay_wrap_sent(w: &Warm) -> (String, PathBuf) {
-    w.settings(r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.relay":{"value":"on"}}"#);
+    w.settings(r#"{"attend.continuity.keepalive":{"value":true},"attend.continuity.relay":{"value":"on"}}"#);
     let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&w.f.origin).status().unwrap();
     assert!(init.success());
     w.reading(&[(MIN, 860_000, 500)]);
@@ -1231,13 +1264,13 @@ fn a_stop_exit_runs_with_autocompact_on_and_says_when_keepwarm_is_off() {
     let d = policy(&w, "on");
     assert_eq!((d["action"].as_str(), d["state"].as_str(), d["policy"].as_bool()), (Some("finish"), Some("finished"), Some(false)), "{d}");
     let w = Warm::new("kw-exit-keepwarm-off");
-    w.settings(r#"{"mods.attend.keepwarm":{"value":"off"}}"#);
+    w.settings(r#"{"attend.keepwarm":{"value":"off"}}"#);
     handoff_for(&w, Some(id));
     let out = judged(&w, id, "stop");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        format!("exit armed for wrap {id}, but mods.attend.keepwarm is off: no tick runs, so the exit does nothing while it is off\n")
+        format!("exit armed for wrap {id}, but attend.keepwarm is off: no tick runs, so the exit does nothing while it is off\n")
     );
 }
 
@@ -1495,7 +1528,7 @@ fn the_doubt_route_and_peer_resolve_name_one_operator() {
 }
 
 /// The settings with keepalive and relay on.
-const RELAY_ON: &str = r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.relay":{"value":"on"}}"#;
+const RELAY_ON: &str = r#"{"attend.continuity.keepalive":{"value":true},"attend.continuity.relay":{"value":"on"}}"#;
 
 /// `judged --json` for [`WRAP`], parsed.
 fn judged_json(w: &Warm, verdict: &str, moved: Option<&str>, extra: &[&str]) -> serde_json::Value {
@@ -1626,14 +1659,14 @@ fn a_compact_without_a_resume_still_compacts_with_the_reason() {
     // max_relays of 1, after one boundary relay: the compaction stands, the
     // resume goes.
     let w = Warm::new("kw-judged-max");
-    w.settings(r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.relay":{"value":"on"},"mods.attend.continuity.max_relays":{"value":1}}"#);
+    w.settings(r#"{"attend.continuity.keepalive":{"value":true},"attend.continuity.relay":{"value":"on"},"attend.continuity.max_relays":{"value":1}}"#);
     handoff_for(&w, Some(WRAP));
     assert!(w.run(&["keepwarm", "compacted", "--trigger", "boundary"]).status.success());
     assert!(w.run(&["keepwarm", "resumed", "--trigger", "boundary"]).status.success());
     assert_eq!(no_resume(&w, &[]), "max_relays reached");
     // Relay on with keepwarm off: no tick carries a relay out.
     let w = Warm::new("kw-judged-keepwarm-off");
-    w.settings(r#"{"mods.attend.keepwarm":{"value":"off"},"mods.attend.continuity.relay":{"value":"on"}}"#);
+    w.settings(r#"{"attend.keepwarm":{"value":"off"},"attend.continuity.relay":{"value":"on"}}"#);
     handoff_for(&w, Some(WRAP));
     assert_eq!(no_resume(&w, &[]), "keepwarm is off, so no tick carries a relay out");
     // The operator's prompt started this turn.
@@ -1689,7 +1722,7 @@ fn a_doubt_with_relay_on_stops_the_relay() {
 #[test]
 fn judged_json_says_an_armed_exit_is_not_acted_on_with_keepwarm_off() {
     let w = Warm::new("kw-judged-acted-on");
-    w.settings(r#"{"mods.attend.keepwarm":{"value":"off"}}"#);
+    w.settings(r#"{"attend.keepwarm":{"value":"off"}}"#);
     handoff_for(&w, Some(WRAP));
     let v = judged_json(&w, "stop", Some("stop"), &[]);
     assert_eq!((v["armed"].as_bool(), v["acted_on"].as_bool()), (Some(true), Some(false)), "{v}");
@@ -1910,7 +1943,7 @@ fn status_json_gives_the_relays_at_n_of_max_and_the_stop_at_the_cap() {
     assert!(w.run(&["keepwarm", "compacted", "--trigger", "boundary"]).status.success());
     assert!(w.run(&["keepwarm", "resumed", "--trigger", "boundary"]).status.success());
     let _ = relay_wrap_judged(&w, "continue");
-    w.settings(r#"{"mods.attend.continuity.keepalive":{"value":true},"mods.attend.continuity.relay":{"value":"on"},"mods.attend.continuity.max_relays":{"value":1}}"#);
+    w.settings(r#"{"attend.continuity.keepalive":{"value":true},"attend.continuity.relay":{"value":"on"},"attend.continuity.max_relays":{"value":1}}"#);
     forget_settings(&w);
     let s = status_json(&w, &["--full"]);
     assert_eq!(s["relays"], serde_json::json!({ "count": 1, "max": 1, "relay": true, "stopped": null }), "{s}");

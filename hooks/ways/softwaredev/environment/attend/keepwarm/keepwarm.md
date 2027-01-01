@@ -14,7 +14,7 @@ attend keepwarm off  # disarm
 attend keepwarm status  # cache state, context size, cold price, window remaining
 ```
 
-A delivery beginning `keepwarm:` asks for one word and no tools. Do not investigate it. That turn is what keeps the prompt cache warm. Arming is the operator's call. Keepwarm arms three hours on its own after a paid cold write, and `attend keepwarm status` shows the arithmetic. `mods.attend.keepwarm: off` turns it off. After a `stop` or a `doubt` at a work boundary, keepwarm wakes the session only while something is pending or the session holds detail its handoff lacks, and while that costs less than replacing it; then the cache lapses, and attend marks the session finished until the operator's next prompt.
+A delivery beginning `keepwarm:` asks for one word and no tools. Do not investigate it. That turn is what keeps the prompt cache warm. Arming is the operator's call. Keepwarm arms three hours on its own after a paid cold write, and `attend keepwarm status` shows the arithmetic. `attend.keepwarm: off` turns it off. After a `stop` or a `doubt` at a work boundary, keepwarm wakes the session only while something is pending or the session holds detail its handoff lacks, and while that costs less than replacing it; then the cache lapses, and attend marks the session finished until the operator's next prompt.
 
 ## See Also
 

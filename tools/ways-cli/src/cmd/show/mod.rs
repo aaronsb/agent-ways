@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use crate::{frontmatter, session};
+use crate::cmd::harness;
+use harness_api::{Over, TextLimit, TextUnit};
 use crate::session::deferred;
 use crate::session::shown::{self, Standing};
 use helpers::{extract_attend_signals, check_sections_text, run_macro, MacroRun};
@@ -85,18 +87,13 @@ impl Shown {
 
 // ── Hook context budget ─────────────────────────────────────────
 
-/// Claude Code's cap on one hook's `additionalContext` string. From the hooks
-/// reference (<https://code.claude.com/docs/en/hooks.md>, "JSON output"): each
-/// `additionalContext` is capped at 10,000 characters, and over the limit
-/// Claude Code saves it to a file and hands the model the path plus a preview
-/// of the first 2,000 characters. One `git commit` once matched 17,832
-/// characters across seven ways, so most of that never reached the model.
-pub const HOOK_CONTEXT_CAP: usize = 10_000;
+/// The most characters `ways author lint` lets a way's body have
+/// ([`harness::LINT_TEXT`]), in the units [`context_chars`] counts.
+pub const HOOK_CONTEXT_CAP: usize = harness::LINT_TEXT.max;
 
-/// Length as Claude Code counts it: a JavaScript string length, which is
-/// UTF-16 code units. Never less than the `char` count, so it errs short.
+/// Length as [`HOOK_CONTEXT_CAP`] counts it.
 pub fn context_chars(s: &str) -> usize {
-    s.encode_utf16().count()
+    harness::LINT_TEXT.measure(s)
 }
 
 /// The static text `way_scored` injects for a way: the body after the
@@ -120,20 +117,16 @@ pub fn static_way_body(content: &str) -> String {
 /// room for its sections while the parent is admitted, and the pair goes out
 /// together or not at all.
 ///
-/// The first unit is always admitted, even when it alone is over the cap.
-/// Dropping it would withhold that way on every match for good; admitting it
-/// gets Claude Code's file-plus-preview handling, the result before the budget.
-///
-/// A budget under a byte cap ([`with_byte_cap`]) counts bytes and admits no
-/// unit over its cap, the first included: the host that set it drops an
-/// output over its cap whole.
+/// Where the harness previews a text over its limit ([`Over::Preview`]), the
+/// first unit is always admitted, even when it alone is over. Dropping it
+/// would withhold that way on every match for good; admitting it gets the
+/// harness's file-plus-preview handling, the result before the budget. Where
+/// an output over the limit is dropped whole ([`Over::Dropped`]), no unit over
+/// it is admitted, the first included.
 #[derive(Debug)]
 pub struct ContextBudget {
     used: usize,
-    cap: usize,
-    /// Counts bytes rather than UTF-16 code units, and holds the first unit
-    /// to the cap as well.
-    bytes: bool,
+    limit: TextLimit,
     /// Room held back for text that must follow the next admitted body.
     reserved: usize,
     /// Units refused in this invocation. Callers read it to tell a withhold
@@ -142,29 +135,34 @@ pub struct ContextBudget {
 }
 
 impl ContextBudget {
+    /// A budget of `cap` units that previews what goes over it.
+    #[cfg(test)]
     pub fn new(cap: usize) -> Self {
-        Self { used: 0, cap, bytes: false, reserved: 0, refusals: 0 }
+        Self::of(TextLimit { max: cap, ..harness::LINT_TEXT })
     }
 
-    /// A budget sized to the hook's cap: Claude Code's `additionalContext`
-    /// cap, or the byte cap a [`with_byte_cap`] run set.
+    fn of(limit: TextLimit) -> Self {
+        Self { used: 0, limit, reserved: 0, refusals: 0 }
+    }
+
+    /// A budget sized to the hook's limit: the byte cap a [`with_byte_cap`]
+    /// run set, else what the harness's adapter reports. Where it reports
+    /// unknown, the budget is the quiet one ([`ways_hooks::QUIET_BYTES`]).
     pub fn hook() -> Self {
-        match HOOK_BYTE_CAP.load(Ordering::SeqCst) {
-            0 => Self::new(HOOK_CONTEXT_CAP),
-            cap => Self { bytes: true, ..Self::new(cap) },
-        }
+        let bytes = |max| TextLimit { max, unit: TextUnit::Bytes, over: Over::Dropped };
+        Self::of(match HOOK_BYTE_CAP.load(Ordering::SeqCst) {
+            0 => harness::hook_text().known().unwrap_or(bytes(ways_hooks::QUIET_BYTES)),
+            cap => bytes(cap),
+        })
     }
 
-    fn measure(&self, text: &str) -> usize {
-        if self.bytes {
-            text.len()
-        } else {
-            context_chars(text)
-        }
+    /// The size of `text` in this budget's units.
+    pub fn measure(&self, text: &str) -> usize {
+        self.limit.measure(text)
     }
 
     fn fits_chars(&self, n: usize) -> bool {
-        (self.used == 0 && !self.bytes) || self.used + n + self.reserved <= self.cap
+        (self.used == 0 && self.limit.over == Over::Preview) || self.used + n + self.reserved <= self.limit.max
     }
 
     /// Whether `text` would be admitted now. Charges nothing.
@@ -185,21 +183,60 @@ impl ContextBudget {
         }
     }
 
-    /// `text` cut to the room left, for a unit that must reach the agent even
-    /// when it does not fit whole, such as the core posture. Under a byte cap
-    /// it is the head of `text` up to the last line break that fits, followed
-    /// by [`CUT_NOTE`], or nothing when not even the note fits; as Claude Code
-    /// keeps the head of an output over its cap as a preview. Otherwise, and
-    /// when `text` fits, `text` as it is. Charges nothing.
-    pub fn cut_to_fit(&self, text: &str) -> String {
-        let room = self.cap.saturating_sub(self.used + self.reserved);
-        if !self.bytes || text.len() <= room {
-            return text.to_string();
+    /// The core posture in the room left: `index`, the ways its macro lists,
+    /// then `posture`, its own text, and the line that follows a compaction.
+    /// `line` gives that line within the units it is offered, or `None`.
+    ///
+    /// The index gives way first: it is cut where it does not fit beside the
+    /// posture and the line. Then the line names fewer ways, down to none, so
+    /// that a posture that fits alone stays whole. A posture that does not fit alone
+    /// is cut, and the line has its room before that cut, up to half of it.
+    /// A cut is at a line break and ends in [`CUT_NOTE`]. The agent can search
+    /// for a way it was not told of, and not for a rule. Charges nothing.
+    ///
+    /// References:
+    /// - ADR-715 item 3: the line after a compaction.
+    pub fn fit_core(&self, index: &str, posture: &str, line: impl FnOnce(usize) -> Option<String>) -> (String, Option<String>) {
+        const GAP: usize = 2;
+        let room = self.room();
+        let whole = format!("{index}{posture}");
+        let (size, own) = (self.measure(&whole), self.measure(posture));
+        if size == 0 {
+            return (whole, None);
         }
-        let Some(keep) = room.checked_sub(CUT_NOTE.len()) else { return String::new() };
-        let mut end = keep;
-        while !text.is_char_boundary(end) {
-            end -= 1;
+        let beside = if own <= room { room - own } else { room / 2 };
+        if own > room && self.cut(posture, room - beside).is_empty() {
+            return (String::new(), None);
+        }
+        let line = line(beside.saturating_sub(GAP));
+        let left = room - line.as_deref().map_or(0, |l| self.measure(l) + GAP);
+        if size <= left {
+            return (whole, line);
+        }
+        let Some(rest) = left.checked_sub(own) else { return (self.cut(posture, left), line) };
+        let index = self.cut(index, rest.saturating_sub(GAP));
+        let gap = if index.is_empty() { "" } else { "\n\n" };
+        (format!("{}{gap}{posture}", index.trim_start()), line)
+    }
+
+    /// The units left in this invocation.
+    fn room(&self) -> usize {
+        self.limit.max.saturating_sub(self.used + self.reserved)
+    }
+
+    /// The head of `text` up to the last line break that leaves room for
+    /// [`CUT_NOTE`] in `room` units, followed by the note, or nothing when not
+    /// even the note fits.
+    fn cut(&self, text: &str, room: usize) -> String {
+        let Some(keep) = room.checked_sub(self.measure(CUT_NOTE)) else { return String::new() };
+        let mut end = 0;
+        let mut taken = 0;
+        for (at, c) in text.char_indices() {
+            taken += self.measure(c.encode_utf8(&mut [0; 4]));
+            if taken > keep {
+                break;
+            }
+            end = at + c.len_utf8();
         }
         let head = &text[..end];
         let head = head.rfind('\n').map_or(head, |i| &head[..i]);
@@ -239,7 +276,7 @@ impl ContextBudget {
     }
 }
 
-/// What ends a unit [`ContextBudget::cut_to_fit`] cut short.
+/// What ends a text [`ContextBudget::fit_core`] cut short.
 pub const CUT_NOTE: &str = "\n\n[Cut to fit this hook's size limit.]";
 
 /// The byte cap the hook budgets of a [`with_byte_cap`] run take; 0 outside
@@ -341,9 +378,9 @@ fn log_way_suppressed(
 /// Where a way stands in its agent thread, as its `way_fired`,
 /// `way_redisclosed` and `way_suppressed` rows record it.
 struct RecordFields {
-    /// The thread's token position at the call. It dates the row and
-    /// decides nothing.
-    tick: u64,
+    /// The thread's token position at the call, `None` when unknown. It
+    /// dates the row and decides nothing.
+    tick: Option<u64>,
     /// How many times the agent has read the way since its showing.
     reads: u64,
     /// The compactions before the way may return: on a fire row counted
@@ -357,23 +394,20 @@ struct RecordFields {
 
 impl RecordFields {
     /// The fields of a fire row, for a showing `thread` does not hold yet.
-    fn fired(thread: &shown::Thread, id: &str, tick: u64) -> Self {
+    fn fired(thread: &shown::Thread, id: &str, tick: Option<u64>) -> Self {
         let reads = thread.showing(id).map_or(0, |s| s.reads);
         RecordFields { tick, reads, left: shown::return_after(reads), epoch: thread.epoch() }
     }
 
     /// The fields of a suppressed row, for way `id` as `thread` records it.
-    fn of(thread: &shown::Thread, id: &str, tick: u64) -> Self {
+    fn of(thread: &shown::Thread, id: &str, tick: Option<u64>) -> Self {
         let left = thread.standing(id).compactions_left().filter(|left| *left > 0);
         RecordFields { tick, reads: thread.showing(id).map_or(0, |s| s.reads), left, epoch: thread.epoch() }
     }
 
     fn fields(&self) -> Vec<(&'static str, String)> {
-        let mut out = vec![
-            ("token_position", self.tick.to_string()),
-            ("reads", self.reads.to_string()),
-            ("compaction_epoch", self.epoch.to_string()),
-        ];
+        let mut out: Vec<(&'static str, String)> = self.tick.map(|t| ("token_position", t.to_string())).into_iter().collect();
+        out.extend([("reads", self.reads.to_string()), ("compaction_epoch", self.epoch.to_string())]);
         if let Some(left) = self.left {
             out.push(("compactions_left", left.to_string()));
         }
@@ -577,7 +611,7 @@ pub fn subagent_way(id: &str, session_id: &str, scope: &str) -> Result<String> {
 /// Record a way injected at SubagentStart as shown to the subagent: its
 /// record, marker, token position and epoch, as [`way_scored`] records a
 /// fire. Without it the subagent's first match would deliver the way again.
-/// The tick is the subagent's token position, 0 before its transcript exists.
+/// The tick is the subagent's token position ([`session::token_position`]).
 /// Skipped when the payload named no agent: the showing is not main's.
 ///
 /// References:
@@ -592,14 +626,14 @@ fn record_injected(id: &str, session_id: &str, way_file: &Path) {
     let mut thread = shown::lock_thread(session_id);
     thread.show(id, thread.epoch());
     drop(thread);
-    stamp_disclosure(id, session_id, session::get_token_position(session_id));
+    stamp_disclosure(id, session_id, session::token_position(session_id));
 }
 
 /// Stamp that a way was disclosed to the session at `tick`: its marker, token
 /// position and epoch. Returns the epoch stamped. Injection and a pull
 /// (ADR-701 §5) both end here, so a pulled way reads as shown to every reader
 /// of these stamps.
-fn stamp_disclosure(id: &str, session_id: &str, tick: u64) -> u64 {
+fn stamp_disclosure(id: &str, session_id: &str, tick: Option<u64>) -> u64 {
     session::stamp_way_marker(id, session_id, tick);
     session::stamp_way_tokens(id, session_id, tick);
     let epoch = session::get_epoch(session_id);
@@ -701,7 +735,7 @@ pub fn way_scored(
     }
     // One transcript read per fire: the same tick dates the row and the
     // stamps below.
-    let token_pos = session::get_token_position(session_id);
+    let token_pos = session::token_position(session_id);
     // A way held by the thread's record logs once per context window; a
     // context-cap or deadline withhold logs every time (it is rare, and each
     // one is a missed delivery).
@@ -1088,8 +1122,17 @@ fn version_footer() -> String {
     format!("\n---\n_Ways version: {}_", crate::LONG_VERSION)
 }
 
+/// The session preamble whole, as `ways show core` prints it.
 pub fn core(session_id: &str) -> Result<String> {
+    let (index, posture) = core_parts(session_id)?;
+    Ok(index + &posture)
+}
+
+/// The session preamble in two parts: what the core macro prints, which lists
+/// the ways, and the posture's own text with its footer.
+pub(crate) fn core_parts(session_id: &str) -> Result<(String, String)> {
     let ways_dir = crate::paths::shipped_ways_root();
+    let mut index = String::new();
     let mut output = String::new();
 
     // Run the macro for the dynamic ways table
@@ -1098,8 +1141,8 @@ pub fn core(session_id: &str) -> Result<String> {
         let project_dir = crate::util::project_dir();
         let run = MacroRun { session_id, project_dir: &project_dir, scope: "agent" };
         if let Some(out) = run_macro(&macro_file, &run) {
-            output.push_str(&out);
-            output.push('\n');
+            index.push_str(&out);
+            index.push('\n');
         }
     }
 
@@ -1132,7 +1175,7 @@ pub fn core(session_id: &str) -> Result<String> {
         session::stamp_core(session_id);
     }
 
-    Ok(output)
+    Ok((index, output))
 }
 
 // ── ways show attend/<signal> ──────────────────────────────────

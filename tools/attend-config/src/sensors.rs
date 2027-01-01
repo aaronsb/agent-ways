@@ -97,7 +97,7 @@ pub fn removed_files(dir: &Path) -> Vec<(&'static str, PathBuf)> {
 /// when a shipped keepwarm sensor file switched keepwarm on, and whether
 /// their `enabled` comes to false. The project's file wins over the user's,
 /// as the layers did, and a file that does not set `enabled` leaves it to
-/// the one below. The shipped file is gone, and `mods.attend.keepwarm` is
+/// the one below. The shipped file is gone, and `attend.keepwarm` is
 /// the switch; `enabled: false` was the documented opt-out, so `attend
 /// keepwarm check` honours it for one release rather than start waking a
 /// session that opted out. `None` when neither file exists.
@@ -122,7 +122,7 @@ pub fn legacy_keepwarm_note(paths: &[PathBuf], off: bool) -> String {
     let (verb, it) = if names.len() == 1 { ("switches", "the file") } else { ("switch", "the files") };
     let honoured = if off { "; this release still honours their enabled: false as an opt-out, and the next one will not" } else { "" };
     format!(
-        "{} no longer {verb} keepwarm: set `ways settings set mods.attend.keepwarm off` (or on) and delete {it}{honoured}",
+        "{} no longer {verb} keepwarm: set `ways settings set attend.keepwarm off` (or on) and delete {it}{honoured}",
         names.join(" and ")
     )
 }
@@ -594,7 +594,7 @@ pub fn file_layer(name: &str, origin: Origin, path: Option<&Path>, text: &str) -
         Origin::User => ("user", LayerScope::User),
         Origin::Project => ("project", LayerScope::Project),
     };
-    Layer { name: label.into(), file: crate::schema::SENSOR_FILE, scope, path: path.map(Path::to_path_buf), accepted, findings, present: true, aliases: &[] }
+    Layer { name: label.into(), file: crate::schema::SENSOR_FILE, scope, path: path.map(Path::to_path_buf), accepted, findings, present: true, aliases: &[], former: &[] }
 }
 
 /// The sensor a file at `path` holds, and the layer it is: a `.yaml` file in

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From agent-ways: https://github.com/aaronsb/agent-ways
 
-//! The single source of truth for a model's context window (ADR-166).
+//! Claude Code's answer for a model's context window, and the only resolver
+//! of it.
 //!
 //! The window is the denominator of nearly everything downstream: the
 //! `ways context` gauge divides by it, and `sensor-peers` reports peer pressure as a fraction of it. It
@@ -19,6 +20,12 @@
 //! * **A wrong window used to be indistinguishable from a right one.** So the
 //!   resolver reports *how* it arrived at the number ([`WindowSource`]), and a
 //!   default is surfaced as a default rather than passed off as a detection.
+//!
+//! References:
+//! - ADR-166: one resolver, and the order of its sources.
+//! - ADR-521 item 2: the window is a limit this adapter reports.
+
+use harness_api::{ContextWindow, Owner, WindowSource};
 
 /// Window assumed for a model we do not recognize.
 ///
@@ -98,36 +105,6 @@ const MODEL_ALIASES: &[(&str, u64)] = &[
     ("haiku", 200_000),
 ];
 
-/// How a window was arrived at. Carried alongside the number so a default is
-/// never mistaken for a detection (ADR-166).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowSource {
-    /// `CLAUDE_CONTEXT_WINDOW` was set.
-    EnvOverride,
-    /// The model id was found in [`MODEL_WINDOWS`].
-    ModelTable,
-    /// Nothing matched; [`DEFAULT_WINDOW`] was assumed.
-    Default,
-}
-
-impl WindowSource {
-    /// Stable wire name, as emitted by `ways context --json`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            WindowSource::EnvOverride => "env_override",
-            WindowSource::ModelTable => "model_table",
-            WindowSource::Default => "default",
-        }
-    }
-}
-
-/// A resolved context window and the provenance of that answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ContextWindow {
-    pub tokens: u64,
-    pub source: WindowSource,
-}
-
 /// Look up a model id in the table. `None` when unrecognized or a sentinel.
 ///
 /// Model ids are matched as a boundary-delimited component of the string, so the
@@ -167,6 +144,15 @@ fn contains_component(model: &str, id: &str) -> bool {
         let after_ok = !after.chars().next().is_some_and(alnum);
         before_ok && after_ok
     })
+}
+
+/// The window of a session that ran `model`, as `owner`'s: the operator's
+/// override applies to the caller's own session alone.
+pub fn window_for(owner: Owner, model: Option<&str>) -> ContextWindow {
+    match owner {
+        Owner::Own => resolve(model),
+        Owner::Foreign => resolve_for_foreign_session(model),
+    }
 }
 
 /// Resolve a window from the model table alone, with **no** environment override.
@@ -424,12 +410,5 @@ mod tests {
             resolve_for_foreign_session(None).source,
             WindowSource::Default
         );
-    }
-
-    #[test]
-    fn source_wire_names_are_stable() {
-        assert_eq!(WindowSource::EnvOverride.as_str(), "env_override");
-        assert_eq!(WindowSource::ModelTable.as_str(), "model_table");
-        assert_eq!(WindowSource::Default.as_str(), "default");
     }
 }

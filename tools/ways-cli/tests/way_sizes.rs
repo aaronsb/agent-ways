@@ -19,6 +19,8 @@
 //! - ADR-420 item 6: each harness's hook output carries its own size limit,
 //!   read from the adapter.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 /// The byte budget each adapter that sets one gives a hook event. A new
@@ -139,6 +141,7 @@ mod macros {
         let path = std::env::join_paths(shims.iter().copied().chain([bin]).map(Path::to_path_buf).chain(std::env::split_paths(&system))).unwrap();
         let mut cmd = Command::new("bash");
         cmd.arg(script).args(args).current_dir(project).env("PATH", path).env("CLAUDE_PROJECT_DIR", project).env_remove("ADR_UNIVERSAL_TOOL");
+        cmd.env("XDG_RUNTIME_DIR", common::runtime_dir());
         cmd.envs(vars.iter().map(|(k, v)| (*k, v)));
         match project.join("docs/scripts/adr").is_file() {
             true => cmd.env("WAYS_ADR_TOOL", "docs/scripts/adr"),

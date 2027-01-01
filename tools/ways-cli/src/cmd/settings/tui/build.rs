@@ -63,21 +63,24 @@ fn is_statusline(b: &Bound) -> bool {
 /// settings are two tabs beside ways': its governor, engagement and
 /// cleanup, and its sensors. The mods' section, which ways owns, has a tab
 /// of its own after them, with a group per mod, and the harnesses section
-/// after the mods: Claude Code's extensions are the mods.
+/// after the mods: Claude Code's extensions are the mods. The attend mod's
+/// group holds its install alone, since what else it reads is attend's own,
+/// the same for every agent, and on attend's tab.
 ///
 /// References:
 /// - ADR-504 §8: attend's two tabs.
 /// - ADR-406, ADR-512: the mods' section, which ways owns.
 /// - ADR-520 item 4: the harnesses section, and the mods as Claude Code's
 ///   extensions.
+/// - ADR-521 item 1: attend's options are the same for every agent.
 pub const TABS: [Tab; 7] = [
     Tab::root("ways"),
     Tab::root("matching"),
     Tab::root("gate"),
     Tab::root("install"),
-    Tab { name: "attend", prefix: "attend", skip: &["attend.sensors"], also: &[] },
+    Tab { name: "attend", prefix: "attend", skip: &["attend.sensors", "attend.install"], also: &[] },
     Tab { name: "sensors", prefix: "attend.sensors", skip: &[], also: &[] },
-    Tab { name: "mod", prefix: "mods", skip: &[], also: &["harnesses"] },
+    Tab { name: "mod", prefix: "mods", skip: &[], also: &["harnesses", "attend.install"] },
 ];
 
 /// The tab named `name`.
@@ -372,6 +375,34 @@ fn head_groups(g: &mut Node, name: &str) {
     }
 }
 
+/// The targets the user file among `layers` lists, or the default ones.
+fn targets_of(layers: &[Layer]) -> Vec<ways_core::config::Target> {
+    layers
+        .iter()
+        .find(|l| l.file == ways_core::settings::FILE && l.scope == agent_settings::LayerScope::User)
+        .and_then(|l| l.get(&["targets".into()]).and_then(|v| serde_yaml::from_value(v.clone()).ok()))
+        .unwrap_or_else(|| ways_core::config::Config::default().targets())
+}
+
+/// The user file and the settings file of the home `dir`, as the agent
+/// `kind` there reads them.
+///
+/// References:
+/// - ADR-521 item 1: a value for one agent goes in the settings file of its
+///   home.
+fn home_layers(kind: harness_api::HarnessKind, dir: &Path, user: &[Layer]) -> Vec<Layer> {
+    use agent_settings::LayerScope;
+    use ways_core::settings::{FILE, SCHEMA};
+    let read = |scope, path: &Path| Layer::read_for(&SCHEMA, "home", FILE, scope, path, Some(kind.as_str()));
+    let mut out = Vec::new();
+    for l in user.iter().filter(|l| l.file == FILE) {
+        let targets: Vec<ways_core::config::Target> = l.get(&["targets".into()]).and_then(|v| serde_yaml::from_value(v.clone()).ok()).unwrap_or_default();
+        out.extend(l.path.as_deref().map(|p| read(LayerScope::User, p)));
+        out.extend(targets.iter().filter(|t| t.harness_kind() == Some(kind) && t.matches_dir(dir)).map(|t| read(LayerScope::Target, &t.config_path())));
+    }
+    out
+}
+
 impl Ways {
     /// The keys of a tab: every concrete key under it, each sensor's on the
     /// sensors tab, and a toggle for each way of the corpus on the ways tab.
@@ -390,16 +421,6 @@ impl Ways {
             keys.extend(self.reg.lookup("ways.statusline"));
             for d in harness_api::REGISTRY.iter().filter(|d| d.statusline.is_some()) {
                 keys.extend(self.reg.lookup(&format!("harnesses.{}.statusline.path", d.harness)));
-            }
-        }
-        if tab.name == "mod" {
-            // Give a newly enrolled harness its listening control even
-            // before any overrides have been written.
-            for d in harness_api::REGISTRY.iter().filter(|d| d.scheduled_wake) {
-                let key = format!("harnesses.{}.extensions.attend.listening", d.harness);
-                if !keys.iter().any(|b| b.name() == key) {
-                    keys.extend(self.reg.lookup(&key));
-                }
             }
         }
         if tab.name == "ways" {
@@ -497,6 +518,8 @@ impl Ways {
             })
             .collect();
         let mut statusline = Vec::new();
+        let targets = targets_of(layers);
+        let mut docs_read: BTreeMap<PathBuf, Value> = BTreeMap::new();
         for b in self.keys_of(tab, layers, &scopes) {
             files.insert(b.spec.file);
             let segs = segments(&b);
@@ -562,6 +585,16 @@ impl Ways {
                         ));
                     }
                     let shown = tilde(&path, home);
+                    if b.spec.section == ways_core::settings::ATTEND_SECTION {
+                        let doc = docs_read.entry(path.clone()).or_insert_with(|| {
+                            let text = std::fs::read(&path).map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+                            agent_settings::load::parse_text(&text, None).unwrap_or_default()
+                        });
+                        if let Some(r) = ways_core::settings::reach(&b.name(), &targets, doc) {
+                            let removes = Some(("removes", r.removes_text())).filter(|(_, r)| !r.is_empty());
+                            s = s.effects(std::iter::once(("reaches", r.agents)).chain(removes).collect());
+                        }
+                    }
                     s = s.store(layer, path, b.name()).shown_as(shown);
                 }
             }
@@ -921,21 +954,19 @@ impl Ways {
                     actions.push(enroll(label, super::homes::force_command(&arg, kind), &warning).key('F'));
                 }
                 actions.push(Action::new("preview", format!("{preview} --what-if")).reads().reports().key('p').doc("Show what installation would change."));
-                if row.enabled == Some(true) {
-                    let key = if kind == harness_api::HarnessKind::ClaudeCode {
-                        "mods.attend.listening".to_string()
-                    } else {
-                        format!("harnesses.{kind}.extensions.attend.listening")
-                    };
-                    if let Some(Value::String(mode)) = self.value(&key, user) {
+                let layers = home_layers(kind, &row.dir, user);
+                if row.enabled == Some(true) && self.value("attend.enabled", &layers) == Some(Value::Bool(false)) {
+                    doc.push_str("\nAttend · switched off in this home (attend.enabled is false). Its messages wait in the inbox.");
+                } else if row.enabled == Some(true) {
+                    if let Some(Value::String(mode)) = self.value("attend.listening", &layers) {
                         let (label, next) = if mode == "active" { ("pause listening", "dormant") } else { ("start listening", "active") };
-                        doc.push_str(&format!("\nAttend · {mode} for your {name} homes. L changes this user default. Projects may override it. Active listening can start billable turns."));
+                        doc.push_str(&format!("\nAttend · {mode} in this home. L changes it for this home, in the home's own settings. Projects may override it. Active listening can start billable turns."));
                         actions.push(
-                            Action::new(label, format!("ways settings set {key} {next}"))
+                            Action::new(label, format!("ways settings set attend.listening {next} --target {arg}"))
                                 .key('L')
                                 .confirm()
-                                .doc(format!("Set Attend to {next} across your {name} homes. Active listening can start billable turns."))
-                                .touches("user settings"),
+                                .doc(format!("Set Attend to {next} in this {name} home, and in no other. Active listening can start billable turns."))
+                                .touches("this home's settings"),
                         );
                     }
                 }

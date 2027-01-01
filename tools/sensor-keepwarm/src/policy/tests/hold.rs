@@ -343,7 +343,7 @@ fn an_awaited_reply_behaves_as_before_when_the_hold_lapses() {
 fn the_horizon_and_the_morning_come_from_the_settings() {
     let doc = |h: &str, m: &str| {
         format!(
-            r#"{{"keys":{{"mods.attend.continuity.operator_horizon":{{"value":"{h}"}},"mods.attend.continuity.morning":{{"value":"{m}"}},"mods.attend.continuity.timezone":{{"value":"America/Denver"}}}}}}"#
+            r#"{{"keys":{{"attend.continuity.operator_horizon":{{"value":"{h}"}},"attend.continuity.morning":{{"value":"{m}"}},"attend.continuity.timezone":{{"value":"America/Denver"}}}}}}"#
         )
     };
     let c = Config::from_settings(Some(&doc("8h30m", "07:45")));
@@ -414,11 +414,11 @@ fn a_hold_that_ends_early_shows_as_ended() {
     assert_eq!((v.decision, v.until, v.pings), (Some("ended"), Some(first + 50 * MIN), Some(14)), "{v:?}");
     assert_eq!(
         v.reason.as_deref(),
-        Some("the relay stopped on a decision: the hold ended before 09:00: mods.attend.continuity.keepalive is false; the cache lapses until the operator's next prompt")
+        Some("the relay stopped on a decision: the hold ended before 09:00: attend.continuity.keepalive is false; the cache lapses until the operator's next prompt")
     );
     assert_eq!(
         hold::card_line(&s.state.policy).as_deref(),
-        Some("hold        ended before 09:00: mods.attend.continuity.keepalive is false · the relay stopped on a decision")
+        Some("hold        ended before 09:00: attend.continuity.keepalive is false · the relay stopped on a decision")
     );
 
     let c = known(cfg());
@@ -433,7 +433,7 @@ fn a_hold_that_ends_early_shows_as_ended() {
     assert_eq!(d.action, Action::Finish, "{d:?}");
     let v = hold::view(&s.state.policy);
     assert_eq!((v.decision, v.until, v.pings), (Some("ended"), Some(first + 50 * MIN), Some(9)), "{v:?}");
-    assert!(v.reason.as_deref().is_some_and(|r| r.contains("mods.attend.continuity.keepalive is false")), "{v:?}");
+    assert!(v.reason.as_deref().is_some_and(|r| r.contains("attend.continuity.keepalive is false")), "{v:?}");
 }
 
 /// The first ping after a relay stop's compaction reads the compacted

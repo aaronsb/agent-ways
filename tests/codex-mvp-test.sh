@@ -5,6 +5,12 @@
 
 # Exercise the suite without a Codex account, network, or host configuration.
 set -euo pipefail
+# The installer looks for running Codex processes, so a Codex session open on
+# this machine would block it. A process namespace of its own hides them;
+# where the system allows none, close Codex before you run this.
+if [[ -z ${CODEX_MVP_ALONE:-} ]] && unshare -Urpf --mount-proc true 2>/dev/null; then
+    CODEX_MVP_ALONE=1 exec unshare -Urpf --mount-proc bash "$0" "$@"
+fi
 cd "$(dirname "$0")/.."
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
@@ -153,7 +159,7 @@ cat > "$home/roster/attend" <<'HOST'
 echo "$ATTEND_WAKE_ATTACHMENT" >> "$HOME/hosts"
 HOST
 chmod +x "$home/roster/agent-ways-codex" "$home/roster/attend"
-fixture ways settings set harnesses.codex.extensions.attend.listening active --project "$home/active"
+fixture ways settings set attend.listening active --project "$home/active"
 fixture python3 - <<'PY'
 from contextlib import ExitStack
 import json

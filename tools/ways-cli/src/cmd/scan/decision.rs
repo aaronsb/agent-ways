@@ -103,7 +103,7 @@ impl Record {
     }
 
     /// [`Record::begin`] at a token position the scan already read.
-    pub(super) fn begin_at(ctx: &Context<'_>, token_position: u64) -> Self {
+    pub(super) fn begin_at(ctx: &Context<'_>, token_position: Option<u64>) -> Self {
         Record::new(ctx, &scan_id(), &agent_fmt::when::now_utc_iso(), &crate::session::current_agent(), token_position)
     }
 
@@ -123,7 +123,7 @@ impl Record {
             scan_id,
             &agent_fmt::when::now_utc_iso(),
             &crate::session::current_agent(),
-            crate::session::get_token_position(ctx.session),
+            crate::session::token_position(ctx.session),
         )
     }
 
@@ -131,11 +131,12 @@ impl Record {
     #[cfg(test)]
     pub(super) fn for_test() -> Self {
         let ctx = Context { surface: Surface::Prompt, hook_event: "UserPromptSubmit", scope: "agent", project: "/p", session: "s", epoch: 1, turn_start: true };
-        Record::new(&ctx, "test", "2026-10-05T00:00:00Z", "main", 0)
+        Record::new(&ctx, "test", "2026-10-05T00:00:00Z", "main", Some(0))
     }
 
-    /// [`Record::begin`] with every read given.
-    fn new(ctx: &Context<'_>, scan_id: &str, ts: &str, agent: &str, token_position: u64) -> Self {
+    /// [`Record::begin`] with every read given. An unknown token position is
+    /// written as null.
+    fn new(ctx: &Context<'_>, scan_id: &str, ts: &str, agent: &str, token_position: Option<u64>) -> Self {
         let epoch = ctx.epoch;
         let mut head = Map::new();
         head.insert("ts".into(), ts.into());
@@ -391,7 +392,7 @@ mod tests {
     }
 
     fn record(surface: Surface) -> Record {
-        Record::new(&ctx(surface), "abc-1", "2026-10-05T00:00:00Z", "main", 1234)
+        Record::new(&ctx(surface), "abc-1", "2026-10-05T00:00:00Z", "main", Some(1234))
     }
 
     type Events = std::cell::RefCell<Vec<Vec<(String, String)>>>;
@@ -516,7 +517,7 @@ mod tests {
 
     #[test]
     fn a_task_record_says_task() {
-        let mut r = Record::new(&Context { turn_start: false, epoch: 1, ..ctx(Surface::Task) }, "x", "t", "main", 0);
+        let mut r = Record::new(&Context { turn_start: false, epoch: 1, ..ctx(Surface::Task) }, "x", "t", "main", Some(0));
         r.hit("w", 1, "keyword", None, "stashed", None);
         let v = r.to_json();
         assert_eq!((v["surface"].as_str(), v["turn_start"].as_bool()), (Some("task"), Some(false)));

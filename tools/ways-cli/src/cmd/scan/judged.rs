@@ -124,6 +124,7 @@ pub(super) fn configured() -> Config {
 pub(super) struct Scan {
     pub config: Config,
     session_id: String,
+    /// `None` when unknown, and while the gate is off.
     tick: Option<u64>,
 }
 
@@ -133,12 +134,12 @@ impl Scan {
     }
 
     fn with(config: Config, session_id: &str) -> Scan {
-        let tick = (config != Config::Off).then(|| crate::session::get_token_position(session_id));
+        let tick = if config == Config::Off { None } else { crate::session::token_position(session_id) };
         Scan { config, session_id: session_id.to_string(), tick }
     }
 
     pub(super) fn is_on(&self) -> bool {
-        self.tick.is_some()
+        self.config != Config::Off
     }
 
     /// The read-only refire check. With the gate off every candidate reads
@@ -194,18 +195,18 @@ pub(super) fn run(
     wait: Duration,
     mut show: impl FnMut(&Candidate) -> &'static str,
 ) {
-    let Some(tick) = scan.tick else {
+    if !scan.is_on() {
         for c in candidates {
             show(c);
         }
         return;
-    };
+    }
     let judged = judge(lane, scan, candidates, turns(), wait);
     let shown: Vec<Shown<'_>> = candidates
         .iter()
         .map(|c| Shown { candidate: c, result: decision::block_result(&judged.gate.blocked, &c.key).unwrap_or_else(|| show(c)) })
         .collect();
-    finish(lane, judged, &shown, tick);
+    finish(lane, judged, &shown, scan.tick);
 }
 
 /// The post-tool lane: the ways whose postchecks asked to fire on a
@@ -311,7 +312,7 @@ pub(super) struct Shown<'a> {
 
 /// Ends the judge step once the lane has shown its ways: writes the scan's
 /// decision record when it had a candidate, then [`detach`]es.
-fn finish(lane: &Lane, judged: Judged, shown: &[Shown<'_>], tick: u64) {
+fn finish(lane: &Lane, judged: Judged, shown: &[Shown<'_>], tick: Option<u64>) {
     if shown.is_empty() {
         return;
     }
@@ -983,7 +984,7 @@ mod tests {
         let call = Turn { role: Role::Assistant, text: "About to run: x".into() };
         let brief = Turn { role: Role::User, text: "brief".into() };
         for (turns, want) in [(vec![brief, call.clone()], "found"), (vec![call], "none")] {
-            let mut hook = decision::Record::begin_at(&lane.context(0), 1);
+            let mut hook = decision::Record::begin_at(&lane.context(0), Some(1));
             close_judge(&mut hook, &gate, &turns);
             assert_eq!(hook.to_json()["judge"]["request"], want);
             let job: Job = serde_json::from_value(serde_json::json!({

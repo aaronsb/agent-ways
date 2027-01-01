@@ -40,6 +40,10 @@ pub struct Unread {
     pub held_back: usize,
     /// Whether the drain delivers to this session (`attend listen`).
     pub listening: bool,
+    /// Why attend delivers nothing here while it is switched off, as
+    /// `attend listen status` says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switched_off: Option<String>,
     /// A message that would wake the session is waiting and its prompt
     /// cache has lapsed, so nothing wakes it: what waits goes with the
     /// operator's next turn (ADR-406 item 2).
@@ -95,11 +99,13 @@ pub fn unread() -> Unread {
     // Read only when something that would wake the session waits: the
     // clock costs a `ways` run, and with nothing to hold there is no hold
     // to report.
+    let switched_off = crate::verbs::listen::switched_off(&me);
     let cache_lapsed = scan.delivered.iter().any(|d| d.wakes) && crate::util::held_for_cache(&me);
     Unread {
         unread: scan.delivered.len(),
         held_back: scan.held_back,
-        listening,
+        listening: listening && switched_off.is_none(),
+        switched_off,
         cache_lapsed,
         rooms,
     }

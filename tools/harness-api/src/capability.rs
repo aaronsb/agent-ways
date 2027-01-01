@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 ///
 /// References:
 /// - ADR-520 item 7: the capability declaration.
+/// - ADR-521 item 2: the last five rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Facility {
     HookSessionStart,
@@ -44,11 +45,16 @@ pub enum Facility {
     TaskList,
     MemoryDir,
     HarnessTools,
+    CompactionSignal,
+    TokenPosition,
+    IdleWake,
+    MessageQueue,
+    HookBackground,
 }
 
 impl Facility {
     /// Every facility, in the order `features.yaml` lists them.
-    pub const ALL: [Facility; 28] = [
+    pub const ALL: [Facility; 33] = [
         Facility::HookSessionStart,
         Facility::HookPrompt,
         Facility::HookPreTool,
@@ -77,6 +83,11 @@ impl Facility {
         Facility::TaskList,
         Facility::MemoryDir,
         Facility::HarnessTools,
+        Facility::CompactionSignal,
+        Facility::TokenPosition,
+        Facility::IdleWake,
+        Facility::MessageQueue,
+        Facility::HookBackground,
     ];
 
     /// The facility's key in `features.yaml`, such as `hook:prompt`.
@@ -110,6 +121,11 @@ impl Facility {
             Facility::TaskList => "task-list",
             Facility::MemoryDir => "memory-dir",
             Facility::HarnessTools => "harness-tools",
+            Facility::CompactionSignal => "compaction-signal",
+            Facility::TokenPosition => "token-position",
+            Facility::IdleWake => "idle-wake",
+            Facility::MessageQueue => "message-queue",
+            Facility::HookBackground => "hook-background",
         }
     }
 
@@ -145,6 +161,11 @@ impl Facility {
             Facility::TaskList => "a task list",
             Facility::MemoryDir => "a memory folder",
             Facility::HarnessTools => "the built-in tools a skill names",
+            Facility::CompactionSignal => "a report that a session was compacted",
+            Facility::TokenPosition => "the session's token count",
+            Facility::IdleWake => "a way to start a turn in an idle session",
+            Facility::MessageQueue => "a queue for a busy or closed session",
+            Facility::HookBackground => "a hook that does not hold up the tool",
         }
     }
 }
@@ -229,6 +250,13 @@ impl std::error::Error for Unsupported {}
 
 /// Claude Code's facilities. agent-ways was built on Claude Code, and
 /// `features.yaml`'s Claude Code column is checked against it.
+///
+/// References:
+/// - ADR-406 item 6: attend uses none of Claude Code's own messaging between
+///   sessions.
+/// - Claude Code subagents documentation, "Auto-compaction",
+///   <https://code.claude.com/docs/en/sub-agents.md>: a subagent compacts on
+///   its own, recorded in its own transcript.
 pub(crate) fn claude_code(f: Facility) -> Support {
     match f {
         Facility::HookSessionStart
@@ -258,15 +286,32 @@ pub(crate) fn claude_code(f: Facility) -> Support {
         | Facility::Statusline
         | Facility::TaskList
         | Facility::MemoryDir
-        | Facility::HarnessTools => Support::Supported,
+        | Facility::HarnessTools
+        | Facility::TokenPosition
+        | Facility::IdleWake
+        | Facility::HookBackground => Support::Supported,
+        Facility::CompactionSignal => {
+            Support::Partial("SessionStart reports the main conversation's compaction as its source; a subagent compacts on its own, and Claude Code's documentation does not say that any hook reports it")
+        }
+        Facility::MessageQueue => {
+            Support::Partial("Claude Code's own cross-session messages queue for a live session, and attend does not use them; nothing is known to hold a message for a closed session")
+        }
     }
 }
 
 /// Codex's facilities, as far as codex-cli 0.178.0 was read and observed.
-/// A facility nobody has checked is unknown.
+/// A facility nobody has checked is unknown. The last five rows were read in
+/// Codex 0.180.0's source and hooks documentation, not observed:
+/// `core/src/hook_runtime.rs`, `hooks/src/events/model_request.rs`,
+/// `hooks/src/engine/command_runner.rs` and
+/// `app-server-protocol/src/protocol/common.rs`.
 ///
 /// References:
 /// - ADR-520's basis: what was read and observed of codex-cli 0.178.0.
+/// - ADR-521 item 2: the features an adapter reports.
+/// - Codex hooks documentation, "Common input fields", "PreModelRequest and
+///   PostModelRequest" and "Run hooks in the background",
+///   <https://learn.chatgpt.com/docs/hooks>.
 pub(crate) fn codex(f: Facility) -> Support {
     match f {
         Facility::HookSessionStart
@@ -278,7 +323,19 @@ pub(crate) fn codex(f: Facility) -> Support {
         | Facility::Mcp
         | Facility::McpRegister
         | Facility::Statusline
-        | Facility::SkillsDir => Support::Supported,
+        | Facility::SkillsDir
+        | Facility::HookBackground => Support::Supported,
+        Facility::CompactionSignal => Support::Partial("SessionStart reports the main thread's compaction as its source; a subagent's own runs PostCompact with its agent_id, and agent-ways registers no hook for that"),
+        Facility::TokenPosition => {
+            Support::Partial("Codex gives token counts only to a PostModelRequest hook, without the window's size, and agent-ways registers none; Codex says the format of the transcript, which holds both, may change")
+        }
+        Facility::IdleWake if cfg!(target_os = "linux") => {
+            Support::Partial("the local app server's turn/start wakes an idle thread; agent-ways uses it on Linux, for one interactive terminal it can identify")
+        }
+        Facility::IdleWake => Support::Unsupported("agent-ways identifies the Codex terminal it may wake through /proc, which only Linux has"),
+        Facility::MessageQueue => {
+            Support::Partial("the app server's thread/queue methods, marked experimental, hold a message and start a turn for it once the thread is idle; attend keeps messages in its own inbox, since a queued one costs a turn of its own and the terminal does not show it")
+        }
         Facility::HookPreCompact => {
             Support::Partial("PreCompact honours systemMessage and can stop the compaction, but cannot supply the compaction instructions")
         }

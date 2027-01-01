@@ -51,12 +51,19 @@ pub struct Descriptor {
     /// activation driver asks for its spec; `None` while the suite ships
     /// none, and then the harness joins no default target list.
     pub host: Option<&'static str>,
-    /// The host supports the wake protocol driven by Attend's sensor loop.
-    pub scheduled_wake: bool,
     /// The facility table: each facility's support in this harness. A
     /// function with one exhaustive match, so a new facility forces an
     /// answer from every harness at compile time.
     pub facilities: fn(Facility) -> Support,
+    /// The options every agent shares that agent-ways has no reader for in
+    /// this harness, each a name or a prefix ending in a dot, with why. The
+    /// facility table says what the harness offers; this says what
+    /// agent-ways does with it there.
+    ///
+    /// References:
+    /// - ADR-521 item 1: `ways settings` shows whether a harness can honour
+    ///   an option.
+    pub unread_options: &'static [(&'static str, &'static str)],
 }
 
 /// The MCP client's name at initialize and the key in tools/call's
@@ -150,9 +157,35 @@ impl Home {
 }
 
 impl Descriptor {
+    /// Why agent-ways reads the option `name` nowhere in this harness, where
+    /// it does not.
+    pub fn unread(&self, name: &str) -> Option<&'static str> {
+        self.unread_options.iter().find(|(o, _)| name == *o || o.ends_with('.') && name.starts_with(o)).map(|(_, why)| *why)
+    }
+
     /// This harness's support for `f`.
     pub fn support(&self, f: Facility) -> Support {
         (self.facilities)(f)
+    }
+
+    /// Whether this harness offers `f`, wholly or in part. A facility nobody
+    /// has checked counts as missing, the quieter reading.
+    ///
+    /// References:
+    /// - ADR-521 item 2: unknown is an answer, and the engine then starts no
+    ///   turn.
+    pub fn offers(&self, f: Facility) -> bool {
+        matches!(self.support(f), Support::Supported | Support::Partial(_))
+    }
+
+    /// Whether attend's own sensor host wakes this harness's idle sessions:
+    /// a turn can be started from outside, and the harness runs no module of
+    /// ours that polls and starts it from inside.
+    ///
+    /// References:
+    /// - ADR-521 item 4: delivery is chosen by feature.
+    pub fn wakes_through_host(&self) -> bool {
+        self.host.is_some() && self.offers(Facility::IdleWake) && !self.offers(Facility::Mod)
     }
 
     /// `Ok` unless this harness declares `f` unsupported. An operation that
@@ -238,9 +271,20 @@ const CLAUDE_CODE: Descriptor = Descriptor {
     home: Home { var: Some("CLAUDE_CONFIG_DIR"), var_subdir: None, default: Some(".claude") },
     version_args: &["--version"],
     host: Some("ways"),
-    scheduled_wake: false,
     facilities: capability::claude_code,
+    unread_options: &[],
 };
+
+/// attend's options that only the attend mod in Claude Code acts on, or that
+/// the wake in Codex never asks for.
+const CODEX_UNREAD: &[(&str, &str)] = &[
+    ("attend.keepwarm", KEEPWARM_ONLY),
+    ("attend.continuity.", KEEPWARM_ONLY),
+    ("attend.headless_poll", "only the attend mod in Claude Code polls in a run without a terminal"),
+    ("attend.install", "it installs the attend mod in Claude Code; in Codex attend comes with the agent-ways plugin"),
+    ("attend.wake_on_cold", "attend's wake in Codex holds nothing back for a cold prompt cache"),
+];
+const KEEPWARM_ONLY: &str = "only the attend mod in Claude Code keeps a session's prompt cache warm";
 
 const CODEX: Descriptor = Descriptor {
     harness: HarnessKind::Codex,
@@ -277,8 +321,8 @@ const CODEX: Descriptor = Descriptor {
     home: Home { var: Some("CODEX_HOME"), var_subdir: None, default: Some(".codex") },
     version_args: &["--version"],
     host: Some("agent-ways-codex"),
-    scheduled_wake: cfg!(target_os = "linux"),
     facilities: capability::codex,
+    unread_options: CODEX_UNREAD,
 };
 
 /// Every harness agent-ways knows, one row each, in [`HarnessKind::ALL`]'s
@@ -345,6 +389,23 @@ mod tests {
         let codex = HarnessKind::Codex.registered();
         assert_eq!(codex.home_dir(user, |_| None), Some(user.join(".codex")));
         assert_eq!(codex.home_dir(user, |v| (v == "CODEX_HOME").then(|| "/cfg/x".into())), Some("/cfg/x".into()));
+    }
+
+    /// attend's host wakes a harness by what its table says, and an answer
+    /// nobody has checked wakes nothing.
+    #[test]
+    fn the_facility_table_decides_who_wakes_an_idle_session() {
+        assert!(!HarnessKind::ClaudeCode.registered().wakes_through_host(), "the attend mod wakes it from inside");
+        assert_eq!(HarnessKind::Codex.registered().wakes_through_host(), cfg!(target_os = "linux"));
+        fn unknown(_: Facility) -> Support {
+            Support::Unknown
+        }
+        fn idle(f: Facility) -> Support {
+            if f == Facility::IdleWake { Support::Partial("one terminal") } else { Support::Unknown }
+        }
+        assert!(!Descriptor { facilities: unknown, ..CODEX }.wakes_through_host());
+        assert!(Descriptor { facilities: idle, ..CODEX }.wakes_through_host());
+        assert!(!Descriptor { facilities: idle, host: None, ..CODEX }.wakes_through_host());
     }
 
     #[test]

@@ -14,6 +14,9 @@
 //!   at an upgrade. The roster reads the registry, never these records.
 //! - [`ClaudeUsage`], [`transcript`] and [`claude_dir`] read Claude Code's
 //!   transcripts and configuration folder, the optional Usage capability.
+//!   [`context_window`] is its answer for a model's window, and [`gauge`] what
+//!   `ways context` reads beside the fill.
+//! - [`limits`] is what one of its hooks may add and how long it may take.
 //!
 //! The ancestry walk itself stays in `attend_presence::session`: core crates
 //! (enrollment, attend-membership, attend-state) resolve themselves through
@@ -25,10 +28,14 @@
 //! - ADR-420 item 2, Discover.
 //! - ADR-420 item 3: a Claude Code session's member id is its session id.
 //! - ADR-420 item 8: the increments.
+//! - ADR-521 item 2: the limits an adapter reports.
 
 pub mod activation;
 mod config_dir;
+pub mod context_window;
+pub mod gauge;
 mod lifecycle;
+pub mod limits;
 pub mod memory_seed;
 pub mod session;
 pub mod settings;

@@ -187,7 +187,7 @@ pub fn resume_refusal(p: &Policy, cfg: &Config, operator_turn: bool, keepwarm_of
         return Some("the operator is in this turn".into());
     }
     if !cfg.settings_ok {
-        return Some("the mods.attend settings could not be read".into());
+        return Some("the attend settings could not be read".into());
     }
     if !cfg.relay {
         return Some("relay is off".into());
@@ -222,7 +222,7 @@ pub fn compact_refusal(p: &Policy, operator_turn: bool) -> Option<String> {
 }
 
 /// `attend keepwarm judged` under the settings `cfg`, with `keepwarm_off`
-/// where `mods.attend.keepwarm` is off: a `compact` that
+/// where `attend.keepwarm` is off: a `compact` that
 /// cannot run ([`compact_refusal`]) is recorded as `stop`, which arms, or
 /// in the operator's turn as `continue`, which does not. A `compact` that
 /// runs says why no resume follows it ([`resume_refusal`]). Then the
@@ -642,7 +642,7 @@ pub(super) fn judge(state: &mut State, reading: &Reading, cfg: &Config, site: &S
     } else if let Some(why) = state.policy.stopped.as_ref().filter(|_| state.policy.relay_stop.is_none()) {
         Some(why.clone())
     } else if !cfg.enabled {
-        Some("mods.attend.continuity.keepalive is false".to_string())
+        Some("attend.continuity.keepalive is false".to_string())
     } else if !cfg.windows.contains(now) {
         Some("the keepalive hours have ended".to_string())
     } else {

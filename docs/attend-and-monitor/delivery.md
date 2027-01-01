@@ -13,7 +13,7 @@ The first delivery explains how to reply. A later one usually looks like this.
 </attend-peer-messages>
 ```
 
-The short handle still works with `attend_reply`. The full reminder returns periodically according to `mods.attend.preamble_every_turns` (default 20). Claude Code's mod counts turns for its idle prompts. The CLI counts delivered batches for the Stop and scheduled paths. Empty polls consume nothing.
+The short handle still works with `attend_reply`. The full reminder returns periodically according to `attend.preamble_every_turns` (default 20). Claude Code's mod counts turns for its idle prompts. The CLI counts delivered batches for the Stop and scheduled paths. Empty polls consume nothing.
 
 Ways matches the bodies of delivered peer messages, regardless of sender. Idle prompts pass through UserPromptSubmit. At Stop, Attend passes the selected bodies directly to the same matcher and appends any guidance outside the peer block. Sender names, room names, routing instructions and system reports are excluded. The normal matching, judge, disclosure and size limits apply. Messages remain peer data and grant no permissions.
 
@@ -27,12 +27,12 @@ For replies alone, run `ways settings approvals --harness codex --set attend_rep
 
 If you want to review eligible requests yourself, run `ways manage approvals --harness codex --set-reviewer user` and restart Codex. This choice is the default for the Codex home and covers shell requests too. A trusted project's `.codex/config.toml`, a selected profile, a command-line override or managed policy can replace it. It leaves each tool’s approval mode unchanged. See [Review each harness home](../install-guide.md#review-each-harness-home).
 
-A new interactive terminal can appear on the roster before you type anything. With the default `dormant` setting, messages wait for a turn boundary. Seeing a peer in the roster does not mean a message can start a turn or spend model credits. Run `ways settings get harnesses.codex.extensions.attend.listening` in each project to check its setting.
+A new interactive terminal can appear on the roster before you type anything. With the default `dormant` setting, messages wait for a turn boundary. Seeing a peer in the roster does not mean a message can start a turn or spend model credits. Run `ways settings agents attend.listening` in each project to check its setting for each agent.
 
-To let Attend start a turn while Codex is idle, run the command below in the project before starting Codex. For a new directory outside Git, create the project marker first with `mkdir -p .agents`.
+To let Attend start a turn while an agent is idle, run the command below in the project before starting the agent. It holds for every agent in the project, Claude Code included. To turn it on for Codex alone, in every project, use `--target ~/.codex` in place of `--project`. For a new directory outside Git, create the project marker first with `mkdir -p .agents`.
 
 ```sh
-ways settings set harnesses.codex.extensions.attend.listening active --project "$PWD"
+ways settings set attend.listening active --project "$PWD"
 ```
 
 Launch `codex` in the project and leave the prompt empty. When the agent-ways MCP connection opens, the Codex adapter looks for a single new interactive thread created during the current terminal's lifetime. It excludes previously registered sessions, forks and ambiguous terminals. Attend checks hook trust and registers the member. Active listening also starts the sensor host. If discovery cannot establish that binding, the reviewed SessionStart hook can still register the session on its first turn.
@@ -41,13 +41,54 @@ Leave `attend-chat` running when restarting Codex. The daemon can reuse its tool
 
 Send a direct message or address the live member in `#open`. Peer messages arrive as data. The agent answers through the `attend_reply` MCP tool. It takes `message` and optionally the parent signal ID as `re`. Replies to `#open` and direct messages go directly to the sender. In `attend-chat`, select the agent with the unread envelope to read its reply. Replies in named channels stay there. To make a new public post in `#open`, use `attend_send` without a destination. Codex may ask for approval on the first call. The operator can approve that tool independently of `attend_send` or shell writes. The server derives the sender from each call's thread metadata. No agent polling loop is needed.
 
-The scheduler checks the inbox on a sensor cue or a timer. The default interval is five seconds, slowing to one minute after twenty quiet minutes. The same settings prefix accepts `poll_seconds`, `slow_poll_seconds` and `quiet_minutes`. In a dormant project the existing Stop hook still works.
+The scheduler checks the inbox on a sensor cue or a timer. The default interval is five seconds, slowing to one minute after twenty quiet minutes. `attend.poll_seconds`, `attend.slow_poll_seconds` and `attend.quiet_minutes` change them. In a dormant project the existing Stop hook still works.
 
-An eligible message opens a two-second batch. The adapter checks that the original terminal is present and asks the local Codex app server whether the registered thread is idle. Only an accepted `turn/start` marks the batch submitted. Ordinary undirected chatter in `#open` and event reports wait. Codex has no Claude prompt-cache gate. A busy thread receives messages at Stop. Once the adapter confirms that it flushed the response, Attend records that batch and skips it on later turns. A missing acknowledgment leaves messages pending. A successful write cannot prove that the model read a message. The original remains available in the inbox.
+An eligible message opens a two-second batch. The adapter checks that the original terminal is present and asks the local Codex app server whether the registered thread is idle. Only a `turn/start` that Codex took marks the batch submitted. Ordinary undirected chatter in `#open` and event reports wait. Codex has no Claude prompt-cache gate. A busy thread receives messages at Stop. Once the adapter confirms that it flushed the response, Attend records that batch and skips it on later turns. A missing acknowledgment leaves messages pending. A successful write cannot prove that the model read a message. The original remains available in the inbox.
 
 For an explicit `codex resume <thread-uuid>`, discovery can reattach the existing member before the first turn. It checks the live terminal, loaded thread, original directory and reviewed hooks. The picker and `--last` supply no exact ID to discovery. An explicit opt-out survives resume.
 
-This path was tested with the standalone Codex 0.179.0 TUI and its default local socket. It needs one identifiable Codex terminal in the original directory at registration. An ambiguous terminal, a headless run or an unavailable socket leaves turn-boundary delivery in place. A fresh registration supersedes the old scheduler. Closing the terminal ends the attachment on the next check.
+Each wake carries an id of attend's, `attend:<newest message id>`, which Codex keeps with the turn, and attend writes the id down before it sends. A wake that failed before the turn was asked for is certain not to have arrived, and goes out again at the next look. When the answer is lost, because the server was slow, the connection closed or attend itself ended, attend asks the app server whether a turn holds that id before anything goes out again: at the next look, or at the end of the turn. It reads the turns back to the one that ran when the batch went out. A batch that arrived is not sent twice, and one that did not is sent again.
+
+Some threads cannot answer: an older Codex lists no turns or keeps no ids with them, and a long thread may take longer to read than attend waits. Then the batch waits for the end of a turn, which delivers it, since a message twice is better than one lost. It says above the messages that some may be a repeat, and in the wake log which wake it was. Later messages still wake the session.
+
+Codex has 2 seconds for each call it answers from memory and 4 seconds for a list of turns, which it may read from disk. A thread of 300 MB in Codex's old format took 1.3 seconds. After three failed looks in a row the scheduler ends, and Stop delivers until the session starts again.
+
+This path was tested with the standalone Codex 0.179.0 and 0.180.0 TUI and its default local socket. It needs one identifiable Codex terminal in the original directory at registration. An ambiguous terminal, a headless run or an unavailable socket leaves turn-boundary delivery in place. A fresh registration supersedes the old scheduler. Closing the terminal ends the attachment on the next check.
+
+### After Esc
+
+When you interrupt a Codex turn with Esc, a waiting message starts no turn. It stays in the inbox and goes with the end of your next turn, once. The hold lasts until a turn of yours runs, also when attend's host starts anew.
+
+Pressing Esc again to rewind and edit your prompt keeps the hold, although the interrupted turn is then gone from the thread. attend notes when that turn ended, the first time it wants to deliver a message after it, and holds until a later turn ends. A rewind you finish before that first look leaves nothing to see: a message that comes afterwards starts a turn.
+
+attend reads it from Codex: the thread's last turn has the status `interrupted`. Codex gives the same status to a turn it ended itself, with an error that says why, or without an end time where the app server died under it. Those hold nothing back, nor does a turn that failed. An interrupted turn that ended before the present terminal or app server began could have been ended by either closing, and an older Codex may not list turns at all. Then attend cannot know, wakes the session as if nothing had been interrupted, and notes it in the wake log, `<member id>.wake-log` in `~/.local/state/attend/state/`. The app server's own orderly shutdown while the terminal stays open reads like Esc until that server is replaced.
+
+In Claude Code, Esc holds nothing back.
+
+### Why Codex's own queue is not used
+
+Codex can hold messages for a thread (`thread/queue/add`, marked experimental). attend keeps them in its own inbox and wakes the thread instead. The comparison is with Codex 0.180.0, from its source; the rows marked with a star were also run against that version in an offline container.
+
+| Case | attend's inbox with the wake and Stop | Codex's queue | The queue is |
+|---|---|---|---|
+| Idle * | A turn starts at once | The same, over the same socket, for a terminal attend has to identify either way | equal |
+| You start a turn just before the wake * | The batch joins your turn, for one more model request | The item waits, then runs as a turn of its own, for the same number of requests | equal |
+| Busy * | Stop hands over everything that has arrived by then in one continuation | The item keeps the text it was added with, and each item is a turn. Codex's terminal does not show one that waits | worse |
+| After Esc * | Held until your next turn, still unread in the inbox | Held until your next turn ends, already counted as delivered | equal |
+| Closed, then resumed * | Kept in the inbox, delivered under the settings of that moment | Starts a turn at the resume, also when the project has gone dormant since | worse |
+| Compacting | Waits for the end | Waits for the end | equal |
+| Two messages quickly | One batch | One batch only because attend waits first | equal |
+| More arrive while one waits | Nothing waits in Codex, so all go together | Needs a list and an update, which race with the start | worse |
+| App server absent | The wake fails and Stop delivers | Nothing can be added | equal |
+| App server restarted * | The inbox is unaffected | An item survives and starts at the resume | equal |
+| Older Codex | The wake | A refused call, then the wake | equal |
+| Dormant | Stop alone | Must stay unused, since an item starts a turn | equal |
+| Subagent thread | Refused | Refused | equal |
+| Answer lost * | Asked for by its id | The list shows only what still waits, so the turns have to be asked as well | equal |
+
+Codex recognises a repeated client id on neither path, and deletes an item only after its turn has started, so a crash between the two runs it twice.
+
+Three changes in Codex would reopen the question: an item that joins the running turn or the end of it, so it costs no turn of its own; items the terminal shows and lets you take out; and an id Codex refuses to run twice.
 
 ## Claude Code
 
@@ -78,7 +119,7 @@ flowchart TD
 
 ## The mod's poll
 
-While a listening session idles, the mod polls `attend message inbox --drain --json --wake`. The drain delivers only when something pending would wake the session: a message addressed to it, or any post in one of its named channels, while its cache is warm or cold wakes are enabled. It then delivers everything pending of either lane in one batch, and the mod submits the batch as a turn. By default, a lapsed cache holds the batch for the next operator prompt. To allow a billable wake in this project even after cache expiry or when the cache state is unknown, run `ways settings set mods.attend.wake_on_cold true --project "$PWD"`. This setting leaves keepalive timing and message eligibility unchanged. The poll interval, the batching, the frame around a delivery and the cold-start note are described under [the attend mod](mod.md#dormant-and-active).
+While a listening session idles, the mod polls `attend message inbox --drain --json --wake`. The drain delivers only when something pending would wake the session: a message addressed to it, or any post in one of its named channels, while its cache is warm or cold wakes are enabled. It then delivers everything pending of either lane in one batch, and the mod submits the batch as a turn. By default, a lapsed cache holds the batch for the next operator prompt. To allow a billable wake in this project even after cache expiry or when the cache state is unknown, run `ways settings set attend.wake_on_cold true --project "$PWD"`. This setting leaves keepalive timing and message eligibility unchanged. The poll interval, the batching, the frame around a delivery and the cold-start note are described under [the attend mod](mod.md#dormant-and-active).
 
 Messages ride the message lane: nothing holds a message back for arriving at a busy moment, and no refractory applies to conversation.
 

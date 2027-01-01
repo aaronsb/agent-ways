@@ -71,6 +71,11 @@ Each row's Relies on column names facilities from this list. The Features column
 | `task-list` | The harness's task list and the files it keeps it in | 4 |
 | `memory-dir` | The harness's per-project auto-memory folder and its MEMORY.md index | 1 |
 | `harness-tools` | Built-in tools and commands of the harness that a skill or mod names, such as Agent, AskUserQuestion, Monitor, ScheduleWakeup, Workflow, /goal and /compact | 6 |
+| `compaction-signal` | The harness reports that a session was compacted, so its context starts over | 0 |
+| `token-position` | The harness records the token count of a session's newest turn where agent-ways can read it | 0 |
+| `idle-wake` | A turn can be started in an idle session from outside it | 0 |
+| `message-queue` | The harness holds a message for a busy or closed session and gives it to a later turn | 0 |
+| `hook-background` | A hook can run without holding up the tool call or turn that triggered it | 0 |
 | `none` | The feature needs no harness facility; it runs as a plain command | 9 |
 
 ## Ways engine
@@ -229,7 +234,7 @@ The harness settings agent-ways writes, the guards it adds, and its own settings
 | Settings three-way merge<br>`settings-merge` | Writes only agent-ways' own keys in the harness's settings file, against a saved copy of what it last wrote, and backs out when the operator's part changed. | install | 142, 169, 500 | `settings-merge` | shipped | yes | unknown |
 | Secret-path deny list<br>`secret-path-deny` | Adds read denials for secret paths such as ~/.ssh, ~/.aws and .env files to the harness's permissions, unless the operator switches it off. | config | 152 | `settings-merge` | shipped | yes | unknown |
 | Session-link guard<br>`session-link-guard` | Denies a commit, pull request or issue command whose text carries a link to the session transcript, as a backstop to the harness's own attribution setting. | config | 167, 181 | `hook:pre-tool`, `settings-merge` | shipped | yes | unknown |
-| ways settings<br>`settings-registry` | `ways settings` reads and writes the user and project ways settings through one typed registry, from the command line or a tabbed screen. | config | 115, 503, 504, 510, 516, 518 | `none` | shipped | yes | unknown |
+| ways settings<br>`settings-registry` | `ways settings` reads and writes the user and project ways settings through one typed registry, from the command line or a tabbed screen. An option every agent shares has one name, and `ways settings agents` shows each agent's value, its source and whether that harness can honour it. | config | 115, 503, 504, 510, 516, 518, 521 | `none` | shipped | yes | unknown |
 
 ## Themes and display
 

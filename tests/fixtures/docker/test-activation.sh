@@ -54,7 +54,7 @@ if [[ ${1:-} == --idle ]]; then
         --mount "type=bind,src=$package,dst=/package,readonly" \
         "$image" bash -ec 'tar xf /fixture/source.tar tests/fixtures/docker
           export WAYS_BINARIES=/fixture/binaries PATH=/package/bin:/fixture/binaries:$PATH
-          timeout 75 python3 -Bu tests/fixtures/docker/codex_idle.py'
+          timeout 240 python3 -Bu tests/fixtures/docker/codex_idle.py'
     exit
 fi
 docker run "${terminal[@]}" --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \

@@ -44,6 +44,9 @@ considered:
   - operator: aaronsb
     said: "the two adrs capture what I'm thinking. it's still a bit experimental but worth while to improve from what we have now"
     via: the operator in chat with the Claude Code session that wrote this record, 2026-12-31, answering whether to accept both records so work can start
+  - operator: aaronsb
+    said: "3. yes"
+    via: the operator in chat with the Claude Code session that wrote this record, 2026-12-31, answering whether ADR-521 may be updated to drop Codex's queue in favour of the wake attend uses now
 status: accepted
 date: 2026-12-30
 deciders:
@@ -100,7 +103,9 @@ Each has its own switch, for every agent and for one agent. Neither needs the ot
 
 ### 4. Delivery is chosen by feature
 
-attend keeps the inbox, the sender, the frame, the reply path and the record of what was delivered. It hands a framed batch to the strongest transport a harness reports: a queue that holds messages, then a wake, then the end of a turn. For Codex the queue is `thread/queue/add`; for Claude Code the wake is the attend mod. A message takes the same form whichever transport carries it, and one session never holds more than one waiting batch from attend.
+attend keeps the inbox, the sender, the frame, the reply path and the record of what was delivered. It hands a framed batch to the strongest transport a harness reports: a wake, then the end of a turn. For Claude Code the wake is the attend mod; for Codex it is `turn/start` through its app server. A message takes the same form whichever transport carries it, and one session never holds more than one waiting batch from attend.
+
+> Edited 2026-12-31, with the operator's agreement, before a release carried this record: it first put a harness's own queue ahead of the wake, with `thread/queue/add` for Codex. Compared case by case on Codex 0.180.0, that queue came out equal or worse. An item is one turn each and cannot join messages that arrive later, it starts a turn when a closed session is resumed even if listening has been turned off since, and it is not visible in the terminal while it waits. attend's inbox already holds messages durably. The comparison, and what would change the answer, are in `docs/attend-and-monitor/delivery.md`.
 
 ### 5. Extensions give direct access
 
@@ -120,7 +125,7 @@ attend keeps the inbox, the sender, the frame, the reply path and the record of 
 2. The record of ADR-715 in the shared engine.
 3. Limits and features in `harness-api`, with the Claude Code answers moved out of the engine and no change in its behaviour, then the Codex answers.
 4. Core option names, with the old names read.
-5. The Codex queue as a transport, with the present wake as the fallback, since the queue methods are marked experimental upstream.
+5. Delivery chosen from the facility table, with the wake and the end of a turn as the transports.
 
 Ways stays off in Codex until a replay of the recorded sessions, and then a live trial, shows the guidance is wanted.
 

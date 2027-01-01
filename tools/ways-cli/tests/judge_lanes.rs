@@ -12,6 +12,9 @@
 //! judge saw, what the hook injected, which fires were recorded and what
 //! the decision log says.
 
+mod common;
+
+use common::{runtime_dir, sessions_root};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Mutex, PoisonError};
@@ -45,19 +48,6 @@ fn spawn(cmd: &mut Command) -> Child {
 /// What [`Command::output`] returns, with the process started by [`spawn`].
 fn output(cmd: &mut Command) -> Output {
     spawn(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())).wait_with_output().unwrap()
-}
-
-/// The sessions root the binary writes to, as `ways sessions-root` prints
-/// it: the binary owns the rule (`session::sessions_root`), and the child
-/// inherits this process's `XDG_RUNTIME_DIR`, as every command here does.
-fn sessions_root() -> String {
-    static ROOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ROOT.get_or_init(|| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ways")).arg("sessions-root").output().expect("run ways sessions-root");
-        assert!(out.status.success(), "ways sessions-root failed");
-        String::from_utf8(out.stdout).unwrap().trim().to_string()
-    })
-    .clone()
 }
 
 /// One scenario's tree: a home with its own ways, a project, a session.
@@ -162,6 +152,7 @@ impl Sim {
             .env("XDG_CACHE_HOME", self.home.join(".cache"))
             .env("XDG_STATE_HOME", &self.state)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .env("XDG_RUNTIME_DIR", runtime_dir())
             .env("XDG_DATA_HOME", self.home.join(".local/share"))
             .env("XDG_BIN_HOME", self.home.join(".local/bin"));
         for (var, ms) in SEAM {
@@ -291,6 +282,7 @@ impl HostEnv {
             .env("HOME", &self.home)
             .env("XDG_STATE_HOME", &self.state)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .env("XDG_RUNTIME_DIR", runtime_dir())
             .env("XDG_DATA_HOME", self.home.join(".local/share"))
             .env("XDG_CACHE_HOME", self.home.join(".cache"));
         cmd

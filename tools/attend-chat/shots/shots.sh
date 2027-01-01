@@ -152,7 +152,7 @@ sweep
 # in every project's tray: one the operator sent beta in an earlier
 # session, and the agents' DMs with each other), proj (alpha, where the
 # chat runs, a project whose .agents/ways.yaml sets
-# mods.attend.listening: active, and beta a git checkout), relic (@relic/,
+# attend.listening: active, and beta a git checkout), relic (@relic/,
 # two messages an earlier channel left, that no entry names), wait (base
 # with attend.chat.send_delay at its default of 5 seconds, where every other
 # fixture sets 0 so Enter sends at once), full (the
@@ -513,7 +513,7 @@ YAML
   fi
   if [ "$1" = proj ]; then
     mkdir -p "$F/work/alpha/.agents" "$F/work/beta/.git"
-    printf 'mods:\n  attend:\n    listening: active\n' > "$F/work/alpha/.agents/ways.yaml"
+    printf 'attend:\n  listening: active\n' > "$F/work/alpha/.agents/ways.yaml"
   fi
 }
 

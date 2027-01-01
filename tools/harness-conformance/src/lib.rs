@@ -17,10 +17,15 @@
 //! extension whose hooks come in a rendered bundle. Cards B and C add the
 //! Claude Code and Codex adapters as subjects.
 //!
+//! [`engine`] holds the other half: the scenarios the ways engine runs
+//! against every adapter, and the stub adapter that answers unknown.
+//!
 //! References:
 //! - ADR-520 item 9: the conformance suite and what it checks.
 //! - ADR-520 item 8: the core crates, listed once in [`CORE`] for the
 //!   dependency test and the literal test.
+
+pub mod engine;
 
 use activation_core::{BaseStore, Context, HostProcesses, Mode, Plan, State, SystemRunner};
 use harness_api::activation::*;

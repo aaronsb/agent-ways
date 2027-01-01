@@ -19,6 +19,11 @@ fn the_committed_capabilities_equal_what_ways_prints() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let printed: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
     assert_eq!(printed, harness_api::capabilities_json());
+    // The committed copy is Linux's table: a harness can offer a facility on
+    // one platform alone, as Codex's idle wake is.
+    if !cfg!(target_os = "linux") {
+        return;
+    }
     let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/harness-capabilities.json");
     let committed: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&committed).expect("the committed copy")).expect("JSON");
     assert_eq!(
