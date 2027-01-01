@@ -40,7 +40,7 @@ req=$(cat)
 state=$(cat state)
 answer=$(cat answer)
 lookup=$(cat lookup)
-echo "$1 $req" >> requests
+printf '%s\n' "$1 $req" >> requests
 cat said >&2
 [ "$state" = down ] && exit 1
 id=$(printf %s "$req" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
@@ -54,11 +54,11 @@ case $req in
     [ "$state" = interrupted ] && { echo '{"interrupted":100}'; exit; }
     if [ "$state" = idle ]; then
         case $answer in
-        ok) echo "$req" >> turns; echo '"submitted"'; exit ;;
+        ok) printf '%s\n' "$req" >> turns; echo '"submitted"'; exit ;;
         refused) echo '"refused"'; exit ;;
         lost) exit 1 ;;
         unsent) echo '"absent"'; exit ;;
-        arrived) echo "$req" >> turns; exit 1 ;;
+        arrived) printf '%s\n' "$req" >> turns; exit 1 ;;
         esac
     fi ;;
 esac
